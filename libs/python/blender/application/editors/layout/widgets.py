@@ -15,6 +15,8 @@ from rasm.editors.layout.members import bound, LocatedMembers, Member
 from rasm.editors.layout.rows import ConditionalRow, realized, RowContent, RowDraw
 from rasm.records.faults import Outcome
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class FilePath(ConditionalRow, frozen=True, kw_only=True):
     """File picker bound to an RNA string."""
@@ -63,5 +65,7 @@ class LightLinking(ConditionalRow, frozen=True, kw_only=True):
 
         return realized(self.controls, identity).bind(lambda controls: bound(identity, (self.target,), partial(place, controls)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["FilePath", "LightLinking"]

@@ -13,8 +13,10 @@ from numpy.typing import ArrayLike, NDArray
 
 from rasm.textures.errors import MaterialXError
 
-type Field = float | tuple[float, ...] | Coordinates | Sample | Expression
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Calculation = Callable[[*tuple[NDArray[numpy.float32], ...]], object]
+type Field = float | tuple[float, ...] | Coordinates | Sample | Expression
 
 
 class Coordinates(Struct, frozen=True):
@@ -87,7 +89,9 @@ class Expression(Struct, frozen=True):
         return field.operands if isinstance(field, Expression) and field.calculate is calculation else ()
 
 
-# --- [VALUES]
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [FIELDS]
 
 
 def float_values(value: object, /) -> tuple[float, ...]:
@@ -224,5 +228,6 @@ FIELD_OPERATIONS: Final[Mapping[str, Callable[[*tuple[Field, ...]], Field]]] = M
     "mix": partial(expression, mix),
 })
 
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

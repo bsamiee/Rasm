@@ -4,6 +4,8 @@ from typing import Self
 
 import msgspec
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Rect(msgspec.Struct, frozen=True, kw_only=True):
     """Axis-aligned rectangle from its lower-left corner."""
@@ -28,6 +30,12 @@ class Rect(msgspec.Struct, frozen=True, kw_only=True):
         """Center in the rectangle's coordinate space."""
         return self.at(0.5, 0.5)
 
+    @property
+    def pixels(self) -> tuple[int, int, int, int]:
+        """Device pixel origin and extent from rounded shared edges."""
+        x, y = round(self.x), round(self.y)
+        return x, y, round(self.right) - x, round(self.top) - y
+
     def at(self, x: float, y: float, /) -> tuple[float, float]:
         """Maps unit-square fractions into this rectangle's coordinate space."""
         return self.x + x * self.width, self.y + y * self.height
@@ -49,12 +57,6 @@ class Rect(msgspec.Struct, frozen=True, kw_only=True):
         """Offsets the rectangle by a coordinate origin."""
         return msgspec.structs.replace(self, x=self.x + x, y=self.y + y)
 
-    @property
-    def pixels(self) -> tuple[int, int, int, int]:
-        """Device pixel origin and extent from rounded shared edges."""
-        x, y = round(self.x), round(self.y)
-        return x, y, round(self.right) - x, round(self.top) - y
-
 
 class HitMap[T](msgspec.Struct, frozen=True, kw_only=True):
     """Semantic region clip and target bounds in back-to-front paint order."""
@@ -66,5 +68,7 @@ class HitMap[T](msgspec.Struct, frozen=True, kw_only=True):
         """Returns the frontmost target whose bounds contain the region point."""
         return next((target for bounds, target in reversed(self.targets) if bounds.contains(x, y)), None) if self.clip.contains(x, y) else None
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["HitMap", "Rect"]

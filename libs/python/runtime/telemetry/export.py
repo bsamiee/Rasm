@@ -14,7 +14,7 @@ from opentelemetry.sdk.resources import get_aggregated_resources, Resource, SERV
 from opentelemetry.sdk.trace import ReadableSpan, SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 
-# --- [SERVICES] -------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class ManualSpanProcessor(SpanProcessor):

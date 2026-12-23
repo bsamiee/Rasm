@@ -17,15 +17,13 @@ from hypercorn.typing import ASGIReceiveCallable, ASGISendCallable, HTTPScope, S
 import msgspec
 import pytest
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type Hosted = Callable[[Callable[[Received], Answer]], tuple[str, Sequence[Received]]]
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _LOOPBACK = ("127.0.0.1", 0)
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Hosted = Callable[[Callable[[Received], Answer]], tuple[str, Sequence[Received]]]
 
 
 class Received(msgspec.Struct, frozen=True, kw_only=True):
@@ -158,7 +156,7 @@ async def _hosting(answering: Callable[[Received], Answer], /) -> AsyncGenerator
                     request.cancel()
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -182,6 +180,9 @@ def loopback_socket() -> Iterator[socket.socket]:
         yield listener
 
 
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
+
+
 def pytest_itemcollected(item: pytest.Item) -> None:
     """Opens TCP for each test requesting the event loop thread and leaves every other test refused by pytest-socket."""
     match item:
@@ -189,3 +190,8 @@ def pytest_itemcollected(item: pytest.Item) -> None:
             item.add_marker(pytest.mark.enable_socket)
         case _:
             pass
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Answer", "Hosted", "Received"]

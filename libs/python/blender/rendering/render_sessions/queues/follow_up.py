@@ -30,6 +30,8 @@ from rasm.render_outputs.view_layers.selection import layer_of, used
 from rasm.render_sessions.queues.plans import cameras_of, JobScope, Plan, ranged, scene_of
 from rasm.scene_editing.cameras.views import view_cameras
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Temporal = Callable[[Identity, bpy.types.Scene, TemporalFrame, TemporalFrame | None, TemporalFrame | None], Outcome[NDArray[numpy.float32]]]
 
 
@@ -93,6 +95,9 @@ class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, d
     def acquisitions(self, _identity: Identity) -> Acquisitions:
         """Acquires the scene settings."""
         return (self.settings,)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def temporal_layers(scene: bpy.types.Scene, scope: JobScope, frames: Frames, /) -> Outcome[tuple[bpy.types.ViewLayer, ...]]:
@@ -168,5 +173,7 @@ def neighbors(frames: Frames, camera: JobCamera) -> Callable[[int], tuple[int | 
 
     return nearby
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["FollowUp", "FollowUpSettings", "Temporal"]

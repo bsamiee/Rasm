@@ -15,7 +15,7 @@ from mypy.parse import parse
 from .symbols import resolved
 from .traversal import fields, same
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 MATERIALIZED = ("list(source)", "tuple(source)", "[*source]", "(*source,)")
 

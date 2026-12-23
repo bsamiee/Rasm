@@ -6,6 +6,8 @@ import numpy
 from rasm.scene_editing.objects.geometry import shaped
 from rasm.testing.outcomes import settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_mesh_updates_mixed_faces_and_preserves_attributes_for_vertex_edits(scene: bpy.types.Scene) -> None:
     """Coordinate changes must preserve attributes on the existing topology."""

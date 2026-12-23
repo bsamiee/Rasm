@@ -19,6 +19,8 @@ from rasm.records.trees import reached
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import materialx_document
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class PlacedShader(Struct, frozen=True):
     """Composed shader output with its MaterialX declaration and input producers."""
@@ -27,6 +29,9 @@ class PlacedShader(Struct, frozen=True):
     declaration: NodeDef
     output: Output
     producers: Mapping[str, object | None]
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def mesh_charts(stage: object, /) -> frozenset[str]:
@@ -142,5 +147,7 @@ def material_plans(definitions: Definitions, /) -> Callable[[object], Outcome[Ma
 
     return planned
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

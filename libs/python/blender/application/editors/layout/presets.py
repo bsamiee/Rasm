@@ -45,6 +45,12 @@ from rasm.records.trees import Owner
 if TYPE_CHECKING:
     from bpy.stub_internal.rna_enums import IconItems, OperatorTypeFlagItems
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+NAME: Final = AddPresetBase.__annotations__["name"]
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Catalog[T] = tuple[tuple[EnumItem, Outcome[T], bool], ...]
 type CatalogState[T] = tuple[TypeForm[T], Callable[[], Catalog[T]], Catalog[T]]
 
@@ -83,14 +89,6 @@ class StoreCommand(Enum):
         return Operator(icon=Some(self.icon), options=frozenset((*self.options, "INTERNAL")), form=form, run=run, invoke=invoke, seed=seed, named=Some(f"{self.name.lower()}_{stem}"))
 
 
-NAME: Final = AddPresetBase.__annotations__["name"]
-CATALOGS: Final = Resource[dict[tuple[Key, object], CatalogState[msgspec.Struct]]](
-    made=lambda _: nullcontext({}), renewed=Some(lambda held: {key: (kind, read, read()) for key, (kind, read, _) in held.items()})
-)
-
-# --- [FORMS]
-
-
 class Offset(bpy.types.PropertyGroup):
     """Signed step a restore, forget, or preset step button names."""
 
@@ -115,13 +113,8 @@ class Saved(bpy.types.PropertyGroup):
     name: NAME
 
 
-# --- [PRESETS]
-
-
 class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict=True):
     """Preset catalog caching decoded preset entries in memory so `draw()` performs zero disk ops and zero `Snapshot.capture`."""
-
-    # --- [STATE]
 
     preset: Preset[T]
     current: Callable[[bpy.types.Context], Outcome[T]]
@@ -132,6 +125,12 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
     def key(self) -> Key:
         """Listing menu key an `Opens` row opens."""
         return menu_key(self.preset)
+
+    def acquisitions(self, identity: Identity, /) -> Acquisitions:
+        """Acquires the catalog scope and native preset commands."""
+        return (*self.catalog_acquisitions(identity), *self.commands.values())
+
+    # --- [CATALOG]
 
     @property
     def _catalog_key(self) -> tuple[Key, object]:
@@ -162,6 +161,10 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
         if self._catalog_key not in CATALOGS[identity]:
             self.refresh(identity)
         yield Ok(None)
+
+    def catalog_acquisitions(self, identity: Identity, /) -> Acquisitions:
+        """Opens preset paths and prepares the decoded catalog for each presentation."""
+        return (PresetPath(), CATALOGS, (Tier.REGISTRIES, self.catalog_scope(identity)))
 
     # --- [COMMANDS]
 
@@ -281,16 +284,6 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
         layout.separator()
         footer(layout.row(align=True), holder, context)
 
-    # --- [REGISTRATION]
-
-    def catalog_acquisitions(self, identity: Identity, /) -> Acquisitions:
-        """Opens preset paths and prepares the decoded catalog for each presentation."""
-        return (PresetPath(), CATALOGS, (Tier.REGISTRIES, self.catalog_scope(identity)))
-
-    def acquisitions(self, identity: Identity, /) -> Acquisitions:
-        """Acquires the catalog scope and native preset commands."""
-        return (*self.catalog_acquisitions(identity), *self.commands.values())
-
 
 class Captured(msgspec.Struct, frozen=True, kw_only=True):
     """Preset catalog of selected settings captured from the context owner and applied across a scope."""
@@ -331,6 +324,9 @@ class Captured(msgspec.Struct, frozen=True, kw_only=True):
                     return answered(Applied.join((*outcomes, *absent)), "Settings hold preset")
 
         return self.scope.owners(context).map(lambda owners: tuple(map(stored.apply, owners))).bind(finished)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def catalog_for[T: msgspec.Struct](entry: CatalogState[msgspec.Struct], kind: TypeForm[T], /) -> TypeIs[CatalogState[T]]:
@@ -396,9 +392,6 @@ def asked(template: str, _context: bpy.types.Context, properties: Named, /) -> O
     return Ok(reported(template, properties.stem, bpy.app.translations.pgettext_iface))
 
 
-# --- [FILES]
-
-
 def claimed[T: msgspec.Struct](preset: Preset[T], identity: Identity, name: str) -> Option[tuple[str, T | Path]]:
     """Returns the listed preset whose file name the name takes, compared case-folded."""
     normalized = Preset.stem_of(name).casefold()
@@ -411,5 +404,13 @@ def user_preset[T: msgspec.Struct](preset: Preset[T], identity: Identity, stem: 
         lambda stored: option.of_optional(try_downcast(Path, stored)).filter(partial(preset.owned, identity)).to_result_with(partial(Fault.of, Reason.ABSENT, preset.folder(identity), member=stem))
     )
 
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+CATALOGS: Final = Resource[dict[tuple[Key, object], CatalogState[msgspec.Struct]]](
+    made=lambda _: nullcontext({}), renewed=Some(lambda held: {key: (kind, read, read()) for key, (kind, read, _) in held.items()})
+)
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Captured", "Listing", "Offset", "StoreCommand", "menu_key"]

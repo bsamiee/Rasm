@@ -15,6 +15,8 @@ from rasm.addons.registration.declarations import Registration
 from rasm.records.faults import Outcome
 from rasm.testing.outcomes import settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_viewport_keymap_installs_native_shortcuts_and_releases_them(addon: ModuleType) -> None:
     """Unregistering the extension must leave the original keymap intact."""

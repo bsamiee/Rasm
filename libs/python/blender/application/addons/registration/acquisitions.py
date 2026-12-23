@@ -14,6 +14,26 @@ from expression.collections import seq
 from rasm.datablocks.errors import HostReason
 from rasm.records.faults import Fault, Outcome
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Listener = Callable[[*tuple[object, ...]], None]
+
+
+class Handlers(Protocol):
+    """Native callback list."""
+
+    def append(self, listener: Listener, /) -> None:
+        """Add a listener to the handler list."""
+        ...
+
+    def remove(self, listener: Listener, /) -> None:
+        """Detach a listener from the handler list."""
+        ...
+
+
+FILE_CHANGING: tuple[Handlers, ...] = (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre)
+FILE_CHANGED: tuple[Handlers, ...] = (bpy.app.handlers.load_post, bpy.app.handlers.load_post_fail, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)
+
 
 class Tier(Enum):
     """Acquisition order, with resources released in reverse."""
@@ -41,19 +61,6 @@ class Classes:
 
 
 type Acquisition = type | AbstractContextManager[Outcome[None]] | Classes
-type Listener = Callable[[*tuple[object, ...]], None]
-
-
-class Handlers(Protocol):
-    """Native callback list."""
-
-    def append(self, listener: Listener, /) -> None:
-        """Add a listener to the handler list."""
-        ...
-
-    def remove(self, listener: Listener, /) -> None:
-        """Detach a listener from the handler list."""
-        ...
 
 
 @dataclass(slots=True)
@@ -92,11 +99,7 @@ class EventListeners:
         seq.iter(lambda event: stack.enter_context(self.joined(event, called)))(events)
 
 
-# --- [HOST]
-
-
-FILE_CHANGING: tuple[Handlers, ...] = (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre)
-FILE_CHANGED: tuple[Handlers, ...] = (bpy.app.handlers.load_post, bpy.app.handlers.load_post_fail, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def hook_draw[Owner](kind: type[Owner], draw: Callable[[Owner, bpy.types.Context], None], /, *, prepend: bool = False) -> Callable[[], None]:
@@ -135,5 +138,7 @@ def each[T](step: Callable[[T], Outcome[None]], items: Iterable[T], /) -> Outcom
     """Runs step over items in order until the first refusal."""
     return next((result for item in items if (result := step(item)).is_error()), Ok(None))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Acquisition", "Classes", "EventListeners", "Handlers", "Listener", "Tier", "each", "hook_draw", "scoped"]

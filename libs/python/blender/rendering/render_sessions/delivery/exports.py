@@ -39,13 +39,15 @@ from rasm.records.faults import Fault, joined, Outcome, Reason
 from rasm.render_sessions.capture.frames import CompletedRender, RenderSource
 from rasm.render_sessions.capture.results import RENDER_ORIGINS
 
-IDLE: Final = Job(kind="RENDER")
+# --- [VALUES] ---------------------------------------------------------------------------
 
+IDLE: Final = Job(kind="RENDER")
 
 DEPTHS: Final = choices((depth.name, depth.name, "") for depth in Depth)
 
-
 WRITERS: Final = MappingProxyType({row.name: row for row in Format.writable()})
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class CameraView(bpy.types.PropertyGroup):
@@ -123,8 +125,6 @@ class Layering(msgspec.Struct, frozen=True, kw_only=True):
 
 class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Exports of an explicitly selected owned render and native Viewer pixels."""
-
-    # --- [STATE]
 
     selected: Callable[[Identity, bpy.types.Context], Outcome[CompletedRender]]
     layering: tuple[Layering, ...] = ()
@@ -253,9 +253,14 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self.linear, self.still, *self.layered, RENDER_ORIGINS
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def selected_compression(properties: Still) -> Outcome[Option[Compression]]:
     """Returns the chosen compression case at its defaults, Nothing while the writer default stands."""
     return converted_value({"kind": properties.compression}, Compression, properties.compression).map(Some) if properties.use_compression else Ok(NOTHING)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Export", "Layering", "selected_compression"]

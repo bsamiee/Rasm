@@ -20,6 +20,8 @@ from rasm.render_sessions.capture.files import exr_format
 from rasm.render_sessions.capture.results import intermediate
 from rasm.render_sessions.execution.render import native, RenderCall
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def capture_passes(
     identity: Identity,
@@ -69,5 +71,7 @@ def capture_passes(
 
     return call.selected_layer(scene).bind(lambda selected: color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR).bind(lambda space: captured(selected, space)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["capture_passes"]

@@ -34,6 +34,10 @@ from rasm.render_outputs.paths.templates import OutputPath, ScenePaths
 from rasm.testing.arrays import uniform_rgba
 from rasm.testing.outcomes import refused, settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [FRAMING]
+
 
 @pytest.mark.parametrize(
     "sensor_fit, res_x, res_y, aspect_x, aspect_y, overscan, expected",
@@ -138,6 +142,9 @@ def test_compositor_capacity_enforces_device_limit(camera_scene: bpy.types.Scene
             assert read_exr(image).shape == (32, native_gpu_final_limit // 2, 4)
         case "CPU":
             compare_limits(32768, 32768)
+
+
+# --- [OUTPUTS]
 
 
 def test_output_path_composition_versioning_and_node_paths(registered: Registered, scene: bpy.types.Scene, render_output_dir: Path, blend_file: BlendFile) -> None:

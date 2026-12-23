@@ -5,9 +5,12 @@ from typing import Final
 
 ar, geom, gf, sdf, sdr, shade, usd = map(import_module, ("pxr.Ar", "pxr.UsdGeom", "pxr.Gf", "pxr.Sdf", "pxr.Sdr", "pxr.UsdShade", "pxr.Usd"))
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 CONTEXT: Final = "mtlx"
 TYPES: Final = sdf.ValueTypeNames
 COLORS: Final = frozenset((TYPES.Color3f, TYPES.Color4f))
 
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

@@ -12,6 +12,8 @@ import pytest
 
 from rasm.testing.hosting import Answer, Hosted, Received
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_hosted_captures_chunked_request_body_and_repeated_headers(hosted: Hosted) -> None:
     """Chunked bodies assemble completely and repeated field lines keep their order in both directions."""

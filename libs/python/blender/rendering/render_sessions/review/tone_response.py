@@ -48,16 +48,22 @@ from rasm.render_sessions.previews.sampling import Sampling
 from rasm.render_sessions.previews.scheduling import PreviewFeed
 from rasm.render_sessions.scopes.jobs import scheduled, visible_editors
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 DEFAULT_TONE_WINDOW: Final[tuple[float, float]] = (-8.0, 6.0)
 
-
 VIEWER_IMAGE: Final[Setting] = image_type(("COMPOSITING",))
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class ResponseChart(bpy.types.PropertyGroup):
     """Screen switch charting the tone response over the Viewer image."""
 
     shown: Annotated[bool, bpy.props.BoolProperty(name="Tone Response", description="Chart the tone and formation response over the Viewer image")]
+
+
+CHARTED: Final = Attachment(key="tone_response", form=ResponseChart, owner=bpy.types.Screen)
 
 
 class ToneRequest(msgspec.Struct, frozen=True, kw_only=True):
@@ -74,38 +80,11 @@ class ToneRequest(msgspec.Struct, frozen=True, kw_only=True):
         return numpy.linspace(0.5 / self.columns, 1.0 - 0.5 / self.columns, self.columns, dtype=numpy.float32)
 
 
-CHARTED: Final = Attachment(key="tone_response", form=ResponseChart, owner=bpy.types.Screen)
-
-
 TONE_LATEST: Final = Resource[PreviewCache[int, ToneRequest, Chart]](made=lambda _identity: nullcontext(PreviewCache()))
-
-
-def compositing_log_window(config: PyOpenColorIO.Config, *, fallback: tuple[float, float] = DEFAULT_TONE_WINDOW) -> tuple[float, float]:
-    """Reads stop bounds relative to middle gray from `ROLE_COMPOSITING_LOG` `AllocationTransform`, safely falling back to `[-8, +6]` stops on configs lacking one."""
-    return (
-        option
-        .of_optional(config.getColorSpace(PyOpenColorIO.ROLE_COMPOSITING_LOG))
-        .bind(lambda space: option.of_optional(space.getTransform(PyOpenColorIO.COLORSPACE_DIR_FROM_REFERENCE)))
-        .bind(lambda transform: staged(PyOpenColorIO.AllocationTransform, transform))
-        .map(PyOpenColorIO.AllocationTransform.getVars)
-        .filter(lambda bounds: len(bounds) >= 2 and all(math.isfinite(bound) for bound in bounds[:2]) and bounds[1] > bounds[0])
-        .map(lambda bounds: (float(bounds[0]) - math.log2(GRAY), float(bounds[1]) - math.log2(GRAY)))
-        .default_value(fallback)
-    )
-
-
-def default_encoding(config: PyOpenColorIO.Config, scene: bpy.types.Scene) -> Outcome[tuple[DisplayView, PyOpenColorIO.Processor]]:
-    """Resolves the display's lookless matrix-only encoding view and processor for `scene`."""
-    display = scene.display_settings.display_device
-    return DisplayView.for_encoding(config, display, working=working_space()).bind(
-        lambda found: found.to_result_with(partial(Fault.of, Reason.ABSENT, config.getName() or config, member=f"display encoding {display}"))
-    )
 
 
 class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
     """Charts a compositor effect chain across the configured compositing log window."""
-
-    # --- [STATE]
 
     select: Callable[[Identity, bpy.types.Scene], tuple[tuple[bpy.types.SceneCompositorEffect, ...], bool]]
     closing: Callable[[Identity, bpy.types.Scene, tuple[bpy.types.SceneCompositorEffect, ...]], Option[DisplayView]] = lambda _identity, _scene, _entries: NOTHING
@@ -248,5 +227,32 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
         with PreviewCache.invalidating(identity, TONE_LATEST, lambda request, _scene: not request.sampling.cached, signal.fired) as lifecycle:
             yield Ok((*lifecycle, PreviewScene(), PreviewFeed(feed=partial(self.fed, signal, overlay.area)), overlay, probe))
 
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def compositing_log_window(config: PyOpenColorIO.Config, *, fallback: tuple[float, float] = DEFAULT_TONE_WINDOW) -> tuple[float, float]:
+    """Reads stop bounds relative to middle gray from `ROLE_COMPOSITING_LOG` `AllocationTransform`, safely falling back to `[-8, +6]` stops on configs lacking one."""
+    return (
+        option
+        .of_optional(config.getColorSpace(PyOpenColorIO.ROLE_COMPOSITING_LOG))
+        .bind(lambda space: option.of_optional(space.getTransform(PyOpenColorIO.COLORSPACE_DIR_FROM_REFERENCE)))
+        .bind(lambda transform: staged(PyOpenColorIO.AllocationTransform, transform))
+        .map(PyOpenColorIO.AllocationTransform.getVars)
+        .filter(lambda bounds: len(bounds) >= 2 and all(math.isfinite(bound) for bound in bounds[:2]) and bounds[1] > bounds[0])
+        .map(lambda bounds: (float(bounds[0]) - math.log2(GRAY), float(bounds[1]) - math.log2(GRAY)))
+        .default_value(fallback)
+    )
+
+
+def default_encoding(config: PyOpenColorIO.Config, scene: bpy.types.Scene) -> Outcome[tuple[DisplayView, PyOpenColorIO.Processor]]:
+    """Resolves the display's lookless matrix-only encoding view and processor for `scene`."""
+    display = scene.display_settings.display_device
+    return DisplayView.for_encoding(config, display, working=working_space()).bind(
+        lambda found: found.to_result_with(partial(Fault.of, Reason.ABSENT, config.getName() or config, member=f"display encoding {display}"))
+    )
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["DEFAULT_TONE_WINDOW", "ToneResponse", "compositing_log_window", "default_encoding"]

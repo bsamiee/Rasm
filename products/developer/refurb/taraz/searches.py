@@ -14,7 +14,7 @@ from .patterns import captured, MATERIALIZED
 from .rules import Rule
 from .symbols import fullname, resolved
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _FINDALL = frozenset((fullname(findall), f"{fullname(Pattern)}.{Pattern.findall.__name__}", "regex.findall", "regex.Pattern.findall"))
 _FINDITER = frozenset((fullname(finditer), f"{fullname(Pattern)}.{Pattern.finditer.__name__}", "regex.finditer", "regex.Pattern.finditer"))
@@ -32,7 +32,7 @@ def _collected(expression: Expression, /) -> CallExpr | None:
             return None
 
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorCollectedSearch(Rule):

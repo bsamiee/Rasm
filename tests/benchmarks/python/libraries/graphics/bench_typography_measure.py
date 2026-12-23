@@ -16,7 +16,6 @@ from rasm.typography.shaping.runs import Binary, Placed, Shaped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-
 type _Outline = tuple[tuple[Point, ...], ...]
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

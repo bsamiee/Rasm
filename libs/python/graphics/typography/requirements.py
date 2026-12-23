@@ -32,13 +32,11 @@ lazy from .shaping.corpus import Corpus
 lazy from .shaping.expectations import Expected
 lazy from .shaping.runs import Binary
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _DOTS = (0.25, 3.5)
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
-# --- [REQUIREMENTS]
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class _Requirement(msgspec.Struct, frozen=True, kw_only=True, tag_field="kind", tag=str.lower):
@@ -374,8 +372,6 @@ class Identity(_Requirement, frozen=True, kw_only=True):
 
 
 type Requirements = Expectations | Reachable | Covered | MarkClearance | PartClearance | MarkSide | MarkLine | LigatureArea | JoinParity | Seam | Distinct | LineMetrics | Identity
-
-# --- [FINDINGS]
 
 
 class Finding(msgspec.Struct, frozen=True, kw_only=True):

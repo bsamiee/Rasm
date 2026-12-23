@@ -10,6 +10,8 @@ from rasm.compositing.effects.installation import CompositorEffect
 from rasm.datablocks.ids.marks import Key
 from rasm.records.faults import Fault, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 @final
 class Phase(msgspec.Struct, frozen=True, kw_only=True):
@@ -41,5 +43,7 @@ class StageBorder(msgspec.Struct, frozen=True, kw_only=True):
         """Refuses `order` when a trailing effect crosses ahead of a leading effect."""
         return Error(Fault.of(Reason.OUTSIDE, subject, tuple(order), member=self.description or "stage border")) if self.crosses(order) else Ok(None)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Phase", "StageBorder"]

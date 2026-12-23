@@ -18,6 +18,11 @@ class Form(StrEnum):
     MEDI = auto()
     FINA = auto()
 
+    @classmethod
+    def joined(cls, *, right: bool, left: bool) -> Form:
+        """Returns the form joining on the stated sides."""
+        return next(form for form in cls if (form.right, form.left) == (right, left))
+
     @property
     def right(self) -> bool:
         """Whether the form joins the letter before it."""
@@ -28,14 +33,6 @@ class Form(StrEnum):
         """Whether the form joins the letter after it."""
         return self in {Form.INIT, Form.MEDI}
 
-    @classmethod
-    def joined(cls, *, right: bool, left: bool) -> Form:
-        """Returns the form joining on the stated sides."""
-        return next(form for form in cls if (form.right, form.left) == (right, left))
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
-
 
 class GlyphName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Glyph stem as nonempty code points or an unencoded name, with its joining form and variant suffixes, `LIMIT` the length the `post` table and AGL allow."""
@@ -44,6 +41,17 @@ class GlyphName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     stem: str | Annotated[tuple[int, ...], msgspec.Meta(min_length=1)]
     form: Form = Form.ISOL
     suffixes: tuple[str, ...] = ()
+
+    @classmethod
+    def parse(cls, text: str, /) -> Self:
+        """Returns the name a rendered text states, its stem a base name where any component decodes to no code point."""
+        stem, *suffixes = (text,) if text.startswith(".") else text.split(".")
+        decoded = tuple(agl.toUnicode(part) for part in stem.split("_"))
+        return cls(
+            stem=tuple(map(ord, "".join(decoded))) if all(decoded) else stem,
+            form=next((Form(suffix) for suffix in suffixes if suffix in Form), Form.ISOL),
+            suffixes=tuple(suffix for suffix in suffixes if suffix not in Form),
+        )
 
     @override
     def __str__(self) -> str:
@@ -64,14 +72,3 @@ class GlyphName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             else "_".join(agl.UV2AGL[code] if code < 0x0600 and code in agl.UV2AGL else f"uni{code:04X}" if code <= 0xFFFF else f"u{code:05X}" for code in self.stem)
         )
         return ".".join((stem, *((self.form.value,) if self.form is not Form.ISOL else ()), *self.suffixes))
-
-    @classmethod
-    def parse(cls, text: str, /) -> Self:
-        """Returns the name a rendered text states, its stem a base name where any component decodes to no code point."""
-        stem, *suffixes = (text,) if text.startswith(".") else text.split(".")
-        decoded = tuple(agl.toUnicode(part) for part in stem.split("_"))
-        return cls(
-            stem=tuple(map(ord, "".join(decoded))) if all(decoded) else stem,
-            form=next((Form(suffix) for suffix in suffixes if suffix in Form), Form.ISOL),
-            suffixes=tuple(suffix for suffix in suffixes if suffix not in Form),
-        )

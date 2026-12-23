@@ -4,7 +4,7 @@ from textwrap import dedent
 
 from refurb_taraz.events import ErrorLostLogField
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 LOGGER = dedent("""\
     import structlog
@@ -72,7 +72,7 @@ CASES = frozendict(
     """),
 )
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_a_log_field_lost_to_event_text_a_positional_value_or_a_discarded_binding_reports(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:

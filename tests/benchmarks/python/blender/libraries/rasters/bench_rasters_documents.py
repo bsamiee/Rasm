@@ -18,6 +18,8 @@ from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, written
 from rasm.testing.outcomes import settled
 
+# --- [BENCHMARKS] -----------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("render_size,layers", [pytest.param((1080, 1920), 12, id="size=1920x1080-layers=12"), pytest.param((2160, 3840), 4, id="size=3840x2160-layers=4")])
 def test_deliver_layered_tiff(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, render_plate: NDArray[numpy.float32], tmp_path: Path, layers: int) -> None:

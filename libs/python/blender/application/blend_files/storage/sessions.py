@@ -15,6 +15,8 @@ from rasm.datablocks.rna.edits import restored
 from rasm.records.faults import Fault, Outcome
 from rasm.records.stores import folder_made
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class BlendFile(msgspec.Struct, frozen=True, kw_only=True):
     """Session file state safe across loads."""
@@ -66,6 +68,11 @@ class Pending[T]:
             case Error() as error:
                 return self._finish(error).map(lambda _: NOTHING)
 
+    def _finish(self, result: Outcome[T], /) -> Outcome[object]:
+        callback, self.finished = self.finished, None
+        reported = callback(result) if callback is not None else None
+        return result if reported is None else reported
+
     def close(self) -> None:
         """Cancels outstanding work and reports cancellation."""
         if self.finished is None:
@@ -81,10 +88,8 @@ class Pending[T]:
             case result:
                 restored(result)
 
-    def _finish(self, result: Outcome[T], /) -> Outcome[object]:
-        callback, self.finished = self.finished, None
-        reported = callback(result) if callback is not None else None
-        return result if reported is None else reported
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def opened(path: Path, /, **params: Setting) -> Outcome[BlendFile]:
@@ -96,5 +101,7 @@ def saved(path: Path, operator: Operation = bpy.ops.wm.save_as_mainfile, /, **pa
     """Saves the session through a save operator and its keywords, returning the file written."""
     return folder_made(path.parent).bind(lambda _: called(operator, {**params, "filepath": str(path)})).map(lambda _: path if params.get("copy") is True else Path(bpy.data.filepath))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["BlendFile", "Pending", "opened", "saved"]

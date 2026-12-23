@@ -6,7 +6,7 @@ from typing import override, Self
 from .modules import Module
 from .rules import Rule
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorReexport(Rule):

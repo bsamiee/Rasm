@@ -55,7 +55,11 @@ from rasm.render_sessions.thumbnails.overlay import NodeThumbnails
 from rasm.render_sessions.thumbnails.settings import NODE_EDITOR, NODE_PREVIEWS, NodePreviews
 from rasm.render_sessions.thumbnails.targets import Editor, PreviewTarget, SETTING, targets
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 ACTIVE_NODE: Final = Member(root=bpy.types.SpaceNodeEditor, path=("edit_tree", "nodes", "active"))
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class ThumbnailExport(bpy.types.PropertyGroup):
@@ -67,8 +71,6 @@ class ThumbnailExport(bpy.types.PropertyGroup):
 
 class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Per-node preview controls and drawing for Geometry Nodes editors."""
-
-    # --- [STATE]
 
     retention: Option[Callable[[Identity], Outcome[Retention]]] = NOTHING
     preview: PreviewScene = PreviewScene()
@@ -164,13 +166,22 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             .map(lambda name: Done.wrote((name,)))
         )
 
-    # --- [FEED]
+    # --- [PREVIEWS]
 
     def jobs(self, identity: Identity, context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
         """Returns the current editor's thumbnail jobs."""
         return schedule_thumbnails(identity, context, self.preview, self.signal)
 
-    # --- [SECTIONS]
+    def rerendered(self, identity: Identity, paths: Option[tuple[Path, ...]] = NOTHING) -> Outcome[None]:
+        """Removes held textures, failures, and demand files, or supplied files, for a fresh render."""
+        state = NODE_STATES[identity]
+        dropped, state.demands = state.demands, {}
+        PreviewQueue.forced(identity, dropped, feed=self.jobs)
+        NODE_TEXTURES[identity].cleared()
+        files = paths.default_with(lambda: tuple(thumbnail_file(identity, key) for key in dict.fromkeys(dropped.values()) if isinstance(key, bytes)))
+        return accumulated(removed(path) for path in files).bind(lambda _: self.signal.fired())
+
+    # --- [REGISTRATION]
 
     def section(self, header: tuple[Row, ...] = ()) -> Section:
         """Returns node previews section: the commands and the active node settings."""
@@ -196,8 +207,6 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 ),
             ),
         )
-
-    # --- [REGISTRATION]
 
     def acquisitions(self, identity: Identity) -> Acquisitions:
         """Returns preview declarations, state, resources, overlay, and event-driven handlers."""
@@ -244,14 +253,8 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             UnitHandler(handlers=bpy.app.handlers.frame_change_post, body=lambda: forgotten(lambda settings: settings.frames)),
         )
 
-    def rerendered(self, identity: Identity, paths: Option[tuple[Path, ...]] = NOTHING) -> Outcome[None]:
-        """Removes held textures, failures, and demand files, or supplied files, for a fresh render."""
-        state = NODE_STATES[identity]
-        dropped, state.demands = state.demands, {}
-        PreviewQueue.forced(identity, dropped, feed=self.jobs)
-        NODE_TEXTURES[identity].cleared()
-        files = paths.default_with(lambda: tuple(thumbnail_file(identity, key) for key in dict.fromkeys(dropped.values()) if isinstance(key, bytes)))
-        return accumulated(removed(path) for path in files).bind(lambda _: self.signal.fired())
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @Operator.of(Empty, condition=Some(NodePreview.condition & Setting(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("edit_tree", "is_editable"), bpy.types.BoolProperty))))
@@ -264,5 +267,7 @@ def mark_node_previews(call: Call[Empty]) -> Outcome[Answer]:
             edits = tuple(written(node, ("show_preview",), not node.show_preview) for node in nodes)
             return tallied(edits, (("INFO", f"Toggled {sum(edit.is_ok() for edit in edits)} node marks"),))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["NodePreview", "ThumbnailExport", "mark_node_previews"]

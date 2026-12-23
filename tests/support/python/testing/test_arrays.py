@@ -7,6 +7,8 @@ import pytest
 
 from rasm.testing.arrays import digest_array, swatch_row, synthetic_hdr_grid, uniform_rgba
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_array_digests_are_layout_independent_and_cover_shape_dtype_and_bytes() -> None:
     """Equal logical pixels have equal digests even in strided storage; distinct fields cannot collide by omission."""

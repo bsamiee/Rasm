@@ -37,7 +37,7 @@ def _watch(record: Path, reader: socket.socket, /) -> None:
         _listen(record, 0)
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 def register() -> None:

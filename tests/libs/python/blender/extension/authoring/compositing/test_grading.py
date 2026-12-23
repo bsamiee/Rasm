@@ -25,11 +25,16 @@ from rasm.rasters.color.processors import lin_to_log
 from rasm.records.faults import Outcome
 from rasm.testing.outcomes import settled
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def _ocio_rgb(config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform, values: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
     rgb = numpy.array(values, copy=True, order="C")
     config.getProcessor(transform, PyOpenColorIO.TRANSFORM_DIR_FORWARD).getDefaultCPUProcessor().applyRGB(rgb)
     return rgb
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_ycc_nonnegative_preserved_and_matrixed_invariants(identity: Identity) -> None:

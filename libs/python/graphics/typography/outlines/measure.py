@@ -14,7 +14,7 @@ lazy from shapely import build_area, distance, from_ragged_array, GeometryType, 
 lazy from ..faces.glyphs import Point
 lazy from . import paths
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class _Moments(msgspec.Struct, frozen=True, kw_only=True):
@@ -26,8 +26,6 @@ class _Moments(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [WIDTHS]
 
 
 def perimeter(outline: tuple[tuple[Point, ...], ...], /) -> float:
@@ -73,9 +71,6 @@ def moments(outline: tuple[tuple[Point, ...], ...], /) -> _Moments:
         angle=math.degrees(0.5 * math.atan2(2 * pen.covariance, pen.varianceX - pen.varianceY)),
         elongation=math.sqrt((middle + spread) / (middle - spread)) if middle > spread else math.inf,
     )
-
-
-# --- [DISTANCES]
 
 
 def _flattened(outline: tuple[tuple[Point, ...], ...], /) -> tuple[NDArray[numpy.float64], NDArray[numpy.intp]]:
@@ -145,9 +140,6 @@ def gap(a: tuple[tuple[Point, ...], ...], b: tuple[tuple[Point, ...], ...], /, a
             return min(_axis_distance(one, two, second_offsets, direction), _axis_distance(two, one, first_offsets, direction))
         case intersection, _:
             return -inradius(intersection)
-
-
-# --- [COVERAGE]
 
 
 def column_coverage(outline: tuple[tuple[Point, ...], ...], box: paths.Box, columns: int, /, axis: paths.Axis = 0) -> tuple[float, ...]:

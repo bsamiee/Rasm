@@ -14,7 +14,35 @@ from pybind11_stubgen.parser.mixins.error_handlers import LocalErrors, LoggerDat
 from pybind11_stubgen.structs import Function, Identifier, Import, InvalidExpression, QualifiedName
 import pytest
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def stub_project(pytestconfig: pytest.Config) -> Path:
+    """Locate the member that declares the build hook."""
+    return pytestconfig.rootpath / "libs/python/stubs/imaging-stubs"
+
+
+@pytest.fixture(scope="module")
+def hook_module(stub_project: Path) -> ModuleType:
+    """Loads the build hook once for the test file."""
+    spec = importlib.util.spec_from_file_location("imaging_stubs_hatch_build", stub_project / "hatch_build.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def parser(hook_module: ModuleType) -> LoggerData:
+    """Compose a fresh native signature parser for each case."""
+    args = arg_parser().parse_args(("PyOpenColorIO", "--enum-class-locations=.*:PyOpenColorIO.PyOpenColorIO"), namespace=CLIArgs())
+    bound: LoggerData = hook_module.bound_parser(args)
+    return bound
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -106,31 +134,3 @@ def test_stubs_hook_stages_standard_and_editable_wheels(stub_project: Path, tmp_
         assert roots
         assert all(root.is_dir() for root in roots)
     assert not any(root.exists() for root in roots)
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-@pytest.fixture(scope="module")
-def stub_project(pytestconfig: pytest.Config) -> Path:
-    """Locate the member that declares the build hook."""
-    return pytestconfig.rootpath / "libs/python/stubs/imaging-stubs"
-
-
-@pytest.fixture(scope="module")
-def hook_module(stub_project: Path) -> ModuleType:
-    """Loads the build hook once for the test file."""
-    spec = importlib.util.spec_from_file_location("imaging_stubs_hatch_build", stub_project / "hatch_build.py")
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-@pytest.fixture
-def parser(hook_module: ModuleType) -> LoggerData:
-    """Compose a fresh native signature parser for each case."""
-    args = arg_parser().parse_args(("PyOpenColorIO", "--enum-class-locations=.*:PyOpenColorIO.PyOpenColorIO"), namespace=CLIArgs())
-    bound: LoggerData = hook_module.bound_parser(args)
-    return bound

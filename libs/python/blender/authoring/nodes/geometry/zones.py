@@ -15,6 +15,8 @@ from rasm.nodes.interfaces.zones import SocketItem, ZoneItems, ZoneSection
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class ForeachResult(msgspec.Struct, frozen=True, kw_only=True):
     """Original geometry with main result fields and separate generation results."""
@@ -22,6 +24,9 @@ class ForeachResult(msgspec.Struct, frozen=True, kw_only=True):
     geometry: Expr
     main: Mapping[str, Expr]
     generated: Mapping[str, Expr]
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def simulation_zone(
@@ -70,5 +75,7 @@ def foreach_zone(
         generated=project_sockets(output, ZoneSection.GENERATION, generated_ports),
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ForeachResult", "foreach_zone", "simulation_zone"]

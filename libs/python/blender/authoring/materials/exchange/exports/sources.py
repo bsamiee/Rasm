@@ -16,7 +16,11 @@ from rasm.materials.exchange.exports.networks import ShaderNetwork
 from rasm.nodes.trees.traversal import feeds, nested, SocketOccurrence, upstream
 from rasm.records.trees import reached
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 OUTPUT_TARGETS: Final[Mapping[str, Literal["CYCLES", "EEVEE"]]] = MappingProxyType({"CYCLES": "CYCLES", "BLENDER_EEVEE": "EEVEE"})
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class SocketSources(Struct, frozen=True):
@@ -63,6 +67,9 @@ class MaterialExport(Struct, frozen=True, kw_only=True):
     meters_per_unit: float
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def socket_inputs(state: SocketOccurrence, /) -> dict[str, SocketOccurrence]:
     """Reads the enabled inputs of an occurrence's node by socket identifier."""
     return {inlet.socket.identifier: inlet for inlet in state.inputs()}
@@ -107,5 +114,7 @@ def material_source(export_texture: Callable[[bpy.types.Image], str], material: 
         unsupported=tuple(dict.fromkeys((*changed, *omitted))),
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

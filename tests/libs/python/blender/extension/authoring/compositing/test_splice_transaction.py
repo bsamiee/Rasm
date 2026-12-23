@@ -15,6 +15,8 @@ from rasm.nodes.interfaces.ports import Socket
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.testing.outcomes import refused, settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_splice_restores_consumer_links_and_releases_unpublished_group(identity: Identity, monkeypatch: pytest.MonkeyPatch) -> None:
     """Restore original native links when placement fails after rewiring."""

@@ -21,6 +21,8 @@ from rasm.datablocks.snapshots.storage import Host, Stored
 from rasm.records.faults import accumulated, joined, Outcome, paired
 from rasm.records.trees import merge, transfer, Tree
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Recovery[T](msgspec.Struct, frozen=True, kw_only=True):
     """Stored values the members an operation writes held before and after it, restored where live values still match after."""
@@ -83,9 +85,14 @@ class Recovery[T](msgspec.Struct, frozen=True, kw_only=True):
         report(paired(receipt, restore_values(values)).map(lambda _: None))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def extended(current: NativeTree, prior: NativeTree | None, latest: NativeTree, /) -> NativeTree:
     """Adds just this operation's edits to the values earlier writes left behind."""
     return latest if prior is None else prior.merged(merge(current, chain(transfer(current, prior), transfer(current, latest))))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Recovery"]

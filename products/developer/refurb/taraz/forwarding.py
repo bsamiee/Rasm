@@ -36,7 +36,7 @@ from .rules import Rule
 from .symbols import fullname
 from .traversal import steps
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _CACHED = fullname(functools.cached_property)
 _PROPERTIES = frozenset((fullname(property), fullname(enum.property), fullname(types.DynamicClassAttribute), _CACHED))
@@ -60,7 +60,7 @@ def _forwarded(value: Expression, owner: str, /, *, cached: bool) -> bool:
             return False
 
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorForwardingProperty(Rule):

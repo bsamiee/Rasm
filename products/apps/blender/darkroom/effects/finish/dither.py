@@ -47,6 +47,13 @@ from rasm.render_sessions.capture.results import Finish
 
 from ..formation.display import displayed_frame
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+STEP: Final = Socket(key="step", kind=bpy.types.NodeSocketFloat, description="Output code step")
+STRAIGHT: Final = Socket(key="straight", kind=bpy.types.NodeSocketBool, description="Whether the writer rounds straight color")
+COPY_DEPTHS: Final[Mapping[str, IntegerDepth]] = MappingProxyType({f"BIT_{depth.bits}": depth for depth in get_args(IntegerDepth.__value__)})
+TILE: Final = Ownership(kind=bpy.types.Image, key="dither_tile", saved=Saved.USED)
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -57,17 +64,9 @@ class Method(Enum):
     DIFFUSED = auto()
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 METHOD: Final = Socket(
     key="method", kind=bpy.types.NodeSocketMenu, description="Blue-noise dither or whole-frame error diffusion", default_value=MenuItem.of(Method.BLUE_NOISE).name, items=MenuItems.of(Method).items
 )
-STEP: Final = Socket(key="step", kind=bpy.types.NodeSocketFloat, description="Output code step")
-STRAIGHT: Final = Socket(key="straight", kind=bpy.types.NodeSocketBool, description="Whether the writer rounds straight color")
-COPY_DEPTHS: Final[Mapping[str, IntegerDepth]] = MappingProxyType({f"BIT_{depth.bits}": depth for depth in get_args(IntegerDepth.__value__)})
-TILE: Final = Ownership(kind=bpy.types.Image, key="dither_tile", saved=Saved.USED)
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Dither(CompositorRecord, frozen=True, kw_only=True):

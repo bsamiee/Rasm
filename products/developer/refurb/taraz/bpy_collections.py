@@ -11,7 +11,7 @@ from .modules import Module
 from .rules import Rule
 from .traversal import descended
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorCollectionTypeTest(Rule):

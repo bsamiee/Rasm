@@ -16,6 +16,10 @@ from rasm.rasters.files.images import ImageFile, read_codes, read_file
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [FORMATS]
+
 
 def test_dwa_margin_piecewise_seam_at_50_and_storage_headroom_clipping() -> None:
     """Dwa.margin follows the exact piecewise formula across level 50 and Storage clips HALF by margin."""
@@ -48,7 +52,18 @@ def test_format_resolution_depth_validation_and_compressions(tmp_path: pathlib.P
     refused(Format.of(tmp_path / "shot.not_a_real_format"), Reason.OUTSIDE)
 
 
-# --- [IMAGE_FILE_IO]
+def test_jpeg_generations_degrades_repeatedly_and_zero_count_is_identity() -> None:
+    """Zero JPEG generations returns input unchanged; repeated low-quality cycles preserve shape and introduce loss."""
+    rng = numpy.random.default_rng(12)
+    rgb = rng.integers(0, 256, size=(16, 16, 3), dtype=numpy.uint8)
+    numpy.testing.assert_array_equal(settled(formats.generations(rgb, quality=80, subsampling="4:4:4", count=0)), rgb)
+    degraded = settled(formats.generations(rgb, quality=15, subsampling="4:2:0", count=4))
+    assert degraded.shape == rgb.shape
+    assert degraded.dtype == numpy.uint8
+    assert not numpy.array_equal(degraded, rgb)
+
+
+# --- [FILES]
 
 
 def test_image_file_roundtrips_png_and_exr_with_tags_untagged_fallback_channels_and_codes(ocio_config: PyOpenColorIO.Config, tmp_path: pathlib.Path) -> None:
@@ -103,17 +118,6 @@ def test_image_file_roundtrips_png_and_exr_with_tags_untagged_fallback_channels_
     settled(rec2020.written(rec2020_png, Storage(depth=Depth.UINT8), {}, rec2020_cfg))
     cicp = settled(images.opened(rec2020_png, lambda image: Ok(tuple(image.spec().getattribute("CICP")))))
     assert cicp == (9, 14, 0, 1)
-
-
-def test_jpeg_generations_degrades_repeatedly_and_zero_count_is_identity() -> None:
-    """Zero JPEG generations returns input unchanged; repeated low-quality cycles preserve shape and introduce loss."""
-    rng = numpy.random.default_rng(12)
-    rgb = rng.integers(0, 256, size=(16, 16, 3), dtype=numpy.uint8)
-    numpy.testing.assert_array_equal(settled(formats.generations(rgb, quality=80, subsampling="4:4:4", count=0)), rgb)
-    degraded = settled(formats.generations(rgb, quality=15, subsampling="4:2:0", count=4))
-    assert degraded.shape == rgb.shape
-    assert degraded.dtype == numpy.uint8
-    assert not numpy.array_equal(degraded, rgb)
 
 
 def test_reads_native_texture_mip_and_channel_order(tmp_path: pathlib.Path, ocio_config: PyOpenColorIO.Config) -> None:

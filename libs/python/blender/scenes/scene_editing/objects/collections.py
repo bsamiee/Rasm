@@ -21,20 +21,11 @@ from rasm.records.faults import accumulated, completed, Fault, joined, Outcome, 
 from rasm.records.trees import reached
 from rasm.scene_editing.objects.creation import spawned
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Member = bpy.types.Object | bpy.types.Collection
 
-# --- [WALKS]
-
-
-def walked(root: bpy.types.LayerCollection) -> Block[tuple[bpy.types.LayerCollection, tuple[bpy.types.LayerCollection, ...]]]:
-    """Returns layer tree in preorder, each node with ancestors root first."""
-
-    def children(path: tuple[bpy.types.LayerCollection, tuple[bpy.types.LayerCollection, ...]]) -> tuple[tuple[bpy.types.LayerCollection, tuple[bpy.types.LayerCollection, ...]], ...]:
-        node, ancestors = path
-        return tuple((child, (*ancestors, node)) for child in node.children)
-
-    return reached(((root, ()),), children)
-
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [MEMBERSHIP]
 
@@ -96,6 +87,16 @@ def relinked(collection: bpy.types.Collection, members: tuple[Member, ...], *, l
 
 
 # --- [PLACEMENT]
+
+
+def walked(root: bpy.types.LayerCollection) -> Block[tuple[bpy.types.LayerCollection, tuple[bpy.types.LayerCollection, ...]]]:
+    """Returns layer tree in preorder, each node with ancestors root first."""
+
+    def children(path: tuple[bpy.types.LayerCollection, tuple[bpy.types.LayerCollection, ...]]) -> tuple[tuple[bpy.types.LayerCollection, tuple[bpy.types.LayerCollection, ...]], ...]:
+        node, ancestors = path
+        return tuple((child, (*ancestors, node)) for child in node.children)
+
+    return reached(((root, ()),), children)
 
 
 def active_editable(view_layer: bpy.types.ViewLayer) -> Outcome[bpy.types.Collection]:
@@ -284,5 +285,7 @@ def deleted(collection: bpy.types.Collection) -> Outcome[int]:
 def parented(collection: bpy.types.Collection, parent: Option[bpy.types.Collection]) -> Outcome[bpy.types.Collection]:
     return parent.map(lambda held: relinked(held, (collection,), linked=True).map(lambda _: collection)).default_value(Ok(collection))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["active_editable", "cloned", "collection_entries", "created", "deleted", "duplicated", "grouped", "instanced", "order_of", "relinked", "reordered", "ungrouped", "walked"]

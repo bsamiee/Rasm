@@ -22,6 +22,8 @@ from rasm.rasters.files.buffers import applied
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
 from rasm.records.fields import Finite, NonNegative, Positive
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Distance = Annotated[float, msgspec.Meta(gt=1.0, le=sys.float_info.max)]
 
 
@@ -32,6 +34,13 @@ class PlacedLight(msgspec.Struct, frozen=True, kw_only=True):
     reach: Positive
     irradiance: NonNegative
     physical_radius: NonNegative | None = None
+
+    @classmethod
+    def from_power(cls, light: Light, reach: float, power: float, /, *, physical_radius: float | None = None) -> Outcome[Self]:
+        """Places a light of known base power in watts, or irradiance for the sun."""
+        return _scaled((power,), denominator=_power_factors(light.emitter, reach, light.extent, physical_radius)).map(
+            lambda irradiance: cls(light=light, reach=reach, irradiance=irradiance, physical_radius=physical_radius)
+        )
 
     @property
     def location(self) -> tuple[float, float, float]:
@@ -48,13 +57,6 @@ class PlacedLight(msgspec.Struct, frozen=True, kw_only=True):
     def power(self) -> Outcome[float]:
         """Base radiant watts, or watts per square meter for sun, before `light.exposure`."""
         return _scaled((self.irradiance, *_power_factors(self.light.emitter, self.reach, self.light.extent, self.physical_radius)))
-
-    @classmethod
-    def from_power(cls, light: Light, reach: float, power: float, /, *, physical_radius: float | None = None) -> Outcome[Self]:
-        """Places a light of known base power in watts, or irradiance for the sun."""
-        return _scaled((power,), denominator=_power_factors(light.emitter, reach, light.extent, physical_radius)).map(
-            lambda irradiance: cls(light=light, reach=reach, irradiance=irradiance, physical_radius=physical_radius)
-        )
 
 
 class Background(msgspec.Struct, frozen=True, kw_only=True):
@@ -116,6 +118,13 @@ class Rig(msgspec.Struct, frozen=True, kw_only=True):
     color_saturation: NonNegative = 1.0
     layout: Layout = Matched()
 
+    @classmethod
+    def measured(cls, key: Fixture, /, *others: Fixture) -> Self:
+        """Returns arranged rig of measured lights at the irradiance `key` delivers."""
+        irradiance = key.irradiance
+        key_stops = math.log2(irradiance)
+        return cls(irradiance=irradiance, layout=Arranged(lights=(key.light(), *(fixture.light(stops=math.log2(fixture.irradiance) - key_stops) for fixture in others))))
+
     def arranged(self, reading: Option[LightingReading]) -> Outcome[Option[Arranged]]:
         """Returns stated layout, or matched layout when reading exists."""
         match self.layout:
@@ -157,12 +166,8 @@ class Rig(msgspec.Struct, frozen=True, kw_only=True):
 
         return catch(msgspec.convert, exception=msgspec.ValidationError)(graded.tolist(), type=tuple[Rgb, ...]).map_error(partial(Fault.of, Reason.FAILED, colors)).bind(placed)
 
-    @classmethod
-    def measured(cls, key: Fixture, /, *others: Fixture) -> Self:
-        """Returns arranged rig of measured lights at the irradiance `key` delivers."""
-        irradiance = key.irradiance
-        key_stops = math.log2(irradiance)
-        return cls(irradiance=irradiance, layout=Arranged(lights=(key.light(), *(fixture.light(stops=math.log2(fixture.irradiance) - key_stops) for fixture in others))))
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _power_factors(emitter: Emitter, reach: float, extent: float, radius: float | None) -> tuple[float, ...]:
@@ -192,5 +197,7 @@ def _scaled(factors: tuple[float, ...], stops: float = 0.0, *, denominator: tupl
         partial(Fault.of, LightingReason.OVERFLOW, (factors, stops, denominator), member="float64 scaling")
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Background", "Fixture", "PlacedLight", "PlacedRig", "Rig"]

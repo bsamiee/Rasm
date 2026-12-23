@@ -31,7 +31,7 @@ from rasm.render_sessions.queues.dispatch import QueueRun
 from rasm.render_sessions.queues.plans import RenderScope
 from rasm.testing.outcomes import settled
 
-# --- [FIXTURES] ---------------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="session")

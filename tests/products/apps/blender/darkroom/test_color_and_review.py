@@ -35,9 +35,9 @@ from rasm.render_sessions.execution.render import RenderCall
 from rasm.testing.arrays import uniform_rgba
 from rasm.testing.outcomes import raised, refused, settled
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
-# --- [LOOKS_AND_STOCK]
+# --- [COLOR]
 
 
 def test_looks_film_views_produce_monotonic_bounded_ocio_transforms_with_stock_character(
@@ -106,9 +106,6 @@ def test_film_stock_operator_and_exposure_proof_follow_the_active_effect(
     assert (clamped[0], clamped[-1]) == pytest.approx((low, high))
 
 
-# --- [LUTS]
-
-
 def test_luts_selected_filters_pointwise_plain_blend_and_closing_respects_formation(
     installed: Installed, identity: Identity, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene
 ) -> None:
@@ -143,9 +140,6 @@ def test_luts_selected_filters_pointwise_plain_blend_and_closing_respects_format
     formation_entry = place_effect(camera_scene, display_mod.formation)
     with_formation = luts.closing(offered, identity, camera_scene, (exp_entry, formation_entry), formation_kind=display_mod.formation.kind)
     assert with_formation == NOTHING
-
-
-# --- [RESPONSE]
 
 
 @pytest.mark.usefixtures("sampler")
@@ -190,7 +184,7 @@ def test_tone_response_derives_log_window_renders_curve_and_handles_raw_config(
     assert settled(response_row.fed(signal, editors, identity, bpy.context)) == ()
 
 
-# --- [CALIBRATION]
+# --- [REVIEW]
 
 
 def test_chart_calibration_recovers_known_color_matrix_and_restores_primaries_through_compositor(
@@ -219,9 +213,6 @@ def test_chart_calibration_recovers_known_color_matrix_and_restores_primaries_th
     patch_plane = numpy.concatenate((measured.reshape(4, 6, 3), numpy.ones((4, 6, 1))), axis=-1).astype(numpy.float32)
     corrected = sampler((entry,), patch_plane)
     assert_pixels_close(corrected[..., :3], reference.reshape(4, 6, 3).astype(numpy.float32), rtol=0.0, atol=2e-3, label="calibration-primaries")
-
-
-# --- [METERING]
 
 
 def test_auto_exposure_meters_exact_stops_and_follows_agreeing_viewport_readings(
@@ -269,9 +260,6 @@ def test_auto_exposure_meters_exact_stops_and_follows_agreeing_viewport_readings
         assert settled(exposure_mod.gain(identity, camera_scene, enabled=installed.symbol(Enabled).PREVIEW)) == pytest.approx(expected, abs=1e-4)
 
     assert confirmations == [2.35, 3.25]
-
-
-# --- [RESULTS]
 
 
 def test_frame_charts_follow_render_slots_and_history_view_includes_exposure(

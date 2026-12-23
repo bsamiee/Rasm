@@ -7,6 +7,8 @@ from expression.extra.result import catch
 
 from rasm.records.faults import Fault, Outcome, Reason
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def length_scale(units: bpy.types.UnitSettings, /) -> float:
     """Returns meters per Blender unit, using the host's unscaled default for a unitless scene."""
@@ -22,5 +24,7 @@ def parse_length(scene: bpy.types.Scene, source: str) -> Outcome[float]:
         .map_error(partial(Fault.of, Reason.UNREADABLE, source))
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["length_scale", "parse_length"]

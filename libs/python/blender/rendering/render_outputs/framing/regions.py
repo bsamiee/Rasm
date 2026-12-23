@@ -20,11 +20,13 @@ from rasm.rasters.geometry.frames import Raster, Region
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Case, NonNegative
 
-type Extents = Whole | RenderRegion
+# --- [VALUES] ---------------------------------------------------------------------------
 
 RESOLUTION: Final = Descriptor.of(bpy.types.RenderSettings, ("resolution_x",), bpy.types.IntProperty).prop
 INTERACTIVE_GPU_LIMIT: Final = 8192
 EDGES: Final = (("left", "border_min_x"), ("bottom", "border_min_y"), ("right", "border_max_x"), ("top", "border_max_y"))
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Whole(Case, frozen=True, kw_only=True):
@@ -38,6 +40,9 @@ class RenderRegion(Case, frozen=True, kw_only=True, tag="Border"):
 
     region: Region = Region()
     crop: bool = False
+
+
+type Extents = Whole | RenderRegion
 
 
 class Framing(msgspec.Struct, frozen=True, kw_only=True):
@@ -166,6 +171,9 @@ class Framing(msgspec.Struct, frozen=True, kw_only=True):
         return Snapshot.of(bpy.types.RenderSettings, {**native, ("ppm_factor",): self.density * ppm_base, **extent})
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def gpu_texture_limit() -> int:
     """Reads the device limit after acquiring the background context when necessary."""
     return ensure_gpu().map(lambda _: gpu.capabilities.max_texture_size_get()).to_option().filter(lambda limit: limit > 0).default_value(INTERACTIVE_GPU_LIMIT)
@@ -186,5 +194,7 @@ def capacity(scene: bpy.types.Scene, size: tuple[int, int], *, interactive: bool
         .map(lambda _: None)
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["RESOLUTION", "Extents", "Framing", "RenderRegion", "Whole", "capacity", "gpu_texture_limit"]

@@ -7,6 +7,8 @@ import pytest
 
 from rasm.textures.materials.maps import MaterialMaps
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("periodic", [(False, False), (False, True), (True, False), (True, True)])
 @pytest.mark.parametrize("radius", [0.0, 1.0, math.sqrt(2), math.inf])

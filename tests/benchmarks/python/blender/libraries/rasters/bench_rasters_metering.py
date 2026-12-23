@@ -16,11 +16,16 @@ from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted
 from rasm.testing.outcomes import settled
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def _straight(plate: NDArray[numpy.float32], /) -> tuple[NDArray[numpy.float32], NDArray[numpy.bool]]:
     covered = plate[..., 3] > 0
     samples = plate[covered]
     return samples[:, :3] / samples[:, 3:4], covered
+
+
+# --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
 def test_auto_exposure_trimmed(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, render_plate: NDArray[numpy.float32]) -> None:

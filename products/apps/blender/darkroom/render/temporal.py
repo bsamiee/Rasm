@@ -10,9 +10,11 @@ from rasm.rasters.analysis import temporal
 from rasm.records.faults import Outcome
 from rasm.render_sessions.queues.follow_up import FollowUp, FollowUpSettings
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 defaults: Final = temporal.TemporalDenoise()
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class TemporalDenoise(FollowUpSettings):

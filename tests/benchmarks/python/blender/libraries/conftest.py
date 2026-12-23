@@ -6,6 +6,8 @@ import pytest
 
 from rasm.testing.arrays import synthetic_hdr_grid
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 @pytest.fixture(params=((720, 1280), (1080, 1920), (2160, 3840)), ids=lambda shape: f"size={shape[1]}x{shape[0]}")
 def render_size(request: pytest.FixtureRequest) -> tuple[int, int]:

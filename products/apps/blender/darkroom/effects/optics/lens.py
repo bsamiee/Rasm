@@ -57,19 +57,7 @@ from rasm.records.stores import content_hash
 from rasm.render_outputs.framing.overscan import FrameSize
 from rasm.render_outputs.framing.regions import Whole
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type Coefficient = Annotated[float, msgspec.Meta(gt=-1.0, le=sys.float_info.max, description="Barrel above 0, pincushion below 0")]
-
-
-class Direction(Enum):
-    """Distort a rectilinear image, or undistort a lens image."""
-
-    DISTORT = auto()
-    UNDISTORT = auto()
-
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 # --- [DEFOCUS]
 
@@ -94,11 +82,7 @@ PSF_MIX: Final = Socket(key="mix", kind=bpy.types.NodeSocketFloatFactor, descrip
 
 # --- [DISTORTION]
 
-DISTORTION: Final = Socket.of("distortion", Coefficient, 0.05).value
 FIT: Final = Socket(key="fit", kind=bpy.types.NodeSocketBool, description="Barrel fit to frame corners")
-DIRECTION: Final = Socket(
-    key="direction", kind=bpy.types.NodeSocketMenu, description="Distort rectilinear or undistort lens image", default_value=MenuItem.of(Direction.DISTORT).name, items=MenuItems.of(Direction).items
-)
 EXTENSION: Final = Socket(key="extension", kind=bpy.types.NodeSocketMenu, description="Source sampling past frame edges", default_value=MenuItem.of(Border.BLACK).name, items=BORDERS.items)
 DISPERSION: Final = Socket(key="dispersion", kind=bpy.types.NodeSocketFloat, description="Image height spread from red to blue", min_value=0.0, default_value=0.05)
 AXIAL: Final = Socket(key="axial", kind=bpy.types.NodeSocketFloat, description="Blue defocus radius, red at half and green in focus", min_value=0.0)
@@ -119,7 +103,22 @@ FALLOFF: Final = Socket(key="falloff", kind=bpy.types.NodeSocketMenu, descriptio
 VIGNETTE_AMOUNT: Final = Socket(key="amount", kind=bpy.types.NodeSocketFloatFactor, description="Vignette pull strength toward the edge color", default_value=1.0)
 VIGNETTE_HIGHLIGHTS: Final = Socket(key="highlights", kind=bpy.types.NodeSocketFloatFactor, description="Share of highlight detail protected from the vignette", default_value=0.0)
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Coefficient = Annotated[float, msgspec.Meta(gt=-1.0, le=sys.float_info.max, description="Barrel above 0, pincushion below 0")]
+DISTORTION: Final = Socket.of("distortion", Coefficient, 0.05).value
+
+
+class Direction(Enum):
+    """Distort a rectilinear image, or undistort a lens image."""
+
+    DISTORT = auto()
+    UNDISTORT = auto()
+
+
+DIRECTION: Final = Socket(
+    key="direction", kind=bpy.types.NodeSocketMenu, description="Distort rectilinear or undistort lens image", default_value=MenuItem.of(Direction.DISTORT).name, items=MenuItems.of(Direction).items
+)
 
 
 class Defocus(CompositorRecord, frozen=True, kw_only=True):
@@ -260,8 +259,6 @@ class Vignette(CompositorRecord, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [DEFOCUS]
-
 
 def match_camera_iris(call: Call[Named]) -> Outcome[Answer]:
     """Set f-stop and iris from scene camera."""
@@ -282,9 +279,6 @@ def match_camera_iris(call: Call[Named]) -> Outcome[Answer]:
         return joined(copied, camera.to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="camera")), defocus.named(call.identity, scene, call.properties.name))
 
     return rooted(bpy.types.Scene, call.context).bind(matched)
-
-
-# --- [DISTORTION]
 
 
 def export_st_map(call: Call[Named]) -> Outcome[Done]:

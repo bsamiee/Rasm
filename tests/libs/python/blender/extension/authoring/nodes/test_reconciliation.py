@@ -26,6 +26,22 @@ from rasm.nodes.trees.reconciliation import install_group
 from rasm.records.stores import content_hash
 from rasm.testing.outcomes import settled
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _inputs_of(tree: bpy.types.NodeTree) -> dict[str, str]:
+    return {item.name: item.identifier for item in tree.interface.items_tree if isinstance(item, bpy.types.NodeTreeInterfaceSocket) and item.in_out == "INPUT"}
+
+
+def _triangle_vertices(obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> set[tuple[float, ...]]:
+    with meshed(obj, depsgraph) as held:
+        mesh = settled(held)
+        (face,) = mesh.polygons
+        return {mesh.vertices[index].co.to_tuple() for index in face.vertices}
+
+
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 def _translate_group(inputs: tuple[Socket, ...], offset: str) -> NodeGroup:
     source = Socket(key="source", name="Geometry", kind=bpy.types.NodeSocketGeometry)
@@ -50,15 +66,7 @@ def _translate_group(inputs: tuple[Socket, ...], offset: str) -> NodeGroup:
     )
 
 
-def _inputs_of(tree: bpy.types.NodeTree) -> dict[str, str]:
-    return {item.name: item.identifier for item in tree.interface.items_tree if isinstance(item, bpy.types.NodeTreeInterfaceSocket) and item.in_out == "INPUT"}
-
-
-def _triangle_vertices(obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> set[tuple[float, ...]]:
-    with meshed(obj, depsgraph) as held:
-        mesh = settled(held)
-        (face,) = mesh.polygons
-        return {mesh.vertices[index].co.to_tuple() for index in face.vertices}
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_geometry_reconciliation_preserves_modifier_inputs_and_bystander_nodes(identity: Identity, scene: bpy.types.Scene) -> None:

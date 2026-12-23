@@ -10,7 +10,7 @@ from refurb_taraz.defaults import ErrorRestatedDefault
 from refurb_taraz.removals import ErrorDiscardedRemovalFailure
 from refurb_taraz.silenced_parameters import ErrorSilencedParameter
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 RULES = (ErrorBlockingCall, ErrorDiscardedRemovalFailure, ErrorRestatedDefault, ErrorSilencedParameter)
 CASES = frozendict(
@@ -238,7 +238,7 @@ REPAIRS = frozendict(
     ),
 )
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_only_restated_defaults_discarded_failures_blocking_calls_and_silenced_parameters_report(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:

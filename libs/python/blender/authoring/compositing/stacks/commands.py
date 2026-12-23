@@ -42,6 +42,8 @@ from rasm.nodes.trees.ownership import owned
 from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
 from rasm.render_outputs.view_layers.selection import used
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 def view_layer_items(_owner: Struct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
     """Used view layer items of the context scene."""
@@ -113,6 +115,11 @@ class RecombinedSourced(bpy.types.PropertyGroup):
     recombination: Annotated[str, bpy.props.EnumProperty(name="Sum", description="Light passes or light groups summed into beauty", items=case_choices(Recombination))]
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [STACKS]
+
+
 def new_stack(stacking: LayerStackService, call: Call[Empty]) -> Outcome[Answer]:
     """Create layer stack."""
     return rooted(bpy.types.Scene, call.context).bind(lambda scene: stacking.made(scene, call.context)).map(lambda _: Done())
@@ -153,6 +160,9 @@ def edit_nested_stack(stacking: LayerStackService, call: Call[Empty]) -> Outcome
         lambda held: held.layer.bind(lambda layer: nested_tree(stacking.identity, held.tree, layer).to_result_with(partial(Fault.of, Reason.ABSENT, TITLE, member=layer.node)))
     )
     return joined(lambda scene, inner_tree: stacking.switched(scene, inner_tree, call.context), rooted(bpy.types.Scene, call.context), inner).map(lambda _: Done())
+
+
+# --- [LAYERS]
 
 
 def clear_layers(stacking: LayerStackService, call: Call[Empty]) -> Outcome[Answer]:
@@ -225,6 +235,57 @@ def add_media(stacking: LayerStackService, call: Call[Empty]) -> Outcome[Answer]
     return images.bind(
         lambda found: insert_layers(stacking, call.context, tuple(partial(noded_layer, stacking, bpy.types.CompositorNodeImage, partial(written, path=("image",), value=image)) for image in found))
     ).map(lambda _: Done())
+
+
+def insert_layers(stacking: LayerStackService, context: bpy.types.Context, layers: tuple[Callable[[ExitStack, bpy.types.NodeTree, Key], Outcome[StackLayer]], ...]) -> Outcome[bool]:
+    """Inserts layers after the active layer under fresh keys."""
+
+    def insert(held: Selection) -> Outcome[bool]:
+        keys, at = tuple(itertools.islice(held.record.fresh(), len(layers))), min(held.active + 1, len(held.record.layers))
+
+        with ExitStack() as rollback:
+            added = accumulated(layer(rollback, held.tree, key) for layer, key in zip(layers, keys))
+            return retained(
+                added.bind(lambda made: stacking.replaced(context, held, LayerStack((*held.record.layers[:at], *made, *held.record.layers[at:])), at + len(made) - 1 if made else held.active)),
+                rollback,
+            )
+
+    return stacking.selected(context).bind(insert)
+
+
+def sourced_layer(name: str, source: Source, _scope: ExitStack, _tree: bpy.types.NodeTree, key: Key) -> Outcome[StackLayer]:
+    """Layer under key whose source no node holds."""
+    return Ok(StackLayer(key=key, name=name, source=source))
+
+
+def copied_layer(stacking: LayerStackService, source: bpy.types.NodeTree, layer: StackLayer, scope: ExitStack, tree: bpy.types.NodeTree, key: Key) -> Outcome[StackLayer]:
+    """Copy of a layer of the `source` stack under key, with the settings of its source node there."""
+    copy = msgspec.structs.replace(layer, key=key)
+    return accumulated(
+        Snapshot.capture(node).bind(
+            lambda snapshot_val: tracked(scope, tree.nodes.remove, created(tree, type(node))).bind(
+                lambda made: snapshot_val.apply(made).outcome.bind(lambda _: Mark(key=copy.node).write(stacking.identity.manifest.id, made))
+            )
+        )
+        for node in option.of_optional(owned(source, stacking.identity.manifest.id).get(layer.node)).to_list()
+    ).map(lambda _: copy)
+
+
+def noded_layer(
+    stacking: LayerStackService, kind: type[bpy.types.Node], setup: Callable[[bpy.types.Node], Outcome[object]], scope: ExitStack, tree: bpy.types.NodeTree, key: Key
+) -> Outcome[StackLayer]:
+    """Layer of a new owned source node set up by `setup`, reading the node's first enabled output."""
+
+    def first(node: bpy.types.Node) -> Outcome[StackLayer]:
+        output = Block.of_seq(node.outputs).filter(lambda socket: socket.enabled).try_head().to_result_with(partial(Fault.of, Reason.ABSENT, kind, member="outputs"))
+        return output.map(lambda socket: StackLayer(key=key, name=node.bl_label, source=NodeSource(node=node.bl_idname, output=socket.name)))
+
+    return tracked(scope, tree.nodes.remove, created(tree, kind)).bind(
+        lambda node: Mark(key=item_key(key, StackLayer.source)).write(stacking.identity.manifest.id, node).bind(lambda _: setup(node)).bind(lambda _: first(node))
+    )
+
+
+# --- [EDITS]
 
 
 def select_output(stacking: LayerStackService, call: Call[OutputChoice]) -> Outcome[Answer]:
@@ -308,56 +369,10 @@ def add_effect_to_layer(stacking: LayerStackService, call: Call[Choice]) -> Outc
     ).map(lambda _: Done())
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 STACK_COMMANDS: Final = (duplicate_stack, switch_stack, edit_nested_stack, copy_layer, copy_all_layers, clear_layers, remove_stack)
 LAYER_SOURCES: Final = (add_adjustment_layer, add_render_pass_layer, add_recombined_layer, add_node_layer, add_nested_stack, add_media)
-
-
-def insert_layers(stacking: LayerStackService, context: bpy.types.Context, layers: tuple[Callable[[ExitStack, bpy.types.NodeTree, Key], Outcome[StackLayer]], ...]) -> Outcome[bool]:
-    """Inserts layers after the active layer under fresh keys."""
-
-    def insert(held: Selection) -> Outcome[bool]:
-        keys, at = tuple(itertools.islice(held.record.fresh(), len(layers))), min(held.active + 1, len(held.record.layers))
-
-        with ExitStack() as rollback:
-            added = accumulated(layer(rollback, held.tree, key) for layer, key in zip(layers, keys))
-            return retained(
-                added.bind(lambda made: stacking.replaced(context, held, LayerStack((*held.record.layers[:at], *made, *held.record.layers[at:])), at + len(made) - 1 if made else held.active)),
-                rollback,
-            )
-
-    return stacking.selected(context).bind(insert)
-
-
-def sourced_layer(name: str, source: Source, _scope: ExitStack, _tree: bpy.types.NodeTree, key: Key) -> Outcome[StackLayer]:
-    """Layer under key whose source no node holds."""
-    return Ok(StackLayer(key=key, name=name, source=source))
-
-
-def copied_layer(stacking: LayerStackService, source: bpy.types.NodeTree, layer: StackLayer, scope: ExitStack, tree: bpy.types.NodeTree, key: Key) -> Outcome[StackLayer]:
-    """Copy of a layer of the `source` stack under key, with the settings of its source node there."""
-    copy = msgspec.structs.replace(layer, key=key)
-    return accumulated(
-        Snapshot.capture(node).bind(
-            lambda snapshot_val: tracked(scope, tree.nodes.remove, created(tree, type(node))).bind(
-                lambda made: snapshot_val.apply(made).outcome.bind(lambda _: Mark(key=copy.node).write(stacking.identity.manifest.id, made))
-            )
-        )
-        for node in option.of_optional(owned(source, stacking.identity.manifest.id).get(layer.node)).to_list()
-    ).map(lambda _: copy)
-
-
-def noded_layer(
-    stacking: LayerStackService, kind: type[bpy.types.Node], setup: Callable[[bpy.types.Node], Outcome[object]], scope: ExitStack, tree: bpy.types.NodeTree, key: Key
-) -> Outcome[StackLayer]:
-    """Layer of a new owned source node set up by `setup`, reading the node's first enabled output."""
-
-    def first(node: bpy.types.Node) -> Outcome[StackLayer]:
-        output = Block.of_seq(node.outputs).filter(lambda socket: socket.enabled).try_head().to_result_with(partial(Fault.of, Reason.ABSENT, kind, member="outputs"))
-        return output.map(lambda socket: StackLayer(key=key, name=node.bl_label, source=NodeSource(node=node.bl_idname, output=socket.name)))
-
-    return tracked(scope, tree.nodes.remove, created(tree, kind)).bind(
-        lambda node: Mark(key=item_key(key, StackLayer.source)).write(stacking.identity.manifest.id, node).bind(lambda _: setup(node)).bind(lambda _: first(node))
-    )
 
 
 def operators(identity: Identity, stacking: Callable[[Identity], Outcome[LayerStackService]], accepted: tuple[CompositorEffect, ...], /) -> Mapping[object, Command]:
@@ -395,5 +410,7 @@ def operators(identity: Identity, stacking: Callable[[Identity], Outcome[LayerSt
         ))
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["LAYER_SOURCES", "STACK_COMMANDS", "add_effect_to_layer", "add_mask", "edit_layer", "new_stack", "operators", "select_output"]

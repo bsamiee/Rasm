@@ -12,7 +12,7 @@ lazy from rasm.records.faults import Fault, Outcome, Reason
 lazy from .corpus import Corpus
 lazy from .runs import Binary
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class _Test(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):

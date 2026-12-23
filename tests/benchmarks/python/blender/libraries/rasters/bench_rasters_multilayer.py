@@ -13,6 +13,15 @@ from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, digest_bytes, traced
 from rasm.testing.outcomes import settled
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _include(field: str, /) -> bool:
+    return field not in {"DateTime", "capDate"}
+
+
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 @pytest.fixture
 def render_parts(render_plate: NDArray[numpy.float32]) -> tuple[dict[str, NDArray[numpy.float32 | numpy.float16]], ...]:
@@ -33,8 +42,7 @@ def _written(path: Path, parts: tuple[dict[str, NDArray[numpy.float32 | numpy.fl
     return path
 
 
-def _include(field: str, /) -> bool:
-    return field not in {"DateTime", "capDate"}
+# --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
 def test_select_exr_passes(benchmark: BenchmarkFixture, render_parts: tuple[dict[str, NDArray[numpy.float32 | numpy.float16]], ...], tmp_path: Path) -> None:

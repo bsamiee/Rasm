@@ -19,6 +19,8 @@ from rasm.rasters.geometry.frames import Raster, Region
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.stores import content_hash, ContentHash
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class EffectPreview(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """A rendered preview's identity, associated display pixels in top-first rows, and matched framing."""
@@ -76,6 +78,9 @@ class Proxy(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return Ok(msgspec.structs.replace(self, file=sub_file, data=Raster(bounds=sub_bounds, shape=(crop_h, crop_w))))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def prepare_proxy(config: PyOpenColorIO.Config, proxy: Option[Proxy], side: int, *, scale: EffectScale = EffectScale.BROAD, crop: Option[Region] = NOTHING) -> Outcome[Option[Proxy]]:
     """Converts to scene linear and fits or crops the source to the requested extent."""
 
@@ -95,5 +100,7 @@ def effect_preview(key: Hashable, pixels: NDArray[numpy.float32], proxy: Proxy) 
         case shape:
             return Error(Fault.of(Reason.OUTSIDE, EffectPreview, shape, member=f"RGBA preview with source extent {proxy.data.shape}"))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["EffectPreview", "Proxy"]

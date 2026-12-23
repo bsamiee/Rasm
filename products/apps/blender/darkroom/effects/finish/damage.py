@@ -35,10 +35,6 @@ from .._cache import PLANES, sampled_plane
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Parts = tuple[Option[Speckles], Option[Scratches], Option[Hairs], Option[Weave], Option[Gate]]
-
-# --- [MODELS] ---------------------------------------------------------------------------
-
 
 class Speckles(msgspec.Struct, frozen=True, kw_only=True):
     """Independent opaque or translucent black and white film spots."""
@@ -179,6 +175,9 @@ class Gate(msgspec.Struct, frozen=True, kw_only=True):
         return sampled(identity.manifest.id, {"position": numpy.column_stack((points, numpy.full(len(points), stream(Gate, seed))))}, self.edge.node(POSITION)).map(
             lambda found: covered(distance + self.roughness * (2.0 * found[0].astype(numpy.float64) - 1.0))
         )
+
+
+type Parts = tuple[Option[Speckles], Option[Scratches], Option[Hairs], Option[Weave], Option[Gate]]
 
 
 class Damage(StagedEffect, frozen=True, kw_only=True):

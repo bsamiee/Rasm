@@ -43,17 +43,7 @@ from rasm.render_sessions.calibration.lut_cache import reloaded
 from rasm.render_sessions.calibration.luts import extension, Writing
 from rasm.render_sessions.editors.fields import FilePath
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class Source(Enum):
-    """Correction written alone or between scene-linear conversions."""
-
-    CORRECTION = auto()
-    SCENE_LINEAR = auto()
-
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 NEUTRAL_CDL: Final = PyOpenColorIO.CDLTransform()
 SOP: Final = tuple(
@@ -66,7 +56,14 @@ SOP: Final = tuple(
 )
 SATURATION: Final = Socket(key="saturation", kind=bpy.types.NodeSocketFloat, description="Mix from CDL luma to graded color", min_value=0.0, default_value=NEUTRAL_CDL.getSat())
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class Source(Enum):
+    """Correction written alone or between scene-linear conversions."""
+
+    CORRECTION = auto()
+    SCENE_LINEAR = auto()
 
 
 class CDL(CompositorRecord, frozen=True, kw_only=True):

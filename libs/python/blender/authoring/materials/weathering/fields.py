@@ -12,6 +12,8 @@ import msgspec
 from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector, xyz
 from rasm.nodes.expressions.textures import MapRange, Noise, Voronoi, WhiteNoise
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class PeriodicChart(msgspec.Struct, frozen=True, kw_only=True):
     """A repeating metric rectangle with bedding along an integer UV winding."""
@@ -33,6 +35,9 @@ class MarkedSite(msgspec.Struct, frozen=True, kw_only=True):
     support_m: Expr
     address: Expr
     marks: Expr
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def periodic_coordinates(uv: Expr, width_m: Scalar, height_m: Scalar, /) -> tuple[Expr, Expr]:
@@ -154,5 +159,7 @@ def strongest(fields: Iterable[Scalar], /) -> Scalar:
     values = iter(fields)
     return reduce(lambda a, b: math("MAXIMUM", a, b), values, next(values, 0.0))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["MarkedSite", "PeriodicChart", "marked_sites", "metric_noise", "periodic_coordinates", "profile", "resolved"]

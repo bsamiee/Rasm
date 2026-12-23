@@ -11,7 +11,7 @@ from .modules import Module
 from .rules import Rule
 from .symbols import special
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorAnnotatedRegistration(Rule):

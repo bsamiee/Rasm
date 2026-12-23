@@ -24,6 +24,8 @@ from rasm.rasters.files.manifests import ID_MANIFEST_ATTRIBUTES, IdManifest
 from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
 from rasm.records.stores import committed, content_hash, ContentHash
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type _NativePixels = NDArray[numpy.float16 | numpy.float32 | numpy.uint32]
 
 
@@ -349,6 +351,9 @@ class _PartEdit(msgspec.Struct, frozen=True):
         return header
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def _opened_exr[T](path: pathlib.Path, use: Callable[[OpenEXR.File], Outcome[T]], *, header_only: bool = False) -> Outcome[T]:
     try:
         source = OpenEXR.File(str(path), separate_channels=True, header_only=header_only)
@@ -495,5 +500,7 @@ def frozen_metadata_value(value: object) -> object:
         return held
     return value
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Layer", "Multilayer", "Pass", "PassRole"]

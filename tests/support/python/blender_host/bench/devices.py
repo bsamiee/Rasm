@@ -15,24 +15,11 @@ from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.testing.outcomes import settled
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_METALRT_OVERRIDE = "CYCLES_METALRT"
+
 # --- [TYPES] ----------------------------------------------------------------------------
-
-
-class ComputeBackend(StrEnum):
-    """Cycles compute devices and explicit Metal ray-tracing regimes."""
-
-    CPU = "CPU"
-    METAL = "METAL"
-    METAL_RT = "METAL_RT"
-    OPTIX = "OPTIX"
-    CUDA = "CUDA"
-    HIP = "HIP"
-    ONEAPI = "ONEAPI"
-
-    @property
-    def device_type(self) -> str:
-        """The corresponding Cycles preference device type."""
-        return ComputeBackend.METAL.value if self is ComputeBackend.METAL_RT else self.value
 
 
 class _DeviceInfo(Protocol):
@@ -75,12 +62,25 @@ class _CyclesDevices(Protocol):
     def available_devices(self, compute_device_type: str, /) -> Sequence[_DeviceInfo]: ...
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+class ComputeBackend(StrEnum):
+    """Cycles compute devices and explicit Metal ray-tracing regimes."""
+
+    CPU = "CPU"
+    METAL = "METAL"
+    METAL_RT = "METAL_RT"
+    OPTIX = "OPTIX"
+    CUDA = "CUDA"
+    HIP = "HIP"
+    ONEAPI = "ONEAPI"
+
+    @property
+    def device_type(self) -> str:
+        """The corresponding Cycles preference device type."""
+        return ComputeBackend.METAL.value if self is ComputeBackend.METAL_RT else self.value
+
 
 _METAL_BACKENDS = (ComputeBackend.METAL_RT, ComputeBackend.METAL)
 _GPU_BACKENDS = (ComputeBackend.OPTIX, ComputeBackend.CUDA, ComputeBackend.HIP, ComputeBackend.ONEAPI, *_METAL_BACKENDS)
-_METALRT_OVERRIDE = "CYCLES_METALRT"
-
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

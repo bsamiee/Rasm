@@ -6,7 +6,7 @@ from sys import getrecursionlimit
 from mypy.nodes import NameExpr, OpExpr
 from refurb_taraz.traversal import walked
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_an_operation_tree_past_the_recursion_limit_is_walked_left_to_right() -> None:

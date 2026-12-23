@@ -7,6 +7,8 @@ import bpy
 from rasm.materials.surfaces.closures import ports
 from rasm.nodes.expressions.terms import Expr, Term, vector
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def bump(height: Term, /, *, distance: Term = None, strength: Term = None, normal: Term = None, filter_width: Term = None, invert: bool = False) -> Expr:
     """Perturbs a normal using a scene-unit distance and a constant pixel filter width."""
@@ -46,5 +48,7 @@ def uv_frame(name: str, /) -> tuple[Expr, Expr]:
         Expr.of(bpy.types.ShaderNodeTangent, socket_type=bpy.types.NodeSocketVector, members={"uv_map": name, "direction_type": "UV_MAP"}),
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["bump", "displacement", "shading_vector", "tangent_normal", "uv_frame"]

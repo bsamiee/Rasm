@@ -11,7 +11,7 @@ from rasm.typography.requirements import Identity, LineMetrics, MarkClearance, M
 from rasm.typography.shaping.corpus import Corpus
 from rasm.typography.shaping.runs import Binary
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _REQUIREMENTS = tuple(pytest.param(kind, id=f"requirement={kind.__struct_config__.tag}") for kind in (MarkClearance, PartClearance, MarkLine, Seam, LineMetrics, Identity))
 

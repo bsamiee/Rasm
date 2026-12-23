@@ -27,7 +27,11 @@ from rasm.records.faults import Outcome
 from rasm.testing.arrays import swatch_row
 from rasm.testing.outcomes import settled
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type EvaluateGraph = Callable[[Callable[[GraphInputs], Expr | Outcome[Expr]], NDArray[numpy.float32], Mix], NDArray[numpy.float32]]
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_sdf_primitives_join_coverage_and_gradients_match_analytic_oracles(identity: Identity) -> None:

@@ -15,6 +15,8 @@ from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.sockets import StructureType
 from rasm.nodes.interfaces.zones import SocketItem, ZoneItems, ZoneSection
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class ClosureSignature(msgspec.Struct, frozen=True, kw_only=True):
     """Native closure arguments and results ordered by their case-sensitive names."""
@@ -40,6 +42,11 @@ class ClosureSignature(msgspec.Struct, frozen=True, kw_only=True):
     def content(self) -> ZoneItems:
         """Item declaration shared by definitions and evaluations."""
         return ZoneItems(sections=((ZoneSection.INPUT, self.inputs), (ZoneSection.OUTPUT, self.outputs)))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [REGIONS]
 
 
 def repeat_zone(
@@ -84,21 +91,6 @@ def evaluate_closure(closure: Expr, signature: ClosureSignature, inputs: Mapping
     return project_sockets(node, ZoneSection.OUTPUT, signature.outputs)
 
 
-def bind_sockets(section: ZoneSection, ports: Iterable[SocketItem], terms: Mapping[str, Term], /) -> tuple[tuple[str, Term], ...]:
-    """Bind terms to the native item collection in declaration order."""
-    return wire_sockets(section, ((item, terms[item.address]) for item in ports))
-
-
-def wire_sockets(section: ZoneSection, operands: Iterable[tuple[SocketItem, Term]], /) -> tuple[tuple[str, Term], ...]:
-    """Address operands by item within their native collection."""
-    return tuple((section.address(item), value) for item, value in operands)
-
-
-def project_sockets(node: Expr, section: ZoneSection, ports: Iterable[SocketItem], /, *, structure_type: StructureType | None = None) -> Mapping[str, Expr]:
-    """Project the declared sockets from a shared node occurrence."""
-    return MappingProxyType({item.address: node.at(section.address(item), item.kind, structure_type=item.structure_type if structure_type is None else structure_type) for item in ports})
-
-
 def region_input(kind: type[bpy.types.Node], key: Option[Key], /, *inputs: tuple[str, Term]) -> Expr:
     """Declare a region entry under its saved input key."""
     return Expr(kind=kind, inputs=inputs, key=key.map(lambda base: f"{base}_in"))
@@ -131,5 +123,25 @@ def carry_region(
     output = region_output(leaving, entry, key, ZoneItems.of(section, ports), members, *final, *bind_sockets(section, ports, result))
     return project_sockets(output, section, ports)
 
+
+# --- [SOCKETS]
+
+
+def bind_sockets(section: ZoneSection, ports: Iterable[SocketItem], terms: Mapping[str, Term], /) -> tuple[tuple[str, Term], ...]:
+    """Bind terms to the native item collection in declaration order."""
+    return wire_sockets(section, ((item, terms[item.address]) for item in ports))
+
+
+def wire_sockets(section: ZoneSection, operands: Iterable[tuple[SocketItem, Term]], /) -> tuple[tuple[str, Term], ...]:
+    """Address operands by item within their native collection."""
+    return tuple((section.address(item), value) for item, value in operands)
+
+
+def project_sockets(node: Expr, section: ZoneSection, ports: Iterable[SocketItem], /, *, structure_type: StructureType | None = None) -> Mapping[str, Expr]:
+    """Project the declared sockets from a shared node occurrence."""
+    return MappingProxyType({item.address: node.at(section.address(item), item.kind, structure_type=item.structure_type if structure_type is None else structure_type) for item in ports})
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ClosureSignature", "closure_zone", "evaluate_closure", "repeat_zone"]

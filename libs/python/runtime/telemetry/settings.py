@@ -18,23 +18,12 @@ from structlog.typing import Processor
 
 from .entries import formatter
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 def _variable[T](name: str, /, *, default: T) -> Callable[[], T]:
     key = f"LOG_{name.upper()}"
     return lambda: msgspec.convert(text, type(default), strict=False) if (text := os.environ.get(key)) is not None else default
-
-
-def _level(name: str, /) -> int | None:
-    return NAME_TO_LEVEL.get(name.strip().lower())
-
-
-def _levels(text: str, /) -> Iterator[tuple[str, str, int | None]]:
-    return ((scope.strip(), name, _level(name)) for scope, _, name in (pair.partition("=") for pair in text.split(",") if pair.strip()))
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -103,3 +92,14 @@ class LogSettings:
                 handler = logging.StreamHandler(sink)
         handler.setFormatter(formatter(*added, service=service, version=version, export=export))
         return handler
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _level(name: str, /) -> int | None:
+    return NAME_TO_LEVEL.get(name.strip().lower())
+
+
+def _levels(text: str, /) -> Iterator[tuple[str, str, int | None]]:
+    return ((scope.strip(), name, _level(name)) for scope, _, name in (pair.partition("=") for pair in text.split(",") if pair.strip()))

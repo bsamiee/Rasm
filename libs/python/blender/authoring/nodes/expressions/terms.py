@@ -21,19 +21,16 @@ from rasm.nodes.interfaces.zones import ZONE_INPUTS
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-type Component = Literal["X", "Y", "Z", "Red", "Green", "Blue", "Alpha"]
-
-
-type Scalar = Expr | End | float
-
-
-type Term = Expr | End | Value
-
+# --- [VALUES] ---------------------------------------------------------------------------
 
 BROADCAST_OPS: Final = frozenset({"ADD", "SUBTRACT", "MULTIPLY", "DIVIDE", "POWER"})
-
-
 SCALAR_SOCKETS: Final = frozenset({bpy.types.NodeSocketFloat, bpy.types.NodeSocketInt, bpy.types.NodeSocketBool})
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Component = Literal["X", "Y", "Z", "Red", "Green", "Blue", "Alpha"]
+type Scalar = Expr | End | float
+type Term = Expr | End | Value
 
 
 class Expr(Membered, frozen=True, kw_only=True, eq=False, dict=True):
@@ -58,6 +55,21 @@ class Expr(Membered, frozen=True, kw_only=True, eq=False, dict=True):
         if self.region is None and (self.kind in ZONE_INPUTS or self.content.filter(lambda content: isinstance(content, NodeGroup) and not content.single).is_some()):
             msgspec.structs.force_setattr(self, "region", object())
 
+    @classmethod
+    def of(
+        cls,
+        kind: type[bpy.types.Node],
+        /,
+        *operands: Term,
+        socket: str | int = 0,
+        socket_type: type[bpy.types.NodeSocket] | None = None,
+        structure_type: StructureType = "AUTO",
+        members: Members = MappingProxyType({}),
+    ) -> "Expr":
+        """Builds a native node over its enabled inputs in order and selects an output."""
+        shape = socket_type or (static_kind(kind, socket, output=True) if not members else None) or bpy.types.NodeSocketFloat
+        return cls(kind=kind, inputs=tuple(enumerate(operands)), socket=socket, socket_type=shape, structure_type=structure_type, members=members)
+
     @cached_property
     def occurrence(self) -> "Expr":
         """Declaration shared by sibling outputs."""
@@ -74,21 +86,6 @@ class Expr(Membered, frozen=True, kw_only=True, eq=False, dict=True):
             and self.region == origin.region
             else self
         )
-
-    @classmethod
-    def of(
-        cls,
-        kind: type[bpy.types.Node],
-        /,
-        *operands: Term,
-        socket: str | int = 0,
-        socket_type: type[bpy.types.NodeSocket] | None = None,
-        structure_type: StructureType = "AUTO",
-        members: Members = MappingProxyType({}),
-    ) -> "Expr":
-        """Builds a native node over its enabled inputs in order and selects an output."""
-        shape = socket_type or (static_kind(kind, socket, output=True) if not members else None) or bpy.types.NodeSocketFloat
-        return cls(kind=kind, inputs=tuple(enumerate(operands)), socket=socket, socket_type=shape, structure_type=structure_type, members=members)
 
     def __add__(self, other: Term, /) -> "Expr":
         """Builds the sum node."""
@@ -212,6 +209,11 @@ class Expr(Membered, frozen=True, kw_only=True, eq=False, dict=True):
         return msgspec.structs.replace(self, kept=(*self.kept, *roots))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [ARITHMETIC]
+
+
 def math(operation: "rna_enums.NodeMathItems", /, *operands: Term, clamp: bool = False) -> Expr:
     """Builds Math node of one operation over its enabled inputs in order."""
     return Expr.of(bpy.types.ShaderNodeMath, *operands, socket="Value", members={"operation": operation, "use_clamp": clamp})
@@ -234,44 +236,6 @@ def vector(operation: "rna_enums.NodeVecMathItems", /, *operands: Term) -> Expr:
 def mixed(factor: Term, a: Term, b: Term, /, *, blend: "rna_enums.RampBlendItems" = "MIX") -> Expr:
     """Builds Mix node of the operands' shape, `a` at factor 0 and `b` at factor 1."""
     return typed_mix(widest(a, b), factor, a, b, blend=blend)
-
-
-def xyz(x: Scalar = 0.0, y: Scalar = 0.0, z: Scalar = 0.0) -> Expr:
-    """Builds Combine XYZ vector of three scalars."""
-    return Expr(kind=bpy.types.ShaderNodeCombineXYZ, inputs=(("X", x), ("Y", y), ("Z", z)), socket="Vector", socket_type=bpy.types.NodeSocketVector)
-
-
-def rgba(red: Scalar, green: Scalar, blue: Scalar, alpha: Scalar = 1.0) -> Expr:
-    """Combines RGB channels and carries opacity as a separate term for shader trees."""
-    opacity = () if alpha == 1.0 else (("Alpha", alpha),)
-    return Expr(kind=bpy.types.ShaderNodeCombineColor, inputs=(("Red", red), ("Green", green), ("Blue", blue), *opacity), members={"mode": "RGB"}, socket=0, socket_type=bpy.types.NodeSocketColor)
-
-
-def widest(*terms: Term) -> type[bpy.types.NodeSocket]:
-    """Returns the first non-scalar carrier, or the widest numeric carrier among the terms."""
-
-    def of(term: Term) -> type[bpy.types.NodeSocket]:
-        match term:
-            case Expr(socket_type=shape):
-                return shape
-            case bool():
-                return bpy.types.NodeSocketBool
-            case int():
-                return bpy.types.NodeSocketInt
-            case str():
-                return bpy.types.NodeSocketString
-            case (_, _, _):
-                return bpy.types.NodeSocketVector
-            case (_, _, _, _):
-                return bpy.types.NodeSocketColor
-            case _:
-                return bpy.types.NodeSocketFloat
-
-    shapes = tuple(map(of, terms))
-    return next(
-        (shape for shape in shapes if shape not in SCALAR_SOCKETS),
-        next((shape for shape in (bpy.types.NodeSocketFloat, bpy.types.NodeSocketInt, bpy.types.NodeSocketBool) if shape in shapes), bpy.types.NodeSocketFloat),
-    )
 
 
 def typed_mix(
@@ -312,6 +276,65 @@ def combined_op(operation: str, a: Term, b: Term) -> Expr:
             return Expr(kind=bpy.types.ShaderNodeMath, inputs=((0, a), (1, b)), members={"operation": operation, "use_clamp": False})
 
 
+def float_to_int(value: Scalar, /, *, rounding_mode: "rna_enums.NodeFloatToIntItems" = "ROUND") -> Expr:
+    """Round a scalar to an integer using the chosen rounding mode."""
+    return Expr.of(bpy.types.FunctionNodeFloatToInt, value, members={"rounding_mode": rounding_mode}, socket_type=bpy.types.NodeSocketInt)
+
+
+def integer_math(operation: "rna_enums.NodeIntegerMathItems", /, *operands: Term) -> Expr:
+    """Apply integer arithmetic to enabled operands in socket order."""
+    return Expr.of(bpy.types.FunctionNodeIntegerMath, *operands, members={"operation": operation}, socket_type=bpy.types.NodeSocketInt)
+
+
+def boolean_math(operation: "rna_enums.NodeBooleanMathItems", /, *operands: Term) -> Expr:
+    """Apply Boolean logic to enabled operands in socket order."""
+    return Expr.of(bpy.types.FunctionNodeBooleanMath, *operands, members={"operation": operation}, socket_type=bpy.types.NodeSocketBool)
+
+
+# --- [COMPONENTS]
+
+
+def xyz(x: Scalar = 0.0, y: Scalar = 0.0, z: Scalar = 0.0) -> Expr:
+    """Builds Combine XYZ vector of three scalars."""
+    return Expr(kind=bpy.types.ShaderNodeCombineXYZ, inputs=(("X", x), ("Y", y), ("Z", z)), socket="Vector", socket_type=bpy.types.NodeSocketVector)
+
+
+def rgba(red: Scalar, green: Scalar, blue: Scalar, alpha: Scalar = 1.0) -> Expr:
+    """Combines RGB channels and carries opacity as a separate term for shader trees."""
+    opacity = () if alpha == 1.0 else (("Alpha", alpha),)
+    return Expr(kind=bpy.types.ShaderNodeCombineColor, inputs=(("Red", red), ("Green", green), ("Blue", blue), *opacity), members={"mode": "RGB"}, socket=0, socket_type=bpy.types.NodeSocketColor)
+
+
+# --- [SHAPES]
+
+
+def widest(*terms: Term) -> type[bpy.types.NodeSocket]:
+    """Returns the first non-scalar carrier, or the widest numeric carrier among the terms."""
+
+    def of(term: Term) -> type[bpy.types.NodeSocket]:
+        match term:
+            case Expr(socket_type=shape):
+                return shape
+            case bool():
+                return bpy.types.NodeSocketBool
+            case int():
+                return bpy.types.NodeSocketInt
+            case str():
+                return bpy.types.NodeSocketString
+            case (_, _, _):
+                return bpy.types.NodeSocketVector
+            case (_, _, _, _):
+                return bpy.types.NodeSocketColor
+            case _:
+                return bpy.types.NodeSocketFloat
+
+    shapes = tuple(map(of, terms))
+    return next(
+        (shape for shape in shapes if shape not in SCALAR_SOCKETS),
+        next((shape for shape in (bpy.types.NodeSocketFloat, bpy.types.NodeSocketInt, bpy.types.NodeSocketBool) if shape in shapes), bpy.types.NodeSocketFloat),
+    )
+
+
 def broadcast_term(term: Term, socket_type: type[bpy.types.NodeSocket]) -> Term:
     """Broadcasts numeric literals into 3D vectors or opaque RGBA colors when combined with vector/color expressions."""
     match term, socket_type:
@@ -327,19 +350,6 @@ def broadcast_term(term: Term, socket_type: type[bpy.types.NodeSocket]) -> Term:
             return term
 
 
-def float_to_int(value: Scalar, /, *, rounding_mode: "rna_enums.NodeFloatToIntItems" = "ROUND") -> Expr:
-    """Round a scalar to an integer using the chosen rounding mode."""
-    return Expr.of(bpy.types.FunctionNodeFloatToInt, value, members={"rounding_mode": rounding_mode}, socket_type=bpy.types.NodeSocketInt)
-
-
-def integer_math(operation: "rna_enums.NodeIntegerMathItems", /, *operands: Term) -> Expr:
-    """Apply integer arithmetic to enabled operands in socket order."""
-    return Expr.of(bpy.types.FunctionNodeIntegerMath, *operands, members={"operation": operation}, socket_type=bpy.types.NodeSocketInt)
-
-
-def boolean_math(operation: "rna_enums.NodeBooleanMathItems", /, *operands: Term) -> Expr:
-    """Apply Boolean logic to enabled operands in socket order."""
-    return Expr.of(bpy.types.FunctionNodeBooleanMath, *operands, members={"operation": operation}, socket_type=bpy.types.NodeSocketBool)
-
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Component", "Expr", "Scalar", "Term", "boolean_math", "broadcast_term", "float_to_int", "integer_math", "math", "mixed", "rgba", "typed_mix", "vector", "widest", "xyz"]

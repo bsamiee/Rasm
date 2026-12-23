@@ -6,7 +6,7 @@ import pytest
 from refurb_taraz.frozen_mappings import ErrorLiteralMappingProxy
 from refurb_taraz.subscripts import ErrorUnsubscriptableBuiltin
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 RULES = (ErrorLiteralMappingProxy, ErrorUnsubscriptableBuiltin)
 CASES = frozendict(
@@ -51,7 +51,7 @@ CASES = frozendict(
 )
 REPAIRS = frozendict(subscripted=("View = memoryview[int]\n", "type View = memoryview[int]\n"))
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("version", ["3.13", "3.15"], scope="module")

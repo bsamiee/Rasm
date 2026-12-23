@@ -13,11 +13,11 @@ from .rules import Rule
 from .symbols import based, fullname
 from .traversal import bound, walked
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _PARTIAL = fullname(partial)
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorPartialAttribute(Rule):

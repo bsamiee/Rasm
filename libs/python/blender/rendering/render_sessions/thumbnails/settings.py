@@ -14,6 +14,14 @@ from rasm.render_sessions.previews.lighting import Ambient, PreviewLighting, Stu
 from rasm.render_sessions.previews.rig import PreviewMesh
 from rasm.render_sessions.thumbnails.targets import PreviewScope
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+SURFACES: Final = choices(item for item in Descriptor.of(bpy.types.Material, ("preview_render_type",), bpy.types.EnumProperty).prop.enum_items if item.identifier in PreviewMesh.__members__)
+DEFAULT_LIGHTING: Final = PreviewLighting()
+NODE_EDITOR: Final = Setting(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty), accepted=(bpy.types.GeometryNodeTree.__name__,))
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Position(Enum):
     """Side of a node its thumbnails sit on."""
@@ -22,12 +30,6 @@ class Position(Enum):
     BELOW = auto()
     LEFT = auto()
     RIGHT = auto()
-
-
-SURFACES: Final = choices(item for item in Descriptor.of(bpy.types.Material, ("preview_render_type",), bpy.types.EnumProperty).prop.enum_items if item.identifier in PreviewMesh.__members__)
-
-
-DEFAULT_LIGHTING: Final = PreviewLighting()
 
 
 class NodePreviews(bpy.types.PropertyGroup):
@@ -61,8 +63,6 @@ class NodePreviews(bpy.types.PropertyGroup):
 
 NODE_PREVIEWS: Final = Preference(key="node_previews", form=NodePreviews)
 
-
-NODE_EDITOR: Final = Setting(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty), accepted=(bpy.types.GeometryNodeTree.__name__,))
-
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["NODE_EDITOR", "NODE_PREVIEWS", "NodePreviews", "Position"]

@@ -40,14 +40,24 @@ from rasm.typography.shaping.corpus import Corpus
 from rasm.typography.shaping.expectations import Expected
 from rasm.typography.shaping.runs import Binary
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 NASKH = Face(family="Probe", style="Regular", genre=TextNaskh())
 BEH = {"uni0628": (600, ((0, 0, 600, 150), (265, -200, 335, -130)))}
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
-# --- [BINARY_CORPUS_AND_EXPECTED]
+
+@pytest.fixture(scope="module")
+def spelled() -> tuple[bytes, tuple[str, ...]]:
+    """Returns a probe font and runs covering every letter and medial lam-alef shaping."""
+    data, _, codes = probe_font(22, with_features=True)
+    return data, ("سلام", *("".join(map(chr, codes[start : start + 5])) for start in range(len(codes))))
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [SHAPING]
 
 
 def test_binary_of_refuses_invalid_bytes_and_ttfont_matches_bytes_shaping() -> None:
@@ -97,7 +107,16 @@ def test_expected_roundtrips_deterministic_json_refuses_bad_json_and_detects_reg
     assert any(bound == "no forbidden glyph" for _, _, bound in Expectations.measured(missing, approved=Some(approved)))
 
 
-# --- [CONSTRUCTED_EMISSION_AND_WOFF2]
+@pytest.mark.limit_memory("16 MB")
+def test_repeated_shaping_is_deterministic_within_memory_budget(spelled: tuple[bytes, tuple[str, ...]]) -> None:
+    """Repeated runs through a warm binary produce identical shaping within the peak memory budget."""
+    data, texts = spelled
+    shaped = partial(Binary(data=data).shaped, language="fa")
+    expected = tuple(map(shaped, texts))
+    assert all(tuple(map(shaped, texts)) == expected for _ in range(50))
+
+
+# --- [CONSTRUCTION]
 
 
 def test_constructed_ornament_and_text_faces_compile_deterministically_emit_stat_and_roundtrip_woff2(corpus: Corpus) -> None:
@@ -185,7 +204,7 @@ def test_feature_writer_chunks_contextual_rules_at_64_isolates_ligatures_and_ord
     assert positions.index(ast.MarkBasePosStatement) < positions.index(ast.ChainContextPosStatement)
 
 
-# --- [REQUIREMENTS_AND_VERIFIED]
+# --- [REQUIREMENTS]
 
 
 def test_reachable_requirement_counts_notdef_and_reports_unavailable_shaper(corpus: Corpus) -> None:
@@ -301,9 +320,6 @@ def test_requirements_ornament_and_verified_end_to_end(corpus: Corpus) -> None:
     assert {(item.requirement, item.subject) for item in findings} >= {("coverage", "U+E001"), ("metrics", "win ascent at uniE000"), ("metrics", "win descent at uniE000")}
 
 
-# --- [GEOMETRIC_REQUIREMENTS]
-
-
 def test_part_clearance_finds_a_tail_under_the_next_part(corpus: Corpus) -> None:
     """A returning yeh drawn under the next part, the collision across ZWNJ no published checker reports."""
     glyphs = {"uni06CC": (400, ((-300, -100, 400, 100),)), "uni062E": (400, ((0, 0, 400, 300),))}
@@ -350,22 +366,3 @@ def test_identity_pairs_a_piece_across_the_fragment_floor_and_finds_a_lost_dot(c
     original = Binary(data=draw_ttf(BEH | {"uni062A": (600, teh), "uni0671": (300, (stem, head, (100, 850, 161, 870)))}))
     built = Binary(data=draw_ttf(BEH | {"uni062A": (600, teh[: 1 + dots]), "uni0671": (300, (stem, head, tail))}))
     assert tuple(subject for subject, _, _ in Identity().measured(built, original=original, corpus=msgspec.structs.replace(corpus, letters=tuple(cmap)))) == found
-
-
-# --- [MEMORY]
-
-
-@pytest.fixture(scope="module")
-def spelled() -> tuple[bytes, tuple[str, ...]]:
-    """Returns a probe font and runs covering every letter and medial lam-alef shaping."""
-    data, _, codes = probe_font(22, with_features=True)
-    return data, ("سلام", *("".join(map(chr, codes[start : start + 5])) for start in range(len(codes))))
-
-
-@pytest.mark.limit_memory("16 MB")
-def test_repeated_shaping_is_deterministic_within_memory_budget(spelled: tuple[bytes, tuple[str, ...]]) -> None:
-    """Repeated runs through a warm binary produce identical shaping within the peak memory budget."""
-    data, texts = spelled
-    shaped = partial(Binary(data=data).shaped, language="fa")
-    expected = tuple(map(shaped, texts))
-    assert all(tuple(map(shaped, texts)) == expected for _ in range(50))

@@ -24,6 +24,8 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class ProjectLibrary(msgspec.Struct, frozen=True, kw_only=True):
     """A local project directory or online asset library with native import preferences."""
@@ -115,6 +117,9 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
             return Error(Fault.of(HostReason.REFUSED, self.root, error))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def library_placed(spec: ProjectLibrary, current: bpy.types.BlenderProject, scope: ExitStack, /) -> Outcome[None]:
     rows = current.asset_libraries
     match spec.source:
@@ -141,5 +146,7 @@ def library_placed(spec: ProjectLibrary, current: bpy.types.BlenderProject, scop
         case _:
             return Error(Fault.of(Reason.INVALID, spec.uuid, "asset library kind differs from the registered UUID"))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Project", "ProjectLibrary"]

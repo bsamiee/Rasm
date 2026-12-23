@@ -14,7 +14,11 @@ from rasm.records.faults import Fault, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type VariableValue = Path | str | int | float
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def variable_value(variable: bpy.types.ProjectVariable, /) -> VariableValue | None:
@@ -71,5 +75,7 @@ def variable_fields(value: VariableValue, description: str, /) -> tuple["rna_enu
         case float():
             return "FLOAT", {"description": description, "value": value}
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["VariableValue", "variable_value"]

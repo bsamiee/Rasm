@@ -10,6 +10,8 @@ import numpy
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.records.faults import accumulated, Outcome, typed
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def camera_cuts(scene: bpy.types.Scene, /) -> tuple[tuple[int, bpy.types.Object], ...]:
     """Returns continuous camera starts in the scene's integer render frame range after time remapping."""
@@ -67,5 +69,7 @@ def render_cameras(scene: bpy.types.Scene) -> Outcome[tuple[bpy.types.Camera, ..
 
     return view_cameras(scene, bases).bind(selected)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["camera_cuts", "render_cameras", "render_views", "view_cameras"]

@@ -63,6 +63,8 @@ from rasm.scene_editing.lights.rigs import (
 from rasm.scene_editing.objects.selection import active_object
 from rasm.scene_editing.worlds.environment import reverted
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class RigPick(bpy.types.PropertyGroup):
     """Catalog rig name."""
@@ -142,6 +144,11 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
         return Section(key="rig_reference", rows=tuple(OperatorButton(target=command) for command in commands))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [UPDATES]
+
+
 def restated[T: bpy.types.PropertyGroup](call: Call[T], change: Callable[[bpy.types.Object, RigSetup, RigState], Outcome[RigState]]) -> Outcome[Done]:
     """Writes the state a change derives from the resolved rig's setup and state."""
     return (
@@ -172,7 +179,7 @@ def referenced_image(recipe: Callable[[RigState], ReferenceImage], holder: bpy.t
     )
 
 
-# --- [OPERATORS] -----------------------------------------------------------------------
+# --- [COMMANDS]
 
 
 @Operator.of(Empty)
@@ -255,5 +262,7 @@ def rig_reference_apply(call: Call[Empty]) -> Outcome[Done]:
     """Renders the edited reference as the matched rig image."""
     return restated(call, partial(referenced_image, lambda state: state.recipe, identity=call.identity))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["LightRig"]

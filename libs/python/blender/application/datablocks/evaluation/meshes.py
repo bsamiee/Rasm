@@ -13,6 +13,8 @@ import msgspec
 from rasm.datablocks.errors import HostReason
 from rasm.records.faults import Fault, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Hit(msgspec.Struct, frozen=True, kw_only=True):
     """Object-space surface hit with location and normal coordinate tuples."""
@@ -20,6 +22,9 @@ class Hit(msgspec.Struct, frozen=True, kw_only=True):
     location: tuple[float, ...]
     normal: tuple[float, ...]
     face: int
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @contextmanager
@@ -46,5 +51,7 @@ def hit(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph, origin: Vector
     query = partial(source.ray_cast, origin, direction.value) if isinstance(direction, Some) else partial(source.closest_point_on_mesh, origin)
     return catch(query, exception=RuntimeError)(distance=distance, depsgraph=depsgraph).map(surface).map_error(partial(Fault.of, HostReason.REFUSED, source))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Hit", "hit", "meshed"]

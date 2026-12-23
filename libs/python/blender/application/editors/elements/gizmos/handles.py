@@ -17,6 +17,8 @@ from rasm.editors.elements.gizmos.targets import TargetHandler
 from rasm.editors.resources.theme import display_color
 from rasm.records.faults import accumulated, Fault, Outcome
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def point_handle[S](
     bind: TargetHandler[S], *, size: float, origin: Callable[[S], tuple[float, float]] | None = None, style: Literal["RING_2D", "CROSS_2D"] = "RING_2D", snap: bool = False
@@ -77,5 +79,7 @@ def transform_handles[S](frame: Callable[[S], Outcome[Option[mathutils.Matrix]]]
         )
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["transform_handles"]

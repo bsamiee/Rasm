@@ -17,6 +17,8 @@ from rasm.nodes.expressions.textures import Voronoi
 from rasm.nodes.graphs.groups import grouped
 from rasm.nodes.interfaces.stock import StockInput
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def transmittance(loading_kg_m2: Scalar, extinction_m2_kg: Term, /) -> Expr:
     """Compute RGB transmittance from areal loading and extinction coefficients."""
@@ -235,5 +237,7 @@ def porous(
         "received_solute_kg_m2": received_solute_kg_m2,
     }
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["porous", "transmittance"]

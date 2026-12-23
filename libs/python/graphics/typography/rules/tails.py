@@ -15,7 +15,7 @@ lazy from ..faces.glyphs import Glyph, Letter, Source
 lazy from ..faces.joining import Joinings
 lazy from ..outlines import paths
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Tails(measures.Rule, frozen=True, kw_only=True):

@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 import OpenEXR
 from PIL import Image
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _RGB = "RGB"
 _NATIVE_SAMPLE = numpy.dtype(numpy.float32)
@@ -39,9 +39,6 @@ def _verify[S: (numpy.uint8, numpy.float16)](artifacts: Path, write: Callable[[P
             f"Worst ({x}, {y}) {_RGB[channel]}, expected {expected[y, x, channel]:.9g}, actual {actual[y, x, channel]:.9g}, "
             f"difference {difference[y, x, channel]:.9g} (allowed 0). Expected, actual and absolute difference in {folder}"
         )
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
 
 
 def _verify_frame(artifacts: Path, png_path: Path, exr_path: Path, native_path: Path, phase: float, /) -> str:
@@ -89,6 +86,9 @@ def _verify_frame(artifacts: Path, png_path: Path, exr_path: Path, native_path: 
     )
     assert numpy.any(expected != expected[:, :1, :]), f"{native_path} scene-linear beauty has no horizontal contrast across the sphere"
     return f"{png_path.name} phase {phase} cycles, exact RGB8. {exr_path.name} exact HALF RGB ZIP against {native_path.name}.\n"
+
+
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 def _main() -> None:

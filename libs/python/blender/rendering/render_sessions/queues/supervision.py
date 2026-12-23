@@ -17,6 +17,8 @@ from rasm.render_sessions.queues.dispatcher import Dispatcher
 from rasm.render_sessions.queues.preferences import QueuePreferences
 from rasm.render_sessions.queues.records import no_trailing
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def supervised(dispatcher: Dispatcher, run: Run | Program, trailing: tuple[str, ...]) -> Outcome[int]:
     """Supervises local render processes, sleep held off while the preferences keep the machine awake, posting notices, or runs another program under its run key to its exit."""
@@ -66,5 +68,7 @@ def supervised(dispatcher: Dispatcher, run: Run | Program, trailing: tuple[str, 
                 no_trailing(RunCommand.SUPERVISE, trailing).bind(lambda _: paired(local.inventory.read(), dispatcher.preference.read(identity))).bind(lambda pair: ran(local, *pair)).map(lambda _: 0)
             )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

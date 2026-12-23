@@ -20,6 +20,8 @@ from rasm.render_outputs.view_layers.tags import LAYER_TAG
 from rasm.render_sessions.editors.view_layers import LAYERS, view_layer_override, view_layer_rename, view_layer_solo, view_layer_tint
 from rasm.testing.outcomes import refused, settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_view_layer_split_isolates_top_level_collections_is_idempotent_and_persists_across_reload(registered: Registered, call_op: CallOp, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
     """Persist collection isolation without creating duplicates on repeat."""

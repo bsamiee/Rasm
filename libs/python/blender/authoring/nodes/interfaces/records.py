@@ -18,6 +18,8 @@ from rasm.nodes.interfaces.ports import Socket
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import words
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 @runtime_checkable
 class Socketed(Protocol):
@@ -27,6 +29,9 @@ class Socketed(Protocol):
     def sockets(self) -> "tuple[Socket, ...]":
         """Group sockets keyed by field name."""
         ...
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def item_key(*parts: object) -> Key:
@@ -91,5 +96,7 @@ def nested_record(value: object, /) -> TypeGuard[msgspec.Struct]:
     """Whether a record field's value is a record whose fields a nested panel holds, excluding node content."""
     return isinstance(value, msgspec.Struct) and not isinstance(value, Content)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["decoded", "item_key"]

@@ -34,6 +34,8 @@ from rasm.textures.materialx.preparation import bind_texture_node, expand_graph,
 if sys.platform == "darwin":
     from MaterialX.PyMaterialXRenderMsl import MslRenderer
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class _Textures(ImageLoader):
     def __init__(self) -> None:
@@ -58,70 +60,7 @@ class _Textures(ImageLoader):
         return name
 
 
-def _pixels(image: Image, /) -> NDArray[numpy.float32]:
-    shape = (image.getHeight(), image.getWidth(), image.getChannelCount())
-    address = image.getResourceBuffer()
-    if not address:
-        raise MemoryError(shape)
-    return numpy.frombuffer((c_float * prod(shape)).from_address(address), dtype=numpy.float32).reshape(shape)
-
-
-def _capture(
-    destination: Path,
-    selected: Mapping[Pass, Output],
-    context: GenContext,
-    loader: _Textures,
-    config: PyOpenColorIO.Config,
-    working: str,
-    delivery: str,
-    storage: Storage,
-    /,
-    *,
-    size: tuple[int, int],
-    origin: tuple[float, float],
-    extent: tuple[float, float],
-) -> Outcome[Path]:
-    renderer = MslRenderer.create(*size, BaseType.FLOAT)
-    renderer.initialize()
-    camera = renderer.getCamera()
-    seq.iter(lambda apply: apply(Matrix44.IDENTITY))((camera.setWorldMatrix, camera.setViewMatrix, camera.setProjectionMatrix))
-    textures = renderer.createImageHandler(loader)
-    renderer.setImageHandler(textures)
-    image = Image.create(*size, 4, BaseType.FLOAT)
-    image.createResourceBuffer()
-    start = Vector2(*origin)
-    end = start + Vector2(*extent)
-    generator = context.getShaderGenerator()
-    pool = import_module("objc").autorelease_pool
-    color = {item for item, output in selected.items() if output.isColorType() and item.role is PassRole.COLOR}
-    identifier = named_space(config, delivery).map(PyOpenColorIO.ColorSpace.getInteropID).filter(bool)
-    fields = identifier.map(lambda name: {"colorInteropID": name}).default_value({"oiio:ColorSpace": delivery})
-
-    @cache
-    def processor() -> Outcome[PyOpenColorIO.CPUProcessor]:
-        return space_processor(config, working, delivery)
-
-    def sampled(item: Pass) -> Outcome[NDArray[numpy.float32]]:
-        output, channels = selected[item], len(item.channels)
-        path = output.getNamePath()
-        try:
-            with pool():
-                program = generator.generate(createValidName(path), output, context)
-                block = program.getStage(PIXEL_STAGE).getUniformBlock(HW_PUBLIC_UNIFORMS)
-                missing = next((port for port in block if port.getType().getName() == FILENAME_TYPE_STRING and port.getValueString() not in loader.images), None)
-                if missing is not None:
-                    return Error(Fault.of(Reason.UNMET, path, missing.getValueString(), member=missing.getPath() or "bound texture resource"))
-                renderer.createProgram(program)
-                renderer.renderTextureSpace(start, end)
-                values = _pixels(renderer.captureImage(image))[..., :channels]
-                return processor().map(lambda cpu: applied(cpu, values, straight=True)) if item in color else Ok(values.copy(order="C"))
-        except (ExceptionRenderError, MemoryError, PyMaterialXCore.Exception, RuntimeError, TypeError, ValueError) as error:
-            return Error(Fault.of(Reason.FAILED, path, error.with_traceback(None)))
-
-    try:
-        return Multilayer.written(destination, tuple((item,) for item in selected), storage, size, {}, sampled, part_fields={(item,): fields for item in color})
-    finally:
-        textures.clearImageCache()
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def baked(
@@ -240,5 +179,73 @@ def baked(
     ) as error:
         return Error(Fault.of(Reason.FAILED, document, error.with_traceback(None)))
 
+
+def _capture(
+    destination: Path,
+    selected: Mapping[Pass, Output],
+    context: GenContext,
+    loader: _Textures,
+    config: PyOpenColorIO.Config,
+    working: str,
+    delivery: str,
+    storage: Storage,
+    /,
+    *,
+    size: tuple[int, int],
+    origin: tuple[float, float],
+    extent: tuple[float, float],
+) -> Outcome[Path]:
+    renderer = MslRenderer.create(*size, BaseType.FLOAT)
+    renderer.initialize()
+    camera = renderer.getCamera()
+    seq.iter(lambda apply: apply(Matrix44.IDENTITY))((camera.setWorldMatrix, camera.setViewMatrix, camera.setProjectionMatrix))
+    textures = renderer.createImageHandler(loader)
+    renderer.setImageHandler(textures)
+    image = Image.create(*size, 4, BaseType.FLOAT)
+    image.createResourceBuffer()
+    start = Vector2(*origin)
+    end = start + Vector2(*extent)
+    generator = context.getShaderGenerator()
+    pool = import_module("objc").autorelease_pool
+    color = {item for item, output in selected.items() if output.isColorType() and item.role is PassRole.COLOR}
+    identifier = named_space(config, delivery).map(PyOpenColorIO.ColorSpace.getInteropID).filter(bool)
+    fields = identifier.map(lambda name: {"colorInteropID": name}).default_value({"oiio:ColorSpace": delivery})
+
+    @cache
+    def processor() -> Outcome[PyOpenColorIO.CPUProcessor]:
+        return space_processor(config, working, delivery)
+
+    def sampled(item: Pass) -> Outcome[NDArray[numpy.float32]]:
+        output, channels = selected[item], len(item.channels)
+        path = output.getNamePath()
+        try:
+            with pool():
+                program = generator.generate(createValidName(path), output, context)
+                block = program.getStage(PIXEL_STAGE).getUniformBlock(HW_PUBLIC_UNIFORMS)
+                missing = next((port for port in block if port.getType().getName() == FILENAME_TYPE_STRING and port.getValueString() not in loader.images), None)
+                if missing is not None:
+                    return Error(Fault.of(Reason.UNMET, path, missing.getValueString(), member=missing.getPath() or "bound texture resource"))
+                renderer.createProgram(program)
+                renderer.renderTextureSpace(start, end)
+                values = _pixels(renderer.captureImage(image))[..., :channels]
+                return processor().map(lambda cpu: applied(cpu, values, straight=True)) if item in color else Ok(values.copy(order="C"))
+        except (ExceptionRenderError, MemoryError, PyMaterialXCore.Exception, RuntimeError, TypeError, ValueError) as error:
+            return Error(Fault.of(Reason.FAILED, path, error.with_traceback(None)))
+
+    try:
+        return Multilayer.written(destination, tuple((item,) for item in selected), storage, size, {}, sampled, part_fields={(item,): fields for item in color})
+    finally:
+        textures.clearImageCache()
+
+
+def _pixels(image: Image, /) -> NDArray[numpy.float32]:
+    shape = (image.getHeight(), image.getWidth(), image.getChannelCount())
+    address = image.getResourceBuffer()
+    if not address:
+        raise MemoryError(shape)
+    return numpy.frombuffer((c_float * prod(shape)).from_address(address), dtype=numpy.float32).reshape(shape)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["baked"]

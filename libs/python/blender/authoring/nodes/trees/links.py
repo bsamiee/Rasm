@@ -17,6 +17,35 @@ from rasm.nodes.interfaces.collections import matched_items
 from rasm.nodes.trees.editing import removed
 from rasm.records.faults import completed, Fault, joined, Outcome, paired, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class SocketAddress(msgspec.Struct, frozen=True, kw_only=True):
+    """Socket identifier and direction scoped to a live node."""
+
+    node: bpy.types.Node
+    identifier: str
+    output: bool
+
+    @classmethod
+    def of(cls, socket: bpy.types.NodeSocket, /) -> "SocketAddress":
+        """Capture a socket by its owning node, direction and identifier."""
+        if (node := socket.node) is None:
+            raise ReferenceError(socket.identifier)
+        return cls(node=node, identifier=socket.identifier, output=socket.is_output)
+
+    def socket(self) -> Outcome[bpy.types.NodeSocket]:
+        """Find the live socket again after the interface changes."""
+        sockets = self.node.outputs if self.output else self.node.inputs
+        return option.of_optional(next((socket for socket in sockets if socket.identifier == self.identifier), None)).to_result_with(
+            partial(Fault.of, Reason.ABSENT, self.node, member=self.identifier)
+        )
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [LINKS]
+
 
 def links_of(socket: bpy.types.NodeSocket) -> tuple[bpy.types.NodeLink, ...]:
     """Returns the links of one socket, an input's links top first."""
@@ -46,6 +75,23 @@ def linked_sockets(
     return linked.bind(answered)
 
 
+def endpoints(link: bpy.types.NodeLink, /) -> tuple[bpy.types.Node, bpy.types.NodeSocket, bpy.types.Node, bpy.types.NodeSocket]:
+    """Returns the nodes and sockets at both ends of a link, source node and socket first."""
+    match link:
+        case bpy.types.NodeLink(from_node=bpy.types.Node() as source, from_socket=bpy.types.NodeSocket() as output, to_node=bpy.types.Node() as target, to_socket=bpy.types.NodeSocket() as entry):
+            return source, output, target, entry
+        case _:
+            raise TypeError(link)
+
+
+def top_first(tree: bpy.types.NodeTree, /) -> tuple[bpy.types.NodeLink, ...]:
+    """Read links in descending native sibling order."""
+    return tuple(sorted(tree.links, key=lambda link: link.multi_input_sort_id, reverse=True))
+
+
+# --- [RECONCILIATION]
+
+
 def ordered(desired: tuple[bpy.types.NodeLink, ...]) -> Outcome[None]:
     """Orders multi-input links top to bottom within their slots by sort ID swaps."""
     live = sorted(desired, key=lambda link: link.multi_input_sort_id, reverse=True)
@@ -61,42 +107,6 @@ def ordered(desired: tuple[bpy.types.NodeLink, ...]) -> Outcome[None]:
     return reduce(
         lambda done, pair: done.bind(lambda _: catch(pair[0].swap_multi_input_sort_id, exception=RuntimeError)(pair[1]).map_error(partial(Fault.of, HostReason.REFUSED, pair[0]))), swaps, Ok(None)
     )
-
-
-def endpoints(link: bpy.types.NodeLink, /) -> tuple[bpy.types.Node, bpy.types.NodeSocket, bpy.types.Node, bpy.types.NodeSocket]:
-    """Returns the nodes and sockets at both ends of a link, source node and socket first."""
-    match link:
-        case bpy.types.NodeLink(from_node=bpy.types.Node() as source, from_socket=bpy.types.NodeSocket() as output, to_node=bpy.types.Node() as target, to_socket=bpy.types.NodeSocket() as entry):
-            return source, output, target, entry
-        case _:
-            raise TypeError(link)
-
-
-class SocketAddress(msgspec.Struct, frozen=True, kw_only=True):
-    """Socket identifier and direction scoped to a live node."""
-
-    node: bpy.types.Node
-    identifier: str
-    output: bool
-
-    @classmethod
-    def of(cls, socket: bpy.types.NodeSocket, /) -> "SocketAddress":
-        """Capture a socket by its owning node, direction and identifier."""
-        if (node := socket.node) is None:
-            raise ReferenceError(socket.identifier)
-        return cls(node=node, identifier=socket.identifier, output=socket.is_output)
-
-    def socket(self) -> Outcome[bpy.types.NodeSocket]:
-        """Find the live socket again after the interface changes."""
-        sockets = self.node.outputs if self.output else self.node.inputs
-        return option.of_optional(next((socket for socket in sockets if socket.identifier == self.identifier), None)).to_result_with(
-            partial(Fault.of, Reason.ABSENT, self.node, member=self.identifier)
-        )
-
-
-def top_first(tree: bpy.types.NodeTree, /) -> tuple[bpy.types.NodeLink, ...]:
-    """Read links in descending native sibling order."""
-    return tuple(sorted(tree.links, key=lambda link: link.multi_input_sort_id, reverse=True))
 
 
 def preserve_links(tree: bpy.types.NodeTree, rollback: ExitStack, /) -> None:
@@ -148,5 +158,7 @@ def reconcile_links(
 
     return completed(removed(tree, link) for link in obsolete).bind(lambda _: completed(map(connect, reversed(rows)))).bind(sort)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["SocketAddress", "endpoints", "linked_sockets", "links_of", "ordered", "preserve_links", "reconcile_links", "top_first"]

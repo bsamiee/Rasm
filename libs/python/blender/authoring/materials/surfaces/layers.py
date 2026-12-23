@@ -8,6 +8,8 @@ from rasm.materials.surfaces.closures import Bsdf, bsdf_socket, stock_default
 from rasm.materials.surfaces.inputs import product
 from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def mix_terms(factor: Scalar, first: Term, second: Term, /) -> Term:
     """Blend shader terms while preserving identical inputs and exact endpoints."""
@@ -31,6 +33,15 @@ def phase_areas(factors: tuple[Expr | float, ...], /) -> tuple[Term, ...]:
     return tuple(starmap(product, zip(reversed(factors), remaining, strict=True)))[::-1]
 
 
+def mix_fields(ports: Mapping[str, str], kind: Bsdf, factors: tuple[Scalar, ...], phases: tuple[dict[str, Term], ...], /) -> dict[str, Term]:
+    """Blend material fields using the appropriate rule for normals, roughness and scalar channels."""
+    return {
+        name: _phase_mix(name, factors, tuple(_phase_term(ports, kind, phase, name) for phase in phases))
+        for name in dict.fromkeys(name for phase in phases for name in phase)
+        if name not in {"conductor_ior", "conductor_extinction"}
+    }
+
+
 def _phase_term(ports: Mapping[str, str], kind: Bsdf, phase: Mapping[str, Term], name: str, /) -> Term:
     if name in phase:
         return phase[name]
@@ -49,15 +60,6 @@ def _phase_term(ports: Mapping[str, str], kind: Bsdf, phase: Mapping[str, Term],
             return 0.0
 
 
-def mix_fields(ports: Mapping[str, str], kind: Bsdf, factors: tuple[Scalar, ...], phases: tuple[dict[str, Term], ...], /) -> dict[str, Term]:
-    """Blend material fields using the appropriate rule for normals, roughness and scalar channels."""
-    return {
-        name: _phase_mix(name, factors, tuple(_phase_term(ports, kind, phase, name) for phase in phases))
-        for name in dict.fromkeys(name for phase in phases for name in phase)
-        if name not in {"conductor_ior", "conductor_extinction"}
-    }
-
-
 def _phase_mix(name: str, factors: tuple[Scalar, ...], terms: tuple[Term, ...], /) -> Term:
     if all(term == terms[0] for term in terms[1:]):
         return terms[0]
@@ -69,5 +71,7 @@ def _phase_mix(name: str, factors: tuple[Scalar, ...], terms: tuple[Term, ...], 
         case _:
             return layered(mix_terms, factors, terms)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["layered", "mix_terms", "phase_areas"]

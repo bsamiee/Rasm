@@ -27,6 +27,8 @@ from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import materialx_document
 from rasm.textures.materialx.graph import graph_values
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class MaterialPlan(Struct, frozen=True):
     """Terminals a material can show in Blender, with the faults of those it cannot."""
@@ -36,6 +38,9 @@ class MaterialPlan(Struct, frozen=True):
     volume: Expr | None = None
     method: Literal["BUMP", "DISPLACEMENT", "BOTH"] | None = None
     faults: Faults | None = None
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def material_plan(path: str, read: Callable[[str], PortValue | None], /, *, method: object = None) -> Outcome[MaterialPlan]:
@@ -103,5 +108,7 @@ def import_material(path: Path, namespace: str, /, *, material_path: str | None 
 
     return attempt(path, materialx_document, path).bind(selected)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["import_material"]

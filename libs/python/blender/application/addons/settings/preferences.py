@@ -12,8 +12,12 @@ from rasm.records.fields import Retention
 from rasm.telemetry.otlp import Collector
 from rasm.telemetry.settings import LogSettings
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 LOG_DEFAULTS = LogSettings()
 RETENTION_DEFAULTS = Retention()
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class LogPreferences(bpy.types.PropertyGroup):
@@ -68,5 +72,7 @@ class RetentionSettings(bpy.types.PropertyGroup):
         """Read the configured retention policy."""
         return Retention(capacity=self.capacity, interval=datetime.timedelta(seconds=self.interval))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["LogPreferences", "RetentionSettings"]

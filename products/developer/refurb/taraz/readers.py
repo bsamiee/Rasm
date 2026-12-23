@@ -47,11 +47,11 @@ from .rules import Rule
 from .symbols import classed, formals, fullname, resolved, typed
 from .traversal import inert, steps, walked
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _NAMING = frozenset((*map(fullname, (getattr, globals, vars)), "operator.attrgetter", "operator.methodcaller"))
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class _Read(msgspec.Struct, frozen=True, kw_only=True, gc=False):
@@ -148,7 +148,7 @@ def _units(statement: Statement, /) -> tuple[tuple[str | int | None, Node, bool]
             return ((statement.line, statement, False),)
 
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorNameReaders(Rule):

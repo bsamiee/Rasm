@@ -21,16 +21,11 @@ from rasm.cli.settings import Folder, Settings
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.telemetry.settings import LogSettings
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 pytestmark = pytest.mark.usefixtures("quiet_telemetry")
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
-
-class _Payload(msgspec.Struct, frozen=True, kw_only=True):
-    label: str
-    folder: str
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class _LogEntry(TypedDict):
@@ -39,9 +34,40 @@ class _LogEntry(TypedDict):
     attributes: dict[str, object]
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
 _LOGS = msgspec.json.Decoder(_LogEntry)
+
+# --- [FIXTURES] -------------------------------------------------------------------------
+
+
+class _Payload(msgspec.Struct, frozen=True, kw_only=True):
+    label: str
+    folder: str
+
+
+@pytest.fixture
+def probe_app() -> App:
+    """Returns a cyclopts probe app."""
+    app = App(name="probe", version="2.4.0")
+
+    @app.command
+    def emit(label: str, suffix: str = "", cache: Annotated[Path, Parameter(parse=False)] = Path(), /) -> Outcome[_Payload]:
+        return Ok(_Payload(label=label + suffix, folder=str(cache)))
+
+    @app.command
+    async def fetch(label: str, *, image: Annotated[Path, Parameter(parse=False)]) -> Outcome[tuple[_Payload, ...]]:
+        await anyio.lowlevel.checkpoint()
+        return Ok((_Payload(label=label, folder=str(image)),))
+
+    @app.command
+    def refuse() -> Outcome[int]:
+        return Error((Fault(reason=Reason.UNREADABLE, subject="input", cause="missing"), Fault(reason=Reason.FAILED, subject="stage", cause="halted")))
+
+    return app
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [FOLDERS]
 
 
 @pytest.mark.parametrize(
@@ -75,6 +101,9 @@ def test_output_dir_routes_media_and_log_but_leaves_per_user_defaults(kind: Fold
 def test_per_user_folder_overrides_expand_tilde_and_ignore_output_dir(kind: Folder, settings: Settings) -> None:
     """`cache_dir`, `state_dir`, and `runtime_dir` expand `~` and take precedence even when `output_dir` is set."""
     assert settings.folder(kind, "probe-tool") == Path("~/custom").expanduser()
+
+
+# --- [INVOCATIONS]
 
 
 @pytest.mark.parametrize("command,label,relative", [("emit", "alpha", "cache"), ("fetch", "beta", "out/image")])
@@ -171,27 +200,3 @@ def test_configuration_faults_exit_with_sysexit_and_stderr(
     captured = capfd.readouterr()
     assert not captured.out
     assert captured.err.startswith(prefix)
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-@pytest.fixture
-def probe_app() -> App:
-    """Returns a cyclopts probe app."""
-    app = App(name="probe", version="2.4.0")
-
-    @app.command
-    def emit(label: str, suffix: str = "", cache: Annotated[Path, Parameter(parse=False)] = Path(), /) -> Outcome[_Payload]:
-        return Ok(_Payload(label=label + suffix, folder=str(cache)))
-
-    @app.command
-    async def fetch(label: str, *, image: Annotated[Path, Parameter(parse=False)]) -> Outcome[tuple[_Payload, ...]]:
-        await anyio.lowlevel.checkpoint()
-        return Ok((_Payload(label=label, folder=str(image)),))
-
-    @app.command
-    def refuse() -> Outcome[int]:
-        return Error((Fault(reason=Reason.UNREADABLE, subject="input", cause="missing"), Fault(reason=Reason.FAILED, subject="stage", cause="halted")))
-
-    return app

@@ -16,6 +16,8 @@ from rasm.editors.drawing.rectangles import Rect
 from rasm.editors.drawing.state import matrices
 from rasm.records.faults import Fault, Outcome, Reason
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def captured(rect: Rect, *, data: gpu.types.Buffer | None = None, slot: int = 0, channels: int = 4) -> Outcome[NDArray[numpy.float32]]:
     """Reads independent top-first float32 pixels from a color attachment."""
@@ -60,5 +62,7 @@ def pixel_frame(target: gpu.types.GPUOffScreen, *, clip: bool = True) -> Generat
         gpu.matrix.load_projection_matrix(Matrix.Translation((-1.0, -1.0, 0.0)) @ Matrix.Diagonal((2.0 / width, 2.0 / height, 1.0, 1.0)))
         yield framebuffer
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["bound_offscreen", "captured", "captured_depth", "pixel_frame"]

@@ -12,6 +12,8 @@ from rasm.materials.surfaces.inputs import product, unit_factor, value_or
 from rasm.materials.surfaces.normals import tangent_normal, uv_frame
 from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector, xyz
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Orientation(msgspec.Struct, frozen=True):
     """Signed GGX stretch with double-angle UV moments or an explicit world tangent."""
@@ -26,6 +28,9 @@ class Orientation(msgspec.Struct, frozen=True):
     def from_tangent(cls, tangent: Term, stretch: Scalar, /, *, rotation_turns: Scalar = 0.0) -> Self:
         """Sets the primary axis in world space, with negative stretch swapping the two widths."""
         return cls(1.0, 0.0, stretch, rotation_turns, tangent)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def aspect_fit(energy: Term, ratio: Term, /) -> tuple[Expr, Expr]:
@@ -76,11 +81,6 @@ def lobe_inputs(
     return bsdf_inputs(kind, ((rough, fitted), (anisotropy, amount), (tangent, _project(axis, value_or(normal, geometry)))))
 
 
-def geometry_normal() -> Expr:
-    """Read the shading normal from the geometry node."""
-    return Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Normal", socket_type=bpy.types.NodeSocketVector)
-
-
 def _project(axis: Term, normal: Term, /) -> Expr:
     return vector("NORMALIZE", vector("CROSS_PRODUCT", normal, vector("CROSS_PRODUCT", axis, normal)))
 
@@ -102,5 +102,12 @@ def _oriented_axis(uv_map: str, tangent: Term, angle: Expr, geometry: Expr, /) -
     _, chart_tangent = uv_frame(uv_map)
     return mixed(vector("LENGTH", chart_tangent) > 0.0, rotated, chart)
 
+
+def geometry_normal() -> Expr:
+    """Read the shading normal from the geometry node."""
+    return Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Normal", socket_type=bpy.types.NodeSocketVector)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Orientation", "geometry_normal"]

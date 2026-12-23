@@ -24,8 +24,12 @@ from rasm.datablocks.rna.paths import defined, definition_at, is_collection, Nat
 from rasm.datablocks.rna.values import assign, converted_value, DTYPES, scalar_value, stored, Value
 from rasm.records.faults import Fault, Outcome, Reason, typed
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 SCRIPTS: Final = tuple(map(Path, bpy.utils.script_paths(use_user=False, user_pref=False, use_system_environment=False)))
 _UNSAVED = frozenset((*bpy.types.ID.bl_rna.properties.values(), bpy.types.ColorManagedViewSettings.bl_rna.properties["white_balance_whitepoint"]))
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, frozen=True, kw_only=True):
@@ -171,7 +175,7 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
                 return tuple(leaf for found in Descriptor.saved(kind) for leaf in Descriptor(root=self.root, owner=self.path, prop=found.prop).leaves(compound, ancestors))
         return (self,) if self.valued() or not entered else ()
 
-    # --- [KINDS]
+    # --- [DEFINITIONS]
 
     @property
     def compound(self) -> bool:
@@ -196,8 +200,6 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
             case _:
                 return not self.prop.is_readonly
 
-    # --- [BOUNDS]
-
     @property
     def meta(self) -> msgspec.Meta:
         """Record constraint of the member: hard range of a number."""
@@ -207,8 +209,6 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
             case _:
                 return msgspec.Meta()
 
-    # --- [VALUES]
-
     @staticmethod
     def dimensions(prop: bpy.types.Property) -> tuple[int, ...]:
         """Returns declared numeric array dimensions, empty for other properties."""
@@ -217,6 +217,8 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
                 return tuple(filter(None, array.array_dimensions))
             case _:
                 return ()
+
+    # --- [ACCESS]
 
     def array(self, owner: Struct) -> bpy.types.bpy_prop_array:
         """Returns the owner's uncoerced array of a numeric array member, raising `TypeError` for any other member."""
@@ -355,9 +357,14 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
                 return str(value)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def is_definition(root: type[Struct] | Native, /) -> TypeIs[type[Struct]]:
     """Distinguishes a static RNA class from a live struct or collection."""
     return isinstance(root, type)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Descriptor"]

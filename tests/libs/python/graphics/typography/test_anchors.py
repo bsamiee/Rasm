@@ -19,11 +19,30 @@ from rasm.typography.rules.plans import planned
 from rasm.typography.shaping.corpus import Corpus
 from rasm.typography.shaping.runs import Binary
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 NASKH = Face(family="Probe", style="Regular", genre=TextNaskh())
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def anchoring(corpus: Corpus) -> Callable[[], Source]:
+    """Returns the plan's anchor rule applied to a fresh copy of an imported probe of the script's required letters, run once so every cache is warm before memray traces."""
+    script = NASKH.genre.script
+    data, rows, _ = probe_font(22, with_features=True, required=(script.stem, script.head, script.teeth, script.dotted))
+    joinings = frozendict({code: (Joining(kind), group) for code, (kind, group) in rows.items()})
+    source = settled(imported(data, NASKH, joinings))
+    rule = next(step for step in planned(NASKH) if isinstance(step, Anchors))
+
+    def applied() -> Source:
+        return settled(rule.applied(msgspec.structs.replace(source), original=Binary(data=data), corpus=corpus, joinings=joinings))
+
+    applied()
+    return applied
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_anchors_move_a_hamza_off_its_neighbour_and_drop_a_kasra_under_a_tail(rebuilt: functools.partial[Source]) -> None:
@@ -106,25 +125,6 @@ def test_anchors_separate_wide_marks_place_ligature_arms_and_propagate_component
     _, mark_part = anchored.named["uni0622"].components
     assert (mark_part.transform[4], mark_part.transform[5]) == (150.0, 700.0)
     assert anchored.named["uni0622"].anchor("top").is_some()
-
-
-# --- [MEMORY]
-
-
-@pytest.fixture(scope="module")
-def anchoring(corpus: Corpus) -> Callable[[], Source]:
-    """Returns the plan's anchor rule applied to a fresh copy of an imported probe of the script's required letters, run once so every cache is warm before memray traces."""
-    script = NASKH.genre.script
-    data, rows, _ = probe_font(22, with_features=True, required=(script.stem, script.head, script.teeth, script.dotted))
-    joinings = frozendict({code: (Joining(kind), group) for code, (kind, group) in rows.items()})
-    source = settled(imported(data, NASKH, joinings))
-    rule = next(step for step in planned(NASKH) if isinstance(step, Anchors))
-
-    def applied() -> Source:
-        return settled(rule.applied(msgspec.structs.replace(source), original=Binary(data=data), corpus=corpus, joinings=joinings))
-
-    applied()
-    return applied
 
 
 @pytest.mark.limit_memory("32 MB")

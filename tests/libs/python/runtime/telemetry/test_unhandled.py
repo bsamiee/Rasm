@@ -15,7 +15,7 @@ from structlog.stdlib import BoundLogger
 
 from rasm.telemetry.entries import unhandled
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 def _raised(error: BaseException, /) -> BaseException:
@@ -29,6 +29,15 @@ class _Collected:
 
     def __del__(self) -> None:
         raise ValueError("finalizer failed")
+
+
+@pytest.fixture
+def held() -> list[type[BaseException]]:
+    """Returns the exception types each hook held before the scope received."""
+    return []
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -113,12 +122,3 @@ def test_a_hook_installed_over_the_scope_stays_and_reaches_the_held_hook_unlogge
     sys.excepthook(type(error), error, error.__traceback__)
     assert sys.excepthook is over
     assert (written.getvalue(), held) == ("", [ValueError])
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-@pytest.fixture
-def held() -> list[type[BaseException]]:
-    """Returns the exception types each hook held before the scope received."""
-    return []

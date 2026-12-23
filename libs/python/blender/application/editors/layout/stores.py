@@ -31,6 +31,8 @@ from rasm.editors.layout.rows import ConditionalRow, Keywords, Layout, realized,
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired, Reason
 from rasm.records.fields import Retention
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Replacement = Callable[[Member], RowContent]
 
 
@@ -42,8 +44,6 @@ class Lock(bpy.types.PropertyGroup):
 
 class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
     """Value sets of an attached form group held as cached snapshots, drawn as the values popover with zero 60Hz `Snapshot.capture`."""
-
-    # --- [STATE]
 
     attachment: Attachment[bpy.types.PropertyGroup]
     host: Option[Member] = NOTHING
@@ -61,6 +61,10 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Attachment the store binds."""
         return (self.attachment,)
+
+    def acquisitions(self, identity: Identity, /) -> Outcome[Acquisitions]:
+        """Acquires the command operators and the preset catalog over the bound attachment."""
+        return self.listing(identity).map(lambda listing: (*self.commands.values(), *listing.to_list()))
 
     def listing(self, identity: Identity) -> Outcome[Option[Listing[Snapshot]]]:
         """Preset catalog over the host the context pointer names, matching presets directly via `Descriptor.read` + `Descriptor.equal`."""
@@ -164,8 +168,6 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
         """Keeps the member's value when presets apply."""
         return self._held(call.identity, call.context).bind(lambda held: held[0].toggled(held[1], call.properties.field)).map(lambda _: Done())
 
-    # --- [STEPS]
-
     def _held(self, identity: Identity, context: bpy.types.Context) -> Outcome[tuple[Attached[bpy.types.PropertyGroup], Host]]:
         """Binds the attachment and reads the host the context pointer names."""
         return self.attachment.bound(identity).bind(lambda attached: hosted(attached, context).map(lambda host: (attached, host)))
@@ -234,11 +236,8 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
 
         seq.iter(drawn_history)(entries)
 
-    # --- [REGISTRATION]
 
-    def acquisitions(self, identity: Identity, /) -> Outcome[Acquisitions]:
-        """Acquires the command operators and the preset catalog over the bound attachment."""
-        return self.listing(identity).map(lambda listing: (*self.commands.values(), *listing.to_list()))
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def hosted(attached: Attached[bpy.types.PropertyGroup], context: bpy.types.Context) -> Outcome[Host]:
@@ -250,5 +249,7 @@ def concluded[V](change: Option[V]) -> Answer:
     """Done for a history move, unchanged past either end."""
     return change.map(lambda _: Done()).default_value(Unchanged(reason="No history entry at offset"))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Replacement", "Store"]

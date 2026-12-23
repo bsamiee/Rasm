@@ -16,6 +16,8 @@ from numpy.typing import NDArray
 from rasm.datablocks.errors import attempt, HostReason
 from rasm.records.faults import Fault, Outcome
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Texture[M] = tuple[gpu.types.GPUTexture, M]
 
 
@@ -62,6 +64,9 @@ class Textures[M]:
         return uploaded(plane).map(published)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def image_texture(image: bpy.types.Image, /) -> Option[gpu.types.GPUTexture]:
     """Returns Blender's shared GPU texture for a populated image."""
     if bpy.app.background or not image.has_data:
@@ -101,5 +106,7 @@ def uploaded(
 
     return ensure_gpu().bind(lambda _: attempt(gpu.types.GPUTexture, transfer))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Texture", "Textures", "ensure_gpu", "image_texture", "uploaded"]

@@ -12,15 +12,19 @@ import pytest
 from rasm.records.trees import Deleted, diff, Inserted, merge, Moved, Owner, Place, reached, Reparametrized, revert, transfer, Tree
 from rasm.testing.bench import clear_type_lookup_cache
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _KEYS = ("k0", "k1", "k2", "k3", "k4", "k5", "k6")
 _FIELDS = ("a", "b", "c")
 
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [GENERATORS]
+
+def _canonical[V, K: Hashable, N: Hashable](tree: Tree[V, K, N]) -> tuple[tuple[K, ...], dict[K, tuple[dict[N, V], tuple[K, ...]]]]:
+    return (tree.roots, {key: (dict(owner.values), owner.children) for key, owner in tree.owners.items()})
+
+
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 @strategies.composite
@@ -34,11 +38,23 @@ def _trees(draw: strategies.DrawFn) -> Tree[int, str, str]:
     )
 
 
-def _canonical[V, K: Hashable, N: Hashable](tree: Tree[V, K, N]) -> tuple[tuple[K, ...], dict[K, tuple[dict[N, V], tuple[K, ...]]]]:
-    return (tree.roots, {key: (dict(owner.values), owner.children) for key, owner in tree.owners.items()})
+@pytest.fixture
+def edited_trees() -> tuple[Tree[int, str, str], Tree[int, str, str], tuple[tuple[str, ...], dict[str, tuple[dict[str, int], tuple[str, ...]]]]]:
+    """Builds the 1,000-owner trees and the expected projection, warming diff and merge before tracing."""
+    keys = tuple(f"n{index:04d}" for index in range(1000))
+    rows = tuple((index, key, keys[index * 4 + 1 : index * 4 + 5]) for index, key in enumerate(keys))
+    before = Tree(roots=keys[:1], rows=tuple((key, Owner(rows=(("a", index),), children=children)) for index, key, children in rows))
+    after = Tree(
+        roots=keys[:1],
+        rows=tuple((key, Owner(rows=(("a", index + 1),), children=children[::-1]) if index % 4 == 0 else Owner(rows=(("a", index),), children=children)) for index, key, children in rows),
+    )
+    merge(before, diff(before, after))
+    return before, after, _canonical(after)
 
 
-# --- [DIFF_AND_MERGE]
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [MERGES]
 
 
 @given(before=_trees(), after=_trees())
@@ -100,7 +116,13 @@ def test_tree_diff_and_merge_handle_chains_deeper_than_twice_recursion_limit() -
     assert _canonical(merge(before, edits)) == _canonical(after)
 
 
-# --- [JOIN_AND_MERGE]
+def test_tree_diff_and_merge_stay_bounded_and_keep_nothing(
+    edited_trees: tuple[Tree[int, str, str], Tree[int, str, str], tuple[tuple[str, ...], dict[str, tuple[dict[str, int], tuple[str, ...]]]]], repeats: int
+) -> None:
+    """Repeated `diff` and `merge` of an edited tree peak under 12 MB and keep no native or Python allocation and no object past each rebuilt tree."""
+    before, after, expected = edited_trees
+    assert all(_canonical(merge(before, diff(before, after))) == expected for _ in range(repeats))
+    clear_type_lookup_cache()
 
 
 def test_tree_joined_and_merged_enforce_asymmetric_precedence() -> None:
@@ -124,7 +146,7 @@ def test_tree_joined_and_merged_enforce_asymmetric_precedence() -> None:
     assert dict(swapped.owners["a"].values) == {"x": 1, "keep": 10, "added": 20}
 
 
-# --- [TRANSFER_AND_REVERT]
+# --- [TRANSFERS]
 
 
 @given(target=_trees(), source=_trees())
@@ -199,29 +221,3 @@ def test_reached_handles_chain_deeper_than_twice_recursion_limit() -> None:
     depth = 2 * sys.getrecursionlimit() + 50
     walked = reached((0,), lambda node: range(node + 1, min(node + 2, depth)))
     assert tuple(walked) == tuple(range(depth))
-
-
-# --- [MEMORY]
-
-
-@pytest.fixture
-def edited_trees() -> tuple[Tree[int, str, str], Tree[int, str, str], tuple[tuple[str, ...], dict[str, tuple[dict[str, int], tuple[str, ...]]]]]:
-    """Builds the 1,000-owner trees and the expected projection, warming diff and merge before tracing."""
-    keys = tuple(f"n{index:04d}" for index in range(1000))
-    rows = tuple((index, key, keys[index * 4 + 1 : index * 4 + 5]) for index, key in enumerate(keys))
-    before = Tree(roots=keys[:1], rows=tuple((key, Owner(rows=(("a", index),), children=children)) for index, key, children in rows))
-    after = Tree(
-        roots=keys[:1],
-        rows=tuple((key, Owner(rows=(("a", index + 1),), children=children[::-1]) if index % 4 == 0 else Owner(rows=(("a", index),), children=children)) for index, key, children in rows),
-    )
-    merge(before, diff(before, after))
-    return before, after, _canonical(after)
-
-
-def test_tree_diff_and_merge_stay_bounded_and_keep_nothing(
-    edited_trees: tuple[Tree[int, str, str], Tree[int, str, str], tuple[tuple[str, ...], dict[str, tuple[dict[str, int], tuple[str, ...]]]]], repeats: int
-) -> None:
-    """Repeated `diff` and `merge` of an edited tree peak under 12 MB and keep no native or Python allocation and no object past each rebuilt tree."""
-    before, after, expected = edited_trees
-    assert all(_canonical(merge(before, diff(before, after))) == expected for _ in range(repeats))
-    clear_type_lookup_cache()

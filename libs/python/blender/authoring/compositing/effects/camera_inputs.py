@@ -17,16 +17,14 @@ from rasm.rasters.geometry.frames import Region
 from rasm.records.faults import Outcome, typed
 from rasm.render_outputs.framing.overscan import FrameSize
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 FRAME_ASPECT: Final = Socket(key="frame_aspect", kind=bpy.types.NodeSocketFloat, description="Pixel aspect", hide_in_modifier=True, default_value=1.0)
-
-
 FRAME_SCALE: Final = Socket(key="frame_scale", kind=bpy.types.NodeSocketFloat, description="Camera share of overscan", hide_in_modifier=True, default_value=1.0)
-
-
 FRAME_METERS: Final = Socket(key="frame_meters", kind=bpy.types.NodeSocketFloat, description="Meters per Blender unit", hide_in_modifier=True, default_value=1.0)
-
-
 FRAME: Final = (FRAME_ASPECT, FRAME_SCALE, FRAME_METERS)
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class CameraFrame(msgspec.Struct, frozen=True, kw_only=True):
@@ -80,6 +78,8 @@ class CameraFrame(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 FRAMING: Final = DerivedInputs(
     of=lambda identity, scene, _entry: CameraFrame.of(identity, scene).map(lambda frame: frame.values),
     sockets=FRAME,
@@ -89,5 +89,6 @@ FRAMING: Final = DerivedInputs(
     ),
 )
 
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["FRAME_ASPECT", "FRAME_METERS", "FRAME_SCALE", "FRAMING", "CameraFrame"]

@@ -18,9 +18,13 @@ from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.multilayer import Layer, Multilayer, Pass, PassRole
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 
-type Plane = NDArray[numpy.float32]
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _BASE: Final = Pass(layer="BaseColor", channels=("R", "G", "B", "opacity"), role=PassRole.COLOR)
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Plane = NDArray[numpy.float32]
 
 
 class MaterialMaps(msgspec.Struct, frozen=True, eq=False, rename="pascal"):
@@ -104,13 +108,13 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False, rename="pascal"):
         return Multilayer.written(path, tuple((field,) for field in values), Storage(), (width, height), {**metadata, _COAT.encode_name: str(self.clear_coat)}, lambda field: Ok(values[field]))
 
 
-# --- [TABLES] ---------------------------------------------------------------------------
-
 _COAT: Final = next(field for field in msgspec.structs.fields(MaterialMaps) if field.type is float)
 _PASSES: Final = tuple(
     (field, _BASE if field.encode_name == _BASE.layer else Pass(layer=field.encode_name, channels=tuple("XYZW"), role=PassRole.DATA))
     for field in msgspec.structs.fields(MaterialMaps)
     if field != _COAT
 )
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["MaterialMaps", "Plane"]

@@ -15,7 +15,14 @@ import pytest
 
 from rasm.telemetry.export import ManualSpanProcessor, provider
 
-# --- [SERVICES] -------------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _names(exporter: InMemorySpanExporter, /) -> list[str]:
+    return [span.name for span in exporter.get_finished_spans()]
+
+
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 class _Refusing(InMemorySpanExporter):
@@ -27,15 +34,11 @@ class _Refusing(InMemorySpanExporter):
         return SpanExportResult.FAILURE
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def _ended(name: str, flags: int = TraceFlags.SAMPLED, /) -> ReadableSpan:
     return ReadableSpan(name, context=SpanContext(trace_id=7, span_id=len(name), is_remote=False, trace_flags=TraceFlags(flags)))
 
 
-def _names(exporter: InMemorySpanExporter, /) -> list[str]:
-    return [span.name for span in exporter.get_finished_spans()]
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_spans_wait_for_a_flush_and_export_in_one_batch(request: pytest.FixtureRequest) -> None:

@@ -38,7 +38,7 @@ from rasm.records.faults import combined, Outcome
 from rasm.records.stores import content_hash, ContentHash
 from rasm.render_sessions.editors.fields import FilePath
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 TILES: Final = Ownership(kind=bpy.types.Image, key="grain_tile", saved=Saved.USED)
 PROCEDURAL: Final = MenuItem(name="Procedural", description="Blue-noise grain standardized into a seamless tile")
@@ -76,7 +76,7 @@ MEDIUM: Final = Socket(key="medium", kind=bpy.types.NodeSocketMenu, description=
 CHROMA: Final = Socket(key="chroma", kind=bpy.types.NodeSocketFloatFactor, description="Per-channel noise share against shared noise")
 GRAIN_CLOCK: Final = InterfacePanel.of(CLOCK.key, Clock(speed=24.0))
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Grain(CompositorRecord, frozen=True, kw_only=True):

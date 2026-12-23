@@ -46,6 +46,13 @@ from rasm.nodes.trees.reconciliation import install_group
 from rasm.rasters.color.processors import called
 from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason, typed
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+ACTIVE_STRIP_PATH: Final[RnaPath] = ("workspace", "sequencer_scene", "sequence_editor", "active_strip")
+FADER: Final = Socket(key="sequencer_fader", kind=bpy.types.NodeSocketFloatFactor, hide_in_modifier=True)
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type CompositorStripHolder = bpy.types.CompositorStrip | bpy.types.SequencerCompositorModifierData
 type StripCollection = bpy.types.StripsTopLevel | bpy.types.StripsMeta
 
@@ -55,12 +62,6 @@ class StripHolder(Enum):
 
     MODIFIER = "Compositor strip modifier on the active strip"
     STRIP = "Compositor strip over the active strip"
-
-
-ACTIVE_STRIP_PATH: Final[RnaPath] = ("workspace", "sequencer_scene", "sequence_editor", "active_strip")
-
-
-FADER: Final = Socket(key="sequencer_fader", kind=bpy.types.NodeSocketFloatFactor, hide_in_modifier=True)
 
 
 class StripChoice(Choice):
@@ -109,10 +110,6 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Command running the chosen standalone effect on the active strip."""
         return Operator(condition=Some(Strips.placeable), form=StripChoice, callbacks=Some(lambda identity: {"kind": Callbacks(items=partial(self.choices, identity))}), run=self.add_strip_effect)
 
-    def choices(self, identity: Identity, _owner: StripChoice, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
-        """Native choices from the actual sequencer scene, logging seed failures."""
-        return option.of_optional(context).bind(identity.telemetry.reported(self.standalone)).map(lambda rows: choices((row.kind, row.title, row.description) for row in rows)).default_value(())
-
     @cached_property
     def menu(self) -> Menu:
         """Menu of every standalone effect, each placing it on the active strip."""
@@ -122,6 +119,10 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             condition=Some(Strips.placeable),
             body=Dropdown(entries=(Layout(builder=Some(lambda identity: Ok((partial(self.menu_drawn, identity),)))),), search=True),
         )
+
+    def choices(self, identity: Identity, _owner: StripChoice, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
+        """Native choices from the actual sequencer scene, logging seed failures."""
+        return option.of_optional(context).bind(identity.telemetry.reported(self.standalone)).map(lambda rows: choices((row.kind, row.title, row.description) for row in rows)).default_value(())
 
     def menu_drawn(self, identity: Identity, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
         """Draws the scene's standalone effects after their seed and pass requirements resolve."""
@@ -165,6 +166,9 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             Append(target=SEQUENCER_MT_modifier_add, rows=(Opens(target=PopupTarget(self.menu.key, PopupKind.MENU)),)),
             save_effect,
         )
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def strip_ownership(owner: Ownership[bpy.types.NodeTree], holder: StripHolder, /) -> Ownership[bpy.types.NodeTree]:
@@ -230,5 +234,7 @@ def sequencer_node_editor_state() -> Outcome[EditorState]:
     """Selects the Sequencer compositor in a node editor."""
     return EditorState.of(bpy.types.SpaceNodeEditor, {("node_tree_sub_type",): "SEQUENCER"})
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["CompositorStripHolder", "EffectStripPlacement", "Strips", "placed_compositor", "placed_effect", "sequencer_compositor_groups", "sequencer_node_editor_state"]

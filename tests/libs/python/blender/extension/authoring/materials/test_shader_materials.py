@@ -30,6 +30,30 @@ from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.nodes.trees.editing import tree_of
 from rasm.testing.outcomes import settled
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Receiver = tuple[bpy.types.Object, bpy.types.Material, bpy.types.MeshUVLoopLayer]
+
+# --- [FIXTURES] -------------------------------------------------------------------------
+
+
+@pytest.fixture
+def receiver_uv(scene: bpy.types.Scene) -> Receiver:
+    """Create a quad covering one UV tile."""
+    receiver, _ = emission_plane(scene, size=2.0, name="Receiver")
+    mesh, material = receiver.data, receiver.active_material
+    assert isinstance(mesh, bpy.types.Mesh)
+    assert material is not None
+    uv = mesh.uv_layers.new(do_init=False)
+    assert uv is not None
+    uv.uv.foreach_set("vector", (0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0))
+    return receiver, material, uv
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [BINDINGS]
+
 
 def test_rebuilding_one_openpbr_material_preserves_the_others_texture_bindings(identity: Identity, scene: bpy.types.Scene) -> None:
     """Keep per-material images and native relief controls after a rebuild."""
@@ -76,20 +100,7 @@ def test_texture_set_retains_one_tiled_image_and_its_editable_bindings(identity:
     assert link.from_node.image == image
 
 
-type Receiver = tuple[bpy.types.Object, bpy.types.Material, bpy.types.MeshUVLoopLayer]
-
-
-@pytest.fixture
-def receiver_uv(scene: bpy.types.Scene) -> Receiver:
-    """Create a quad covering one UV tile."""
-    receiver, _ = emission_plane(scene, size=2.0, name="Receiver")
-    mesh, material = receiver.data, receiver.active_material
-    assert isinstance(mesh, bpy.types.Mesh)
-    assert material is not None
-    uv = mesh.uv_layers.new(do_init=False)
-    assert uv is not None
-    uv.uv.foreach_set("vector", (0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0))
-    return receiver, material, uv
+# --- [BAKING]
 
 
 def test_bake_reads_named_uv_and_restores_shared_material(scene: bpy.types.Scene, receiver_uv: Receiver) -> None:
@@ -140,6 +151,9 @@ def test_bake_resolves_signed_output_after_artist_renames_a_shared_panel_key(ide
     settled(keys.socket("height_m", side="OUTPUT")).name = "Wear"
     maps = settled(bake_maps(bpy.context, receiver, {"height_m": Bake(image=(26, 13))}, uv_map=uv.name, namespace=identity.manifest.id, groups={material: group}))
     numpy.testing.assert_allclose(settled(pixels(maps["height_m"]))[..., :3], depth)
+
+
+# --- [WEATHERING]
 
 
 def test_deposited_mask_stays_on_receiver(identity: Identity, linked: Callable[[bpy.types.Mesh | bpy.types.Curve], bpy.types.Object]) -> None:

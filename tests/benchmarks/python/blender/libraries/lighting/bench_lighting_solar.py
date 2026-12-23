@@ -11,7 +11,11 @@ from rasm.lighting.solar import Site, SunPaths
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 _SITE = Site(latitude=math.radians(39.742476), longitude=math.radians(-105.1786), zone="America/Denver")
+
+# --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("year", [2026, 2028], ids="site=golden-year={}".format)

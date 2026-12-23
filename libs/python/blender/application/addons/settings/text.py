@@ -18,16 +18,14 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import joined, Outcome
 from rasm.records.fields import label
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class TextRecord[G: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
     """Window manager form group saved as a snapshot in an owned fake-user text block."""
 
-    # --- [STATE]
-
     key: Key
     form: type[G]
-
-    # --- [STORAGE]
 
     @property
     def attachment(self) -> Attachment[G]:
@@ -57,8 +55,6 @@ class TextRecord[G: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_onl
 
         return Snapshot.capture(attached.struct(manager)).bind(written)
 
-    # --- [REGISTRATION]
-
     def acquisitions(self, identity: Identity) -> Acquisitions:
         """Keep the working copy synchronized across file loads and saves."""
         attachment = self.attachment
@@ -77,5 +73,7 @@ class TextRecord[G: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_onl
             Timer(body=lambda: session(started).map(lambda _: NOTHING)),
         )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["TextRecord"]

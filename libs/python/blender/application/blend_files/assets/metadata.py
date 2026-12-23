@@ -19,6 +19,8 @@ from rasm.records.faults import Fault, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class AssetMark(msgspec.Struct, frozen=True, kw_only=True):
     """Asset metadata under extension key, omitted text fields leaving existing host metadata in place."""
@@ -93,5 +95,7 @@ class AssetMark(msgspec.Struct, frozen=True, kw_only=True):
             except (ReferenceError, RuntimeError, TypeError) as error:
                 return Error(Fault.of(HostReason.REFUSED, block, error))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["AssetMark"]

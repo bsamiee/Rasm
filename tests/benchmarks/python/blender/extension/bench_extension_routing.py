@@ -16,6 +16,8 @@ from rasm.render_outputs.view_layers.passes import Derived, Family
 from rasm.testing.bench import BenchmarkFixture, digest_bytes
 from rasm.testing.outcomes import settled
 
+# --- [BENCHMARKS] -----------------------------------------------------------------------
+
 
 def test_view_layer_split_edited(benchmark: BenchmarkFixture, registered: Registered, scene: bpy.types.Scene, render_output_dir: Path) -> None:
     """Time pass routing when one delivery changes from layered to separate EXRs."""

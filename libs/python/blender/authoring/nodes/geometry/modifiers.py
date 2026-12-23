@@ -26,6 +26,8 @@ from rasm.records.faults import completed, Fault, Outcome, typed
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def attach_modifier(
     group: NodeGroup | bpy.types.GeometryNodeTree,
@@ -84,5 +86,7 @@ def execute_tool(
         )
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["attach_modifier", "execute_tool"]

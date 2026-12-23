@@ -12,7 +12,7 @@ from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Name
 from rasm.typography.faces.declaration import Face, Genres, OrnamentFace
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 # --- [FACES]
 
@@ -30,7 +30,6 @@ class _Ornament(OrnamentFace, frozen=True, kw_only=True):
 
 
 type Faces = _Text | _Ornament
-
 
 # --- [SETS]
 

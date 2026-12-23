@@ -51,8 +51,7 @@ from rasm.render_sessions.staging.preview import captured_input
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-
-type PendingReads = tuple[dict[Handle[bpy.types.Scene], PendingRead], Callable[[Handle[bpy.types.Scene], PendingRead, ImageFile], None]]
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Measure(Protocol):
@@ -79,6 +78,9 @@ class PendingRead(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     encoding: Option[PyOpenColorIO.Processor]
     region: Option[Region]
     consume: Callable[[Identity, bpy.types.Scene, bpy.types.SceneCompositorEffect, ImageFile], Outcome[Option[str]]]
+
+
+type PendingReads = tuple[dict[Handle[bpy.types.Scene], PendingRead], Callable[[Handle[bpy.types.Scene], PendingRead, ImageFile], None]]
 
 
 class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
@@ -281,6 +283,9 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 pass
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def viewer_image(scene: bpy.types.Scene, context: bpy.types.Context | None = None) -> Option[bpy.types.Image]:
     """Resolve the active viewer image from the editor and scene."""
     from_space = option.of_optional(context).bind(lambda ctx: option.of_optional(try_downcast(bpy.types.SpaceImageEditor, ctx.space_data))).bind(lambda space: render_viewer_image(scene, space))
@@ -321,6 +326,10 @@ def connected_viewer(identity: Identity, entry: bpy.types.SceneCompositorEffect,
         ).bind(lambda node: written(entry, ("is_active",), value=True).bind(lambda _: written(tree.nodes, ("active",), node)).map(lambda _: None))
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 READ: Final = ViewerRead()
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["READ", "ViewTarget", "ViewerRead", "Viewers", "viewer_image"]

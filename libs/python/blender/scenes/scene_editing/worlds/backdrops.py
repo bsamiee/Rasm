@@ -15,6 +15,8 @@ from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.interfaces.records import item_key
 from rasm.scene_editing.worlds.atmosphere import Sky, SKY_FIELDS, SKY_TYPE
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class BackdropSource(Enum):
     """World source of a ray slot beside the Sky Texture types, valued by its label and description."""
@@ -84,6 +86,9 @@ class Environment(bpy.types.PropertyGroup):
     transmission: Annotated[Backdrop, bpy.props.PointerProperty(type=Backdrop, name="Transmission")]
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def active_slots(environment: Environment) -> tuple[tuple[RaySlot, Backdrop], ...]:
     """Returns lighting and enabled overrides in shading order."""
     slots = (
@@ -94,5 +99,7 @@ def active_slots(environment: Environment) -> tuple[tuple[RaySlot, Backdrop], ..
     )
     return tuple((slot, backdrop) for slot, shown, backdrop in slots if shown)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Backdrop", "BackdropSource", "Environment"]

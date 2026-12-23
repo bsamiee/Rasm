@@ -16,10 +16,13 @@ from rasm.render_jobs.queues.notices import Endpoint, Listener
 from rasm.render_jobs.workers.supervision import LocalMachine
 from rasm.render_jobs.workers.targets import JobFile, Renderon, Target
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 TARGET_CHOICES: Final = case_choices(Target)
 
-
 DEFAULT_TARGET: Final = TARGET_CHOICES[0][4]
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Queued(bpy.types.PropertyGroup):
@@ -90,5 +93,7 @@ class QueuePreferences(bpy.types.PropertyGroup):
         """Heartbeat age past which a run reads as stopped."""
         return datetime.timedelta(seconds=self.interval * self.misses)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["QueuePreferences", "Queued"]

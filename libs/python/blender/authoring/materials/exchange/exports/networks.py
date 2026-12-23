@@ -14,6 +14,8 @@ from rasm.textures.materialx.documents import materialx_library
 
 mtlx = import_module("pxr.UsdMtlx")
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class ShaderNetwork(Struct, frozen=True):
     """Shaders authored directly beneath one prim.
@@ -54,15 +56,15 @@ class ShaderNetwork(Struct, frozen=True):
         return self.output(self.shader(identifier, **(positional | inputs)))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def library_node(identifier: str, /) -> NodeDef:
     """Finds a node definition of the MaterialX library."""
     declaration = materialx_library().getNodeDef(identifier)
     if declaration is None:
         raise MaterialXError(identifier, "MaterialX declaration unavailable")
     return declaration
-
-
-# --- [PORTS]
 
 
 def property_type(prop: object, /) -> object:
@@ -82,9 +84,6 @@ def supply(port: object, value: object, /) -> None:
         connect(port, value)
     elif not shade.Input.Set(port, value):
         raise MaterialXError(shade.Input.GetAttr(port).GetPath(), value)
-
-
-# --- [MATERIALS]
 
 
 def prune_material(material: object, /, *, retain_materialx: bool) -> None:
@@ -108,5 +107,7 @@ def prune_material(material: object, /, *, retain_materialx: bool) -> None:
         if child.GetPath() not in live and (child.IsA(shade.Shader) or child.IsA(shade.NodeGraph)) and not child.GetChildren():
             stage.RemovePrim(child.GetPath())
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

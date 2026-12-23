@@ -39,6 +39,8 @@ from rasm.render_sessions.queues.records import no_trailing, PrepareArguments, R
 from rasm.render_sessions.queues.reservations import reserved
 from rasm.render_sessions.staging.render import StagedRender
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tuple[str, ...]) -> Outcome[int]:
     """Writes each scope's job file and records its submission or refusal."""
@@ -199,5 +201,7 @@ def blend_digest(path: Path) -> bytes:
     with path.open("rb") as stream:
         return file_digest(stream, "sha256").digest()
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

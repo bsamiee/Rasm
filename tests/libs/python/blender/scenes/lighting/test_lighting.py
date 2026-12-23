@@ -16,6 +16,8 @@ from rasm.lighting.rigs.presets import RIGS
 from rasm.rasters.analysis.lighting import Lighting, LightingReading, PaletteEntry
 from rasm.testing.outcomes import refused, settled
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 def _reading(
     *,
@@ -45,6 +47,8 @@ def _reading(
         palette=palette,
     )
 
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 # --- [RADIOMETRY]
 
@@ -83,7 +87,12 @@ def test_light_direction_and_location_match_spherical_axes(azimuth: float, eleva
     assert placed.location == pytest.approx(tuple(4.5 * component for component in expected), abs=1e-12)
 
 
-# --- [MATCHED_LAYOUT]
+def test_placed_light_power_overflow_returns_overflow_fault() -> None:
+    """Float64 overflow in radiant power computation returns a `LightingReason.OVERFLOW` fault."""
+    assert len(refused(PlacedLight(light=Light(emitter=Point()), reach=1e200, irradiance=1e200).power, LightingReason.OVERFLOW)) == 1
+
+
+# --- [LAYOUTS]
 
 
 @pytest.mark.parametrize("hardness", [0.0, -0.5])
@@ -142,6 +151,9 @@ def test_accents_map_palette_past_key_and_respect_light_count() -> None:
     ]
 
 
+# --- [PLACEMENTS]
+
+
 @pytest.mark.parametrize("ambient, world_radiance", [(None, ()), (2.0, (8.0 / math.pi, 1.0, 1.0, 1.0))])
 def test_matched_rig_delivers_irradiance_and_optional_world(ocio_config: PyOpenColorIO.Config, ambient: float | None, world_radiance: tuple[float, ...]) -> None:
     """A block of light spanning one quarter of the frame yields a two-stop contrast and exact world radiance."""
@@ -156,9 +168,6 @@ def test_matched_rig_delivers_irradiance_and_optional_world(ocio_config: PyOpenC
     assert (math.hypot(*key.location), math.hypot(*fill.location)) == pytest.approx((6.0, 6.0))
     assert (key.irradiance, fill.irradiance) == pytest.approx((8.0, 4.0))
     assert tuple(component for world in placed.background.to_list() for component in (world.strength, *world.color)) == pytest.approx(world_radiance, abs=1e-6)
-
-
-# --- [PLACEMENTS_AND_GRADING]
 
 
 def test_layout_dispatch_handles_absent_reading(ocio_config: PyOpenColorIO.Config) -> None:
@@ -209,14 +218,6 @@ def test_color_strength_and_saturation_transform_light_colors(ocio_config: PyOpe
 def test_scaling_overflow_returns_overflow_fault(ocio_config: PyOpenColorIO.Config, rig: Rig, radius: float) -> None:
     """Float64 overflow in reach, light irradiance, or world strength returns a `LightingReason.OVERFLOW` fault."""
     assert refused(rig.placements(ocio_config, radius, NOTHING), LightingReason.OVERFLOW)[0].reason is LightingReason.OVERFLOW
-
-
-def test_placed_light_power_overflow_returns_overflow_fault() -> None:
-    """Float64 overflow in radiant power computation returns a `LightingReason.OVERFLOW` fault."""
-    assert len(refused(PlacedLight(light=Light(emitter=Point()), reach=1e200, irradiance=1e200).power, LightingReason.OVERFLOW)) == 1
-
-
-# --- [PRESETS]
 
 
 @pytest.mark.parametrize("name, rig", list(RIGS.items()))

@@ -55,27 +55,7 @@ from rasm.nodes.interfaces.records import item_key
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type Point = Annotated[Expr, bpy.types.NodeSocketVector]
-
-
-class Growth(Enum):
-    """Point a bar fills from toward its completion share."""
-
-    START = auto()
-    CENTER = auto()
-    EDGES = auto()
-
-
-class CellPattern(Enum):
-    """Alternating or seeded colors of lattice cells."""
-
-    CHECKER = auto()
-    RANDOM = auto()
-
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 # --- [SIZES]
 
@@ -87,7 +67,6 @@ EXPONENT: Final = Socket(key="exponent", kind=bpy.types.NodeSocketFloat, descrip
 # --- [PRIMITIVES]
 
 COMPLETION: Final = Socket(key="completion", kind=bpy.types.NodeSocketFloatFactor, description="Filled share of bar", default_value=0.5)
-GROWTH: Final = Socket(key="growth", kind=bpy.types.NodeSocketMenu, description="Point the fill grows from", default_value=MenuItem.of(Growth.START).name, items=MenuItems.of(Growth).items)
 CELL_WIDTH: Final = Socket(key="cell_width", kind=bpy.types.NodeSocketFloat, description="Horizontal spacing over greater frame side", min_value=0.0, default_value=0.1)
 CELL_HEIGHT: Final = Socket(key="cell_height", kind=bpy.types.NodeSocketFloat, description="Vertical spacing over greater frame side", min_value=0.0, default_value=0.1)
 LINE: Final = Socket(key="line", kind=bpy.types.NodeSocketFloat, description="Line width over greater frame side", min_value=0.0, default_value=0.002)
@@ -137,9 +116,6 @@ SEGMENT: Final = InterfacePanel.of(
     ),
     description="Round-capped line drawn between two shares of its length",
 )
-BAR: Final = InterfacePanel.of(
-    "bar", Interface(inputs=(WIDTH, HEIGHT, ROUNDNESS, COMPLETION, GROWTH)).defaulted({WIDTH.key: 0.8, HEIGHT.key: 0.05}), description="Rounded box filled to a completion share"
-)
 GRID_LINES: Final = InterfacePanel.of("grid", GRID, description="Lattice lines through figure position, every second course shifted")
 POLYGON: Final = InterfacePanel.of(
     "polygon",
@@ -154,15 +130,12 @@ POLYGON: Final = InterfacePanel.of(
     description="Regular polygon or inset star with rounded vertices",
 )
 RING: Final = InterfacePanel.of("ring", Interface(inputs=(WIDTH, HEIGHT, EXPONENT, BAND)), description="Band inside a superellipse boundary")
-PRIMITIVES: Final = Interface(panels=(BOX, ELLIPSE, TRIANGLE, CROSS, HEART, SEGMENT, BAR, GRID_LINES, POLYGON, RING))
 
 # --- [FIGURES]
 
-PRIMITIVE: Final = Socket(key="primitive", kind=bpy.types.NodeSocketMenu, description="Figure drawn about position", items=PRIMITIVES.menu.items)
 POSITION: Final = Socket(key="position", kind=bpy.types.NodeSocketVector2D, description="Center in frame fractions", default_value=(0.5, 0.5))
 ROTATION: Final = Socket(key="rotation", kind=bpy.types.NodeSocketFloatAngle, description="Counterclockwise turn about position")
 FIT: Final = Socket(key="fit_short_side", kind=bpy.types.NodeSocketBool, description="Measure lengths against shorter frame side")
-PLACEMENT: Final = Interface(inputs=(PRIMITIVE, POSITION, ROTATION, FIT), panels=PRIMITIVES.panels)
 
 # --- [REGIONS]
 
@@ -243,13 +216,6 @@ TOP_LEFT: Final = Socket(key="top_left", kind=bpy.types.NodeSocketColor, descrip
 TOP_RIGHT: Final = Socket(key="top_right", kind=bpy.types.NodeSocketColor, description="Scene-linear top right color", default_value=(0.0, 0.0, 0.0, 1.0))
 BOTTOM_RIGHT: Final = Socket(key="bottom_right", kind=bpy.types.NodeSocketColor, description="Scene-linear bottom right color", default_value=(1.0, 1.0, 1.0, 1.0))
 BOTTOM_LEFT: Final = Socket(key="bottom_left", kind=bpy.types.NodeSocketColor, description="Scene-linear bottom left color", default_value=(0.0, 0.0, 0.0, 1.0))
-PATTERN: Final = Socket(
-    key="pattern",
-    kind=bpy.types.NodeSocketMenu,
-    description="Cell colors alternating or drawn from the seed",
-    default_value=MenuItem.of(CellPattern.CHECKER).name,
-    items=MenuItems.of(CellPattern).items,
-)
 FIRST: Final = Socket(key="first", kind=bpy.types.NodeSocketColor, description="Scene-linear first cell color", default_value=(0.0, 0.0, 0.0, 1.0))
 SECOND: Final = Socket(key="second", kind=bpy.types.NodeSocketColor, description="Scene-linear second cell color", default_value=(1.0, 1.0, 1.0, 1.0))
 MORTAR: Final = Socket(key="mortar_color", kind=bpy.types.NodeSocketColor, description="Scene-linear mortar color", default_value=(1.0, 1.0, 1.0, 1.0))
@@ -259,12 +225,8 @@ GRADIENT: Final = InterfacePanel.of("gradient", Interface(inputs=(GEOMETRY, EXTE
 CORNERS: Final = InterfacePanel.of(
     "corners", Interface(inputs=(TOP_LEFT, TOP_RIGHT, BOTTOM_RIGHT, BOTTOM_LEFT)), description="Four scene-linear corner colors interpolated across frame with smootherstep"
 )
-CELLS: Final = InterfacePanel.of("cells", Interface(inputs=(PATTERN, FIRST, SECOND, MORTAR, SEED), panels=(LATTICE,)), description="Alternating or seeded cell colors with separate mortar color")
-PAINTS: Final = Interface(panels=(SOLID, GRADIENT, CORNERS, CELLS))
-PAINT: Final = Socket(key="paint", kind=bpy.types.NodeSocketMenu, description="Fill paint", default_value=SOLID.title, items=PAINTS.menu.items)
-FILL: Final = InterfacePanel.of("fill", Interface(inputs=(PAINT,), panels=PAINTS.panels), description="Color covering field", toggle=Some(True))
 
-# --- [OUTLINE]
+# --- [EDGES]
 
 RING_WIDTH: Final = Socket(key="width", kind=bpy.types.NodeSocketFloat, description="Ring width over greater frame side", min_value=0.0, default_value=0.01)
 GAP: Final = Socket(key="offset", kind=bpy.types.NodeSocketFloat, description="Gap between region and ring over greater frame side", min_value=0.0)
@@ -275,13 +237,40 @@ SOFTNESS: Final = Socket(key="softness", kind=bpy.types.NodeSocketFloat, descrip
 ROUGHNESS: Final = Socket(key="roughness", kind=bpy.types.NodeSocketFloat, description="Edge displacement amplitude", min_value=0.0)
 INVERT: Final = Socket(key="invert", kind=bpy.types.NodeSocketBool, description="Fill outside field")
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Point = Annotated[Expr, bpy.types.NodeSocketVector]
+
+
+class Growth(Enum):
+    """Point a bar fills from toward its completion share."""
+
+    START = auto()
+    CENTER = auto()
+    EDGES = auto()
+
+
+GROWTH: Final = Socket(key="growth", kind=bpy.types.NodeSocketMenu, description="Point the fill grows from", default_value=MenuItem.of(Growth.START).name, items=MenuItems.of(Growth).items)
+
+
+class CellPattern(Enum):
+    """Alternating or seeded colors of lattice cells."""
+
+    CHECKER = auto()
+    RANDOM = auto()
+
+
+PATTERN: Final = Socket(
+    key="pattern",
+    kind=bpy.types.NodeSocketMenu,
+    description="Cell colors alternating or drawn from the seed",
+    default_value=MenuItem.of(CellPattern.CHECKER).name,
+    items=MenuItems.of(CellPattern).items,
+)
 
 
 class Shapes(CompositorRecord, frozen=True, kw_only=True):
     """Paints distance-field shapes and gradients over frame with their light, holding the bolt depth and forks, the gradient ramp, the edge noise, and the emitted spectrum."""
-
-    # --- [SETTINGS]
 
     depth: Annotated[int, msgspec.Meta(ge=1)] = 5
     branches: Annotated[int, msgspec.Meta(ge=0)] = 3
@@ -289,11 +278,7 @@ class Shapes(CompositorRecord, frozen=True, kw_only=True):
     edge_noise: Basis = Perlin(texture=Noise(noise_dimensions="4D", noise_type="RIDGED_MULTIFRACTAL", scale=2.5, detail=15.0, roughness=0.9, gain=74.5, distortion=1.9))
     emission: Emission = Emission(spectrum=Tint())
 
-    # --- [RENDERING]
-
     requested = staticmethod(precise)
-
-    # --- [LIGHT]
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
@@ -393,15 +378,12 @@ class Shapes(CompositorRecord, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [PANELS]
+# --- [FIGURES]
 
 
 def figure(key: str, primitive: InterfacePanel, description: str, position: tuple[float, float] = (0.5, 0.5)) -> InterfacePanel:
     """Figure panel at `key`: its primitive menu defaulting to `primitive`, its placement, and one panel per primitive."""
     return InterfacePanel.of(key, PLACEMENT.defaulted({PRIMITIVE.key: primitive.title, POSITION.key: position}), description=description)
-
-
-# --- [FIELDS]
 
 
 def figured(shell: GraphInputs, frame: FrameSpace, *path: Step) -> Bounded:
@@ -465,6 +447,17 @@ def channel(depth: int) -> Group[[Point, Point, Point, Point, Scalar, Scalar, Sc
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
+BAR: Final = InterfacePanel.of(
+    "bar", Interface(inputs=(WIDTH, HEIGHT, ROUNDNESS, COMPLETION, GROWTH)).defaulted({WIDTH.key: 0.8, HEIGHT.key: 0.05}), description="Rounded box filled to a completion share"
+)
+PRIMITIVES: Final = Interface(panels=(BOX, ELLIPSE, TRIANGLE, CROSS, HEART, SEGMENT, BAR, GRID_LINES, POLYGON, RING))
+
+PRIMITIVE: Final = Socket(key="primitive", kind=bpy.types.NodeSocketMenu, description="Figure drawn about position", items=PRIMITIVES.menu.items)
+PLACEMENT: Final = Interface(inputs=(PRIMITIVE, POSITION, ROTATION, FIT), panels=PRIMITIVES.panels)
+CELLS: Final = InterfacePanel.of("cells", Interface(inputs=(PATTERN, FIRST, SECOND, MORTAR, SEED), panels=(LATTICE,)), description="Alternating or seeded cell colors with separate mortar color")
+PAINTS: Final = Interface(panels=(SOLID, GRADIENT, CORNERS, CELLS))
+PAINT: Final = Socket(key="paint", kind=bpy.types.NodeSocketMenu, description="Fill paint", default_value=SOLID.title, items=PAINTS.menu.items)
+FILL: Final = InterfacePanel.of("fill", Interface(inputs=(PAINT,), panels=PAINTS.panels), description="Color covering field", toggle=Some(True))
 FIGURE: Final = figure("figure", ELLIPSE, "Primitive placed and turned on frame")
 BASE: Final = figure("base", BOX, "First figure to combine")
 CUTTER: Final = figure("cutter", ELLIPSE, "Figure joined with base", (0.6, 0.5))

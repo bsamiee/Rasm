@@ -2,6 +2,8 @@
 
 from enum import StrEnum
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class JobReason(StrEnum):
     """Queue ownership and worker failures."""
@@ -10,5 +12,7 @@ class JobReason(StrEnum):
     CANCELLED = "{subject} was cancelled ({member})"
     UNREACHABLE = "{subject} cannot reach {member}"
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["JobReason"]

@@ -11,7 +11,9 @@ from rasm.rasters.geometry.apertures import Aperture
 from rasm.rasters.geometry.arithmetic import ARRAYS
 from rasm.rasters.geometry.lenses import fringed, Radial, ThinLens
 
-# --- [APERTURE]
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [APERTURES]
 
 
 @pytest.mark.parametrize("blades", [3, 4, 5, 6, 8])
@@ -95,7 +97,7 @@ def test_aperture_closed_obstruction_and_zero_radius_kernel_boundaries() -> None
     assert not numpy.allclose(psf_chroma[..., 0], psf_chroma[..., 2])
 
 
-# --- [RADIAL_DISTORTION]
+# --- [LENSES]
 
 
 @given(
@@ -124,9 +126,6 @@ def test_radial_zero_coverage_outside_real_branch_and_fitted_pins_edges_and_corn
     fitted = Radial.fitted(numpy.array([0.25]), crop, 2 / 3, ARRAYS, aspect=1.5)
     point = numpy.array([1.0]), numpy.array([t]), numpy.array([1.0])
     numpy.testing.assert_allclose(fitted.to_lens(point, ARRAYS), point, atol=1e-12)
-
-
-# --- [THIN_LENS_AND_FRINGES]
 
 
 def test_thin_lens_confusion_matches_closed_form_and_focus_at_focal_length_is_infinite() -> None:

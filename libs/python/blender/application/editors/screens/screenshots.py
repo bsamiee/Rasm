@@ -8,7 +8,11 @@ from rasm.datablocks.errors import attempt
 from rasm.editors.drawing.rectangles import Rect
 from rasm.records.faults import Outcome, typed
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type ScreenRegion = tuple[tuple[int, int], tuple[int, int]]
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def window_screenshot(window: bpy.types.Window, *, region: ScreenRegion | Rect | None = None, use_alpha: bool = False) -> Outcome[memoryview]:
@@ -18,5 +22,7 @@ def window_screenshot(window: bpy.types.Window, *, region: ScreenRegion | Rect |
         region = (x, y), (x + width, y + height)
     return attempt(window, window.screenshot, region=region, use_alpha=use_alpha).bind(partial(typed, memoryview, window))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ScreenRegion", "window_screenshot"]

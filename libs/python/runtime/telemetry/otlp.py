@@ -7,7 +7,7 @@ from types import MappingProxyType
 from opentelemetry.exporter.otlp.common import http
 from opentelemetry.exporter.otlp.proto.http import Compression, trace_exporter
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

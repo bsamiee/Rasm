@@ -32,6 +32,8 @@ from rasm.records.fields import Case
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Keys(Case, frozen=True, kw_only=True):
     """Desired frame and value pairs. A merge keeps frames outside the supplied points."""
@@ -69,6 +71,39 @@ class Animation[S: Keys | Driven = Keys | Driven](msgspec.Struct, frozen=True, k
     def clear(self, block: Struct, *, slot: bpy.types.ActionSlot | None = None) -> Outcome[None]:
         """Removes a curve from the explicit or assigned slot, or the ID's drivers."""
         return _channel(block, self.path).bind(lambda found: _cleared(found, slot, driven=isinstance(self.source, Driven)))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _channel(owner: Native, path: RnaPath, /) -> Outcome[tuple[bpy.types.ID, str, int]]:
+    return Descriptor.located(owner, path).bind(lambda found: _addressed(*found).to_result_with(lambda: Fault.of(Reason.ABSENT, owner, member=rna(path))))
+
+
+def _addressed(owner: Native, descriptor: Descriptor, /) -> Option[tuple[bpy.types.ID, str, int]]:
+    """Returns an animatable member's native ID, property path and flat channel index."""
+    match owner:
+        case bpy.types.bpy_struct(id_data=bpy.types.ID() as block) if descriptor.prop.is_animatable and bool(descriptor.coordinates) == bool(Descriptor.dimensions(descriptor.prop)):
+            return id_path(owner).map(lambda path: (block, rna((*path, descriptor.prop.identifier)), descriptor.array_index.default_value(0)))
+        case _:
+            return NOTHING
+
+
+def _curves(owner: bpy.types.ID, slot: bpy.types.ActionSlot | None, /, *, driven: bool = False) -> bpy.types.ActionChannelbagFCurves | bpy.types.AnimDataDrivers | None:
+    match driven, slot:
+        case True, bpy.types.ActionSlot():
+            raise TypeError(slot, Driven)
+        case _, bpy.types.ActionSlot():
+            bag = anim_utils.action_get_channelbag_for_slot(slot_action(owner, slot), slot)
+        case _:
+            data = struct_at(owner, ("animation_data",), bpy.types.AnimData).to_optional()
+            if driven:
+                return None if data is None else data.drivers
+            bag = anim_utils.animdata_get_channelbag_for_assigned_slot(data)
+    return None if bag is None else bag.fcurves
+
+
+# --- [EDITING]
 
 
 def keyed(channels: Iterable[tuple[Struct, Animation[Keys]]], /, *, slot: bpy.types.ActionSlot | None = None) -> Outcome[bool]:
@@ -110,48 +145,6 @@ def _animated[S: Keys | Driven](channels: Iterable[tuple[Struct, Animation[S]]],
             return retained(accumulated(starmap(edit_owner, grouped.items())).map(any), rollback)
 
     return accumulated(_channel(owner, edit.path).map(lambda address: (address, edit)) for owner, edit in channels).bind(written_batch)
-
-
-def clear_keys(owner: Struct, paths: Iterable[RnaPath], /, *, slot: bpy.types.ActionSlot | None = None) -> Outcome[None]:
-    """Removes selected keyed channels by their RNA paths."""
-    return accumulated(_channel(owner, path).bind(lambda found: _cleared(found, slot)) for path in paths).map(lambda _: None)
-
-
-def _addressed(owner: Native, descriptor: Descriptor, /) -> Option[tuple[bpy.types.ID, str, int]]:
-    """Returns an animatable member's native ID, property path and flat channel index."""
-    match owner:
-        case bpy.types.bpy_struct(id_data=bpy.types.ID() as block) if descriptor.prop.is_animatable and bool(descriptor.coordinates) == bool(Descriptor.dimensions(descriptor.prop)):
-            return id_path(owner).map(lambda path: (block, rna((*path, descriptor.prop.identifier)), descriptor.array_index.default_value(0)))
-        case _:
-            return NOTHING
-
-
-def _channel(owner: Native, path: RnaPath, /) -> Outcome[tuple[bpy.types.ID, str, int]]:
-    return Descriptor.located(owner, path).bind(lambda found: _addressed(*found).to_result_with(lambda: Fault.of(Reason.ABSENT, owner, member=rna(path))))
-
-
-def _curves(owner: bpy.types.ID, slot: bpy.types.ActionSlot | None, /, *, driven: bool = False) -> bpy.types.ActionChannelbagFCurves | bpy.types.AnimDataDrivers | None:
-    match driven, slot:
-        case True, bpy.types.ActionSlot():
-            raise TypeError(slot, Driven)
-        case _, bpy.types.ActionSlot():
-            bag = anim_utils.action_get_channelbag_for_slot(slot_action(owner, slot), slot)
-        case _:
-            data = struct_at(owner, ("animation_data",), bpy.types.AnimData).to_optional()
-            if driven:
-                return None if data is None else data.drivers
-            bag = anim_utils.animdata_get_channelbag_for_assigned_slot(data)
-    return None if bag is None else bag.fcurves
-
-
-def _cleared(channel: tuple[bpy.types.ID, str, int], slot: bpy.types.ActionSlot | None, /, *, driven: bool = False) -> Outcome[None]:
-    owner, path, index = channel
-    try:
-        if (held := _curves(owner, slot, driven=driven)) is not None and (curve := held.find(path, index=index)) is not None:
-            held.remove(curve)
-    except (ReferenceError, RuntimeError, TypeError) as error:
-        return Error(Fault.of(HostReason.REFUSED, owner, error, member=path))
-    return Ok(None)
 
 
 def _write[S: Keys | Driven](edit: Animation[S], owner: bpy.types.ID, curve: bpy.types.FCurve, /) -> Outcome[bool]:
@@ -202,23 +195,6 @@ def _keyed(owner: bpy.types.ID, source: Keys, curve: bpy.types.FCurve, /) -> Out
     return Ok(True)
 
 
-def _changed_members(owner: Struct, values: Mapping[RnaPath, Value], /) -> Outcome[bool]:
-    return assigned(owner, changes).map(lambda _: bool(changes)) if (changes := differing(owner, values)) else Ok(False)
-
-
-def _reconciled[R, T](
-    held: Iterable[T], desired: tuple[R, ...], matches: Callable[[T, R], bool], create: Callable[[R], Outcome[T]], update: Callable[[T, R], Outcome[bool]], remove: Callable[[T], None], /
-) -> Outcome[bool]:
-    live = tuple(held)
-    keep = sum(1 for _ in takewhile(lambda pair: matches(*pair), zip(live, desired)))
-
-    def added(row: R) -> Outcome[bool]:
-        return create(row).bind(lambda item: update(item, row))
-
-    seq.iter(remove)(live[keep:])
-    return accumulated((*map(update, live[:keep], desired), *map(added, desired[keep:]))).map(lambda changes: keep != len(live) or keep != len(desired) or any(changes))
-
-
 def _driven(source: Driven, curve: bpy.types.FCurve, /) -> Outcome[bool]:
     def reconcile(driver: bpy.types.Driver) -> Outcome[bool]:
         def variable(item: bpy.types.DriverVariable, row: Mapping[RnaPath, Value]) -> Outcome[bool]:
@@ -246,6 +222,49 @@ def _modified(curve: bpy.types.FCurve, desired: tuple[Modifier, ...], /) -> Outc
     )
 
 
+def _reconciled[R, T](
+    held: Iterable[T], desired: tuple[R, ...], matches: Callable[[T, R], bool], create: Callable[[R], Outcome[T]], update: Callable[[T, R], Outcome[bool]], remove: Callable[[T], None], /
+) -> Outcome[bool]:
+    live = tuple(held)
+    keep = sum(1 for _ in takewhile(lambda pair: matches(*pair), zip(live, desired)))
+
+    def added(row: R) -> Outcome[bool]:
+        return create(row).bind(lambda item: update(item, row))
+
+    seq.iter(remove)(live[keep:])
+    return accumulated((*map(update, live[:keep], desired), *map(added, desired[keep:]))).map(lambda changes: keep != len(live) or keep != len(desired) or any(changes))
+
+
+def _changed_members(owner: Struct, values: Mapping[RnaPath, Value], /) -> Outcome[bool]:
+    return assigned(owner, changes).map(lambda _: bool(changes)) if (changes := differing(owner, values)) else Ok(False)
+
+
+# --- [REMOVAL]
+
+
+def clear_keys(owner: Struct, paths: Iterable[RnaPath], /, *, slot: bpy.types.ActionSlot | None = None) -> Outcome[None]:
+    """Removes selected keyed channels by their RNA paths."""
+    return accumulated(_channel(owner, path).bind(lambda found: _cleared(found, slot)) for path in paths).map(lambda _: None)
+
+
+def _cleared(channel: tuple[bpy.types.ID, str, int], slot: bpy.types.ActionSlot | None, /, *, driven: bool = False) -> Outcome[None]:
+    owner, path, index = channel
+    try:
+        if (held := _curves(owner, slot, driven=driven)) is not None and (curve := held.find(path, index=index)) is not None:
+            held.remove(curve)
+    except (ReferenceError, RuntimeError, TypeError) as error:
+        return Error(Fault.of(HostReason.REFUSED, owner, error, member=path))
+    return Ok(None)
+
+
+# --- [SAMPLING]
+
+
+def numeric(owner: Struct, path: RnaPath, /) -> Outcome[float]:
+    """Reads a numeric scalar, array element, or enum value from the supplied RNA struct."""
+    return Descriptor.located(owner, path).bind(lambda found: _numeric(*found).to_result_with(lambda: Fault.of(Reason.ABSENT, owner, member=rna(path))))
+
+
 def _numeric(owner: Native, descriptor: Descriptor, /) -> Option[float]:
     match descriptor.prop:
         case bpy.types.EnumProperty(is_enum_flag=False, enum_items=items):
@@ -254,11 +273,6 @@ def _numeric(owner: Native, descriptor: Descriptor, /) -> Option[float]:
             return Some(float(value))
         case _:
             return NOTHING
-
-
-def numeric(owner: Struct, path: RnaPath, /) -> Outcome[float]:
-    """Reads a numeric scalar, array element, or enum value from the supplied RNA struct."""
-    return Descriptor.located(owner, path).bind(lambda found: _numeric(*found).to_result_with(lambda: Fault.of(Reason.ABSENT, owner, member=rna(path))))
 
 
 def sampled(owner: Struct, path: RnaPath, frames: Iterable[float], proposed: Option[float] = NOTHING, *, slot: bpy.types.ActionSlot | None = None) -> Outcome[tuple[float, ...]]:
@@ -297,5 +311,7 @@ def sampled(owner: Struct, path: RnaPath, frames: Iterable[float], proposed: Opt
     except (ReferenceError, RuntimeError, TypeError) as error:
         return Error(Fault.of(HostReason.REFUSED, owner, error, member=rna(path)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Animation", "Driven", "Keys", "Modifier", "clear_keys", "keyed", "numeric", "sampled"]

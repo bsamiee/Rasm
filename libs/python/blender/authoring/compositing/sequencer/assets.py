@@ -20,6 +20,8 @@ from rasm.datablocks.rna.paths import rooted, Struct
 from rasm.datablocks.rna.writes import written
 from rasm.records.faults import Fault, joined, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 def asset_libraries(_owner: Struct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
     """User asset library items of the context preferences."""
@@ -38,6 +40,9 @@ class Saving(bpy.types.PropertyGroup):
 
     library: Annotated[str, bpy.props.EnumProperty(name="Library", items=asset_libraries)]
     catalog: Annotated[str, bpy.props.StringProperty(name="Catalog", default="Effects")]
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @Operator.of(Saving, invoke=Some(Popup.dialog()), options=frozenset())
@@ -85,5 +90,7 @@ def save_effect(call: Call[Saving]) -> Outcome[Answer]:
         .bind(lambda mark: joined(partial(stored, mark), group, folder))
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Saving", "asset_libraries", "save_effect"]

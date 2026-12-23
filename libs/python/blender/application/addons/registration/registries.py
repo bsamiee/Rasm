@@ -21,6 +21,8 @@ from rasm.records.trees import reached
 if TYPE_CHECKING:
     from rasm.addons.registration.declarations import Acquisitions
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Translations(msgspec.Struct, frozen=True, kw_only=True):
     """Interface text translations registered under extension package."""
@@ -94,6 +96,9 @@ class CliCommand[A](msgspec.Struct, frozen=True, kw_only=True):
             return status
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def _registered[H](subject: str, enter: Callable[[], H], leave: Callable[[H], object], /) -> "Acquisitions":
     return ((Tier.REGISTRIES, scoped(subject, enter, leave)),)
 
@@ -139,5 +144,7 @@ def _walked(starts: tuple[bpy.types.Struct, ...], followed: Callable[[bpy.types.
     structs = reached(starts, lambda struct: (target for _, target in links(struct) if followed(target)))
     return (link for struct in structs for link in links(struct))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["CliCommand", "ManualMap", "PresetPath", "Translations"]

@@ -33,11 +33,11 @@ from rasm.render_sessions.queues.records import Refused, REFUSED_DECODER, Sent, 
 from rasm.render_sessions.setups.members import Members
 from rasm.render_sessions.staging.render import StagedRender
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Dispatcher(msgspec.Struct, frozen=True):
     """Bound queue dependencies and session state."""
-
-    # --- [STATE]
 
     identity: Identity
     state: QueueState
@@ -51,7 +51,7 @@ class Dispatcher(msgspec.Struct, frozen=True):
     preference: Preference[QueuePreferences]
     temporal: Option[Temporal] = NOTHING
 
-    # --- [ACCESS]
+    # --- [REQUESTS]
 
     @staticmethod
     def connected() -> Outcome[None]:
@@ -63,8 +63,6 @@ class Dispatcher(msgspec.Struct, frozen=True):
     def posted(listener: Outcome[Listener], notice: Notice) -> Outcome[None]:
         """Posts notice to the listener the preferences hold, requiring online access for an enabled topic."""
         return listener.bind(lambda held: (Dispatcher.connected() if held.topic is not None else Ok(None)).bind(lambda _: published(held, notice)))
-
-    # --- [PLANNING]
 
     def planned(self, context: bpy.types.Context, dispatch: Dispatch, moment: datetime.datetime, *, revising: Option[Callable[[Identity, Plan], Outcome[Plan]]]) -> Outcome[Plan]:
         """Plans native scenes and applies the selected queue phase."""
@@ -144,5 +142,7 @@ class Dispatcher(msgspec.Struct, frozen=True):
         self.state.watched(self.tick)
         return Ok(None)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Dispatcher"]

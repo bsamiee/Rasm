@@ -8,6 +8,8 @@ import numpy
 from rasm.datablocks.evaluation.geometry import geometry
 from rasm.testing.outcomes import settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_evaluated_curves_keep_topology_and_attributes_after_reevaluation(linked: Callable[[bpy.types.Mesh | bpy.types.Curve | bpy.types.Curves], bpy.types.Object]) -> None:
     """A second evaluation must preserve the captured curves and their attributes."""

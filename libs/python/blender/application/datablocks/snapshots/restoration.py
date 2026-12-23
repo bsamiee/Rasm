@@ -21,6 +21,8 @@ from rasm.datablocks.snapshots.capture import Capture
 from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
 from rasm.records.trees import Owner, revert, transfer, Tree
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type NativeValue = tuple[NativeOwner, Value | Struct | Tree[NativeValue, RnaPath, RnaPath]]
 type NativeTree = Tree[NativeValue, RnaPath, RnaPath]
 type StoredTree = Tree[tuple[tuple[object, RnaPath], object], RnaPath, RnaPath]
@@ -42,57 +44,7 @@ class BeforeAfter(msgspec.Struct, frozen=True, kw_only=True, array_like=True):
         return paired(decoded_tree(self.before), after).bind(lambda trees: restore_values(*trees, before_write=before_write))
 
 
-def restore_values(before: NativeTree, after: NativeTree | None = None, /, *, before_write: Callable[[NativeTree], None] | None = None) -> Outcome[None]:
-    """Restores native RNA captures, preserving edits since the supplied after values."""
-
-    def reset(current: NativeTree) -> Outcome[None]:
-        if before_write is not None:
-            before_write(current)
-        return _reverted(before, current if after is None else after, current)
-
-    captures = tuple(_captured(before if after is None else after))
-    joined = Tree[NativeValue, RnaPath, RnaPath].joined
-    complete = accumulated(captures)
-    if after is None:
-        return complete.map(joined).bind(reset)
-    current = joined(tuple(value for capture in captures for value in capture.to_option().to_list()))
-    return paired(reset(current), complete).map(lambda _: None)
-
-
-def temporary(scope: ExitStack, owner: object, /, **members: object) -> None:
-    """Applies native properties and restores their prior values in reverse order."""
-
-    def write(member: tuple[str, object]) -> None:
-        name, value = member
-        if (prior := getattr(owner, name)) != value:
-            scope.callback(setattr, owner, name, prior)
-            setattr(owner, name, value)
-
-    seq.iter(write)(members.items())
-
-
-def _reverted(before: NativeTree, after: NativeTree, current: NativeTree, /) -> Outcome[None]:
-    kept = after.owners
-    missing = tuple(
-        Error(Fault.of(Reason.ABSENT, struct, member=rna(name)))
-        for key, held in before.rows
-        for name, ((root, path), _) in held.rows
-        if key not in kept or name not in kept[key].values
-        for struct, _ in Descriptor.located(root, (*path, *name)).to_option().to_list()
-    )
-    writes = sequenced(
-        (edit.key, struct, descriptor, (name, value))
-        for edit in revert(current, transfer(before, after))
-        for name, ((root, path), value) in edit.after.items()
-        for struct, descriptor in Descriptor.located(root, (*path, *name)).to_option().to_list()
-    )
-    outcomes = tuple(
-        applied_tree(struct, value, snd).outcome if is_compound(value) else Applied.reported((*key, *name), descriptor.write(struct, value)).outcome
-        for key, struct, descriptor, (name, value) in writes
-    )
-    seq.iter(updated_curve)(dict.fromkeys(struct for _, struct, _, _ in writes if isinstance(struct, bpy.types.CurveMapping | bpy.types.CurveProfile)))
-    return accumulated((*missing, *outcomes)).map(lambda _: None)
-
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [CAPTURE]
 
@@ -119,6 +71,61 @@ def _captured(template: NativeTree, /) -> Iterator[Outcome[NativeTree]]:
         for _, held in template.rows
         for _, ((root, path), _) in held.rows[:1]
     )
+
+
+# --- [RESTORATION]
+
+
+def restore_values(before: NativeTree, after: NativeTree | None = None, /, *, before_write: Callable[[NativeTree], None] | None = None) -> Outcome[None]:
+    """Restores native RNA captures, preserving edits since the supplied after values."""
+
+    def reset(current: NativeTree) -> Outcome[None]:
+        if before_write is not None:
+            before_write(current)
+        return _reverted(before, current if after is None else after, current)
+
+    captures = tuple(_captured(before if after is None else after))
+    joined = Tree[NativeValue, RnaPath, RnaPath].joined
+    complete = accumulated(captures)
+    if after is None:
+        return complete.map(joined).bind(reset)
+    current = joined(tuple(value for capture in captures for value in capture.to_option().to_list()))
+    return paired(reset(current), complete).map(lambda _: None)
+
+
+def _reverted(before: NativeTree, after: NativeTree, current: NativeTree, /) -> Outcome[None]:
+    kept = after.owners
+    missing = tuple(
+        Error(Fault.of(Reason.ABSENT, struct, member=rna(name)))
+        for key, held in before.rows
+        for name, ((root, path), _) in held.rows
+        if key not in kept or name not in kept[key].values
+        for struct, _ in Descriptor.located(root, (*path, *name)).to_option().to_list()
+    )
+    writes = sequenced(
+        (edit.key, struct, descriptor, (name, value))
+        for edit in revert(current, transfer(before, after))
+        for name, ((root, path), value) in edit.after.items()
+        for struct, descriptor in Descriptor.located(root, (*path, *name)).to_option().to_list()
+    )
+    outcomes = tuple(
+        applied_tree(struct, value, snd).outcome if is_compound(value) else Applied.reported((*key, *name), descriptor.write(struct, value)).outcome
+        for key, struct, descriptor, (name, value) in writes
+    )
+    seq.iter(updated_curve)(dict.fromkeys(struct for _, struct, _, _ in writes if isinstance(struct, bpy.types.CurveMapping | bpy.types.CurveProfile)))
+    return accumulated((*missing, *outcomes)).map(lambda _: None)
+
+
+def temporary(scope: ExitStack, owner: object, /, **members: object) -> None:
+    """Applies native properties and restores their prior values in reverse order."""
+
+    def write(member: tuple[str, object]) -> None:
+        name, value = member
+        if (prior := getattr(owner, name)) != value:
+            scope.callback(setattr, owner, name, prior)
+            setattr(owner, name, value)
+
+    seq.iter(write)(members.items())
 
 
 # --- [STORAGE]
@@ -191,5 +198,7 @@ def decoded_tree(tree: StoredTree) -> Outcome[NativeTree]:
         for answer in member(lambda block, path, at: struct_at(block, path).bind(lambda struct: Descriptor.resolve(struct, at, bpy.types.Property).to_option()), name, row)
     ).map(rekeyed)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["BeforeAfter", "NativeTree", "NativeValue", "StoredTree", "native", "persisted", "temporary"]

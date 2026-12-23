@@ -13,6 +13,8 @@ from rasm.nodes.trees.editing import active_output, group_tree
 from rasm.nodes.trees.links import endpoints, links_of
 from rasm.records.trees import reached
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class SocketOccurrence(Struct, frozen=True):
     """A native socket reached through a particular stack of group instances."""
@@ -31,6 +33,9 @@ class SocketOccurrence(Struct, frozen=True):
     def inputs(self) -> tuple["SocketOccurrence", ...]:
         """Returns the enabled inputs of the operation at this occurrence."""
         return tuple(SocketOccurrence(inlet, self.groups) for inlet in self.node.inputs if inlet.enabled and not inlet.is_unavailable)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def nested[T: bpy.types.NodeTree](roots: Iterable[T], *, muted: bool = True) -> tuple[T, ...]:
@@ -87,15 +92,15 @@ def upstream(inputs: Mapping[bpy.types.NodeSocket, tuple[tuple[bpy.types.Node, b
     return followed
 
 
+def predecessors(tree: bpy.types.NodeTree, /) -> Mapping[bpy.types.Node, tuple[bpy.types.Node, ...]]:
+    """Index distinct incoming nodes in native link order, including muted and invalid links."""
+    return _adjacent(tree, ((target, source) for source, _, target, _ in map(endpoints, tree.links)))
+
+
 def _adjacent(tree: bpy.types.NodeTree, edges: Iterable[tuple[bpy.types.Node, bpy.types.Node]], /) -> Mapping[bpy.types.Node, tuple[bpy.types.Node, ...]]:
     indexed: dict[bpy.types.Node, dict[bpy.types.Node, None]] = {node: {} for node in tree.nodes}
     seq.iter(lambda pair: indexed[pair[0]].setdefault(pair[1], None))(edges)
     return MappingProxyType({node: tuple(neighbors) for node, neighbors in indexed.items()})
-
-
-def predecessors(tree: bpy.types.NodeTree, /) -> Mapping[bpy.types.Node, tuple[bpy.types.Node, ...]]:
-    """Index distinct incoming nodes in native link order, including muted and invalid links."""
-    return _adjacent(tree, ((target, source) for source, _, target, _ in map(endpoints, tree.links)))
 
 
 def successors(tree: bpy.types.NodeTree, /, *, accepts: Callable[[bpy.types.NodeLink], bool] = lambda _link: True) -> Mapping[bpy.types.Node, tuple[bpy.types.Node, ...]]:
@@ -109,5 +114,7 @@ def dependent_trees[T: bpy.types.NodeTree](changed: Iterable[bpy.types.ID], kind
     users = bpy.data.user_map(key_types={"NODETREE", *(block.id_type for block in roots)}, value_types={"NODETREE"}) if roots else {}
     return tuple(tree for tree in reached(roots, lambda block: users.get(block, ())) if isinstance(tree, kind))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["SocketOccurrence", "dependent_trees", "feeds", "nested", "predecessors", "successors", "upstream"]

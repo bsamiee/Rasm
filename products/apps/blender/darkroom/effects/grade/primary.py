@@ -30,7 +30,7 @@ from rasm.records.faults import Outcome
 from .colorimetry import TEMPERATURE, white_balance, WHITE_POINT_INPUTS, WHITE_POINT_TYPE
 from .exposure import exposure, STOPS
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 LINEAR_MODE: Final = MenuItem(name="Linear", description="OCIO linear primary grade: offset, exposure in stops, and contrast about gray pivot")
 ASC_CDL_TYPE: Final = "Offset/Power/Slope (ASC-CDL)"
@@ -119,7 +119,7 @@ ZONE_PANELS: Final = tuple(
     for key, reach, neutral, width in ZONES
 )
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Primary(CompositorRecord, frozen=True, kw_only=True):
@@ -258,6 +258,7 @@ tone_deck: Final = ToneDeck(
         ToneControl(label="Contrast", effect=primary, key=SLOPE.key),
     )
 )
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["GAIN", "OFFSET", "SCALE", "SLOPE", "S_CONTRAST", "VIBRANCE", "primary", "saturation", "tone_deck", "zones"]

@@ -36,7 +36,6 @@ class Joining(StrEnum):
 
 type Joinings = frozendict[int, tuple[Joining, str]]
 
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 

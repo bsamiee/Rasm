@@ -17,6 +17,8 @@ from rasm.nodes.trees.editing import created, new_group
 from rasm.nodes.trees.ownership import owned
 from rasm.records.faults import accumulated, Outcome
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def sources(identity: Identity, scene: bpy.types.Scene, record: LayerStack, tree: bpy.types.NodeTree) -> Outcome[dict[Key, OutputPorts]]:
     """Reads matching Render Layers and owned node outputs before planning a stack."""
@@ -49,5 +51,7 @@ def sources(identity: Identity, scene: bpy.types.Scene, record: LayerStack, tree
 
     return render_layers(scene, requested, lambda _layer, node: Ok(output_ports(node)), live.values()).bind(observed)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

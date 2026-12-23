@@ -38,7 +38,17 @@ from rasm.scene_editing.objects.state import ObjectState, StackEntry
 from rasm.scene_editing.worlds.backdrops import BackdropSource
 from rasm.scene_editing.worlds.environment import reverted, swapped
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 LIGHT_TYPE: Final = Descriptor(root=bpy.types.Light, prop=bpy.types.Light.bl_rna.properties["type"])
+RIG_EMPTY: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="rig", saved=Saved.USED)
+RIG_LIGHTS: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="rig_light", saved=Saved.USED)
+LIGHT_DATA: Final[Ownership[bpy.types.Light]] = Ownership(kind=bpy.types.Light, key="rig", saved=Saved.USED, single=False)
+RIG_COLLECTION: Final[Ownership[bpy.types.Collection]] = Ownership(kind=bpy.types.Collection, key="rig", saved=Saved.USED)
+RIG_WORLD: Final[Ownership[bpy.types.World]] = Ownership(kind=bpy.types.World, key="rig", saved=Saved.USED)
+REFERENCE_IMAGE: Final[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="rig_reference", saved=Saved.USED)
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class RigState(msgspec.Struct, frozen=True, kw_only=True):
@@ -48,37 +58,9 @@ class RigState(msgspec.Struct, frozen=True, kw_only=True):
     recipe: ReferenceImage = ReferenceImage()
 
 
-# --- [REGISTRATION] --------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
-
-def refresh_rig(rig: Handle[bpy.types.Object], identity: Identity) -> Outcome[Option[str]]:
-    """Rebuild an existing rig in a view layer that contains its target."""
-    context = bpy.context
-
-    def placed(empty: bpy.types.Object, target: bpy.types.Object, /) -> Outcome[Option[str]]:
-        required = {empty, target}
-        scene, layer = context.scene, context.view_layer
-        current = (scene, layer) if scene is not None and layer is not None and layer.id_data == scene and required.issubset(layer.objects) else None
-        selected = current or next(((owner, view) for owner in empty.users_scene for view in owner.view_layers if required.issubset(view.objects)), None)
-        if selected is None:
-            return Error(Fault.of(Reason.ABSENT, empty, member="view layer containing rig and target"))
-        owner, view = selected
-        with context.temp_override(scene=owner, view_layer=view):
-            return place_rig(target, Some(empty), context, identity).map(lambda _: NOTHING)
-
-    return rig.resolve().bind(lambda empty: RIG_EMPTY.marked(identity.manifest.id, empty).map(lambda _: rig_target(identity, empty).bind(partial(placed, empty))).default_value(Ok(NOTHING)))
-
-
-RIG_SETTINGS: Final[Attachment[RigSetup]] = Attachment(key="rig", form=RigSetup, owner=bpy.types.Object, changed=Some(partial(reconciling, bpy.types.Object, refresh_rig)))
-RIG_EMPTY: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="rig", saved=Saved.USED)
-RIG_LIGHTS: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="rig_light", saved=Saved.USED)
-LIGHT_DATA: Final[Ownership[bpy.types.Light]] = Ownership(kind=bpy.types.Light, key="rig", saved=Saved.USED, single=False)
-RIG_COLLECTION: Final[Ownership[bpy.types.Collection]] = Ownership(kind=bpy.types.Collection, key="rig", saved=Saved.USED)
-RIG_WORLD: Final[Ownership[bpy.types.World]] = Ownership(kind=bpy.types.World, key="rig", saved=Saved.USED)
-REFERENCE_IMAGE: Final[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="rig_reference", saved=Saved.USED)
-
-
-# --- [PLACEMENT] -----------------------------------------------------------------------
+# --- [LOOKUPS]
 
 
 def rig_target(identity: Identity, item: bpy.types.Object) -> Outcome[bpy.types.Object]:
@@ -102,6 +84,9 @@ def rig_state(identity: Identity, holder: bpy.types.Object) -> Outcome[tuple[Sto
     """Read the rig's settings or initialize its defaults."""
     store = Stored.keyed(identity.manifest.id, "rig_state", msgspec.msgpack.Decoder(RigState))
     return store.read(holder).map(lambda found: (store, found.default_with(RigState)))
+
+
+# --- [PLACEMENT]
 
 
 def place_rig(target: bpy.types.Object, existing: Option[bpy.types.Object], context: bpy.types.Context, identity: Identity) -> Outcome[tuple[bpy.types.Object, ...]]:
@@ -212,5 +197,29 @@ def place_lights(
 
     return accumulated(installed(slot, placement, power) for slot, (placement, power) in enumerate(lights)).bind(backed)
 
+
+def refresh_rig(rig: Handle[bpy.types.Object], identity: Identity) -> Outcome[Option[str]]:
+    """Rebuild an existing rig in a view layer that contains its target."""
+    context = bpy.context
+
+    def placed(empty: bpy.types.Object, target: bpy.types.Object, /) -> Outcome[Option[str]]:
+        required = {empty, target}
+        scene, layer = context.scene, context.view_layer
+        current = (scene, layer) if scene is not None and layer is not None and layer.id_data == scene and required.issubset(layer.objects) else None
+        selected = current or next(((owner, view) for owner in empty.users_scene for view in owner.view_layers if required.issubset(view.objects)), None)
+        if selected is None:
+            return Error(Fault.of(Reason.ABSENT, empty, member="view layer containing rig and target"))
+        owner, view = selected
+        with context.temp_override(scene=owner, view_layer=view):
+            return place_rig(target, Some(empty), context, identity).map(lambda _: NOTHING)
+
+    return rig.resolve().bind(lambda empty: RIG_EMPTY.marked(identity.manifest.id, empty).map(lambda _: rig_target(identity, empty).bind(partial(placed, empty))).default_value(Ok(NOTHING)))
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+RIG_SETTINGS: Final[Attachment[RigSetup]] = Attachment(key="rig", form=RigSetup, owner=bpy.types.Object, changed=Some(partial(reconciling, bpy.types.Object, refresh_rig)))
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["RigState", "active_rig", "place_rig", "refresh_rig", "rig_state"]

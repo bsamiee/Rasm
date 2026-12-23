@@ -8,6 +8,8 @@ import pytest
 
 from rasm.lighting.solar import Site, SunPosition
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_apparent_position_matches_nrel_reference_for_elevated_observer() -> None:
     """The Golden, Colorado observer in Appendix A.5 gives sub-millidegree coordinates."""

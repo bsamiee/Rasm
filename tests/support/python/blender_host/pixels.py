@@ -11,7 +11,7 @@ from numpy.typing import NDArray
 import OpenImageIO
 import pytest
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _SAFE_LABEL = re.compile(r"[^A-Za-z0-9_.-]+")
 _EXR_FORMAT = "openexr"

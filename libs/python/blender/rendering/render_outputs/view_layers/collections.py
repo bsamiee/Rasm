@@ -29,6 +29,15 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.render_outputs.view_layers.selection import layer_of
 from rasm.scene_editing.objects.collections import walked
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+RESTRICTIONS: Final[Mapping[str, Descriptor[bpy.types.BoolProperty]]] = MappingProxyType({
+    prop.identifier: Descriptor(root=bpy.types.LayerCollection, prop=prop) for prop in bpy.types.LayerCollection.bl_rna.properties if isinstance(prop, bpy.types.BoolProperty) and not prop.is_readonly
+})
+FLAGS: Final = choices((member.prop.identifier, member.prop.name, member.prop.description) for member in RESTRICTIONS.values())
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Extent(Enum):
     """Collections a restriction edit reaches."""
@@ -36,12 +45,6 @@ class Extent(Enum):
     ONE = auto()
     CHILDREN = auto()
     ISOLATE = auto()
-
-
-RESTRICTIONS: Final[Mapping[str, Descriptor[bpy.types.BoolProperty]]] = MappingProxyType({
-    prop.identifier: Descriptor(root=bpy.types.LayerCollection, prop=prop) for prop in bpy.types.LayerCollection.bl_rna.properties if isinstance(prop, bpy.types.BoolProperty) and not prop.is_readonly
-})
-FLAGS: Final = choices((member.prop.identifier, member.prop.name, member.prop.description) for member in RESTRICTIONS.values())
 
 
 class CollectionState(bpy.types.PropertyGroup):
@@ -58,6 +61,9 @@ class Splitting(bpy.types.PropertyGroup):
     """Split of top-level collections into layers."""
 
     others: Annotated[str, bpy.props.EnumProperty(name="Others", description="Restriction other top-level collections take in a new layer", items=FLAGS, default="indirect_only")]
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def restricted(layer: bpy.types.ViewLayer, target: bpy.types.LayerCollection, flag: Descriptor[bpy.types.BoolProperty], *, value: bool, extent: Extent = Extent.ONE) -> Outcome[int]:
@@ -173,8 +179,11 @@ def restriction_rows(identity: Identity) -> Outcome[tuple[RowContent, ...]]:
     return Ok((TreeTable(tree=collection_grid, cell=toggled, marks=(Property(target=Member(root=bpy.types.Collection, path=("hide_render",)), keywords={"text": "", "icon_only": True}),)),))
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 COLLECTIONS: Final = Section(key="collection_states", title=Some("Collections"), rows=(Layout(builder=Some(restriction_rows), prerequisites=(collection_state,)),))
 
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
     "COLLECTIONS",

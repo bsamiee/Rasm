@@ -19,7 +19,7 @@ from rasm.render_jobs.workers.supervision import LocalMachine
 from rasm.render_sessions.queues.plans import RenderScope
 from rasm.testing.outcomes import settled
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 @pytest.mark.blender_replay

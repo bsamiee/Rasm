@@ -50,7 +50,7 @@ from .rules import Rule
 from .symbols import fullname
 from .traversal import descended, fields, steps
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _REFLECTION = frozenset((*map(fullname, (locals, vars, dir, inspect.currentframe)), "builtins.eval", "builtins.exec", "sys._getframe"))
 
@@ -86,7 +86,7 @@ def _branched(held: object, scope: Mapping[SymbolNode, int], /) -> tuple[Hashabl
             return (type(value), value), ()
 
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorDuplicateDefinition(Rule):

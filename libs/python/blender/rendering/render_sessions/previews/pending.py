@@ -14,6 +14,8 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.resources import Resource
 from rasm.records.faults import Outcome
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class PreviewPriority(IntEnum):
     """Preview priority, with arrival order within each rank."""
@@ -107,6 +109,9 @@ class PendingPreviews:
         self.dirty.difference_update(owners)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 @contextmanager
 def pending_previews(_identity: Identity) -> Generator[PendingPreviews]:
     """Owns the registration's pending work and timer."""
@@ -117,7 +122,10 @@ def pending_previews(_identity: Identity) -> Generator[PendingPreviews]:
         backlog.stop()
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 PENDING: Final = Resource[PendingPreviews](made=pending_previews, renewed=Some(PendingPreviews.reset))
 
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Feed", "PendingPreviews", "PreviewJob", "PreviewPriority"]

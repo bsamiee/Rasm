@@ -14,7 +14,7 @@ from rasm.typography.faces.glyphs import Point
 from rasm.typography.outlines.paths import bounds
 from rasm.typography.shaping.runs import Binary, Shaped
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _RUNS = (pytest.param(1, id="runs=1"), pytest.param(400, id="runs=400"))
 _FACES = (pytest.param(lambda data: partial(Binary, data=data), id="face=cold"), pytest.param(lambda data: repeat(Binary(data=data)).__next__, id="face=warm"))

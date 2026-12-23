@@ -15,13 +15,7 @@ from rasm.addons.registration.resources import Resource
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-
-def redraw_status(window: bpy.types.Window, /) -> None:
-    """Request a redraw of each status bar in the window."""
-    seq.iter(lambda area: area.tag_redraw())(area for area in window.global_areas if area.type == "STATUSBAR")
-
-
-# --- [PRESENTATION] ---------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 @dataclass(slots=True, kw_only=True)
@@ -70,12 +64,24 @@ class Feedback:
                 self.scope.close()
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def redraw_status(window: bpy.types.Window, /) -> None:
+    """Request a redraw of each status bar in the window."""
+    seq.iter(lambda area: area.tag_redraw())(area for area in window.global_areas if area.type == "STATUSBAR")
+
+
 @contextmanager
 def feedback(_identity: object, /) -> Generator[Feedback]:
     with ExitStack() as stack:
         yield Feedback(scope=stack)
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 FEEDBACK: Final = Resource(made=feedback)
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Feedback"]

@@ -27,6 +27,12 @@ from rasm.editors.screens.arrangements import EditorState
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.scene_editing.viewport.capture import viewport_camera
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_STYLES: Final = Resource[dict[AreaRef, EditorState]](made=lambda _identity: nullcontext({}), renewed=Some(lambda _: {}))
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Style(Enum):
     """Viewport-only Workbench recipes."""
@@ -73,7 +79,7 @@ class Styled(bpy.types.PropertyGroup):
     style: Annotated[str, bpy.props.EnumProperty(name="Viewport Style", description="Change only the active viewport's display", items=enum_choices(Style))]
 
 
-_STYLES: Final = Resource[dict[AreaRef, EditorState]](made=lambda _identity: nullcontext({}), renewed=Some(lambda _: {}))
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @Operator.of(Styled, icon=Some("SHADING_SOLID"), options=frozenset())
@@ -150,8 +156,11 @@ def _styles(identity: Identity, layout: bpy.types.UILayout, _holder: Struct, _co
     grid.operator_enum(identity.name(bpy.types.Operator, set_view_style.key), "style")
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 styles: Final = Layout(builder=Some(lambda identity: Ok((partial(_styles, identity),))), prerequisites=(_STYLES, set_view_style))
 camera_controls: Final = Layout(builder=Some(lambda identity: Ok((partial(_camera_controls, identity),))), prerequisites=(render_from_viewport_camera,))
 
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["camera_controls", "styles"]

@@ -8,6 +8,8 @@ import bpy
 
 from rasm.datablocks.rna.paths import is_collection, Native, Struct
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 GATED: Final[tuple[tuple[type, bpy.types.Property, bpy.types.Property, object], ...]] = tuple(
     (kind, properties[member], properties[governor], value)
     for kind, governor, value, members in (
@@ -19,6 +21,8 @@ GATED: Final[tuple[tuple[type, bpy.types.Property, bpy.types.Property, object], 
     for properties in (kind.bl_rna.properties,)
     for member in members
 )
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def disabled(struct: Struct, /) -> Iterator[bpy.types.Property]:
@@ -35,5 +39,7 @@ def effective(struct: Native) -> bool:
         if isinstance(member, bpy.types.PointerProperty)
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

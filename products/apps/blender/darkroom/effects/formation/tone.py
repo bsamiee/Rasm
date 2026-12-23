@@ -46,7 +46,7 @@ from rasm.render_sessions.editors.viewers import READ
 
 from .tables import neutral_table, tony_lut
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 SCENE_WHITE: Final[InterfacePanel] = InterfacePanel.of(
     "scene_white",
@@ -123,7 +123,7 @@ FILM_STOCKS: Final = MappingProxyType({
 })
 STOCK: Final = Socket(key="stock", kind=bpy.types.NodeSocketMenu, description="Negative and print film stock", default_value=next(iter(FILM_STOCKS)).name, items=tuple(FILM_STOCKS))
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class ToneCurve(StagedEffect, frozen=True, kw_only=True):
@@ -214,7 +214,7 @@ class FilmTone(_Rec709Tone, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [RENDERING_GAMUT]
+# --- [RESPONSES]
 
 
 def rendering_gamut(shell: GraphInputs, basis: NDArray[numpy.float64], /) -> tuple[Expr, Expr]:
@@ -249,9 +249,6 @@ def rendering_gamut(shell: GraphInputs, basis: NDArray[numpy.float64], /) -> tup
     white_point = tuple(map(float, white_xyz))
     to_xyz, from_xyz = (matrix({(row + 1, column + 1): float(cell) for (row, column), cell in numpy.ndenumerate(transform)}) for transform in (normalized, numpy.linalg.inv(normalized)))
     return composed(from_xyz, spanned(insets, white_point)), composed(inverted(spanned(outsets, white_point)), to_xyz)
-
-
-# --- [CURVES]
 
 
 def curved(shell: GraphInputs, basis: NDArray[numpy.float64], /) -> Expr:
@@ -354,29 +351,23 @@ def reinhard_extended(level: Expr, scene_white_stops: Expr | float = 0.0) -> Exp
     return level / (level + 1.0) * (level / math("POWER", 2.0, scene_white_stops * 2.0) + 1.0)
 
 
-# --- [LUTS]
-
-
 @cache
 def baked_film(stock: Film) -> Outcome[NDArray[numpy.float32]]:
     """Bakes one `Film` stock over its logarithmic lattice into a packed float32 compositor LUT plane."""
     return stock.lattice.samples().bind(stock.developed)
 
 
-# --- [PANELS]
-
-
-def white_panel_default(stops: Value, /, *, toggle: bool) -> InterfacePanel:
-    """Scene white panel at a default white in stops, its toggle starting on or off."""
-    return msgspec.structs.replace(SCENE_WHITE, toggle=Some(toggle)).defaulted({WHITE_STOPS.key: stops})
-
-
-# --- [WHITE]
+# --- [SCENE_WHITE]
 
 
 def hable_coefficients[T: (Expr, float)](a: T, b: T, c: T, e: T, f: T, /) -> tuple[T, T]:
     """Returns the slope and intercept left after subtracting the toe offset."""
     return a * (f - e), b * (c * f - e)
+
+
+def white_panel_default(stops: Value, /, *, toggle: bool) -> InterfacePanel:
+    """Scene white panel at a default white in stops, its toggle starting on or off."""
+    return msgspec.structs.replace(SCENE_WHITE, toggle=Some(toggle)).defaulted({WHITE_STOPS.key: stops})
 
 
 def measured(config: PyOpenColorIO.Config, plane: NDArray[numpy.float32]) -> Outcome[float]:

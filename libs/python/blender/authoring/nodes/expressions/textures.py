@@ -19,6 +19,8 @@ from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
 from rasm.records.faults import Fault, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Texture = Noise | Voronoi | Wave | Magic | Gabor | WhiteNoise
 
 
@@ -183,6 +185,9 @@ class MapRange(NodeSettings, frozen=True, kw_only=True):
             return Error(Fault.of(Reason.FAILED, self, error))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def enum_options(kind: type[bpy.types.Node], member: str, /) -> tuple[str, ...]:
     """Derives valid enum identifiers for RNA property `member` directly from `kind.bl_rna`."""
     prop = kind.bl_rna.properties.get(member)
@@ -218,5 +223,7 @@ def evolving(
             coordinates = (point, time)
     return texture.node(*coordinates, socket=socket, socket_type=socket_type, linked=linked)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Gabor", "Magic", "MapRange", "NodeSettings", "Noise", "Texture", "Voronoi", "Wave", "WhiteNoise", "dimensions", "enum_options", "evolving"]

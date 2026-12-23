@@ -48,8 +48,12 @@ from rasm.scene_editing.worlds.atmosphere import Sky
 from rasm.scene_editing.worlds.environment import effective_worlds, followers, following_atmosphere, WorldEnvironment
 from rasm.scene_editing.worlds.solar import clear_solar_keys, editable_world_trees, solar_channels
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 SPLINE_POINT: Final = Descriptor.of(bpy.types.SplinePoint, ("co",), bpy.types.FloatProperty).prop
 CAMERA_ALONE: Final[Mapping[RnaPath, Value]] = MappingProxyType(dict[RnaPath, Value]({(name,): False for name in (*(lobe.value for lobe in Lobe), "visible_shadow")}))
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class SolarCaption(ConditionalRow, frozen=True, kw_only=True):
@@ -134,6 +138,11 @@ class SceneSun(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         )
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [PLACEMENT]
+
+
 def sun_placed(scene: bpy.types.Scene, identity: Identity, *, paths: bool = True) -> Outcome[bpy.types.Object]:
     """Animate the scene sun and any linked environment nodes over the study period."""
     name = f"{scene.name} Sun"
@@ -189,6 +198,9 @@ def sun_placed(scene: bpy.types.Scene, identity: Identity, *, paths: bool = True
 def synchronize_sun(scene: bpy.types.Scene, identity: Identity, /) -> Outcome[None]:
     """Updates an existing Sun and its environment bindings after a World edit."""
     return option.of_optional(next(iter(SceneSun.sun.serving(identity.manifest.id, scene)), None)).map(lambda _: sun_placed(scene, identity, paths=False).map(lambda _: None)).default_value(Ok(None))
+
+
+# --- [PATHS]
 
 
 def place_paths(scene: bpy.types.Scene, setup: SunSetup, site: Site, year: int, identity: Identity, rollback: ExitStack, /) -> Outcome[int]:
@@ -251,6 +263,9 @@ def removed_sun_blocks(blocks: tuple[bpy.types.Object, ...], identity: Identity)
     return released(blocks).bind(lambda count: accumulated(row.removed(identity.manifest.id) for row in (SceneSun.light, SceneSun.mesh, SceneSun.curve)).map(lambda counts: count + sum(counts)))
 
 
+# --- [COMMANDS]
+
+
 @Operator.of(Empty)
 def sun_place(call: Call[Empty]) -> Outcome[Done]:
     """Places and keys the scene sun with following world nodes."""
@@ -278,5 +293,7 @@ def sun_remove(call: Call[Empty]) -> Outcome[Answer]:
         )
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["SceneSun", "sun_place", "sun_remove"]

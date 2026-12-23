@@ -31,13 +31,16 @@ from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.sockets import base_socket
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
-type Samples = NDArray[numpy.float32 | numpy.int32 | numpy.bool_]
-
+# --- [VALUES] ---------------------------------------------------------------------------
 
 COLUMN_SOCKETS: Final = {(shape, numpy.dtype(dtype).kind): socket for socket, (_, _, shape, dtype) in STORED_ATTRIBUTES.items()}
-
-
 GEOMETRY_SOCKET: Final = Socket(key="geometry", kind=bpy.types.NodeSocketGeometry)
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Samples = NDArray[numpy.float32 | numpy.int32 | numpy.bool_]
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @overload
@@ -139,5 +142,7 @@ def _column(source: ArrayLike, declared: type[bpy.types.NodeSocket] | None, /) -
     plane = values.astype(dtype, copy=False).reshape(length, *dimensions)
     return socket, plane.swapaxes(-1, -2) if len(dimensions) == 2 else plane
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Samples", "sampled"]

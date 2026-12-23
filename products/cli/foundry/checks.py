@@ -14,7 +14,7 @@ lazy import ots
 lazy from rasm.records.faults import Fault, Outcome, Reason
 lazy from rasm.typography.requirements import Finding
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class _Result(msgspec.Struct, frozen=True, kw_only=True):

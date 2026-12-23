@@ -18,6 +18,8 @@ from rasm.rasters.color.processors import bracketed, REC709_SCENE, WorkingSpace
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import AtLeastOne, Finite, NonNegative, Positive, Unit
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Share = Annotated[float, msgspec.Meta(ge=sys.float_info.min, lt=1.0)]
 type Rotation = Annotated[float, msgspec.Meta(gt=-math.pi / 6.0, lt=math.pi / 6.0)]
 
@@ -35,8 +37,6 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
     Each primary's sensitivity is a reciprocal saturation scale, hue rotation, and photographic gain, and both stocks share one characteristic: a logarithmic
     exposure window from `low` over `span` stops with a tangent-continuous toe at (`toe_x`, `toe_y`) and a shoulder `across` and `up` the rest of the window.
     """
-
-    # --- [STATE]
 
     space: ClassVar[WorkingSpace] = WorkingSpace(name="Linear Rec.709 (sRGB)", interop_id=REC709_SCENE)
     pre_exposure: Finite = 4.3
@@ -58,8 +58,6 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
     saturation: NonNegative = 1.02
     weights: tuple[Positive, Positive, Positive] = (0.3, 0.5, 0.2)
     lattice: Lattice = Lattice(size=80, shaper=Logarithmic())
-
-    # --- [DEVELOPMENT]
 
     def developed(self, values: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
         """Develops scene-linear Rec.709 RGB into display-linear Rec.709 RGB."""
@@ -139,8 +137,6 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
 
         return catch(lambda: numpy.linalg.solve(matrix, right.reshape(-1, 3).T), exception=numpy.linalg.LinAlgError)().map(finished).map_error(partial(Fault.of, Reason.FAILED, matrix))
 
-    # --- [TABLES]
-
     def lut3d(self) -> Outcome[PyOpenColorIO.Lut3DTransform]:
         """Builds the tetrahedral OCIO `Lut3DTransform` of `developed` over the lattice."""
         return self.lattice.samples().bind(self.developed).map(self.lattice.lut3d)
@@ -153,5 +149,7 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
         """Builds a compositor-ready OCIO `GroupTransform` bracketing film formation from and back to `working`, resolving `Film.space` via `interop_id`."""
         return self.transform().bind(lambda group: bracketed(config, self.space, group, working=working))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Film", "FilmStock"]

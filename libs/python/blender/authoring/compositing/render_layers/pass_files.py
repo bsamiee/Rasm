@@ -34,6 +34,13 @@ from rasm.render_outputs.view_layers.cryptomatte import named_entities
 from rasm.render_outputs.view_layers.passes import CryptomatteKind, DEPTH, Derived, Family, PassFlags
 from rasm.render_outputs.view_layers.tags import Role
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+NUKE_LAYERS: Final = MappingProxyType({"Image": "rgba", "Position": "Pworld", DEPTH.prop.name: "z"})
+NUKE_CHANNELS: Final = MappingProxyType({DEPTH.prop.name: "Z"})
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Axis = Literal[-3, -2, -1, 1, 2, 3]
 
 
@@ -50,12 +57,6 @@ class FileSplit(Enum):
     ONE = auto()
     CLASSES = auto()
     PASSES = auto()
-
-
-NUKE_LAYERS: Final = MappingProxyType({"Image": "rgba", "Position": "Pworld", DEPTH.prop.name: "z"})
-
-
-NUKE_CHANNELS: Final = MappingProxyType({DEPTH.prop.name: "Z"})
 
 
 NUKE_AXES: Final[Mapping[VectorSpace, tuple[Axis, Axis, Axis]]] = MappingProxyType({VectorSpace.WORLD: (1, 3, -2), VectorSpace.CAMERA: (1, 2, -3)})
@@ -99,6 +100,9 @@ class FileSocket(msgspec.Struct, frozen=True, kw_only=True):
     output: Output
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def turned(vector: Expr, axes: tuple[Axis, Axis, Axis], camera: Option[bpy.types.Object]) -> Expr:
     """Converts vector to reader axes, in camera space when given a camera."""
     rotated = camera.map(
@@ -121,10 +125,6 @@ def turned(vector: Expr, axes: tuple[Axis, Axis, Axis], camera: Option[bpy.types
     ).default_value(vector)
     names: Mapping[int, Literal["X", "Y", "Z"]] = {1: "X", 2: "Y", 3: "Z"}
     return rotated if axes == (1, 2, 3) else xyz(*(-rotated[names[-axis]] if axis < 0 else rotated[names[axis]] for axis in axes))
-
-
-def _cryptomatte_rank(name: str) -> bool:
-    return any(name.startswith(kind.pass_name) and name.removeprefix(kind.pass_name).isdigit() for kind in CryptomatteKind)
 
 
 def sources(
@@ -227,6 +227,10 @@ def sources(
     )).map(lambda parts: tuple(source for source in parts if source is not None))
 
 
+def _cryptomatte_rank(name: str) -> bool:
+    return any(name.startswith(kind.pass_name) and name.removeprefix(kind.pass_name).isdigit() for kind in CryptomatteKind)
+
+
 def file_nodes(path: OutputPath, layer: str, found: tuple[FileSocket, ...], split: FileSplit, *, key: Key, nuke: bool) -> Outcome[tuple[Expr, ...]]:
     """Routes layer sockets into native File Output nodes with independent lossless data storage."""
     layered = split is not FileSplit.PASSES
@@ -279,5 +283,7 @@ def file_nodes(path: OutputPath, layer: str, found: tuple[FileSocket, ...], spli
         )
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ROUTING", "FileSocket", "FileSplit", "PassFile", "Routing", "VectorSpace", "file_nodes", "sources", "turned"]

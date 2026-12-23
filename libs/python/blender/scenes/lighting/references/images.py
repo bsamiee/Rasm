@@ -17,6 +17,8 @@ from rasm.records.faults import Fault, Outcome
 from rasm.records.fields import Finite, NonNegative, Unit
 from rasm.records.stores import content_hash
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Highlight(msgspec.Struct, frozen=True, kw_only=True):
     """Colored Gaussian glow."""
@@ -145,5 +147,7 @@ class ReferenceImage(msgspec.Struct, frozen=True, kw_only=True):
 
         return formed().map_error(partial(Fault.of, LightingReason.OVERFLOW, self, member="float32 radiance"))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Blinds", "Dapple", "Highlight", "ReferenceImage", "Rim"]

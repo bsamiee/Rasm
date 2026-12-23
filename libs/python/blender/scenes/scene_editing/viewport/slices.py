@@ -32,12 +32,13 @@ from rasm.scene_editing.viewport.capture import camera_frame
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-
-# --- [CONTROLS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 DIGIT_KEYS: Final[Mapping[str, int]] = MappingProxyType({
     key: index for index, name in enumerate(("ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE")) for key in (name, f"NUMPAD_{index + 1}")
 })
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class SlicePicture[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -342,6 +343,9 @@ class SliceComparison[K: Hashable]:
         self.presentation = HitMap(clip=canvas.extent, targets=tuple(targets))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def partition(visible: Rect, weights: tuple[float, ...], /) -> tuple[Rect, ...]:
     """Divides the visible frame into half-open device-pixel strips."""
     x, y, width, height = visible.pixels
@@ -366,5 +370,7 @@ def selected_image(space: bpy.types.Space | None, /) -> tuple[Hashable, ...]:
         case _:
             return ()
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["SliceComparison", "SliceLayout", "SlicePicture"]

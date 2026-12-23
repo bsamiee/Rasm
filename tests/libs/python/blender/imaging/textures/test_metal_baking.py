@@ -14,6 +14,8 @@ from rasm.testing.outcomes import settled
 if sys.platform == "darwin":
     from rasm.textures.materialx.rendering import baked
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="MaterialX Metal renderer")
 def test_materialx_composes_signed_texture_and_unspecified_image_default_in_texture_space(tmp_path: pathlib.Path) -> None:

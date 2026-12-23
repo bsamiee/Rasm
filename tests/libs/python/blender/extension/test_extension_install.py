@@ -4,6 +4,8 @@ from types import ModuleType
 
 import bpy
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_installed_extension_runs_alone_offline(addon: ModuleType) -> None:
     """The host keeps only the verified extension enabled throughout the offline session."""

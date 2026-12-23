@@ -17,6 +17,8 @@ from rasm.nodes.interfaces.zones import ZONE_INPUTS, ZoneItems
 from rasm.nodes.trees.editing import group_tree
 from rasm.records.faults import Fault, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class OwnedNodes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Owned nodes and socket lookups scoped to one native topology."""
@@ -31,6 +33,11 @@ class OwnedNodes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def of(cls, tree: bpy.types.NodeTree, namespace: str, contents: Mapping[Key, Content] = MappingProxyType({}), /) -> Self:
         """Reads `owned` nodes of tree and their direction-split socket identifiers, by item key on Group Input and Output, by the addressing of the content each node holds otherwise."""
         return cls(interface=InterfaceKeys.of(tree, namespace), nodes=owned(tree, namespace), namespace=namespace, contents=contents)
+
+    @property
+    def sockets(self) -> Mapping[Key, Mapping[str, str]]:
+        """Aliases shared for both sides, with ambiguous keys favoring inputs."""
+        return {key: {**sides[True], **sides[False]} for key, node in self.nodes.items() for sides in (self._aliases(key, node),)}
 
     @cached_property
     def _aliases(self) -> Callable[[Key, bpy.types.Node], Mapping[bool, Mapping[str, str]]]:
@@ -59,14 +66,13 @@ class OwnedNodes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return addressed
 
-    @property
-    def sockets(self) -> Mapping[Key, Mapping[str, str]]:
-        """Aliases shared for both sides, with ambiguous keys favoring inputs."""
-        return {key: {**sides[True], **sides[False]} for key, node in self.nodes.items() for sides in (self._aliases(key, node),)}
-
     def node(self, key: Key) -> Outcome[bpy.types.Node]:
         """Owned node at key, `absent` fault naming key when no node holds it."""
         return option.of_optional(self.nodes.get(key)).to_result_with(lambda: Fault.of(Reason.ABSENT, self.interface.tree.nodes, member=key))
+
+    def socket(self, key: Key, address: str | int, *, output: bool) -> Outcome[bpy.types.NodeSocket]:
+        """Live socket of the node at key, addressed by item key, item name, identifier, or enabled position."""
+        return self.node(key).bind(lambda live: option.of_optional(self._index((key, live, output)).get(address)).to_result_with(lambda: Fault.of(Reason.ABSENT, live, member=address)))
 
     @cached_property
     def _index(self) -> Callable[[tuple[Key, bpy.types.Node, bool]], Mapping[str | int, bpy.types.NodeSocket]]:
@@ -79,9 +85,8 @@ class OwnedNodes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return indexed
 
-    def socket(self, key: Key, address: str | int, *, output: bool) -> Outcome[bpy.types.NodeSocket]:
-        """Live socket of the node at key, addressed by item key, item name, identifier, or enabled position."""
-        return self.node(key).bind(lambda live: option.of_optional(self._index((key, live, output)).get(address)).to_result_with(lambda: Fault.of(Reason.ABSENT, live, member=address)))
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def owned(tree: bpy.types.NodeTree, namespace: str) -> dict[Key, bpy.types.Node]:
@@ -90,5 +95,7 @@ def owned(tree: bpy.types.NodeTree, namespace: str) -> dict[Key, bpy.types.Node]
     first = dict(reversed(marked))
     return {key: first[key] for key, _ in marked}
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["OwnedNodes", "owned"]

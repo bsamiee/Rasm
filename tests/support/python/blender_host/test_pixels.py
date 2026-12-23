@@ -9,6 +9,10 @@ import pytest
 
 from rasm.blender_host.pixels import assert_non_black, assert_pixels_close, pixel_at, read_exr, write_exr
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [READBACK]
+
 
 def test_read_exr_selects_a_subimage_and_returns_its_data_window(tmp_path: Path) -> None:
     """A cropped second part reads as top-first float pixels at its own dimensions."""
@@ -58,6 +62,9 @@ def test_pixel_coordinates_are_bounds_checked(coordinates: tuple[int, int]) -> N
     """An out-of-frame Blender coordinate never wraps to the opposite edge of the image."""
     with pytest.raises(IndexError):
         pixel_at(numpy.zeros((2, 3, 4), dtype=numpy.float32), *coordinates)
+
+
+# --- [COMPARISONS]
 
 
 def test_assert_pixels_close_passes_within_tolerance_and_dumps_npz_on_failure(tmp_path: Path) -> None:

@@ -13,6 +13,8 @@ from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector
 from rasm.nodes.expressions.textures import Gabor, WhiteNoise
 from rasm.nodes.graphs.groups import grouped
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type _Length = Annotated[Scalar, bpy.types.NodeSocketFloatUnsigned]
 type _Frame = Annotated[Expr, bpy.types.NodeSocketVector, msgspec.Meta(description="Rest position in meters, with X along the beds and Y up the wall.")]
 type _Capture = Annotated[
@@ -44,38 +46,7 @@ class _Unit(msgspec.Struct, frozen=True):
     header: Expr
 
 
-def _laid_unit(position_m: Expr, length_m: Scalar, height_m: Scalar, joint_m: Scalar, tolerance_m: Scalar, offset: Scalar, header_interval: int, seed: Scalar, /, *, alternate: bool) -> _Unit:
-    course_pitch = math("ADD", height_m, joint_m)
-    half_module = math("ADD", length_m, joint_m) * 0.5
-    tolerance = math("MINIMUM", tolerance_m, math("MAXIMUM", half_module - joint_m, 0.0) * 0.25)
-    bed_tolerance = math("MINIMUM", tolerance * course_pitch / half_module, math("MULTIPLY", height_m, 0.25))
-    courses = _Lattice(course_pitch, bed_tolerance, seed)
-    row = courses.cell(position_m["Y"])
-    heading = math("GREATER_THAN", header_interval, 0.0) * (row % math("MAXIMUM", header_interval, 1.0) < 0.5)
-    alternating = math("MULTIPLY", alternate, 1.0 - heading)
-    period = 2.0 + alternating
-    lead = 2.0 - heading
-    phase = mixed(heading, math("FRACT", row * offset) * period, 0.5) * half_module
-
-    heads = _Lattice(half_module, tolerance, math("ADD", seed, 1.0), row)
-    slot = heads.cell(position_m["X"] - phase)
-    within = slot % period
-    second = within > (lead - 0.5)
-    start = slot - within + second * lead
-    left = heads.edge(start) + phase
-    right = heads.edge(start + mixed(second, lead, period - lead)) + phase
-    bottom, top = courses.edge(row), courses.edge(row + 1.0)
-    return _Unit(xyz(start, row), xyz((left + right) * 0.5, (bottom + top) * 0.5), xyz(right - left - joint_m, top - bottom - joint_m), heading + second * alternating)
-
-
-def _herringbone(point: Expr, width: Expr, pitch: Expr, gap: Scalar, /) -> _Unit:
-    ratio = math("MAXIMUM", math("ROUND", width / pitch), 2.0)
-    site = vector("FLOOR", point / pitch)
-    phase = (site["X"] + site["Y"]) % (2.0 * ratio)
-    upright = 1.0 - (phase < ratio)
-    start = site - mixed(upright, xyz(phase), xyz(0.0, phase - ratio))
-    half = mixed(upright, xyz(ratio, 1.0), xyz(1.0, ratio)) * pitch * 0.5
-    return _Unit(start, start * pitch + half, 2.0 * half - xyz(gap, gap), upright)
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @grouped(kind=bpy.types.ShaderNodeTree)
@@ -130,40 +101,38 @@ def masonry_layout(
     }
 
 
-def _rounding(inward: Expr, radius: Expr, /) -> Expr:
-    corner = xyz(radius, radius) - inward
-    positive = vector("LENGTH", vector("MAXIMUM", corner, (0.0, 0.0, 0.0)))
-    return radius - positive - math("MINIMUM", math("MAXIMUM", corner["X"], corner["Y"]), 0.0)
+def _laid_unit(position_m: Expr, length_m: Scalar, height_m: Scalar, joint_m: Scalar, tolerance_m: Scalar, offset: Scalar, header_interval: int, seed: Scalar, /, *, alternate: bool) -> _Unit:
+    course_pitch = math("ADD", height_m, joint_m)
+    half_module = math("ADD", length_m, joint_m) * 0.5
+    tolerance = math("MINIMUM", tolerance_m, math("MAXIMUM", half_module - joint_m, 0.0) * 0.25)
+    bed_tolerance = math("MINIMUM", tolerance * course_pitch / half_module, math("MULTIPLY", height_m, 0.25))
+    courses = _Lattice(course_pitch, bed_tolerance, seed)
+    row = courses.cell(position_m["Y"])
+    heading = math("GREATER_THAN", header_interval, 0.0) * (row % math("MAXIMUM", header_interval, 1.0) < 0.5)
+    alternating = math("MULTIPLY", alternate, 1.0 - heading)
+    period = 2.0 + alternating
+    lead = 2.0 - heading
+    phase = mixed(heading, math("FRACT", row * offset) * period, 0.5) * half_module
+
+    heads = _Lattice(half_module, tolerance, math("ADD", seed, 1.0), row)
+    slot = heads.cell(position_m["X"] - phase)
+    within = slot % period
+    second = within > (lead - 0.5)
+    start = slot - within + second * lead
+    left = heads.edge(start) + phase
+    right = heads.edge(start + mixed(second, lead, period - lead)) + phase
+    bottom, top = courses.edge(row), courses.edge(row + 1.0)
+    return _Unit(xyz(start, row), xyz((left + right) * 0.5, (bottom + top) * 0.5), xyz(right - left - joint_m, top - bottom - joint_m), heading + second * alternating)
 
 
-def _spall(local: Expr, inward: Expr, unit: Expr, reach: Expr, pitch: Expr, frequency: Factor, /) -> tuple[Expr, Expr]:
-    def edge(across: Expr, along: Expr, margin: Expr, axis: int, /) -> tuple[Expr, Expr]:
-        lane = along / pitch
-        address = math("FLOOR", lane) * 4.0 + (across > 0.0) + 2.0 * axis
-        mark = WhiteNoise(noise_dimensions="4D").node(unit, address, socket="Color", socket_type=bpy.types.NodeSocketColor)
-        width = math("MINIMUM", pitch * 0.18, reach * mixed(mark["Green"], 0.75, 3.65))
-        drift = (mark["Red"] - 0.5) * 0.44 * margin
-        span = ((math("FRACT", lane) - mixed(mark["Red"], 0.28, 0.72)) * pitch + drift) / width
-        facets = math("MINIMUM", 1.0 - math("MAXIMUM", 1.08 * span, -1.65 * span), 0.67 + 0.36 * span)
-        setback = math("MAXIMUM", facets, 0.0) * (mark["Blue"] < frequency) * reach * mixed(mark["Green"], 0.38, 1.35)
-        cut = setback - margin
-        return cut, cut * mixed(mark["Red"], 0.33, 1.48)
-
-    x, slope_x = edge(local["X"], local["Y"], inward["X"], 0)
-    y, slope_y = edge(local["Y"], local["X"], inward["Y"], 1)
-    corner_id = (local["X"] > 0.0) + 2.0 * (local["Y"] > 0.0)
-    mark = WhiteNoise(noise_dimensions="4D").node(vector("ADD", unit, (0.0, 0.0, 1.0)), corner_id, socket="Color", socket_type=bpy.types.NodeSocketColor)
-    corner = reach * (mark["Blue"] < math("MULTIPLY", frequency, 0.56)) * mixed(mark["Green"], 0.6, 1.65) - inward["X"] - inward["Y"] * mixed(mark["Red"], 0.48, 1.7)
-    return -math("MAXIMUM", math("MAXIMUM", x, y), corner), math("MAXIMUM", math("MAXIMUM", slope_x, slope_y), math("MAXIMUM", corner * 0.82, 0.0))
-
-
-def _joint_height(distance_m: Expr, half_gap_m: Expr, tooling_m: Scalar, /) -> Expr:
-    rise = math("MINIMUM", math("MAXIMUM", tooling_m, -half_gap_m), half_gap_m)
-    curvature = (rise / half_gap_m) ** 2.0
-    chord = math("MINIMUM", abs(distance_m) / half_gap_m, 1.0) ** 2.0
-    diameter = 1.0 + curvature
-    root = math("SQRT", math("MAXIMUM", diameter**2.0 - 4.0 * curvature * chord, 0.0))
-    return 2.0 * rise * chord / (diameter + root)
+def _herringbone(point: Expr, width: Expr, pitch: Expr, gap: Scalar, /) -> _Unit:
+    ratio = math("MAXIMUM", math("ROUND", width / pitch), 2.0)
+    site = vector("FLOOR", point / pitch)
+    phase = (site["X"] + site["Y"]) % (2.0 * ratio)
+    upright = 1.0 - (phase < ratio)
+    start = site - mixed(upright, xyz(phase), xyz(0.0, phase - ratio))
+    half = mixed(upright, xyz(ratio, 1.0), xyz(1.0, ratio)) * pitch * 0.5
+    return _Unit(start, start * pitch + half, 2.0 * half - xyz(gap, gap), upright)
 
 
 @grouped(
@@ -374,5 +343,43 @@ def masonry(
     }
     return mortar.outputs(meters_per_unit, coarse_bump=coarse_bump, layers=((clay_area, clay),)) | layout_fields
 
+
+def _rounding(inward: Expr, radius: Expr, /) -> Expr:
+    corner = xyz(radius, radius) - inward
+    positive = vector("LENGTH", vector("MAXIMUM", corner, (0.0, 0.0, 0.0)))
+    return radius - positive - math("MINIMUM", math("MAXIMUM", corner["X"], corner["Y"]), 0.0)
+
+
+def _spall(local: Expr, inward: Expr, unit: Expr, reach: Expr, pitch: Expr, frequency: Factor, /) -> tuple[Expr, Expr]:
+    def edge(across: Expr, along: Expr, margin: Expr, axis: int, /) -> tuple[Expr, Expr]:
+        lane = along / pitch
+        address = math("FLOOR", lane) * 4.0 + (across > 0.0) + 2.0 * axis
+        mark = WhiteNoise(noise_dimensions="4D").node(unit, address, socket="Color", socket_type=bpy.types.NodeSocketColor)
+        width = math("MINIMUM", pitch * 0.18, reach * mixed(mark["Green"], 0.75, 3.65))
+        drift = (mark["Red"] - 0.5) * 0.44 * margin
+        span = ((math("FRACT", lane) - mixed(mark["Red"], 0.28, 0.72)) * pitch + drift) / width
+        facets = math("MINIMUM", 1.0 - math("MAXIMUM", 1.08 * span, -1.65 * span), 0.67 + 0.36 * span)
+        setback = math("MAXIMUM", facets, 0.0) * (mark["Blue"] < frequency) * reach * mixed(mark["Green"], 0.38, 1.35)
+        cut = setback - margin
+        return cut, cut * mixed(mark["Red"], 0.33, 1.48)
+
+    x, slope_x = edge(local["X"], local["Y"], inward["X"], 0)
+    y, slope_y = edge(local["Y"], local["X"], inward["Y"], 1)
+    corner_id = (local["X"] > 0.0) + 2.0 * (local["Y"] > 0.0)
+    mark = WhiteNoise(noise_dimensions="4D").node(vector("ADD", unit, (0.0, 0.0, 1.0)), corner_id, socket="Color", socket_type=bpy.types.NodeSocketColor)
+    corner = reach * (mark["Blue"] < math("MULTIPLY", frequency, 0.56)) * mixed(mark["Green"], 0.6, 1.65) - inward["X"] - inward["Y"] * mixed(mark["Red"], 0.48, 1.7)
+    return -math("MAXIMUM", math("MAXIMUM", x, y), corner), math("MAXIMUM", math("MAXIMUM", slope_x, slope_y), math("MAXIMUM", corner * 0.82, 0.0))
+
+
+def _joint_height(distance_m: Expr, half_gap_m: Expr, tooling_m: Scalar, /) -> Expr:
+    rise = math("MINIMUM", math("MAXIMUM", tooling_m, -half_gap_m), half_gap_m)
+    curvature = (rise / half_gap_m) ** 2.0
+    chord = math("MINIMUM", abs(distance_m) / half_gap_m, 1.0) ** 2.0
+    diameter = 1.0 + curvature
+    root = math("SQRT", math("MAXIMUM", diameter**2.0 - 4.0 * curvature * chord, 0.0))
+    return 2.0 * rise * chord / (diameter + root)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["masonry", "masonry_layout"]

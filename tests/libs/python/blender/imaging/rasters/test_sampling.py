@@ -16,7 +16,7 @@ from rasm.rasters.sampling.noise import blue_noise_tile, ranks, rng, SEED_BOUND,
 from rasm.records.stores import content_hash
 from rasm.testing.outcomes import settled
 
-# --- [INTEGRATION_AND_POPULATION]
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_precision_estimate_integrated_and_footprint_match_analytic_integrals() -> None:
@@ -63,9 +63,6 @@ def test_transmittance_multiplies_opacity_from_overlapping_specks() -> None:
     numpy.testing.assert_allclose(transmitted(numpy.empty(0), numpy.empty((0, 3))), [1.0, 1.0, 1.0])
     numpy.testing.assert_allclose(transmitted(numpy.array([0.5, 0.5]), numpy.array([[1.0, 0.0], [1.0, 1.0]])), [0.25, 0.5])
     numpy.testing.assert_allclose(transmitted(numpy.array([1.0]), numpy.array([[1.0]])), [0.0])
-
-
-# --- [PUPIL_SPECKS_AND_TILES]
 
 
 def test_pupil_kernel_has_unit_rgb_sums_centrosymmetry_and_respects_closed_or_zero_core(ocio_config: PyOpenColorIO.Config) -> None:

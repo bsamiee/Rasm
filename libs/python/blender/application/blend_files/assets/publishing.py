@@ -23,6 +23,8 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.stores import committed, folder_made, removed
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def published(
     identity: Identity,
@@ -96,5 +98,7 @@ def written(
     except (OSError, RuntimeError) as error:
         return Error(Fault.of(Reason.UNWRITABLE, target, error))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["published", "written"]

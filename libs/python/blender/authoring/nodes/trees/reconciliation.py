@@ -36,87 +36,7 @@ from rasm.nodes.trees.writes import applied_changes, written_member
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
 from rasm.records.trees import reached
 
-
-def reconcile_tree(desired: Graph | NodeGroup, tree: bpy.types.NodeTree, namespace: str, /, *, scope: Option[ExitStack] = NOTHING, stocks: dict[StockInput, StockSpec] | None = None) -> Outcome[bool]:
-    """Apply a graph in place under its saved mark namespace. Keep retained nodes, ports, and link occurrences."""
-    return _edited(namespace, lambda edit: edit.define(desired, tree) if isinstance(desired, NodeGroup) else edit.graph(desired, tree), scope, stocks)
-
-
-@overload
-def install_group(
-    group: NodeGroup, namespace: str, *, of: Option[bpy.types.ID] = NOTHING, scope: Option[ExitStack] = NOTHING, stocks: dict[StockInput, StockSpec] | None = None
-) -> Outcome[bpy.types.NodeTree]: ...
-
-
-@overload
-def install_group[T](
-    group: NodeGroup,
-    namespace: str,
-    *,
-    use: Callable[[bpy.types.NodeTree, ExitStack], Outcome[T]],
-    of: Option[bpy.types.ID] = NOTHING,
-    scope: Option[ExitStack] = NOTHING,
-    stocks: dict[StockInput, StockSpec] | None = None,
-) -> Outcome[T]: ...
-
-
-def install_group[T](
-    group: NodeGroup,
-    namespace: str,
-    *,
-    use: Callable[[bpy.types.NodeTree, ExitStack], Outcome[T]] | None = None,
-    of: Option[bpy.types.ID] = NOTHING,
-    scope: Option[ExitStack] = NOTHING,
-    stocks: dict[StockInput, StockSpec] | None = None,
-) -> Outcome[bpy.types.NodeTree | T]:
-    """Install a group under its saved namespace, keeping any resources the consumer acquires in the same scope."""
-
-    def install(edit: "_Reconciliation", /) -> Outcome[bpy.types.NodeTree | T]:
-        made = edit.make(group, of=of)
-        return made.map(lambda result: result[0]) if use is None else made.bind(lambda result: use(result[0], edit.resources))
-
-    return _edited(namespace, install, scope, stocks)
-
-
-def install_instance(group: NodeGroup, node: bpy.types.Node, namespace: str, /, *, scope: Option[ExitStack] = NOTHING, stocks: dict[StockInput, StockSpec] | None = None) -> Outcome[bool]:
-    """Reconcile the definition attached to a live group node."""
-    return _edited(namespace, lambda edit: edit.place(group, node), scope, stocks)
-
-
-def valued(sockets: bpy.types.NodeInputs | bpy.types.NodeOutputs, values: Mapping[str, Value] | Mapping[str | int, Value], keyed: Mapping[str, str]) -> Outcome[None]:
-    """Writes defaults by identifier, declaration key, label, or enabled position."""
-    index = socket_index(sockets, keyed)
-    addressed = accumulated(
-        option.of_optional(index.get(address)).to_result_with(partial(Fault.of, Reason.ABSENT, sockets, member=address)).map(lambda socket: (socket.identifier, value))
-        for address, value in values.items()
-    )
-    with ExitStack() as rollback:
-        return retained(
-            addressed.bind(lambda rows: applied_changes(written_member(rollback, partial(socket_at, sockets, address), ("default_value",), value) for address, value in rows)), rollback
-        ).map(lambda _: None)
-
-
-def _assign(holder: Struct, wanted: Mapping[RnaPath, Value], rollback: ExitStack, /) -> Outcome[bool]:
-    resolved = {path: Descriptor.located(holder, path) for path in wanted}
-    order = sequenced((descriptor.owner, owner, descriptor, path) for path, result in resolved.items() for owner, descriptor in result.to_option().to_list())
-    if not order:
-        return accumulated(resolved.values()).map(lambda _: False)
-    remaining = {path: wanted[path] for path, result in resolved.items() if result.is_error()}
-    return applied_changes(
-        chain((written_member(rollback, partial(Ok, holder), path, wanted[path]) for _, _, _, path in order), (_assign(holder, pending, rollback) for pending in (remaining,) if pending))
-    )
-
-
-def _edited[T](namespace: str, run: Callable[["_Reconciliation"], Outcome[T]], scope: Option[ExitStack], stocks: dict[StockInput, StockSpec] | None, /) -> Outcome[T]:
-    with ExitStack() as resources, ExitStack() as links, ExitStack() as rollback:
-        edit = _Reconciliation(namespace, resources, links, rollback, {} if stocks is None else stocks)
-
-        def commit(value: T) -> Outcome[T]:
-            rollback.pop_all()
-            links.pop_all()
-            return retained(Ok(value), resources, scope).bind(lambda published: edit.finish().map(lambda _: published))
-
-        return run(edit).bind(commit)
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class _Reconciliation:
@@ -335,6 +255,91 @@ class _Reconciliation:
         return accumulated(map(resolve, links)).bind(apply)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def reconcile_tree(desired: Graph | NodeGroup, tree: bpy.types.NodeTree, namespace: str, /, *, scope: Option[ExitStack] = NOTHING, stocks: dict[StockInput, StockSpec] | None = None) -> Outcome[bool]:
+    """Apply a graph in place under its saved mark namespace. Keep retained nodes, ports, and link occurrences."""
+    return _edited(namespace, lambda edit: edit.define(desired, tree) if isinstance(desired, NodeGroup) else edit.graph(desired, tree), scope, stocks)
+
+
+def _edited[T](namespace: str, run: Callable[["_Reconciliation"], Outcome[T]], scope: Option[ExitStack], stocks: dict[StockInput, StockSpec] | None, /) -> Outcome[T]:
+    with ExitStack() as resources, ExitStack() as links, ExitStack() as rollback:
+        edit = _Reconciliation(namespace, resources, links, rollback, {} if stocks is None else stocks)
+
+        def commit(value: T) -> Outcome[T]:
+            rollback.pop_all()
+            links.pop_all()
+            return retained(Ok(value), resources, scope).bind(lambda published: edit.finish().map(lambda _: published))
+
+        return run(edit).bind(commit)
+
+
+@overload
+def install_group(
+    group: NodeGroup, namespace: str, *, of: Option[bpy.types.ID] = NOTHING, scope: Option[ExitStack] = NOTHING, stocks: dict[StockInput, StockSpec] | None = None
+) -> Outcome[bpy.types.NodeTree]: ...
+
+
+@overload
+def install_group[T](
+    group: NodeGroup,
+    namespace: str,
+    *,
+    use: Callable[[bpy.types.NodeTree, ExitStack], Outcome[T]],
+    of: Option[bpy.types.ID] = NOTHING,
+    scope: Option[ExitStack] = NOTHING,
+    stocks: dict[StockInput, StockSpec] | None = None,
+) -> Outcome[T]: ...
+
+
+def install_group[T](
+    group: NodeGroup,
+    namespace: str,
+    *,
+    use: Callable[[bpy.types.NodeTree, ExitStack], Outcome[T]] | None = None,
+    of: Option[bpy.types.ID] = NOTHING,
+    scope: Option[ExitStack] = NOTHING,
+    stocks: dict[StockInput, StockSpec] | None = None,
+) -> Outcome[bpy.types.NodeTree | T]:
+    """Install a group under its saved namespace, keeping any resources the consumer acquires in the same scope."""
+
+    def install(edit: "_Reconciliation", /) -> Outcome[bpy.types.NodeTree | T]:
+        made = edit.make(group, of=of)
+        return made.map(lambda result: result[0]) if use is None else made.bind(lambda result: use(result[0], edit.resources))
+
+    return _edited(namespace, install, scope, stocks)
+
+
+def install_instance(group: NodeGroup, node: bpy.types.Node, namespace: str, /, *, scope: Option[ExitStack] = NOTHING, stocks: dict[StockInput, StockSpec] | None = None) -> Outcome[bool]:
+    """Reconcile the definition attached to a live group node."""
+    return _edited(namespace, lambda edit: edit.place(group, node), scope, stocks)
+
+
+def valued(sockets: bpy.types.NodeInputs | bpy.types.NodeOutputs, values: Mapping[str, Value] | Mapping[str | int, Value], keyed: Mapping[str, str]) -> Outcome[None]:
+    """Writes defaults by identifier, declaration key, label, or enabled position."""
+    index = socket_index(sockets, keyed)
+    addressed = accumulated(
+        option.of_optional(index.get(address)).to_result_with(partial(Fault.of, Reason.ABSENT, sockets, member=address)).map(lambda socket: (socket.identifier, value))
+        for address, value in values.items()
+    )
+    with ExitStack() as rollback:
+        return retained(
+            addressed.bind(lambda rows: applied_changes(written_member(rollback, partial(socket_at, sockets, address), ("default_value",), value) for address, value in rows)), rollback
+        ).map(lambda _: None)
+
+
+def _assign(holder: Struct, wanted: Mapping[RnaPath, Value], rollback: ExitStack, /) -> Outcome[bool]:
+    resolved = {path: Descriptor.located(holder, path) for path in wanted}
+    order = sequenced((descriptor.owner, owner, descriptor, path) for path, result in resolved.items() for owner, descriptor in result.to_option().to_list())
+    if not order:
+        return accumulated(resolved.values()).map(lambda _: False)
+    remaining = {path: wanted[path] for path, result in resolved.items() if result.is_error()}
+    return applied_changes(
+        chain((written_member(rollback, partial(Ok, holder), path, wanted[path]) for _, _, _, path in order), (_assign(holder, pending, rollback) for pending in (remaining,) if pending))
+    )
+
+
 def _defaults(graph: Graph, keyed: OwnedNodes, rollback: ExitStack, /) -> Outcome[bool]:
     addressed = accumulated(
         keyed.socket(key, address, output=output).map(lambda socket: (SocketAddress.of(socket), value))
@@ -362,5 +367,7 @@ def _pair(pair: ZonePair, keyed: OwnedNodes, rollback: ExitStack, /) -> Outcome[
 
     return joined(connect, keyed.node(pair.input_key), keyed.node(pair.output_key))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["install_group", "install_instance", "reconcile_tree", "valued"]

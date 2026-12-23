@@ -15,10 +15,6 @@ import msgspec
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Edit[V, K: Hashable, N: Hashable] = Inserted[V, K, N] | Deleted[V, K, N] | Moved[K] | Reparametrized[V, K, N]
-
-# --- [MODELS] ---------------------------------------------------------------------------
-
 
 class Owner[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Owner value rows, any hashable name a JSON array encodes, with ordered child keys."""
@@ -45,15 +41,15 @@ class Tree[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=Tru
     roots: tuple[K, ...]
     rows: tuple[tuple[K, Owner[V, K, N]], ...]
 
-    @cached_property
-    def owners(self) -> Mapping[K, Owner[V, K, N]]:
-        """Owners by key."""
-        return MappingProxyType(dict(self.rows))
-
     @classmethod
     def joined(cls, trees: Collection[Self]) -> Self:
         """Concatenates trees in order."""
         return cls(roots=tuple(key for tree in trees for key in tree.roots), rows=tuple(dict(row for tree in trees for row in tree.rows).items()))
+
+    @cached_property
+    def owners(self) -> Mapping[K, Owner[V, K, N]]:
+        """Owners by key."""
+        return MappingProxyType(dict(self.rows))
 
     def merged(self, other: Self) -> Self:
         """Returns owners of both trees, an owner both hold taking other's children and other's values over this tree's.
@@ -109,9 +105,9 @@ class Reparametrized[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, k
     after: Mapping[N, V]
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+type Edit[V, K: Hashable, N: Hashable] = Inserted[V, K, N] | Deleted[V, K, N] | Moved[K] | Reparametrized[V, K, N]
 
-# --- [TREES]
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _siblings[V, K: Hashable, N: Hashable](tree: Tree[V, K, N], /) -> Iterable[tuple[Option[K], tuple[K, ...]]]:
@@ -191,9 +187,6 @@ def revert[V, K: Hashable, N: Hashable](current: Tree[V, K, N], applied: Iterabl
         return _changed(edit.key, edit.after, edit.before, equal, names=unchanged)
 
     return tuple(undone for edit in applied if edit.key in owners for undone in reversed_fields(edit, owners[edit.key].values))
-
-
-# --- [WALKS]
 
 
 def reached[T: Hashable | type](seeds: Iterable[T], children: Callable[[T], Iterable[T]], /) -> Block[T]:

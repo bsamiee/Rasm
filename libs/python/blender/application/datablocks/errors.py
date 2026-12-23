@@ -13,7 +13,7 @@ from rasm.records.faults import Fault, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class HostReason(StrEnum):
@@ -25,6 +25,9 @@ class HostReason(StrEnum):
     TAKEN = "{subject} is taken at {member}"
     CANCELLED = "{subject} cancelled"
     LOCKED = "{subject} is locked"
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def attempt[R, **P](subject: object, action: Callable[P, R], /, *args: P.args, **kwargs: P.kwargs) -> Outcome[R]:
@@ -47,5 +50,7 @@ def rendered(faults: Iterable[Fault], /) -> tuple[tuple["rna_enums.WmReportItems
     """Returns Blender report levels and translated fault messages in input order."""
     return tuple((report_level(fault), fault.filled(bpy.app.translations.pgettext_rpt(fault.reason))) for fault in faults)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["HostReason", "attempt", "rendered", "report_level"]

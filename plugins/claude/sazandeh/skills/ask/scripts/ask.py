@@ -39,22 +39,7 @@ lazy import wcwidth
 lazy import yaml
 lazy from yaml.cyaml import CBaseLoader
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class _Change(StrEnum):
-    ADDED = "A"
-    MODIFIED = "M"
-    DELETED = "D"
-
-
-type _Block = str | _Rows | _Cut
-type _Ask = _Decide | _Select | _Consent | _Review | _Changes
-type _Single = Annotated[frozendict[str, str], msgspec.Meta(min_length=1, max_length=1)]
-type _Lines = Annotated[frozendict[str, str], msgspec.Meta(min_length=2)]
-type _NonEmptyFacts = Annotated[frozendict[str, str], msgspec.Meta(min_length=1)]
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _HEADER_CHARACTERS = 12
 _LABEL_CELLS = 30 - len("\N{HEAVY RIGHT-POINTING ANGLE QUOTATION MARK ORNAMENT} 1. ")
@@ -64,23 +49,7 @@ _NEXT = "More options"
 _PICK = "Let me pick"
 _DIFF = ("diff", "--no-color", "--no-ext-diff")
 _EMOJI_PATTERN = r"\p{Emoji_Presentation}|\ufe0f"
-_VERDICTS: frozendict[tuple[bool, bool], frozendict[_Change, tuple[str, tuple[str, str], tuple[str, str]]]] = frozendict({
-    (True, False): frozendict({
-        _Change.ADDED: ("Save new {noun} {path}?", ("Save", "Writes the file"), ("Skip", "Writes nothing")),
-        _Change.MODIFIED: ("Apply this edit to {noun} {path}?", ("Apply edit", "Writes the change"), ("Leave as is", "Changes nothing")),
-        _Change.DELETED: ("Delete {noun} {path}?", ("Delete", "Deletes the file"), ("Keep", "Keeps the file")),
-    }),
-    (False, False): frozendict({
-        _Change.ADDED: ("Keep new {noun} {path}?", ("Keep", "Keeps the new file"), ("Undo", "Deletes the file")),
-        _Change.MODIFIED: ("Keep this edit to {noun} {path}?", ("Keep", "Keeps the edit"), ("Undo", "Restores the file as of the base")),
-        _Change.DELETED: ("Keep {noun} {path} deleted?", ("Delete", "Leaves the file deleted"), ("Restore", "Restores the file")),
-    }),
-    (False, True): frozendict({
-        _Change.ADDED: ("Keep new {noun} {path} from {range}?", ("Keep", "Leaves the commits as they are"), ("Revert", "Stages the file's removal for a commit")),
-        _Change.MODIFIED: ("Keep the edit to {noun} {path} from {range}?", ("Keep", "Leaves the commits as they are"), ("Revert", "Stages the file as of the base for a commit")),
-        _Change.DELETED: ("Keep the deletion of {noun} {path} from {range}?", ("Keep", "Leaves the commits as they are"), ("Revert", "Stages the file's return for a commit")),
-    }),
-})
+
 _REVIEW: frozendict[str, frozendict[str, str]] = frozendict({
     "diff": frozendict({"Apply edit": "Writes the change", "Leave as is": "Changes nothing"}),
     "git": frozendict({"Keep": "Leaves the commits as they are", "Revert": "Stages the reverse of the range for a commit"}),
@@ -88,7 +57,13 @@ _REVIEW: frozendict[str, frozendict[str, str]] = frozendict({
     "": frozendict({"Accept": "Uses the content as shown", "Reject": "Drops the content"}),
 })
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
+
+# --- [ALIASES]
+
+type _Single = Annotated[frozendict[str, str], msgspec.Meta(min_length=1, max_length=1)]
+type _Lines = Annotated[frozendict[str, str], msgspec.Meta(min_length=2)]
+type _NonEmptyFacts = Annotated[frozendict[str, str], msgspec.Meta(min_length=1)]
 
 # --- [SPECS]
 
@@ -163,8 +138,42 @@ class _Changes(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=
                 raise ValueError("into_range")
 
 
+type _Ask = _Decide | _Select | _Consent | _Review | _Changes
 _FORMS: frozendict[str, type[_Ask]] = frozendict({name: form for form in get_args(_Ask.__value__) for name, *_ in (form.__struct_fields__,)})
 
+
+class _RefusedError(Exception):
+    def __init__(self, kind: str = "", /, *, faults: tuple[tuple[tuple[str | int, ...], str], ...] = (), **facts: object) -> None:
+        self.faults = faults or (((), ", ".join((kind, *(f"{k} {_quoted(v)}" for k, v in facts.items())))),)
+        super().__init__(next(detail for _, detail in self.faults))
+
+
+# --- [CHANGES]
+
+
+class _Change(StrEnum):
+    ADDED = "A"
+    MODIFIED = "M"
+    DELETED = "D"
+
+
+_VERDICTS: frozendict[tuple[bool, bool], frozendict[_Change, tuple[str, tuple[str, str], tuple[str, str]]]] = frozendict({
+    (True, False): frozendict({
+        _Change.ADDED: ("Save new {noun} {path}?", ("Save", "Writes the file"), ("Skip", "Writes nothing")),
+        _Change.MODIFIED: ("Apply this edit to {noun} {path}?", ("Apply edit", "Writes the change"), ("Leave as is", "Changes nothing")),
+        _Change.DELETED: ("Delete {noun} {path}?", ("Delete", "Deletes the file"), ("Keep", "Keeps the file")),
+    }),
+    (False, False): frozendict({
+        _Change.ADDED: ("Keep new {noun} {path}?", ("Keep", "Keeps the new file"), ("Undo", "Deletes the file")),
+        _Change.MODIFIED: ("Keep this edit to {noun} {path}?", ("Keep", "Keeps the edit"), ("Undo", "Restores the file as of the base")),
+        _Change.DELETED: ("Keep {noun} {path} deleted?", ("Delete", "Leaves the file deleted"), ("Restore", "Restores the file")),
+    }),
+    (False, True): frozendict({
+        _Change.ADDED: ("Keep new {noun} {path} from {range}?", ("Keep", "Leaves the commits as they are"), ("Revert", "Stages the file's removal for a commit")),
+        _Change.MODIFIED: ("Keep the edit to {noun} {path} from {range}?", ("Keep", "Leaves the commits as they are"), ("Revert", "Stages the file as of the base for a commit")),
+        _Change.DELETED: ("Keep the deletion of {noun} {path} from {range}?", ("Keep", "Leaves the commits as they are"), ("Revert", "Stages the file's return for a commit")),
+    }),
+})
 
 # --- [CARDS]
 
@@ -213,6 +222,9 @@ class _Cut(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def size(self) -> int:
         return len(self.pieces)
+
+
+type _Block = str | _Rows | _Cut
 
 
 class _Offer(msgspec.Struct, frozen=True):
@@ -266,19 +278,6 @@ class _Box(msgspec.Struct, frozen=True, gc=False):
     lines: int = sys.maxsize
     entrypoint: str = ""
 
-    @property
-    def width(self) -> int:
-        return max(1, self.columns - 38)
-
-    def fits(self, *lines: str) -> bool:
-        return all(wcwidth.width(line) <= self.width for line in lines)
-
-    def hidden(self, question: str, tallest: int, /, *, multi: bool) -> tuple[int, str]:
-        cols = self.columns - 2 if "\n" in question or wcwidth.width(question) > 80 else self.columns
-        hint = f"Enter to select · ↑/↓ to navigate · n to add notes{' · Tab to switch questions' * multi} · Esc to cancel"
-        room = max(2, self.lines - 14 - sum(_height(line, cols) for line in question.split("\n")) - _height(hint, self.columns) - _height("press n to add notes", max(8, self.columns - 41)))
-        return (tallest - room + 1, f"hidden {tallest - room + 1} of {tallest} lines, rows {room}") if tallest > room else (0, "")
-
     @classmethod
     def of(cls, *, plain: bool) -> Self:
         host = os.environ.get("CLAUDE_CODE_ENTRYPOINT") or "cli"
@@ -294,14 +293,18 @@ class _Box(msgspec.Struct, frozen=True, gc=False):
                 visible = not plain and host == "claude-vscode"
                 return cls(previews=visible, webview=visible, entrypoint=host)
 
+    @property
+    def width(self) -> int:
+        return max(1, self.columns - 38)
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+    def fits(self, *lines: str) -> bool:
+        return all(wcwidth.width(line) <= self.width for line in lines)
 
-
-class _RefusedError(Exception):
-    def __init__(self, kind: str = "", /, *, faults: tuple[tuple[tuple[str | int, ...], str], ...] = (), **facts: object) -> None:
-        self.faults = faults or (((), ", ".join((kind, *(f"{k} {_quoted(v)}" for k, v in facts.items())))),)
-        super().__init__(next(detail for _, detail in self.faults))
+    def hidden(self, question: str, tallest: int, /, *, multi: bool) -> tuple[int, str]:
+        cols = self.columns - 2 if "\n" in question or wcwidth.width(question) > 80 else self.columns
+        hint = f"Enter to select · ↑/↓ to navigate · n to add notes{' · Tab to switch questions' * multi} · Esc to cancel"
+        room = max(2, self.lines - 14 - sum(_height(line, cols) for line in question.split("\n")) - _height(hint, self.columns) - _height("press n to add notes", max(8, self.columns - 41)))
+        return (tallest - room + 1, f"hidden {tallest - room + 1} of {tallest} lines, rows {room}") if tallest > room else (0, "")
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -1104,7 +1107,6 @@ def _requests(box: _Box, source: str, /) -> tuple[tuple[dict[str, object], ...],
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-
 app = App(help=__doc__, version_flags=())
 
 
@@ -1133,6 +1135,8 @@ def ask(spec: StdioPath, /, *, plain: bool = False) -> int:
     sys.stderr.writelines(() if (len(calls), notes) == (1, ()) else (f"ask: calls {len(calls)}\n", *(f"  {row}\n" for row in notes)))
     return 0
 
+
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 if __name__ == "__main__":
     app()

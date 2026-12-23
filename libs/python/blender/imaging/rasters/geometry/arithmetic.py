@@ -7,6 +7,8 @@ import numpy
 from numpy.typing import NDArray
 from optype import CanAddSame, CanModSame, CanMulSame, CanRAddSelf, CanRMulSelf, CanRSubSelf, CanRTruedivSelf, CanSubSame, CanTruedivSame
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type WaveProfile = Literal["SIN", "SAW", "TRI"]
 
 
@@ -85,6 +87,8 @@ class Namespace[V: Elementwise, B](Protocol):
 ARRAYS: Final[Namespace[NDArray[numpy.float64], NDArray[numpy.bool]]] = numpy
 """numpy over float64 arrays."""
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def periodic[V: Elementwise, B](profile: WaveProfile, cycles: V, ns: Namespace[V, B]) -> V:
     """Returns the Wave Texture profile in [0, 1] at a cycle coordinate, one period per unit, its identifiers those of `ShaderNodeTexWave.wave_profile`."""
@@ -118,5 +122,7 @@ def smoothstep[V: Elementwise](values: V) -> V:
     """Returns cubic Hermite ease of unit-interval values."""
     return values * values * (3.0 - values * 2.0)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ARRAYS", "Arithmetic", "Elementwise", "Namespace", "WaveProfile", "gaussian", "periodic", "smoothstep"]

@@ -38,11 +38,14 @@ from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import materialx_document, materialx_filename, materialx_library, materialx_search
 from rasm.textures.materialx.graph import component_count, component_index, graph_values, selected_output, unwrap
 
-type Operand = Field | ImageAsset | str
-
+# --- [VALUES] ---------------------------------------------------------------------------
 
 IMAGE_INPUTS: Final = frozenset(("file", "texcoord", "uaddressmode", "vaddressmode", "filtertype", "default", "sourceColorSpace"))
 FLAT_NORMAL: Final = (0.0, 0.0, 1.0)
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Operand = Field | ImageAsset | str
 
 
 class ImageAsset(Struct, frozen=True):
@@ -51,6 +54,8 @@ class ImageAsset(Struct, frozen=True):
     path: str
     space: str = ""
 
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [NORMALS]
 
@@ -291,5 +296,7 @@ def shader_fields(registry: object, charts: UvCharts, spaces: Mapping[PurePosixP
 
     return sampled
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

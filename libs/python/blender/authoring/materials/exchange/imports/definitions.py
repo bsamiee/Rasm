@@ -50,8 +50,12 @@ from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import materialx_filename, materialx_library, materialx_search
 from rasm.textures.materialx.graph import component_count, graph_values, selected_output, unwrap
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 SURFACE_LENGTHS: Final[Mapping[str, str]] = MappingProxyType({"transmission_depth": "centimeter", "subsurface_radius": "centimeter", "thin_film_thickness": "micron"})
 CLOSURE_TYPES: Final = frozenset((BSDF_TYPE_STRING, EDF_TYPE_STRING, VDF_TYPE_STRING, SURFACE_SHADER_TYPE_STRING, VOLUME_SHADER_TYPE_STRING, DISPLACEMENT_SHADER_TYPE_STRING))
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Instance(Struct, frozen=True, kw_only=True):
@@ -209,6 +213,8 @@ class Definitions(Struct, frozen=True, kw_only=True):
         return expanded(implementation)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 # --- [TEXTURES]
 
 
@@ -243,6 +249,15 @@ def sampled_image(definitions: Definitions, node: PlacedNode, /) -> PortValue:
     return replace(projected, coordinates=frozenset((None,)), samples=charts)
 
 
+def texture_coordinates(_: Definitions, node: PlacedNode, /) -> PortValue | None:
+    """Reads a UV chart the stage's meshes hold, leaving any other property to a geometry attribute."""
+    match node.terms:
+        case {"geomprop": str(chart), "default": (0.0, 0.0, 0.0)} if node.kind == "vector2" and chart in node.instance.charts():
+            return PortValue(uv_frame(chart)[0], coordinates=frozenset((chart,)))
+        case _:
+            return None
+
+
 # --- [GEOMETRY]
 
 
@@ -258,15 +273,6 @@ def normal_vector(_: Definitions, node: PlacedNode, /) -> PortValue:
             return normal_map(inputs, component_count(node.kinds["scale"]), chart, base=base, invert=metadata.get("bumpInvert"), filter_width=metadata.get("bumpFilterWidth"))
         case _:
             raise MaterialXError("normal texture requires one identifiable UV chart", charts)
-
-
-def texture_coordinates(_: Definitions, node: PlacedNode, /) -> PortValue | None:
-    """Reads a UV chart the stage's meshes hold, leaving any other property to a geometry attribute."""
-    match node.terms:
-        case {"geomprop": str(chart), "default": (0.0, 0.0, 0.0)} if node.kind == "vector2" and chart in node.instance.charts():
-            return PortValue(uv_frame(chart)[0], coordinates=frozenset((chart,)))
-        case _:
-            return None
 
 
 def height_field(_: Definitions, node: PlacedNode, /) -> PortValue | None:
@@ -387,6 +393,8 @@ def added_closures(_: Definitions, node: PlacedNode, /) -> PortValue | None:
     return PortValue(added_shaders(*node.terms.values())) if node.kind in {BSDF_TYPE_STRING, VDF_TYPE_STRING} else None
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 TRANSLATIONS: Final[Mapping[str, Callable[[Definitions, PlacedNode], PortValue | None]]] = MappingProxyType({
     "absorption_vdf": scattering_medium,
     "add": added_closures,
@@ -405,5 +413,6 @@ TRANSLATIONS: Final[Mapping[str, Callable[[Definitions, PlacedNode], PortValue |
     "volume": shaded_volume,
 })
 
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

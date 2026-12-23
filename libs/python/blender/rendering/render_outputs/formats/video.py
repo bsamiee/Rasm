@@ -13,8 +13,12 @@ from rasm.records.faults import accumulated, Fault, Faults, Outcome
 from rasm.render_outputs.errors import OutputReason
 from rasm.render_outputs.formats.images import Settings
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 HDR_VIDEO_CODECS: Final = frozenset({"H265", "AV1"})
 HDR_VIDEO_DEPTHS: Final = frozenset({"10", "12"})
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class VideoFormat(Settings, frozen=True, kw_only=True):
@@ -73,6 +77,9 @@ class VideoFormat(Settings, frozen=True, kw_only=True):
         return Snapshot.capture(settings, inactive=True).bind(lambda prior: assigned(settings, paths).bind(encoded).or_else_with(partial(restored, prior)))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def validate_hdr_video(scene: bpy.types.Scene) -> Outcome[None]:
     """Validates HDR video codec (H265/AV1), bit depth (10/12-bit), and hardware encoder availability."""
     render = scene.render
@@ -91,5 +98,7 @@ def validate_hdr_video(scene: bpy.types.Scene) -> Outcome[None]:
         case _:
             return Ok(None)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["VideoFormat", "validate_hdr_video"]

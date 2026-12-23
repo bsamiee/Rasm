@@ -22,6 +22,8 @@ from rasm.nodes.interfaces.records import decoded
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 class _Choice(Enum):
     """Declare a menu for the nested record decode case."""
@@ -50,6 +52,9 @@ class _OuterRecord(msgspec.Struct, frozen=True, kw_only=True):
 @grouped(kind=bpy.types.GeometryNodeTree)
 def _quadratic(x: Expr, a: float = 2.0, b: float = -3.0, c: float = 1.5) -> Expr:
     return a * x * x + b * x + c
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_expr_arithmetic_vector_color_and_where_nan_suppression_match_numpy(identity: Identity) -> None:

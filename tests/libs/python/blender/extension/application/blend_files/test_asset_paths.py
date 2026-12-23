@@ -11,6 +11,8 @@ from rasm.blend_files.storage.paths import Rebased, relinked
 from rasm.blender_host.plugin import BlendFile
 from rasm.testing.outcomes import settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_asset_library_registration_owns_the_native_preferences_row(addon: ModuleType) -> None:
     """The preferences entry lasts exactly as long as the registration."""

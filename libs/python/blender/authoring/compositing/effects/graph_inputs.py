@@ -25,6 +25,8 @@ from rasm.rasters.geometry.frames import Raster
 from rasm.records.faults import Outcome
 from rasm.render_outputs.framing.regions import Framing
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class PreviewFrame(msgspec.Struct, frozen=True, kw_only=True):
     """Preview plane's native array size (height, width) and represented render framing."""
@@ -94,9 +96,14 @@ class GraphInputs(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return menu(group_input(socket), {item: cases[item] for item in socket.items}, socket_type=socket_type)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def declared_inputs(interface: Interface, /) -> Iterator[Socket | InterfacePanel]:
     """Yields input sockets and toggled panels in interface order."""
     return (item if isinstance(item, InterfacePanel) else item[0] for _, item, _, _ in interface.walked() if (item.toggle.is_some() if isinstance(item, InterfacePanel) else item[1] == "INPUT"))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["GraphInputs", "PreviewFrame"]

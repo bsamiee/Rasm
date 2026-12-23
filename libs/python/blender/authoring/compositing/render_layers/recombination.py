@@ -24,35 +24,25 @@ from rasm.records.fields import Case, label
 from rasm.render_outputs.view_layers.passes import EMISSION, ENVIRONMENT, Family, LightSlot, OCCLUSION, PassFlags, PassRequest
 from rasm.scene_editing.lights.groups import LightGroupEdits
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+GAIN: Final = Socket(key="gain", kind=bpy.types.NodeSocketFloat, min_value=-32.0, max_value=32.0)
+STRENGTH: Final = Socket(key="strength", kind=bpy.types.NodeSocketFloatFactor, description="Ambient occlusion strength over family light", default_value=1.0)
+TINT: Final = Socket(key="tint", kind=bpy.types.NodeSocketColor, description="Color multiplying group light", default_value=(1.0, 1.0, 1.0, 1.0))
+OCCLUSION_PANEL: Final[Key] = "occlusion"
+GROUP: Final[Key] = "group"
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type LightPass = Family | Descriptor
-
-
-type Recombination = Lobes | LightGroups
-
-
 type TermFilter = Callable[[Key, Expr, Option[Family], Expr, Mapping[str, str]], Expr]
-
+type Recombination = Lobes | LightGroups
 
 TERMS: Final[tuple[tuple[Key, LightPass, str], ...]] = (
     *((member.label.lower(), member, f"{member.label} light gain") for member in Family),
     ("emission", EMISSION, "Gain of emitters seen by camera"),
     ("environment", ENVIRONMENT, "Gain of background seen by camera, dropped under transparent film"),
 )
-
-
-GAIN: Final = Socket(key="gain", kind=bpy.types.NodeSocketFloat, min_value=-32.0, max_value=32.0)
-
-
-STRENGTH: Final = Socket(key="strength", kind=bpy.types.NodeSocketFloatFactor, description="Ambient occlusion strength over family light", default_value=1.0)
-
-
-TINT: Final = Socket(key="tint", kind=bpy.types.NodeSocketColor, description="Color multiplying group light", default_value=(1.0, 1.0, 1.0, 1.0))
-
-
-OCCLUSION_PANEL: Final[Key] = "occlusion"
-
-
-GROUP: Final[Key] = "group"
 
 
 class Lobes(Case, frozen=True, kw_only=True):
@@ -168,6 +158,9 @@ class Recombined(Case, frozen=True, kw_only=True):
                 return accumulated(socket(f"Combined_{name}") for name in groups).bind(grouped)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def lobe_group() -> Outcome[NodeGroup]:
     """Builds shared lobe total group, `(direct + indirect) * color`."""
     interface = Interface(
@@ -189,5 +182,7 @@ def lobed(slots: Mapping[LightSlot, frozenset[Descriptor]], offered: Mapping[str
     }
     return Some(place_group(group, linked, "total")) if linked.keys() & {LightSlot.DIRECT, LightSlot.INDIRECT} else NOTHING
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["TERMS", "LightGroups", "LightPass", "Lobes", "Recombination", "Recombined", "TermFilter", "lobed"]

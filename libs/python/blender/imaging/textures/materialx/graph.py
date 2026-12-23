@@ -8,6 +8,8 @@ from MaterialX.PyMaterialXCore import Document, Input, InterfaceElement, Node, N
 from rasm.records.faults import Outcome
 from rasm.textures.errors import MaterialXError
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def unwrap[T](subject: object, outcome: Outcome[T], /) -> T:
     """Returns the value of an outcome inside a graph evaluation, raising its faults as a graph error."""
@@ -98,5 +100,7 @@ def graph_values[T](
 
     return resolve
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["component_count", "component_index", "graph_values", "selected_output", "unwrap"]

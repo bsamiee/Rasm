@@ -22,6 +22,8 @@ from rasm.nodes.expressions.terms import Expr, math, mixed, Term, vector, xyz
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import Case, Finite, Unit
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class TextureProjection(StrEnum):
     """Image projection valued by the Texture Coordinate output it reads."""
@@ -77,6 +79,9 @@ class Textured(Case, frozen=True, kw_only=True):
         )
         inputs = bsdf_inputs(kind, (*defaults, *((member.socket, value) for member, value in maps.items())))
         return bsdf(inputs, kind=kind), displacement(displaced, scale=relief.scale, midlevel=relief.midlevel) if displaced is not None and relief is not None else None
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _placed(setup: Textured, base: Literal["ORIGINAL", "DISPLACED"], /) -> Callable[[MapKind, ImageSource], Expr]:
@@ -141,5 +146,7 @@ def _placed(setup: Textured, base: Literal["ORIGINAL", "DISPLACED"], /) -> Calla
 
     return box
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["DisplacementMap", "TextureProjection", "Textured"]

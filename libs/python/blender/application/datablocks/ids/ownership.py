@@ -18,6 +18,8 @@ from rasm.datablocks.ids.references import collection_name, renamed
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.stores import ContentHash
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Saved(Enum):
     """Whether an owned datablock is runtime-only, saved when used, or always saved."""
@@ -163,5 +165,7 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
         """Releases unused local holders of a used-only policy and returns the count."""
         return released(tuple(block for block, _ in self.held(namespace, data=data) if block.users == 0), data=data) if self.saved is Saved.USED else Ok(0)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["MarkedIDs", "Origin", "Ownership", "Saved"]

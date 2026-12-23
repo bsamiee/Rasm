@@ -44,6 +44,62 @@ from rasm.render_sessions.editors.fields import FilePath
 
 from ..grade.exposure import LATER, later
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+CENTER: Final = Socket(key="center", kind=bpy.types.NodeSocketVector2D, description="Point the field centers on in frame fractions", default_value=(0.5, 0.5))
+TURN: Final = Socket(key="angle", kind=bpy.types.NodeSocketFloatAngle, description="Counterclockwise turn at center", default_value=6.1)
+REACH: Final = Socket(key="radius", kind=bpy.types.NodeSocketFloat, description="Distance where the turn reaches zero over greater frame side", min_value=0.0, default_value=0.5)
+FALLOFF: Final = Socket(key="falloff", kind=bpy.types.NodeSocketFloat, description="Radial falloff power", min_value=0.0, default_value=1.0)
+ARMS: Final = Socket(key="arms", kind=bpy.types.NodeSocketInt, description="Angular turn lobes, uniform at zero", min_value=0)
+ARM_OFFSET: Final = Socket(key="arm_offset", kind=bpy.types.NodeSocketFloatAngle, description="Angular lobe turn")
+AMPLITUDE: Final = Socket(key="amplitude", kind=bpy.types.NodeSocketFloat, description="Farthest offset over greater frame side", min_value=0.0, default_value=0.02)
+WAVELENGTH: Final = Socket(key="wavelength", kind=bpy.types.NodeSocketFloat, description="Distance between crests over greater frame side", min_value=0.0, default_value=tau / (20.0 * 2.0**0.5))
+DIRECTION: Final = Socket(key="direction", kind=bpy.types.NodeSocketFloatAngle, description="Wave travel direction")
+PHASE: Final = Socket(key="phase", kind=bpy.types.NodeSocketFloatAngle, description="Wave phase offset")
+WAVELENGTH_VARIATION: Final = Socket(key="wavelength", kind=bpy.types.NodeSocketFloat, description="Share each wavelength shrinks below maximum", min_value=0.0, max_value=0.999)
+AMPLITUDE_VARIATION: Final = Socket(key="amplitude", kind=bpy.types.NodeSocketFloatFactor, description="Share each amplitude shrinks below maximum")
+SPREAD: Final = Socket(key="spread", kind=bpy.types.NodeSocketFloatAngle, description="Angular span of wave directions")
+AXES: Final = Socket(key="axes", kind=bpy.types.NodeSocketVector2D, description="Signed displacement multiplier per axis", default_value=(1.0, 1.0))
+FRONT_REACH: Final = Socket(key="radius", kind=bpy.types.NodeSocketFloat, description="Circular front reach over greater frame side", min_value=0.0, default_value=0.5)
+BULGE: Final = Socket(key="radius", kind=bpy.types.NodeSocketFloat, description="Sphere radius over greater frame side", min_value=0.0, default_value=0.15)
+AMOUNT: Final = Socket(key="amount", kind=bpy.types.NodeSocketFloat, description="Bulge above zero, pinch below zero", min_value=-1.0, max_value=1.0, default_value=0.1)
+SHARES: Final = Socket(key="axes", kind=bpy.types.NodeSocketVector2D, description="Bulge share per axis", min_value=0.0, max_value=1.0, default_value=(1.0, 1.0))
+INTERPOLATION: Final = Socket(key="interpolation", kind=StockInput(node=bpy.types.CompositorNodeMapUV, input="Interpolation"), default_value="Anisotropic")
+WAVE_CLOCK: Final = InterfacePanel.of(CLOCK.key, Clock(speed=0.7968))
+VARIATION: Final = InterfacePanel.of("variation", Interface(inputs=(WAVELENGTH_VARIATION, AMPLITUDE_VARIATION)), description="Random shrink of each superposed crest below the maximum")
+TURBULENCE_CLOCK: Final = InterfacePanel.of(CLOCK.key, Clock(speed=0.4992))
+TWIRL: Final = InterfacePanel.of("twirl", Interface(inputs=(CENTER, REACH, TURN, FALLOFF, ARMS, ARM_OFFSET)), description="Turn about a center with a smooth falloff", toggle=Some(False))
+SPHERE: Final = InterfacePanel.of("sphere", Interface(inputs=(CENTER, BULGE, AMOUNT, SHARES)), description="Bulge or pinch inside a circle", toggle=Some(False))
+LUMA_AMPLITUDE: Final = Socket(key="amplitude", kind=bpy.types.NodeSocketFloat, description="Offset approached by bright content, black moving against it", min_value=0.0, default_value=0.02)
+LUMA_DIRECTION: Final = Socket(key="direction", kind=bpy.types.NodeSocketFloatAngle, description="Direction bright content moves")
+SOFTNESS: Final = Socket(key="softness", kind=bpy.types.NodeSocketFloat, description="Height blur radius over greater frame side", min_value=0.0, default_value=0.015)
+SPAN: Final = Socket(key="softness", kind=bpy.types.NodeSocketFloat, description="Height blur and finite-difference span, no displacement at zero", min_value=0.0, default_value=0.015)
+STRENGTH: Final = Socket(key="amplitude", kind=bpy.types.NodeSocketFloat, description="Refraction strength", min_value=0.0, default_value=0.02)
+MAP_AXES: Final = Socket(key="axes", kind=bpy.types.NodeSocketVector2D, description="Signed offset per axis", default_value=(0.02, 0.02))
+ROTATION: Final = Socket(key="rotation", kind=bpy.types.NodeSocketFloatAngle, description="Map and displacement axes turn")
+TILE: Final = Socket(key="value", kind=bpy.types.NodeSocketVector2D, description="Map tile size over greater frame side", default_value=(1.0, 1.0))
+TILING: Final = InterfacePanel.of("tile", Interface(inputs=(TILE,)), description="Map tile size, the map spanning the frame when off", toggle=Some(False))
+SIZE: Final = Socket(key="size", kind=bpy.types.NodeSocketFloat, description="Glass cell width over greater frame side", min_value=0.0, default_value=0.1)
+SLOPE: Final = Socket(key="strength", kind=bpy.types.NodeSocketFloat, description="Signed displacement per unit slope in glass-cell coordinates", default_value=0.02)
+GLASS_BLUR: Final = Socket(key="blur", kind=bpy.types.NodeSocketFloat, description="Refracted image blur radius over greater frame side", min_value=0.0)
+INVERSION: Final = Socket(key="refraction", kind=bpy.types.NodeSocketFloat, description="Scene radii each drop shows inverted", min_value=0.0, default_value=2.0)
+DROP_BLUR: Final = Socket(key="blur", kind=bpy.types.NodeSocketFloat, description="View blur radius inside each drop over greater frame side", min_value=0.0, default_value=0.0076)
+SLANT: Final = Socket(key="direction", kind=bpy.types.NodeSocketFloatAngle, description="Drop fall slant from straight down")
+TRAILS: Final = Socket(key="trails", kind=bpy.types.NodeSocketFloatFactor, description="Trail height behind each drop")
+TRAIL_SLOPE: Final = Socket(key="strength", kind=bpy.types.NodeSocketFloat, description="Signed refraction through trail height")
+TRAIL_SOFTNESS: Final = Socket(key="softness", kind=bpy.types.NodeSocketFloat, description="Trail height blur radius over greater frame side", min_value=0.0, default_value=0.015)
+DROPS: Final = InterfacePanel.of("drops", Population(spacing=1.0 / (2.0 * 3.8), size=0.5, spread=0.0, softness=0.05), description="Drops placed one per cell at most")
+RAIN_CLOCK: Final = InterfacePanel.of(CLOCK.key, Clock(speed=0.010008 * 2.0 * 3.8))
+LUMA: Final = InterfacePanel.of("luma", Interface(inputs=(LUMA_AMPLITUDE, LUMA_DIRECTION, SOFTNESS)), description="Bright and dark content moving apart", toggle=Some(False))
+BUBBLES: Final = InterfacePanel.of("bubbles", Interface(inputs=(STRENGTH, SPAN)), description="Refraction through frame luminance height", toggle=Some(False))
+MAP: Final = InterfacePanel.of("map", Interface(inputs=(MAP_AXES, ROTATION, SOFTNESS), panels=(TILING,)), description="Image-driven offsets or absolute coordinates", toggle=Some(False))
+RAINDROPS: Final = InterfacePanel.of(
+    "raindrops",
+    Interface(inputs=(INVERSION, DROP_BLUR, SLANT, TRAILS, SEED, TRAIL_SLOPE, TRAIL_SOFTNESS), panels=(DROPS, RAIN_CLOCK)),
+    description="Drops on lens showing scene inverted",
+    toggle=Some(False),
+)
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -54,6 +110,11 @@ class Front(Enum):
     RADIAL = auto()
     ZIGZAG = auto()
     POND = auto()
+
+
+FRONT: Final = Socket(
+    key="front", kind=bpy.types.NodeSocketMenu, description="Wave front shape and displacement direction", default_value=MenuItem.of(Front.LINEAR).name, items=MenuItems.of(Front).items
+)
 
 
 class MapReading(Enum):
@@ -74,74 +135,7 @@ class Surface(Enum):
     TINY_LENS = auto()
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-CENTER: Final = Socket(key="center", kind=bpy.types.NodeSocketVector2D, description="Point the field centers on in frame fractions", default_value=(0.5, 0.5))
-TURN: Final = Socket(key="angle", kind=bpy.types.NodeSocketFloatAngle, description="Counterclockwise turn at center", default_value=6.1)
-REACH: Final = Socket(key="radius", kind=bpy.types.NodeSocketFloat, description="Distance where the turn reaches zero over greater frame side", min_value=0.0, default_value=0.5)
-FALLOFF: Final = Socket(key="falloff", kind=bpy.types.NodeSocketFloat, description="Radial falloff power", min_value=0.0, default_value=1.0)
-ARMS: Final = Socket(key="arms", kind=bpy.types.NodeSocketInt, description="Angular turn lobes, uniform at zero", min_value=0)
-ARM_OFFSET: Final = Socket(key="arm_offset", kind=bpy.types.NodeSocketFloatAngle, description="Angular lobe turn")
-FRONT: Final = Socket(
-    key="front", kind=bpy.types.NodeSocketMenu, description="Wave front shape and displacement direction", default_value=MenuItem.of(Front.LINEAR).name, items=MenuItems.of(Front).items
-)
-AMPLITUDE: Final = Socket(key="amplitude", kind=bpy.types.NodeSocketFloat, description="Farthest offset over greater frame side", min_value=0.0, default_value=0.02)
-WAVELENGTH: Final = Socket(key="wavelength", kind=bpy.types.NodeSocketFloat, description="Distance between crests over greater frame side", min_value=0.0, default_value=tau / (20.0 * 2.0**0.5))
-DIRECTION: Final = Socket(key="direction", kind=bpy.types.NodeSocketFloatAngle, description="Wave travel direction")
-PHASE: Final = Socket(key="phase", kind=bpy.types.NodeSocketFloatAngle, description="Wave phase offset")
-WAVELENGTH_VARIATION: Final = Socket(key="wavelength", kind=bpy.types.NodeSocketFloat, description="Share each wavelength shrinks below maximum", min_value=0.0, max_value=0.999)
-AMPLITUDE_VARIATION: Final = Socket(key="amplitude", kind=bpy.types.NodeSocketFloatFactor, description="Share each amplitude shrinks below maximum")
-SPREAD: Final = Socket(key="spread", kind=bpy.types.NodeSocketFloatAngle, description="Angular span of wave directions")
-AXES: Final = Socket(key="axes", kind=bpy.types.NodeSocketVector2D, description="Signed displacement multiplier per axis", default_value=(1.0, 1.0))
-FRONT_REACH: Final = Socket(key="radius", kind=bpy.types.NodeSocketFloat, description="Circular front reach over greater frame side", min_value=0.0, default_value=0.5)
-BULGE: Final = Socket(key="radius", kind=bpy.types.NodeSocketFloat, description="Sphere radius over greater frame side", min_value=0.0, default_value=0.15)
-AMOUNT: Final = Socket(key="amount", kind=bpy.types.NodeSocketFloat, description="Bulge above zero, pinch below zero", min_value=-1.0, max_value=1.0, default_value=0.1)
-SHARES: Final = Socket(key="axes", kind=bpy.types.NodeSocketVector2D, description="Bulge share per axis", min_value=0.0, max_value=1.0, default_value=(1.0, 1.0))
-INTERPOLATION: Final = Socket(key="interpolation", kind=StockInput(node=bpy.types.CompositorNodeMapUV, input="Interpolation"), default_value="Anisotropic")
-WAVE_CLOCK: Final = InterfacePanel.of(CLOCK.key, Clock(speed=0.7968))
-VARIATION: Final = InterfacePanel.of("variation", Interface(inputs=(WAVELENGTH_VARIATION, AMPLITUDE_VARIATION)), description="Random shrink of each superposed crest below the maximum")
-TURBULENCE_CLOCK: Final = InterfacePanel.of(CLOCK.key, Clock(speed=0.4992))
-TWIRL: Final = InterfacePanel.of("twirl", Interface(inputs=(CENTER, REACH, TURN, FALLOFF, ARMS, ARM_OFFSET)), description="Turn about a center with a smooth falloff", toggle=Some(False))
-WAVE: Final = InterfacePanel.of(
-    "wave",
-    Interface(inputs=(FRONT, *PROFILE.inputs, AMPLITUDE, WAVELENGTH, DIRECTION, PHASE, SPREAD, AXES, CENTER, FRONT_REACH, SEED), panels=(VARIATION, WAVE_CLOCK)),
-    description="Ripple across traveling periodic wave fronts",
-    toggle=Some(False),
-)
-SPHERE: Final = InterfacePanel.of("sphere", Interface(inputs=(CENTER, BULGE, AMOUNT, SHARES)), description="Bulge or pinch inside a circle", toggle=Some(False))
-LUMA_AMPLITUDE: Final = Socket(key="amplitude", kind=bpy.types.NodeSocketFloat, description="Offset approached by bright content, black moving against it", min_value=0.0, default_value=0.02)
-LUMA_DIRECTION: Final = Socket(key="direction", kind=bpy.types.NodeSocketFloatAngle, description="Direction bright content moves")
-SOFTNESS: Final = Socket(key="softness", kind=bpy.types.NodeSocketFloat, description="Height blur radius over greater frame side", min_value=0.0, default_value=0.015)
-SPAN: Final = Socket(key="softness", kind=bpy.types.NodeSocketFloat, description="Height blur and finite-difference span, no displacement at zero", min_value=0.0, default_value=0.015)
-STRENGTH: Final = Socket(key="amplitude", kind=bpy.types.NodeSocketFloat, description="Refraction strength", min_value=0.0, default_value=0.02)
-MAP_AXES: Final = Socket(key="axes", kind=bpy.types.NodeSocketVector2D, description="Signed offset per axis", default_value=(0.02, 0.02))
-ROTATION: Final = Socket(key="rotation", kind=bpy.types.NodeSocketFloatAngle, description="Map and displacement axes turn")
-TILE: Final = Socket(key="value", kind=bpy.types.NodeSocketVector2D, description="Map tile size over greater frame side", default_value=(1.0, 1.0))
-TILING: Final = InterfacePanel.of("tile", Interface(inputs=(TILE,)), description="Map tile size, the map spanning the frame when off", toggle=Some(False))
 SURFACE: Final = Socket(key="surface", kind=bpy.types.NodeSocketMenu, description="Glass height function", default_value=MenuItem.of(Surface.FROSTED).name, items=MenuItems.of(Surface).items)
-SIZE: Final = Socket(key="size", kind=bpy.types.NodeSocketFloat, description="Glass cell width over greater frame side", min_value=0.0, default_value=0.1)
-SLOPE: Final = Socket(key="strength", kind=bpy.types.NodeSocketFloat, description="Signed displacement per unit slope in glass-cell coordinates", default_value=0.02)
-GLASS_BLUR: Final = Socket(key="blur", kind=bpy.types.NodeSocketFloat, description="Refracted image blur radius over greater frame side", min_value=0.0)
-INVERSION: Final = Socket(key="refraction", kind=bpy.types.NodeSocketFloat, description="Scene radii each drop shows inverted", min_value=0.0, default_value=2.0)
-DROP_BLUR: Final = Socket(key="blur", kind=bpy.types.NodeSocketFloat, description="View blur radius inside each drop over greater frame side", min_value=0.0, default_value=0.0076)
-SLANT: Final = Socket(key="direction", kind=bpy.types.NodeSocketFloatAngle, description="Drop fall slant from straight down")
-TRAILS: Final = Socket(key="trails", kind=bpy.types.NodeSocketFloatFactor, description="Trail height behind each drop")
-TRAIL_SLOPE: Final = Socket(key="strength", kind=bpy.types.NodeSocketFloat, description="Signed refraction through trail height")
-TRAIL_SOFTNESS: Final = Socket(key="softness", kind=bpy.types.NodeSocketFloat, description="Trail height blur radius over greater frame side", min_value=0.0, default_value=0.015)
-DROPS: Final = InterfacePanel.of("drops", Population(spacing=1.0 / (2.0 * 3.8), size=0.5, spread=0.0, softness=0.05), description="Drops placed one per cell at most")
-RAIN_CLOCK: Final = InterfacePanel.of(CLOCK.key, Clock(speed=0.010008 * 2.0 * 3.8))
-LUMA: Final = InterfacePanel.of("luma", Interface(inputs=(LUMA_AMPLITUDE, LUMA_DIRECTION, SOFTNESS)), description="Bright and dark content moving apart", toggle=Some(False))
-BUBBLES: Final = InterfacePanel.of("bubbles", Interface(inputs=(STRENGTH, SPAN)), description="Refraction through frame luminance height", toggle=Some(False))
-MAP: Final = InterfacePanel.of("map", Interface(inputs=(MAP_AXES, ROTATION, SOFTNESS), panels=(TILING,)), description="Image-driven offsets or absolute coordinates", toggle=Some(False))
-GLASS: Final = InterfacePanel.of("refraction", Interface(inputs=(SURFACE, SIZE, SLOPE, SOFTNESS, GLASS_BLUR, SEED)), description="Refraction through glass height", toggle=Some(False))
-RAINDROPS: Final = InterfacePanel.of(
-    "raindrops",
-    Interface(inputs=(INVERSION, DROP_BLUR, SLANT, TRAILS, SEED, TRAIL_SLOPE, TRAIL_SOFTNESS), panels=(DROPS, RAIN_CLOCK)),
-    description="Drops on lens showing scene inverted",
-    toggle=Some(False),
-)
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Displacement(CompositorRecord, frozen=True, kw_only=True):
@@ -364,6 +358,13 @@ def slope(image: Expr, frame: FrameSpace) -> Expr:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
+WAVE: Final = InterfacePanel.of(
+    "wave",
+    Interface(inputs=(FRONT, *PROFILE.inputs, AMPLITUDE, WAVELENGTH, DIRECTION, PHASE, SPREAD, AXES, CENTER, FRONT_REACH, SEED), panels=(VARIATION, WAVE_CLOCK)),
+    description="Ripple across traveling periodic wave fronts",
+    toggle=Some(False),
+)
+GLASS: Final = InterfacePanel.of("refraction", Interface(inputs=(SURFACE, SIZE, SLOPE, SOFTNESS, GLASS_BLUR, SEED)), description="Refraction through glass height", toggle=Some(False))
 BASIS: Final = bases("basis", Displacement().turbulence, "Noise sampled per displacement axis")
 TURBULENCE: Final = InterfacePanel.of(
     "turbulence", Interface(inputs=(AMPLITUDE, AXES, SEED), panels=(BASIS, TURBULENCE_CLOCK)), description="Movement along evolving procedural noise", toggle=Some(False)

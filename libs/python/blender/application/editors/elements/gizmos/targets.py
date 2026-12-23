@@ -12,11 +12,11 @@ from rasm.datablocks.errors import HostReason
 from rasm.editors.layout.members import Member
 from rasm.records.faults import Fault, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type TargetValue = float | tuple[float, ...]
-
-type Target[S] = Member | TargetHandler[S]
-
 type TargetUpdate[S] = Callable[[Option[S]], Outcome[None]]
+type Target[S] = Member | TargetHandler[S]
 
 
 @final
@@ -48,6 +48,9 @@ class TargetHandler[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=
         return cls(
             get=read, fallback=fallback, range=limits, set=lambda state, value: Error(Fault.of(Reason.OUTSIDE, value, member="scalar target")) if isinstance(value, tuple) else write(state, value)
         )
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def computed[S](handler: TargetHandler[S], key: str, identity: Identity, fallback: TargetValue, gizmo: bpy.types.Gizmo) -> TargetUpdate[S]:
@@ -88,5 +91,7 @@ def gizmo_call[T](owner: bpy.types.Gizmo | bpy.types.GizmoGroup, member: str, ac
     except (RuntimeError, TypeError, ValueError) as error:
         return Error(Fault.of(HostReason.REFUSED, owner, error, member=member))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Target", "TargetHandler", "TargetUpdate", "TargetValue", "computed"]

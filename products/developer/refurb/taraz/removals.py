@@ -10,7 +10,7 @@ from refurb.checks.common import is_true_literal
 from .modules import Module
 from .rules import Rule
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorDiscardedRemovalFailure(Rule):

@@ -17,6 +17,17 @@ from rasm.rasters.files.buffers import Coded, Coding, Depth
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Case
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+DEPTH_WRITERS: Final = MappingProxyType({
+    Depth.UINT8: frozenset({"bmp", "dpx", "fits", "ico", "iff", "jpeg", "jpeg2000", "png", "pnm", "rla", "sgi", "targa", "tiff", "webp"}),
+    Depth.UINT16: frozenset({"dpx", "iff", "jpeg2000", "png", "pnm", "rla", "sgi", "tiff"}),
+    Depth.HALF: frozenset({"openexr", "tiff"}),
+    Depth.FLOAT: frozenset({"dpx", "fits", "hdr", "openexr", "pnm", "rla", "tiff"}),
+})
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Subsampling = Literal["4:4:4", "4:2:2", "4:2:0", "4:1:1"]
 
 
@@ -38,14 +49,6 @@ class Codec(StrEnum):
     LOSSLESS = "lossless"
 
 
-# --- [TABLES] ---------------------------------------------------------------------------
-
-DEPTH_WRITERS: Final = MappingProxyType({
-    Depth.UINT8: frozenset({"bmp", "dpx", "fits", "ico", "iff", "jpeg", "jpeg2000", "png", "pnm", "rla", "sgi", "targa", "tiff", "webp"}),
-    Depth.UINT16: frozenset({"dpx", "iff", "jpeg2000", "png", "pnm", "rla", "sgi", "tiff"}),
-    Depth.HALF: frozenset({"openexr", "tiff"}),
-    Depth.FLOAT: frozenset({"dpx", "fits", "hdr", "openexr", "pnm", "rla", "tiff"}),
-})
 CODEC_WRITERS: Final = MappingProxyType({
     Codec.NONE: frozenset({"openexr", "tiff"}),
     **dict.fromkeys((Codec.RLE, Codec.ZIPS, Codec.PIZ, Codec.PXR24, Codec.B44, Codec.B44A, Codec.HTJ2K256, Codec.HTJ2K32), frozenset({"openexr"})),
@@ -217,7 +220,7 @@ class Format(msgspec.Struct, frozen=True, kw_only=True):
         return unsupported.map(lambda codec: Fault.of(Reason.OUTSIDE, self.name, codec, member="writer compression")).to_result(encoding).swap()
 
 
-# --- [CODECS]
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def generations(rgb: NDArray[numpy.uint8], *, quality: int, subsampling: Subsampling, count: int) -> Outcome[NDArray[numpy.uint8]]:
@@ -228,5 +231,7 @@ def generations(rgb: NDArray[numpy.uint8], *, quality: int, subsampling: Subsamp
     except (imagecodecs.Jpeg8Error, ValueError) as error:
         return Error(Fault.of(Reason.FAILED, generations, error))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Codec", "Compression", "Deflate", "Dwa", "Format", "Plain", "Quality", "Storage", "Subsampling", "generations"]

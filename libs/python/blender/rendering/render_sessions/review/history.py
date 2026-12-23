@@ -41,6 +41,8 @@ from rasm.render_sessions.execution.slots import RENDER_HISTORY
 from rasm.render_sessions.previews.pending import PreviewJob, PreviewPriority
 from rasm.render_sessions.previews.scheduling import PreviewFeed, PreviewQueue
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Renders(msgspec.Struct, frozen=True, kw_only=True):
     """Stored render hashes newest first under retention, with the note written on each, keyed by its file stem."""
@@ -65,25 +67,13 @@ class Renders(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-# --- [CODECS] ---------------------------------------------------------------------------
-
 RENDERS_DECODER: Final = msgspec.json.Decoder(Renders)
-
-# --- [STATE] ----------------------------------------------------------------------------
-
 SERVED: Final = Resource[dict[Path, Renders]](made=lambda _identity: nullcontext({}))
 COMPLETED: Final = Resource[dict[Path, tuple[str, CompletedRender]]](made=lambda _identity: nullcontext({}), renewed=Some(lambda _held: {}))
 
 
-def placed_file(source: Path, destination: Path) -> Outcome[None]:
-    """Stores the render through an atomic hard link or copy."""
-    return committed(destination, lambda stage: catch(stage.hardlink_to, exception=OSError)(source).map(lambda _: ()).or_else_with(lambda _: files_copied(((source, stage),)))).map(lambda _: None)
-
-
 class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
     """Finished renders stored under retention from canonical single-EXR captures without re-hashing, each tiled for the preview collection."""
-
-    # --- [STATE]
 
     key: ClassVar[Key] = "history"
     stored: ClassVar[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="stored_render", saved=Saved.USED)
@@ -242,7 +232,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
             written = retained(staged(rollback).bind(lambda _: self.record(identity).written(current)), rollback)
         return written.bind(published)
 
-    # --- [STORING]
+    # --- [RECORDING]
 
     def tiled(self, identity: Identity, key: ContentHash, view: DisplayView, config: PyOpenColorIO.Config) -> PreviewJob:
         """Constructs a tile request from a stored frame through the cached OCIO viewing processor."""
@@ -322,5 +312,15 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
             ),
         )
 
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def placed_file(source: Path, destination: Path) -> Outcome[None]:
+    """Stores the render through an atomic hard link or copy."""
+    return committed(destination, lambda stage: catch(stage.hardlink_to, exception=OSError)(source).map(lambda _: ()).or_else_with(lambda _: files_copied(((source, stage),)))).map(lambda _: None)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["RenderHistory", "Renders"]

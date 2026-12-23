@@ -30,6 +30,8 @@ from rasm.render_sessions.execution.engine import Engine, Tile
 from rasm.render_sessions.queues.follow_up import neighbors, Temporal
 from rasm.scene_editing.cameras.views import render_views
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class RawStore(msgspec.Struct, frozen=True, kw_only=True):
     """Location, scope, and validation of a producer's private lossless 32-bit multi-part EXR receipts."""
@@ -139,10 +141,15 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
         return read
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def _file_digest(path: Path) -> str:
     """Reads the exact encoded receipt bytes, including its complete pass inventory."""
     with path.open("rb") as source:
         return file_digest(source, "sha256").hexdigest()
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["RawStore"]

@@ -22,7 +22,11 @@ from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import materialx_library
 from rasm.textures.materialx.graph import component_count, unwrap
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 MATH_OPERATIONS: Final[Mapping[str, str]] = MappingProxyType({"MINIMUM": "min", "MAXIMUM": "max", "ABSOLUTE": "absval", "ARCTAN2": "atan2"})
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def scalar_operation(network: ShaderNetwork, operation: str, /, *operands: object) -> object:
@@ -162,5 +166,7 @@ def operand_author(export: MaterialExport, /) -> Callable[[SocketOccurrence, str
 
     return operand
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

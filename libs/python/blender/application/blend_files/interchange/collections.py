@@ -26,6 +26,8 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class CollectionFile(msgspec.Struct, frozen=True, kw_only=True):
     """File and operator settings for a collection import or export through its file handler."""
@@ -49,6 +51,9 @@ class CollectionFile(msgspec.Struct, frozen=True, kw_only=True):
                 else Ok(None)
             )
             return retained(properties.bind(lambda _: edited(changes, item, {"filepath": self.path})), changes, option.of_optional(rollback))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def operator_id(properties: Struct | None, /) -> str:
@@ -180,5 +185,7 @@ def exporters_run(collection: bpy.types.Collection, *, scene: bpy.types.Scene, v
         lambda name: Ok(collection.exporters.find(name)).filter_with(lambda index: index >= 0, lambda _: Fault.of(Reason.ABSENT, f"{collection!r}.exporters", member=name)).bind(export)
     ).default_with(lambda: reduce(lambda result, index: result.bind(lambda _: export(index)), range(len(collection.exporters)), Ok(None)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["CollectionFile", "exported", "exporters_configured", "exporters_run", "importer_configured", "usd_exported"]

@@ -28,6 +28,8 @@ from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.records.faults import Fault, joined, Outcome, Reason
 from rasm.records.fields import label
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Toggle = Callable[[RnaPath, bpy.types.UILayout, Struct, bpy.types.Context], None]
 
 
@@ -110,6 +112,10 @@ class Locking(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return Layout(builder=Some(lambda identity: self.drawn(key, identity).map(lambda draw: (draw,))), prerequisites=(self.operator,))
 
 
+SETTING_LOCKS: Final = Locking(key="render_setup_locks")
+ENTRY_LOCKS: Final = Locking(key="entry_locks")
+
+
 class EntryLocks(ConditionalRow, frozen=True, kw_only=True):
     """Closed panel over a drawn compositor entry listing its enable flags and visible inputs, each beside the toggle of its entry lock."""
 
@@ -160,7 +166,7 @@ class EntryLocks(ConditionalRow, frozen=True, kw_only=True):
                 pass
 
 
-# --- [LOCKS]
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def locked_store(store: Stored[Locks], scene: bpy.types.Scene, /) -> Outcome[Locks]:
@@ -179,8 +185,6 @@ def held_owner(holder: object) -> Option[tuple[bpy.types.Scene, str]]:
             return NOTHING
 
 
-SETTING_LOCKS: Final = Locking(key="render_setup_locks")
-ENTRY_LOCKS: Final = Locking(key="entry_locks")
-
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ENTRY_LOCKS", "SETTING_LOCKS", "EntryLocks", "Locks"]

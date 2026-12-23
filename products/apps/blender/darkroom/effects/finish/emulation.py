@@ -38,7 +38,7 @@ from rasm.records.faults import accumulated, combined, joined, Outcome
 from rasm.records.fields import Count
 from rasm.render_outputs.framing.regions import capacity
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 LINES: Final = Socket(key="lines", kind=bpy.types.NodeSocketInt, description="Raster lines across frame height", min_value=1, default_value=480)
 COVERAGE: Final = Socket(key="coverage", kind=bpy.types.NodeSocketFloatFactor, description="Share of corrupted cells per pattern", default_value=0.2)
@@ -106,7 +106,7 @@ DISPLAY: Final = InterfacePanel.of(
     toggle=Some(True),
 )
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Compression(msgspec.Struct, frozen=True, kw_only=True):

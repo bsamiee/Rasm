@@ -12,6 +12,8 @@ from rasm.materials.weathering.fields import marked_sites, metric_noise, Periodi
 from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector, xyz
 from rasm.nodes.expressions.textures import WhiteNoise
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Bed(msgspec.Struct, frozen=True, kw_only=True):
     """A depositional contact with metric widths, jitter and thinning."""
@@ -64,6 +66,9 @@ class Geology(msgspec.Struct, frozen=True, kw_only=True):
     coarse_m: Expr
     residual_m: Expr
     susceptibility: Expr
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def bedding(distance: Scalar, period: Scalar, transition: tuple[Scalar, Scalar], /) -> Expr:
@@ -187,5 +192,7 @@ def geology(
     residual = (grain - 0.5) * grain_height_m + remaining_grain * micro_height_m - residual_loss
     return Geology(bedding=bed_mask, pores=pore_mask, grain=grain, coarse_m=math("MULTIPLY", coarse_loss, -1.0), residual_m=residual, susceptibility=susceptibility)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Bed", "Geology", "Pore", "bed_field", "bedding", "geology"]

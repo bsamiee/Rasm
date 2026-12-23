@@ -20,6 +20,20 @@ from rasm.datablocks.ids.ownership import MarkedIDs
 from rasm.datablocks.rna.paths import root_in
 from rasm.records.faults import Fault, Outcome, Reason
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_EAGER = (Tier.GROUPS, Tier.ATTACHMENTS, Tier.RESOURCES)
+_BANDS: dict[type, Tier] = {
+    bpy.types.PropertyGroup: Tier.GROUPS,
+    bpy.types.AddonPreferences: Tier.PREFERENCES,
+    bpy.types.KeyConfigPreferences: Tier.PREFERENCES,
+    bpy.types.Operator: Tier.OPERATORS,
+    bpy.types.Macro: Tier.OPERATORS,
+    bpy.types.bpy_struct: Tier.INTERFACE,
+}
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Declaration = Registrable | MarkedIDs | _Held
 type Acquisitions = tuple[Declaration | type | tuple[Tier, Acquisition], ...]
 type RegistrationRow = Declaration | Gathering | type | tuple[Tier, Acquisition]
@@ -61,17 +75,6 @@ class _Held(Protocol):
     def held(self, identity: Identity, /) -> AbstractContextManager[Outcome[None]]: ...
 
 
-_EAGER = (Tier.GROUPS, Tier.ATTACHMENTS, Tier.RESOURCES)
-_BANDS: dict[type, Tier] = {
-    bpy.types.PropertyGroup: Tier.GROUPS,
-    bpy.types.AddonPreferences: Tier.PREFERENCES,
-    bpy.types.KeyConfigPreferences: Tier.PREFERENCES,
-    bpy.types.Operator: Tier.OPERATORS,
-    bpy.types.Macro: Tier.OPERATORS,
-    bpy.types.bpy_struct: Tier.INTERFACE,
-}
-
-
 class Registration:
     """Register and unregister callbacks of one extension over its rows, rebuilt on each registration.
 
@@ -86,9 +89,14 @@ class Registration:
         """Collect the declarations owned by the extension package."""
         self.package, self.rows, self._held = package, rows, ExitStack()
 
-    def unregister(self) -> None:
-        """Releases this extension's native acquisitions."""
-        self._held.close()
+    def register(self) -> None:
+        """Holds the acquired scope until unregister, raising rendered registration faults after cleanup."""
+        with ExitStack() as stack:
+            match stack.enter_context(self.opened()):
+                case Error(faults):
+                    raise RuntimeError("\n".join(text for _, text in rendered(faults)))
+                case Ok():
+                    self._held.push(stack.pop_all())
 
     @contextmanager
     def opened(self) -> Generator[Outcome[Identity]]:
@@ -171,17 +179,12 @@ class Registration:
         prerequisites = chain.from_iterable(map(prerequisites_of, rows))
         return each(built, (*classes, *manual.to_list(), *prerequisites, *rows)).bind(lambda _: each(acquired, Tier))
 
-    def register(self) -> None:
-        """Holds the acquired scope until unregister, raising rendered registration faults after cleanup."""
-        with ExitStack() as stack:
-            match stack.enter_context(self.opened()):
-                case Error(faults):
-                    raise RuntimeError("\n".join(text for _, text in rendered(faults)))
-                case Ok():
-                    self._held.push(stack.pop_all())
+    def unregister(self) -> None:
+        """Releases this extension's native acquisitions."""
+        self._held.close()
 
 
-# --- [ROWS]
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def acquired_rows(rows: Iterable[object]) -> tuple[Declaration, ...]:
@@ -197,5 +200,7 @@ def prerequisites_of(row: object, /) -> tuple[Declaration, ...]:
     """Declarations a dependent row reads, none for any other row."""
     return row.prerequisites if isinstance(row, Dependent) else ()
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Acquisitions", "Declaration", "Dependent", "Gathering", "Registrable", "Registration", "RegistrationRow", "acquired_rows"]

@@ -16,7 +16,7 @@ from rasm.rasters.color.colorimetry import Rgb
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Case, Count, Finite, NonNegative
 
-type Layout = Arranged | Matched
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Arranged(Case, frozen=True, kw_only=True):
@@ -87,5 +87,9 @@ class Matched(Case, frozen=True, kw_only=True):
 
         return lit().map_error(partial(Fault.of, Reason.FAILED, reading))
 
+
+type Layout = Arranged | Matched
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Arranged", "Layout", "Matched"]

@@ -24,6 +24,8 @@ from rasm.editors.screens.areas import AreaQuery, AreaRef, Located
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.scene_editing.viewport.slices import DIGIT_KEYS, SliceComparison, SliceLayout, SlicePicture
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class SliceView[K: Hashable](SliceLayout, frozen=True, kw_only=True, dict=True):
     """Compare and select images in the Image Editor or 3D Viewport."""
@@ -139,5 +141,7 @@ class SliceView[K: Hashable](SliceLayout, frozen=True, kw_only=True, dict=True):
         overlays = tuple(Overlay(area=AreaQuery(space=space), read=reading, drawn=lambda state, canvas: state[0].drawn(state[1], canvas), respect_overlays=False) for space in self.spaces)
         return (*modal.classed(msgspec.structs.replace(body, command=msgspec.structs.replace(body.command, run=accepted)), base), *overlays, *refreshing(identity, self.refreshes, refreshed))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["SliceView"]

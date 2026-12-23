@@ -13,7 +13,7 @@ from .rules import Rule
 from .symbols import based, fullname, resolved
 from .traversal import same
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _CALLABLE_FACTORIES = frozenset(map(fullname, (partial, partialmethod)))
 _OWNER_FACTORIES = _CALLABLE_FACTORIES | frozenset(map(fullname, (object, dict, list, set, bytearray)))
@@ -37,7 +37,7 @@ def _fresh_owner(value: Expression, /) -> bool:
     )
 
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorUnreleasedListener(Rule):

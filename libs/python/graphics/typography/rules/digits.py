@@ -14,7 +14,7 @@ lazy from ..faces.glyphs import Digit, Source
 lazy from ..faces.layout import Lookups, Single
 lazy from ..outlines import measure, paths
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Digits(measures.Rule, frozen=True, kw_only=True):

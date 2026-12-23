@@ -22,6 +22,8 @@ from rasm.editors.resources.theme import CLEAR
 from rasm.records.faults import Fault, Outcome, paired, Reason
 from rasm.records.fields import label
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Iconed(ConditionalRow, frozen=True, kw_only=True):
     """Row drawn under an optional icon with its layout function's `keywords`, declaring the icon set a packaged icon reads."""
@@ -147,6 +149,9 @@ class Collapsible(ConditionalRow, frozen=True, kw_only=True):
         return draws.map(lambda parts: partial(regional_panel, parts))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def draw_panel(draws: tuple[RowDraw | str, RowDraw], layouts: tuple[bpy.types.UILayout | None, bpy.types.UILayout | None], holder: Struct, context: bpy.types.Context, /) -> None:
     """Draws the header and open body of a native layout panel."""
     for draw, layout in zip(draws, layouts):
@@ -174,5 +179,7 @@ def icon_keywords(
         tint = Icons.tint(context, layout.emboss, widget, selected=selected)
     return {"icon_value": icon.value(tint)}
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Collapsible", "Iconed", "MemberControl", "Property"]

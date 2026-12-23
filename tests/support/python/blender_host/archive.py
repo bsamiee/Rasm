@@ -19,7 +19,13 @@ import msgspec
 
 from rasm.records.faults import Fault, Faults, Outcome, Reason
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_MANIFEST = "blender_manifest.toml"
+_ENTRY_POINT = "__init__.py"
+_ZIP_READ_ERRORS = (BadZipFile, EOFError, LZMAError, OSError, RuntimeError, ValueError, zlib.error)
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class ArchiveManifest(msgspec.Struct, frozen=True, kw_only=True):
@@ -43,9 +49,7 @@ class InstalledOrigins(msgspec.Struct, frozen=True, kw_only=True):
     verified_members: int
 
 
-_MANIFEST = "blender_manifest.toml"
-_ENTRY_POINT = "__init__.py"
-_ZIP_READ_ERRORS = (BadZipFile, EOFError, LZMAError, OSError, RuntimeError, ValueError, zlib.error)
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _selected_members(packed: ZipFile, archive: Path, /) -> Outcome[dict[str, ZipInfo]]:

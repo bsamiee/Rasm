@@ -16,13 +16,15 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import id_path, is_collection, Native, referenced, rna_definition, RnaPath, target_type
 from rasm.records.trees import Owner, Tree
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 MAX_DEPTH: Final = 64
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Capture[W]:
     """One bounded recursive walk of a source into value tree rows with a call-local cycle guard."""
-
-    # --- [STATE]
 
     __slots__ = ("expanded", "inactive", "native", "owned", "owner", "owners", "read", "roots", "seen", "selection", "source", "valued")
 
@@ -73,78 +75,15 @@ class Capture[W]:
 
     # --- [WALKS]
 
-    def _read_value(self, descriptor: Descriptor, struct: Native, inside: frozenset[tuple[int, str]], depth: int) -> Option[W]:
-        """Expands native compounds via bounded recursion before reading one member."""
-        compound: Option[Tree[W, RnaPath, RnaPath]] = (
-            Some(
-                Capture(
-                    self.owner, self.read, nested=Some((struct, Descriptor(root=type(struct), prop=descriptor.prop), inside)), owned=self.owned, valued=Some(self.valued), inactive=self.inactive
-                ).tree(depth=depth + 1)
-            )
-            if self.native and descriptor.compound and depth < MAX_DEPTH
-            else NOTHING
+    def tree(self, *, depth: int = 0) -> Tree[W, RnaPath, RnaPath]:
+        """Returns selected or whole-source values under owner paths, preserving prior roots and rows."""
+        ancestors = frozenset(self.seen)
+        collected = self.selection.map(lambda descriptors: tuple(chain.from_iterable(self._picked(descriptor, ancestors, depth) for descriptor in descriptors))).default_with(
+            lambda: self._walked(self.source, (), ancestors, depth)
         )
-        return self.read(descriptor, struct, compound)
-
-    def _values(self, descriptor: Descriptor, struct: Native, prior: Mapping[RnaPath, W], inside: frozenset[tuple[int, str]], depth: int) -> Iterator[tuple[RnaPath, W]]:
-        name = descriptor.prop.identifier
-        arrayed = not descriptor.coordinates and isinstance(descriptor.prop, bpy.types.BoolProperty | bpy.types.IntProperty | bpy.types.FloatProperty) and descriptor.prop.is_array
-        indices = numpy.ndindex(*Descriptor.dimensions(descriptor.prop)) if arrayed and any(len(path) > 1 and path[0] == name for path in prior) else (descriptor.coordinates,)
-        return (((name, *at), value) for at in indices if (name,) not in prior and (name, *at) not in prior for value in self._read_value(descriptor.element(at), struct, inside, depth).to_list())
-
-    def _branched(self, struct: Native, key: RnaPath, prop: bpy.types.Property, inside: frozenset[tuple[int, str]], depth: int, *, selected: bool = False) -> tuple[RnaPath, ...]:
-        """Returns pointer or collection child keys in native order."""
-        if depth >= MAX_DEPTH:
-            return ()
-        path = (*key, prop.identifier)
-        match prop:
-            case bpy.types.CollectionProperty():
-                kind = target_type(prop)
-                match kind is not None and issubclass(kind, bpy.types.ID), path in self.owners:
-                    case True, _ if not selected:
-                        return ()
-                    case _, True:
-                        return (path,)
-                    case True, _:
-                        children = ()
-                    case _:
-                        children = tuple(child for step, item in collection_rows(struct, prop, indexed=self.expanded.is_some()) for child in self._walked(item, (*path, step), inside, depth + 1))
-                match children:
-                    case () if not selected and getattr(struct, prop.identifier):
-                        return ()
-                    case _:
-                        self.owners[path] = Owner(children=children)
-                        return (path,)
-            case bpy.types.PointerProperty(is_readonly=True):
-                kind = target_type(prop)
-                if kind is not None and issubclass(kind, bpy.types.ID):
-                    return ()
-                child = getattr(struct, prop.identifier)
-                return self._walked(child, path, inside, depth + 1) if child is not None and (self.inactive or effective(child)) else ()
-            case _:
-                return ()
-
-    def _walked(self, struct: Native, path: RnaPath, above: frozenset[tuple[int, str]], depth: int) -> tuple[RnaPath, ...]:
-        """Reserves one unseen owner, reads values and descendants directly, and returns its key tuple."""
-        if depth >= MAX_DEPTH:
-            return ()
-        identity_key = self.address(struct)
-        if identity_key in self.seen:
-            return ()
-        self.seen.add(identity_key)
-        inside, key = above | {identity_key}, self.keyed(struct, path)
-        members = (
-            *Descriptor.saved(struct, owned=self.owned, inactive=self.inactive),
-            *(
-                Descriptor(root=type(struct), prop=prop)
-                for prop in option.of_optional(rna_definition(struct).name_property).filter(lambda prop: self.expanded.is_some() and not prop.is_readonly).to_list()
-            ),
-        )
-        held = self.owners.setdefault(key, Owner())
-        rows = tuple(row for descriptor in members if self.valued(descriptor) for row in self._values(descriptor, struct, held.values, inside, depth))
-        nested = tuple(child for descriptor in members if not (self.native and descriptor.compound) for child in self._branched(struct, path, descriptor.prop, inside, depth))
-        self.owners[key] = Owner(rows=(*held.rows, *rows), children=tuple(dict.fromkeys((*held.children, *nested))))
-        return (key,)
+        roots = (*self.roots, *collected)
+        nested = frozenset(child for held in self.owners.values() for child in held.children)
+        return Tree(roots=tuple(dict.fromkeys(key for key in roots if key not in nested)), rows=tuple(self.owners.items()))
 
     def _picked(self, descriptor: Descriptor, above: frozenset[tuple[int, str]], depth: int) -> tuple[RnaPath, ...]:
         """Reads selected members, expanding array elements and enclosing native compounds via direct recursion."""
@@ -195,15 +134,80 @@ class Capture[W]:
         self.owners[descriptor.owner] = copy.replace(parent, children=tuple(dict.fromkeys((*parent.children, *nested))))
         return (descriptor.owner,)
 
-    def tree(self, *, depth: int = 0) -> Tree[W, RnaPath, RnaPath]:
-        """Returns selected or whole-source values under owner paths, preserving prior roots and rows."""
-        ancestors = frozenset(self.seen)
-        collected = self.selection.map(lambda descriptors: tuple(chain.from_iterable(self._picked(descriptor, ancestors, depth) for descriptor in descriptors))).default_with(
-            lambda: self._walked(self.source, (), ancestors, depth)
+    def _walked(self, struct: Native, path: RnaPath, above: frozenset[tuple[int, str]], depth: int) -> tuple[RnaPath, ...]:
+        """Reserves one unseen owner, reads values and descendants directly, and returns its key tuple."""
+        if depth >= MAX_DEPTH:
+            return ()
+        identity_key = self.address(struct)
+        if identity_key in self.seen:
+            return ()
+        self.seen.add(identity_key)
+        inside, key = above | {identity_key}, self.keyed(struct, path)
+        members = (
+            *Descriptor.saved(struct, owned=self.owned, inactive=self.inactive),
+            *(
+                Descriptor(root=type(struct), prop=prop)
+                for prop in option.of_optional(rna_definition(struct).name_property).filter(lambda prop: self.expanded.is_some() and not prop.is_readonly).to_list()
+            ),
         )
-        roots = (*self.roots, *collected)
-        nested = frozenset(child for held in self.owners.values() for child in held.children)
-        return Tree(roots=tuple(dict.fromkeys(key for key in roots if key not in nested)), rows=tuple(self.owners.items()))
+        held = self.owners.setdefault(key, Owner())
+        rows = tuple(row for descriptor in members if self.valued(descriptor) for row in self._values(descriptor, struct, held.values, inside, depth))
+        nested = tuple(child for descriptor in members if not (self.native and descriptor.compound) for child in self._branched(struct, path, descriptor.prop, inside, depth))
+        self.owners[key] = Owner(rows=(*held.rows, *rows), children=tuple(dict.fromkeys((*held.children, *nested))))
+        return (key,)
 
+    def _branched(self, struct: Native, key: RnaPath, prop: bpy.types.Property, inside: frozenset[tuple[int, str]], depth: int, *, selected: bool = False) -> tuple[RnaPath, ...]:
+        """Returns pointer or collection child keys in native order."""
+        if depth >= MAX_DEPTH:
+            return ()
+        path = (*key, prop.identifier)
+        match prop:
+            case bpy.types.CollectionProperty():
+                kind = target_type(prop)
+                match kind is not None and issubclass(kind, bpy.types.ID), path in self.owners:
+                    case True, _ if not selected:
+                        return ()
+                    case _, True:
+                        return (path,)
+                    case True, _:
+                        children = ()
+                    case _:
+                        children = tuple(child for step, item in collection_rows(struct, prop, indexed=self.expanded.is_some()) for child in self._walked(item, (*path, step), inside, depth + 1))
+                match children:
+                    case () if not selected and getattr(struct, prop.identifier):
+                        return ()
+                    case _:
+                        self.owners[path] = Owner(children=children)
+                        return (path,)
+            case bpy.types.PointerProperty(is_readonly=True):
+                kind = target_type(prop)
+                if kind is not None and issubclass(kind, bpy.types.ID):
+                    return ()
+                child = getattr(struct, prop.identifier)
+                return self._walked(child, path, inside, depth + 1) if child is not None and (self.inactive or effective(child)) else ()
+            case _:
+                return ()
+
+    def _values(self, descriptor: Descriptor, struct: Native, prior: Mapping[RnaPath, W], inside: frozenset[tuple[int, str]], depth: int) -> Iterator[tuple[RnaPath, W]]:
+        name = descriptor.prop.identifier
+        arrayed = not descriptor.coordinates and isinstance(descriptor.prop, bpy.types.BoolProperty | bpy.types.IntProperty | bpy.types.FloatProperty) and descriptor.prop.is_array
+        indices = numpy.ndindex(*Descriptor.dimensions(descriptor.prop)) if arrayed and any(len(path) > 1 and path[0] == name for path in prior) else (descriptor.coordinates,)
+        return (((name, *at), value) for at in indices if (name,) not in prior and (name, *at) not in prior for value in self._read_value(descriptor.element(at), struct, inside, depth).to_list())
+
+    def _read_value(self, descriptor: Descriptor, struct: Native, inside: frozenset[tuple[int, str]], depth: int) -> Option[W]:
+        """Expands native compounds via bounded recursion before reading one member."""
+        compound: Option[Tree[W, RnaPath, RnaPath]] = (
+            Some(
+                Capture(
+                    self.owner, self.read, nested=Some((struct, Descriptor(root=type(struct), prop=descriptor.prop), inside)), owned=self.owned, valued=Some(self.valued), inactive=self.inactive
+                ).tree(depth=depth + 1)
+            )
+            if self.native and descriptor.compound and depth < MAX_DEPTH
+            else NOTHING
+        )
+        return self.read(descriptor, struct, compound)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Capture"]

@@ -21,6 +21,8 @@ from rasm.textures.synthesis.sampling import (
     weighted_mode,
 )
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """One periodic ownership map and a shared regional correspondence for registered fields."""
@@ -133,5 +135,7 @@ class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 output[pixels] = modes.reshape((len(part), *planes[0].shape[2:]))
         return output
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["PatchPlan"]

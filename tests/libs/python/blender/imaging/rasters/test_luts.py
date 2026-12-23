@@ -14,7 +14,9 @@ from rasm.rasters.files.luts import corrections, LutFormat, LutOutput
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
-# --- [SPACINGS_AND_LATTICES]
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [LATTICES]
 
 
 def test_uniform_logarithmic_and_rational_shapers_satisfy_domain_laws() -> None:
@@ -59,7 +61,31 @@ def test_lattice_samples_and_transform_reproduce_node_values_exactly(spacing: Sh
         numpy.testing.assert_allclose(settled(converted(config, group, probes)), probes @ mix.T, atol=1e-5)
 
 
-# --- [FILES_AND_SPLITTING]
+def test_cube_split_separates_prefix_from_3d_lut_and_suffix_equivalently() -> None:
+    """cube_split returns NOTHING without a 3D LUT and an equivalent prefix+lattice split with one."""
+    config = PyOpenColorIO.Config.CreateRaw()
+    probes = numpy.array([[0.2, 0.4, 0.6], [0.7, 0.3, 0.1], [0.5, 0.8, 0.2]], dtype=numpy.float32)
+
+    linear_only = PyOpenColorIO.GroupTransform([processors.matrix(numpy.diag([0.9, 1.1, 0.8]))])
+    prefix_only, maybe_cube = settled(cube_split(config, linear_only))
+    assert maybe_cube is NOTHING
+    numpy.testing.assert_allclose(settled(converted(config, prefix_only, probes)), settled(converted(config, linear_only, probes)), atol=1e-6)
+
+    lattice = Lattice(size=9)
+    nodes = settled(lattice.samples())
+    curve = numpy.power(numpy.clip(nodes, 0.0, 1.0), 1.2).astype(numpy.float32)
+    full = PyOpenColorIO.GroupTransform([
+        processors.matrix(numpy.diag([0.8, 0.9, 0.7])),
+        lattice.transform(curve),
+        processors.matrix(numpy.array([[0.9, 0.1, 0.0], [0.0, 0.95, 0.05], [0.05, 0.0, 0.95]])),
+    ])
+    prefix, cube_part = settled(cube_split(config, full))
+    (split_lattice, split_outputs) = cube_part.to_list()[0]
+    rebuilt = PyOpenColorIO.GroupTransform([prefix, split_lattice.transform(split_outputs)])
+    numpy.testing.assert_allclose(settled(converted(config, rebuilt, probes)), settled(converted(config, full, probes)), atol=1e-4)
+
+
+# --- [FILES]
 
 
 def test_lut_output_written_exact_and_baked(tmp_path: pathlib.Path, raw_ocio_config: PyOpenColorIO.Config) -> None:
@@ -86,30 +112,6 @@ def test_lut_output_written_exact_and_baked(tmp_path: pathlib.Path, raw_ocio_con
     bad_path = tmp_path / "nope.lut"
     assert len(refused(LutOutput(format=LutFormat(name="nonexistent_format", extension="lut")).written({bad_path: source}), Reason.FAILED)) == 1
     assert not bad_path.exists()
-
-
-def test_cube_split_separates_prefix_from_3d_lut_and_suffix_equivalently() -> None:
-    """cube_split returns NOTHING without a 3D LUT and an equivalent prefix+lattice split with one."""
-    config = PyOpenColorIO.Config.CreateRaw()
-    probes = numpy.array([[0.2, 0.4, 0.6], [0.7, 0.3, 0.1], [0.5, 0.8, 0.2]], dtype=numpy.float32)
-
-    linear_only = PyOpenColorIO.GroupTransform([processors.matrix(numpy.diag([0.9, 1.1, 0.8]))])
-    prefix_only, maybe_cube = settled(cube_split(config, linear_only))
-    assert maybe_cube is NOTHING
-    numpy.testing.assert_allclose(settled(converted(config, prefix_only, probes)), settled(converted(config, linear_only, probes)), atol=1e-6)
-
-    lattice = Lattice(size=9)
-    nodes = settled(lattice.samples())
-    curve = numpy.power(numpy.clip(nodes, 0.0, 1.0), 1.2).astype(numpy.float32)
-    full = PyOpenColorIO.GroupTransform([
-        processors.matrix(numpy.diag([0.8, 0.9, 0.7])),
-        lattice.transform(curve),
-        processors.matrix(numpy.array([[0.9, 0.1, 0.0], [0.0, 0.95, 0.05], [0.05, 0.0, 0.95]])),
-    ])
-    prefix, cube_part = settled(cube_split(config, full))
-    (split_lattice, split_outputs) = cube_part.to_list()[0]
-    rebuilt = PyOpenColorIO.GroupTransform([prefix, split_lattice.transform(split_outputs)])
-    numpy.testing.assert_allclose(settled(converted(config, rebuilt, probes)), settled(converted(config, full, probes)), atol=1e-4)
 
 
 def test_corrections_reads_ccc_cdl_entries_with_optional_ids_and_refuses_bad_files(tmp_path: pathlib.Path) -> None:

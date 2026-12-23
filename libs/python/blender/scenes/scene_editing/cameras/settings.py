@@ -15,6 +15,8 @@ from rasm.datablocks.snapshots.recovery import Recovery
 from rasm.records.faults import completed, Outcome
 from rasm.scene_editing.cameras.views import render_cameras
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def camera_type(*accepted: str) -> Setting:
     """Returns condition on scene camera type."""
@@ -44,5 +46,7 @@ def _recovered(cameras: Iterable[bpy.types.Camera], identity: Identity, scope: O
         )
         return retained(completed(changes).map(lambda _: None), rollback, scope)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["camera_type", "released", "required"]

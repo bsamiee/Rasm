@@ -16,7 +16,9 @@ from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.geometry.frames import Region
 from rasm.testing.outcomes import settled
 
-# --- [SAMPLES_AND_METER]
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [METERING]
 
 
 def test_samples_unassociates_color_tracks_coverage_and_computes_stops_peak_and_stats(ocio_config: PyOpenColorIO.Config) -> None:
@@ -67,7 +69,40 @@ def test_meter_trims_percentiles_weights_center_and_returns_nothing_on_zero_weig
     assert readings == [[pytest.approx(1.0, abs=1e-4)], [pytest.approx(-1.0, abs=1e-4)]]
 
 
-# --- [HISTOGRAM_AND_CLIPPING]
+def test_tile_statistics_use_covered_luminance_and_exact_hotspot_coordinates(ocio_config: PyOpenColorIO.Config) -> None:
+    """Coverage must affect metering without displacing the brightest pixel."""
+    neutral = numpy.full((8, 8, 4), (0.5, 0.5, 0.5, 1.0), dtype=numpy.float32)
+    after = neutral.copy()
+    after[2, 5, :3] = (0.9, 0.5, 0.5)
+    reach = settled(Reach.of(neutral, after, quantile=0.96))
+    assert reach.peak == pytest.approx(0.4, abs=1e-6)
+    assert reach.hotspot == pytest.approx(((5 + 0.5) / 8, 1.0 - (2 + 0.5) / 8), abs=1e-6)
+    assert reach.gain > 0.0
+
+    tiles = numpy.broadcast_to(numpy.array([[0.125, 0.25], [0.5, 0.75]], dtype=numpy.float32).repeat(2, 0).repeat(3, 1)[..., None], (4, 6, 4)).copy()
+    tiles[..., 3] = 1.0
+    tiles[0, 0, :3] = 0.5
+    tiles[1, 4, 3] = 0.0
+    tiles[2:, :3, 3] = 0.0
+    tones = settled(TileTones.of(ocio_config, tiles, (2, 2), working=REC709_SCENE))
+    numpy.testing.assert_allclose(tones.means, [[0.1875, 0.25], [0.0, 0.75]], atol=1e-5)
+    numpy.testing.assert_allclose(tones.coverage, [[1.0, 5 / 6], [0.0, 1.0]], atol=1e-12)
+    numpy.testing.assert_allclose(tones.medians, [[0.125, 0.25], [0.0, 0.75]], atol=1e-5)
+    numpy.testing.assert_allclose(tones.highs, [[0.5, 0.25], [0.0, 0.75]], atol=1e-5)
+    profile = settled(ChromaticProfile.of(ocio_config, neutral))
+    assert profile.mean_chroma == pytest.approx(0.0, abs=1e-6)
+    assert profile.peak_chroma == pytest.approx(0.0, abs=1e-6)
+
+    aces = WorkingSpace(name="ACEScg", interop_id="lin_ap1_scene")
+    rec2020 = WorkingSpace(name="Linear Rec.2020", interop_id="lin_rec2020_scene")
+    pure_red = numpy.full((2, 2, 3), (1.0, 0.0, 0.0), dtype=numpy.float32)
+    aces_luma = float(settled(Samples.of(ocio_config, pure_red, working=aces)).luminance[0, 0])
+    rec2020_luma = float(settled(Samples.of(ocio_config, pure_red, working=rec2020)).luminance[0, 0])
+    assert aces_luma == pytest.approx(0.26767218, abs=5e-4)
+    assert rec2020_luma == pytest.approx(0.26270021, abs=5e-4)
+
+
+# --- [SCOPES]
 
 
 def test_histogram_edges_clipping_counts_and_nan_mask_exclusion(ocio_config: PyOpenColorIO.Config) -> None:
@@ -101,9 +136,6 @@ def test_clipping_flags_endpoint_codes_on_covered_pixels_only(dtype: type[numpy.
     clip = Clipping.of(codes)
     numpy.testing.assert_array_equal(clip.low_channels, [[[True, False, False], [False, False, False]], [[False, False, False], [True, True, True]]])
     numpy.testing.assert_array_equal(clip.high_channels, [[[False, False, True], [False, False, False]], [[False, False, False], [False, False, False]]])
-
-
-# --- [BANDS_AND_CHROMATICITY]
 
 
 def test_bands_detects_stepped_false_color_view_and_returns_nothing_for_continuous_view(ocio_config: PyOpenColorIO.Config) -> None:
@@ -171,36 +203,3 @@ def test_scopes_place_graded_exposure_and_signed_chroma_in_distinct_bins(ocio_co
     expected[numpy.floor((cr + 0.5) * 12).astype(int), numpy.floor((cb + 0.5) * 10).astype(int)] = 1
     numpy.testing.assert_array_equal(scope.trace, expected)
     numpy.testing.assert_allclose(chroma_codes @ scope.inverse.T, chroma[0, :2, :3], atol=2e-4)
-
-
-def test_tile_statistics_use_covered_luminance_and_exact_hotspot_coordinates(ocio_config: PyOpenColorIO.Config) -> None:
-    """Coverage must affect metering without displacing the brightest pixel."""
-    neutral = numpy.full((8, 8, 4), (0.5, 0.5, 0.5, 1.0), dtype=numpy.float32)
-    after = neutral.copy()
-    after[2, 5, :3] = (0.9, 0.5, 0.5)
-    reach = settled(Reach.of(neutral, after, quantile=0.96))
-    assert reach.peak == pytest.approx(0.4, abs=1e-6)
-    assert reach.hotspot == pytest.approx(((5 + 0.5) / 8, 1.0 - (2 + 0.5) / 8), abs=1e-6)
-    assert reach.gain > 0.0
-
-    tiles = numpy.broadcast_to(numpy.array([[0.125, 0.25], [0.5, 0.75]], dtype=numpy.float32).repeat(2, 0).repeat(3, 1)[..., None], (4, 6, 4)).copy()
-    tiles[..., 3] = 1.0
-    tiles[0, 0, :3] = 0.5
-    tiles[1, 4, 3] = 0.0
-    tiles[2:, :3, 3] = 0.0
-    tones = settled(TileTones.of(ocio_config, tiles, (2, 2), working=REC709_SCENE))
-    numpy.testing.assert_allclose(tones.means, [[0.1875, 0.25], [0.0, 0.75]], atol=1e-5)
-    numpy.testing.assert_allclose(tones.coverage, [[1.0, 5 / 6], [0.0, 1.0]], atol=1e-12)
-    numpy.testing.assert_allclose(tones.medians, [[0.125, 0.25], [0.0, 0.75]], atol=1e-5)
-    numpy.testing.assert_allclose(tones.highs, [[0.5, 0.25], [0.0, 0.75]], atol=1e-5)
-    profile = settled(ChromaticProfile.of(ocio_config, neutral))
-    assert profile.mean_chroma == pytest.approx(0.0, abs=1e-6)
-    assert profile.peak_chroma == pytest.approx(0.0, abs=1e-6)
-
-    aces = WorkingSpace(name="ACEScg", interop_id="lin_ap1_scene")
-    rec2020 = WorkingSpace(name="Linear Rec.2020", interop_id="lin_rec2020_scene")
-    pure_red = numpy.full((2, 2, 3), (1.0, 0.0, 0.0), dtype=numpy.float32)
-    aces_luma = float(settled(Samples.of(ocio_config, pure_red, working=aces)).luminance[0, 0])
-    rec2020_luma = float(settled(Samples.of(ocio_config, pure_red, working=rec2020)).luminance[0, 0])
-    assert aces_luma == pytest.approx(0.26767218, abs=5e-4)
-    assert rec2020_luma == pytest.approx(0.26270021, abs=5e-4)

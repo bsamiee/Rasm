@@ -10,6 +10,8 @@ from rasm.editors.drawing.rectangles import Rect
 from rasm.editors.drawing.state import depth_tested
 from rasm.testing.outcomes import settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_depth_capture_owns_pixels_after_native_buffer_reuse() -> None:
     """A second read must leave the first depth capture intact."""

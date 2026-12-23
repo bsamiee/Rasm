@@ -2,7 +2,7 @@
 
 import math
 import sys
-from typing import Annotated, ClassVar, Self, override
+from typing import Annotated, ClassVar, override, Self
 
 from expression import NOTHING, Option, Some
 import msgspec
@@ -15,6 +15,8 @@ from rasm.rasters.geometry.arithmetic import ARRAYS, Elementwise, Namespace
 from rasm.rasters.geometry.frames import Quad
 from rasm.rasters.geometry.units import Bearing, Inclination
 from rasm.records.fields import Case, Finite, NonNegative, Positive, Unit
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 type FieldOfView = Annotated[float, msgspec.Meta(ge=sys.float_info.min, lt=math.pi)]
 type Ray[V] = tuple[V, V, V, V]
@@ -391,7 +393,9 @@ class PanoramaView(msgspec.Struct, frozen=True, kw_only=True):
         return numpy.stack((x, y, z), axis=-1), coverage
 
 
-# --- [FRAMES]
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [PROJECTION]
 
 
 def shares(aspect: float) -> tuple[float, float]:
@@ -400,7 +404,22 @@ def shares(aspect: float) -> tuple[float, float]:
     return aspect / greater, 1.0 / greater
 
 
-# --- [FOLDS]
+def _lens_plane[V: Elementwise](lens: Rectilinear, s: V, t: V) -> tuple[V, V]:
+    width, height = lens.sides
+    return (s + (lens.shift[0] - 0.5)) * width, (t + (lens.shift[1] - 0.5)) * height
+
+
+def _fisheye_ray[V: Elementwise, B](x: V, y: V, radius: V, angle: V, coverage: V, ns: Namespace[V, B]) -> Ray[V]:
+    off_axis = ns.greater(radius, 0.0)
+    radial = ns.sin(angle)
+    return over(ns, x, radius, off_axis) * radial, over(ns, y, radius, off_axis) * radial, ns.negative(ns.cos(angle)), coverage
+
+
+def _within_frame[V: Elementwise, B](ns: Namespace[V, B], across: V, up: V) -> B:
+    return ns.less_equal(ns.maximum(ns.abs(across), ns.abs(up)), 0.5 + 4.0 * math.ulp(1.0))
+
+
+# --- [COORDINATES]
 
 
 def folded[V: Elementwise, B](x: V, y: V, *, mirrors: int, angle: V | float, zoom: V | float, ns: Namespace[V, B]) -> tuple[V, V]:
@@ -433,26 +452,13 @@ def over[V: Elementwise, B](ns: Namespace[V, B], numerator: V, denominator: V, d
     return ns.where(defined, numerator / ns.where(defined, denominator, 1.0), 0.0)
 
 
-def _within_frame[V: Elementwise, B](ns: Namespace[V, B], across: V, up: V) -> B:
-    return ns.less_equal(ns.maximum(ns.abs(across), ns.abs(up)), 0.5 + 4.0 * math.ulp(1.0))
-
-
 def _normalized[V: Elementwise, B](ns: Namespace[V, B], x: V, y: V, z: V | float) -> tuple[V, V, V]:
     """Scales a 3-vector to unit Euclidean length."""
     length = ns.sqrt(x * x + y * y + z * z)
     return x / length, y / length, z / length
 
 
-def _lens_plane[V: Elementwise](lens: Rectilinear, s: V, t: V) -> tuple[V, V]:
-    width, height = lens.sides
-    return (s + (lens.shift[0] - 0.5)) * width, (t + (lens.shift[1] - 0.5)) * height
-
-
-def _fisheye_ray[V: Elementwise, B](x: V, y: V, radius: V, angle: V, coverage: V, ns: Namespace[V, B]) -> Ray[V]:
-    off_axis = ns.greater(radius, 0.0)
-    radial = ns.sin(angle)
-    return over(ns, x, radius, off_axis) * radial, over(ns, y, radius, off_axis) * radial, ns.negative(ns.cos(angle)), coverage
-
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
     "Camera",

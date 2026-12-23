@@ -46,6 +46,8 @@ from rasm.scene_editing.objects.selection import active_object
 from rasm.scene_editing.objects.state import ObjectState
 from rasm.scene_editing.worlds.environment import effective_worlds
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Lobe(StrEnum):
     """Ray kind a split child reaches, valued by the `Object` visibility member it holds."""
@@ -64,6 +66,21 @@ class Lobe(StrEnum):
     def slot(self) -> int:
         """Position among lobes, telling apart the split children of one light."""
         return tuple(Lobe).index(self)
+
+
+class Split(bpy.types.PropertyGroup):
+    """Ray kinds split light reaches through children."""
+
+    lobes: Annotated[
+        set[str],
+        bpy.props.EnumProperty(
+            name="Lobes",
+            description="Ray kinds with one split child each",
+            items=tuple((lobe.value, lobe.label, bpy.types.Object.bl_rna.properties[lobe.value].description) for lobe in Lobe),
+            options={"ENUM_FLAG"},
+            default={lobe.value for lobe in Lobe},
+        ),
+    ]
 
 
 class Grouping(StrEnum):
@@ -87,19 +104,18 @@ class Grouping(StrEnum):
                 return Some("")
 
 
-class Split(bpy.types.PropertyGroup):
-    """Ray kinds split light reaches through children."""
+GROUPINGS: Final = choices((kind.value, label(kind.name.lower()), "") for kind in Grouping)
 
-    lobes: Annotated[
-        set[str],
-        bpy.props.EnumProperty(
-            name="Lobes",
-            description="Ray kinds with one split child each",
-            items=tuple((lobe.value, lobe.label, bpy.types.Object.bl_rna.properties[lobe.value].description) for lobe in Lobe),
-            options={"ENUM_FLAG"},
-            default={lobe.value for lobe in Lobe},
-        ),
-    ]
+
+class Assignment(bpy.types.PropertyGroup):
+    """Light group rule per emitter kind and world with the owners it writes to."""
+
+    lights: Annotated[str, bpy.props.EnumProperty(name="Lights", description="Group of each light object", items=GROUPINGS, default=Grouping.PER_EMITTER.value)]
+    emissive: Annotated[str, bpy.props.EnumProperty(name="Emissive", description="Group of each emissive object", items=GROUPINGS, default=Grouping.SHARED.value)]
+    world: Annotated[str, bpy.props.EnumProperty(name="World", description="World light group", items=GROUPINGS, default=Grouping.PER_EMITTER.value)]
+    shared: Annotated[str, bpy.props.StringProperty(name="Shared Group", description="Group every holder of a shared rule joins", default="Emission")]
+    scope: Annotated[str, scope_choice(Scenes)]
+    collection: Annotated[str, SCOPE_COLLECTION]
 
 
 class LightGroupEdits(msgspec.Struct, frozen=True, kw_only=True):
@@ -127,22 +143,9 @@ class LightGroupEdits(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-# --- [TABLES] ---------------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
-GROUPINGS: Final = choices((kind.value, label(kind.name.lower()), "") for kind in Grouping)
-
-# --- [PROPERTIES] -----------------------------------------------------------------------
-
-
-class Assignment(bpy.types.PropertyGroup):
-    """Light group rule per emitter kind and world with the owners it writes to."""
-
-    lights: Annotated[str, bpy.props.EnumProperty(name="Lights", description="Group of each light object", items=GROUPINGS, default=Grouping.PER_EMITTER.value)]
-    emissive: Annotated[str, bpy.props.EnumProperty(name="Emissive", description="Group of each emissive object", items=GROUPINGS, default=Grouping.SHARED.value)]
-    world: Annotated[str, bpy.props.EnumProperty(name="World", description="World light group", items=GROUPINGS, default=Grouping.PER_EMITTER.value)]
-    shared: Annotated[str, bpy.props.StringProperty(name="Shared Group", description="Group every holder of a shared rule joins", default="Emission")]
-    scope: Annotated[str, scope_choice(Scenes)]
-    collection: Annotated[str, SCOPE_COLLECTION]
+# --- [LOOKUPS]
 
 
 def light_group(name: str, /) -> str:
@@ -168,6 +171,9 @@ def _split_children(selected: dict[bpy.types.Object, bpy.types.Light], identity:
     held = LightGroupEdits.children.held(identity.manifest.id) if selected else ()
     seq.iter(lambda row: children[row[0]].append(row[1]))((master, (item, mark)) for item, mark in held if isinstance(master := mark.of.to_optional(), bpy.types.Object) and master in selected)
     return children
+
+
+# --- [COMMANDS]
 
 
 @Operator.of(Assignment, condition=LightGroupEdits.cycles)
@@ -295,5 +301,7 @@ def light_unsplit(call: Call[Empty]) -> Outcome[Answer]:
 
     return rooted(bpy.types.ViewLayer, call.context).bind(removed)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Assignment", "Grouping", "LightGroupEdits", "Lobe", "Split", "light_group", "light_groups_assign", "light_split", "light_split_toggle", "light_unsplit"]

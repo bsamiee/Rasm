@@ -20,17 +20,29 @@ from rasm.records.faults import accumulated, Outcome
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+FUNCTIONS: Final = rna_definition(bpy.types.UILayout).functions
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type RowDraw = Callable[[bpy.types.UILayout, Struct, bpy.types.Context], None]
-
 type Keywords = Mapping[str, Scalar]
-
 type LayoutOwner = bpy.types.Panel | bpy.types.Menu | bpy.types.Header | bpy.types.AddonPreferences
-
 type LayoutContainer = Callable[[bpy.types.UILayout], bpy.types.UILayout]
+type ContextMember = Callable[[Struct, bpy.types.Context], Option[Struct | str]]
+
+
+@runtime_checkable
+class Row(Protocol):
+    """Layout declaration realizing its draw once per extension identity, registering what it holds when it is `Registrable`."""
+
+    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+        """Realizes the draw or every refusal."""
+        ...
+
 
 type RowContent = Row | RowDraw
-
-type ContextMember = Callable[[Struct, bpy.types.Context], Option[Struct | str]]
 
 
 class LayoutStyle(TypedDict, closed=True, total=False):
@@ -50,18 +62,6 @@ class LayoutStyle(TypedDict, closed=True, total=False):
     ui_units_y: float
     use_property_decorate: bool
     use_property_split: bool
-
-
-@runtime_checkable
-class Row(Protocol):
-    """Layout declaration realizing its draw once per extension identity, registering what it holds when it is `Registrable`."""
-
-    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
-        """Realizes the draw or every refusal."""
-        ...
-
-
-FUNCTIONS: Final = rna_definition(bpy.types.UILayout).functions
 
 
 class ConditionalRow(msgspec.Struct, frozen=True, kw_only=True):
@@ -116,6 +116,9 @@ class Layout(ConditionalRow, frozen=True, kw_only=True):
 
         dynamic = self.builder.map(lambda build: build(identity)).default_value(Ok(()))
         return dynamic.bind(lambda rows: realized((*self.rows, *rows), identity)).map(lambda draw: partial(opened, draw))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def publish_context(members: Mapping[str, ContextMember], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
@@ -173,5 +176,7 @@ def joined_draws(draws: Iterable[RowDraw], layout: bpy.types.UILayout, holder: S
     for draw in draws:
         draw(layout, holder, context)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["FUNCTIONS", "ConditionalRow", "ContextMember", "Keywords", "Layout", "LayoutContainer", "LayoutStyle", "Row", "RowContent", "RowDraw", "native_row", "realized"]

@@ -30,6 +30,12 @@ from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.trees.reconciliation import install_group
 from rasm.records.faults import accumulated, Fault, Outcome, paired
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+composites: Final = Setting(descriptor=Descriptor(root=bpy.types.Scene, owner=("render",), prop=bpy.types.RenderSettings.bl_rna.properties["use_compositing"]))
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Enabled(StrEnum):
     """Compositor effect enable flag an evaluation reads, valued by its RNA identifier."""
@@ -66,12 +72,6 @@ class Toward(Enum):
         return min(max(index + self.value, 0), count - 1)
 
 
-EXECUTING: Final = Resource[set[int]](made=lambda _identity: nullcontext(set()))
-
-
-composites: Final = Setting(descriptor=Descriptor(root=bpy.types.Scene, owner=("render",), prop=bpy.types.RenderSettings.bl_rna.properties["use_compositing"]))
-
-
 class Named(bpy.types.PropertyGroup):
     """Compositor entry selected by name."""
 
@@ -95,6 +95,9 @@ class Pinned(msgspec.Struct, frozen=True, kw_only=True):
     def checked(self, context: bpy.types.Context, entry: bpy.types.SceneCompositorEffect) -> Outcome[None]:
         """Checks every condition the pinned entry needs against the entry."""
         return accumulated(condition.check(context, Some(entry)) for condition in self.conditions).map(lambda _: None)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def added_entry(
@@ -166,5 +169,11 @@ def capturing(
             .bind(lambda tree: added_entry(scope, scene, tree, at=Some(at)))
         )
 
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+EXECUTING: Final = Resource[set[int]](made=lambda _identity: nullcontext(set()))
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["EXECUTING", "Enabled", "Named", "Pinned", "StackEnd", "Toward", "added_entry", "capturing", "composites"]

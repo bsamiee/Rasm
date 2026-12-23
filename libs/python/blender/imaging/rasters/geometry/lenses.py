@@ -8,6 +8,8 @@ from rasm.rasters.geometry.arithmetic import Elementwise, Namespace
 from rasm.rasters.geometry.panoramas import ImagePoint, shares
 from rasm.records.fields import Positive
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Radial[V: Elementwise](msgspec.Struct, frozen=True, kw_only=True):
     """Circular radial distortion, barrel above 0 and pincushion below, and zoom normalized by the displayed greater side, the distortion an elementwise value of the namespace its maps run in and the zoom one or a float."""
@@ -64,9 +66,14 @@ class ThinLens(Optics, frozen=True, kw_only=True):
         return ns.abs(self.focus / depth - 1.0) * (self.focal_length**2 / (2.0 * self.f_number * self.sensor * gap) if gap else math.inf)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def fringed[V: Elementwise, B](shift: V, ns: Namespace[V, B]) -> tuple[V, V, V]:
     """Returns the red, green, and blue radius factors of a lateral color fringe, `shift` from -1 to 1 moving it toward blue above zero."""
     return 1.0 - ns.maximum(shift, 0.0), 1.0 - ns.abs(shift) * 0.5, ns.minimum(shift, 0.0) + 1.0
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Optics", "Radial", "ThinLens", "fringed"]

@@ -47,7 +47,11 @@ from rasm.render_outputs.framing.overscan import FrameSize
 from rasm.render_outputs.view_layers.passes import PassRequest, required
 from rasm.render_outputs.view_layers.selection import used
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 VIEWER: Final[Key] = "viewer"
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class FromFile(msgspec.Struct, frozen=True, kw_only=True):
@@ -60,8 +64,6 @@ class FromFile(msgspec.Struct, frozen=True, kw_only=True):
 @final
 class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True):
     """Declares an editable compositor effect and builds the stored record's graph."""
-
-    # --- [STATE]
 
     _record: type[R]
     interface: Interface = Interface()
@@ -78,8 +80,6 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     holds: Holds = Holds()
     rows: tuple[RowContent, ...] = ()
     registers: tuple[Declaration, ...] = ()
-
-    # --- [REGISTRATION]
 
     @property
     def record(self) -> type[R]:
@@ -118,6 +118,12 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
 
     prerequisites: ClassVar[tuple[Declaration, ...]] = (*FrameSize.prerequisites, STOCK_INPUTS)
 
+    def acquisitions(self, _identity: Identity, /) -> Acquisitions:
+        """Registers ownership, rows, and editor classes before Blender grants data access."""
+        return (*self.ownerships, *self.registers, *acquired_rows(self.rows))
+
+    # --- [RECORDS]
+
     def seeded(self, scene: bpy.types.Scene) -> Outcome[CompositorRecord]:
         """Returns the record a new entry starts with from the effect's source."""
         match self.source:
@@ -137,10 +143,6 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     def stored[T: CompositorRecord](identity: Identity, form: type[T]) -> Stored[Entry[T]]:
         """Entry record codec on the entry's group."""
         return Stored.keyed(identity.manifest.id, "entry", msgspec.msgpack.Decoder(GenericAlias(Entry, (form,))))
-
-    def acquisitions(self, _identity: Identity, /) -> Acquisitions:
-        """Registers ownership, rows, and editor classes before Blender grants data access."""
-        return (*self.ownerships, *self.registers, *acquired_rows(self.rows))
 
     # --- [ENTRIES]
 
@@ -235,6 +237,20 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         """Writes frame, derived values, and changed keyed channels, answering whether any changed."""
         return self.checked(identity, scene, Some(entry)).bind(lambda _: self.derive(identity, scene, entry))
 
+    def checked(self, identity: Identity, scene: bpy.types.Scene, entry: Option[bpy.types.SceneCompositorEffect]) -> Outcome[None]:
+        """Checks the entry's scene requirements."""
+        return self.check.map(lambda check: check(identity, scene, entry)).default_value(Ok(None))
+
+    def derive(self, identity: Identity, scene: bpy.types.Scene, entry: CompositorOwner, source: Option[bpy.types.Scene] = NOTHING) -> Outcome[bool]:
+        """Writes derived inputs and applies authored keyframe edits."""
+        target = source.default_value(scene)
+        native = accumulated(part.of(identity, target, entry) for part in self.framed).bind(lambda parts: entered(identity, entry, {key: value for part in parts for key, value in part.items()}))
+        if isinstance(entry, bpy.types.SceneCompositorEffect):
+            return self.animates.map(
+                lambda keys: native.bind(lambda changed: keys(identity, scene, entry).bind(lambda found: keyed((scene, channel) for channel in found)).map(lambda wrote: any((changed, wrote))))
+            ).default_value(native)
+        return native
+
     # --- [GROUPS]
 
     def grouped(
@@ -289,10 +305,6 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
             return enabled.default_value(Ok(NOTHING)).bind(evaluated)
 
         return joined(build, self.checked(identity, source.default_value(scene), entry), layer)
-
-    def checked(self, identity: Identity, scene: bpy.types.Scene, entry: Option[bpy.types.SceneCompositorEffect]) -> Outcome[None]:
-        """Checks the entry's scene requirements."""
-        return self.check.map(lambda check: check(identity, scene, entry)).default_value(Ok(None))
 
     def made(
         self,
@@ -379,15 +391,8 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
 
         return codec.read(group).bind(write)
 
-    def derive(self, identity: Identity, scene: bpy.types.Scene, entry: CompositorOwner, source: Option[bpy.types.Scene] = NOTHING) -> Outcome[bool]:
-        """Writes derived inputs and applies authored keyframe edits."""
-        target = source.default_value(scene)
-        native = accumulated(part.of(identity, target, entry) for part in self.framed).bind(lambda parts: entered(identity, entry, {key: value for part in parts for key, value in part.items()}))
-        if isinstance(entry, bpy.types.SceneCompositorEffect):
-            return self.animates.map(
-                lambda keys: native.bind(lambda changed: keys(identity, scene, entry).bind(lambda found: keyed((scene, channel) for channel in found)).map(lambda wrote: any((changed, wrote))))
-            ).default_value(native)
-        return native
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def precise(layer: str) -> Outcome[PassRequest]:
@@ -399,5 +404,7 @@ def depth_precise(layer: str) -> Outcome[PassRequest]:
     """Requests the Depth pass at full compositor precision."""
     return Ok(PassRequest.depth(layer, precise=True))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["VIEWER", "CompositorEffect", "FromFile", "depth_precise", "precise"]

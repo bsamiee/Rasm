@@ -12,6 +12,8 @@ from rasm.datablocks.ids.references import Handle
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class ImportItem(msgspec.Struct, frozen=True, kw_only=True):
     """Copied `BlendImportContextItem` metadata holding session handles safe past handler exit."""
@@ -56,5 +58,7 @@ class Imported(msgspec.Struct, frozen=True, kw_only=True):
             ),
         )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ImportItem", "Imported"]

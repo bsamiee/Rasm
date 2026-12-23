@@ -12,11 +12,11 @@ from .modules import Module
 from .rules import Rule
 from .symbols import fullname, named
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _UNSUBSCRIPTABLE = frozenset((*map(fullname, (classmethod, memoryview, slice, staticmethod, ctypes.py_object)), "types.UnionType"))
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorUnsubscriptableBuiltin(Rule):

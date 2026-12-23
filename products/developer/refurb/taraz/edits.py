@@ -12,7 +12,7 @@ from expression.extra.result import catch
 import msgspec
 from mypy.nodes import Context
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Edit(msgspec.Struct, frozen=True):

@@ -38,7 +38,7 @@ from refurb.visitor.traverser import accept
 
 from .symbols import fullname, resolved
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _IMMUTABLE = frozenset(map(fullname, (str, bytes, int, float, tuple, frozenset, range)))
 _EFFECTLESS = frozenset(map(fullname, (abs, bool, callable, isinstance, issubclass, len, ord, type)))
@@ -46,8 +46,6 @@ _EFFECTLESS = frozenset(map(fullname, (abs, bool, callable, isinstance, issubcla
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type _Pending[T] = tuple[T, _Pending[T]] | None
-
-# --- [SERVICES] -------------------------------------------------------------------------
 
 
 class _Children(TraverserVisitor):

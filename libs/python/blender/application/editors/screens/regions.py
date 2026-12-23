@@ -17,6 +17,8 @@ from rasm.records.faults import Outcome
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def redrawn() -> Outcome[Option[str]]:
     """Tags screen areas for redraw and leaves the undo history unchanged."""
@@ -60,5 +62,7 @@ def view_scale(area: bpy.types.Area) -> float:
     """Returns the editor to View2D scale, the interface scale in a node editor and 1 elsewhere."""
     return Metrics.read().scale if area.type == "NODE_EDITOR" else 1.0
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["from_view", "redrawn", "tag_regions", "to_view", "view_scale"]

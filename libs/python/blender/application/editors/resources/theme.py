@@ -15,7 +15,12 @@ import numpy
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Color = tuple[float, float, float, float]
+
+CLEAR: Final[Color] = (0.0, 0.0, 0.0, 0.0)
+
 type Shade = mathutils.Color | bpy.types.bpy_prop_array | Iterable[float]
 
 
@@ -31,9 +36,6 @@ class Spacing(IntEnum):
     PANEL_OUTER = 4
 
 
-CLEAR: Final[Color] = (0.0, 0.0, 0.0, 0.0)
-
-
 class Checker(msgspec.Struct, frozen=True, kw_only=True):
     """Transparency checker, cell size in device pixels."""
 
@@ -45,13 +47,9 @@ class Checker(msgspec.Struct, frozen=True, kw_only=True):
 class Metrics(msgspec.Struct, frozen=True, kw_only=True):
     """Interface scale and pixel size with Blender's derived sizes."""
 
-    # --- [STATE]
-
     scale: float
     pixel_size: int
     preferences: bpy.types.Preferences
-
-    # --- [READS]
 
     @classmethod
     def read(cls, context: bpy.types.Context | None = None, /) -> Self:
@@ -126,13 +124,9 @@ class Metrics(msgspec.Struct, frozen=True, kw_only=True):
 class Theme(msgspec.Struct, frozen=True, kw_only=True):
     """Theme colors of one editor region."""
 
-    # --- [STATE]
-
     space: "rna_enums.SpaceTypeItems"
     region: "rna_enums.RegionTypeItems"
     preferences: bpy.types.Preferences
-
-    # --- [READS]
 
     @property
     def editor(self) -> bpy.types.ThemeSpaceGeneric | bpy.types.ThemeSpaceGradient:
@@ -199,6 +193,9 @@ class Theme(msgspec.Struct, frozen=True, kw_only=True):
         return (red, green, blue, alpha if overlaps(self.preferences, self.space, self.region) else 1.0)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def hdr_active(window: bpy.types.Window | None, scene: bpy.types.Scene | None, /) -> bool:
     """Reads whether the backend, window and chosen scene can output HDR."""
     try:
@@ -252,6 +249,11 @@ def widget_colors(widget: bpy.types.ThemeWidgetColors, /, *, selected: bool = Fa
     return _hovered(fill, fill_factor), (red, green, blue, alpha), _hovered(text, text_factor)
 
 
+def _hovered(color: Color, factor: float, /) -> Color:
+    hue, lightness, saturation = rgb_to_hls(*color[:3])
+    return (*hls_to_rgb(hue, min(1.0, lightness * factor), min(1.0, saturation * 1.15)), color[3])
+
+
 def shaded_color(color: Color, offset: int, /) -> Color:
     """Offsets RGB by a native theme color amount in byte units and keeps alpha."""
     shade = offset / 255.0
@@ -259,9 +261,6 @@ def shaded_color(color: Color, offset: int, /) -> Color:
     return red, green, blue, color[3]
 
 
-def _hovered(color: Color, factor: float, /) -> Color:
-    hue, lightness, saturation = rgb_to_hls(*color[:3])
-    return (*hls_to_rgb(hue, min(1.0, lightness * factor), min(1.0, saturation * 1.15)), color[3])
-
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["CLEAR", "Checker", "Color", "Metrics", "Shade", "Spacing", "Theme", "display_color"]

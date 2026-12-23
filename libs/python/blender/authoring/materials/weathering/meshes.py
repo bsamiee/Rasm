@@ -13,6 +13,10 @@ from rasm.nodes.geometry.fields import at_index, capture, column, POSITION, stor
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [FIELDS]
+
 
 def positive(value: Scalar) -> Expr:
     """Clamp negative quantities to zero."""
@@ -30,6 +34,9 @@ def prefixed(prefix: Term, suffix: str, /) -> Expr:
 def published(geometry: Expr, prefix: Term, fields: Mapping[str, Expr], /, *, domain: "rna_enums.AttributeDomainItems") -> Expr:
     """Store named transport fields on the chosen geometry domain."""
     return reduce(lambda mesh, field: stored(mesh, prefixed(prefix, field[0]), field[1], domain=domain), fields.items(), geometry)
+
+
+# --- [ELEMENTS]
 
 
 def selected(geometry: Expr, selection: Term, *, domain: "rna_enums.AttributeDomainItems" = "POINT") -> Expr:
@@ -62,6 +69,9 @@ def grouped_sum(value: Expr, group: Expr, domain: "rna_enums.AttributeDomainItem
     return Expr.of(bpy.types.GeometryNodeAccumulateField, value, group, members={"data_type": STORED_ATTRIBUTES[value.socket_type][0], "domain": domain}, socket="Total", socket_type=value.socket_type)
 
 
+# --- [ADJACENCY]
+
+
 def face_of(corner: Expr) -> Expr:
     """Find the face that owns a loop corner."""
     return Expr.of(bpy.types.GeometryNodeFaceOfCorner, corner, socket="Face Index", socket_type=bpy.types.NodeSocketInt)
@@ -90,6 +100,9 @@ def face_sum(value: Expr) -> Expr:
     return at_index(grouped_sum(value, face, "CORNER"), "CORNER", corner)
 
 
+# --- [PACKETS]
+
+
 def face_delivery(mesh: Expr, records: Expr, destination: Expr, value: Expr) -> Expr:
     """Accumulate arrivals by destination face, retaining faces with no arrivals."""
     index = Expr.of(bpy.types.GeometryNodeInputIndex, socket_type=bpy.types.NodeSocketInt)
@@ -112,5 +125,7 @@ def packet(prefix: Term, field: str, socket: type[bpy.types.NodeSocket] = bpy.ty
     """Read a named transport field from a packet."""
     return column(prefixed(prefix, field), socket)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["packet"]

@@ -22,11 +22,16 @@ from rasm.render_sessions.execution.sample_counts import samples
 from rasm.render_sessions.setups.copies import added, removed, shown
 from rasm.render_sessions.setups.members import Form, Members
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Converting(bpy.types.PropertyGroup):
     """Target form of render set conversion."""
 
     form: Annotated[str, bpy.props.EnumProperty(name="Render Sets", items=enum_choices(Form), default=Form.COPIES.name)]
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def render_set_convert(members: Members, call: Call[Converting]) -> Outcome[Answer]:
@@ -97,5 +102,7 @@ def transferred_scene(members: Members, rollback: ExitStack, source: bpy.types.S
 
     return added(members, source, selected.name, Some(rollback)).bind(retained_copy)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Converting", "render_set_convert", "transferred_layer", "transferred_scene"]

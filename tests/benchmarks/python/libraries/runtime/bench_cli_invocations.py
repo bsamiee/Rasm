@@ -21,7 +21,7 @@ from rasm.records.faults import Fault, Reason
 from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced, waited
 from rasm.testing.telemetry import QUIET_OTEL_ENV
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _UNLOADED = tuple(
     f"{name}."
@@ -33,7 +33,7 @@ _INVOKED = (
 )
 _COLD = (pytest.param(("--version",), id="tokens=version"), pytest.param(("emit", "cold", "--count", "4"), id="tokens=emit"))
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class _Line(msgspec.Struct, frozen=True, kw_only=True):
@@ -60,7 +60,7 @@ def _payload_bytes(rows: Iterable[msgspec.Struct], /) -> bytes:
     return msgspec.json.Encoder().encode_lines(msgspec.structs.replace(row, folder="") for row in rows)
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="module")

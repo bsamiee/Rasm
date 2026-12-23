@@ -9,16 +9,13 @@ import sys
 
 if sys.platform == "darwin":
     import bpy
-    import objc
-
-    # --- [OPERATIONS] -------------------------------------------------------------------
 
     @contextmanager
     def capture(path: Path, /) -> Generator[None]:
         """Captures Metal commands issued within the context to a trace file."""
         if os.environ.get("MTL_CAPTURE_ENABLED") != "1":
             raise RuntimeError("launch lacks MTL_CAPTURE_ENABLED=1")
-        with objc.autorelease_pool():
+        with resolve_name("objc:autorelease_pool")():
             device = resolve_name("Metal:MTLCreateSystemDefaultDevice")()
             lookup = resolve_name("objc:lookUpClass")
             manager = lookup("MTLCaptureManager").sharedCaptureManager()
@@ -33,8 +30,6 @@ if sys.platform == "darwin":
                 yield
             finally:
                 manager.stopCapture()
-
-    # --- [COMPOSITION] ------------------------------------------------------------------
 
     with capture(Path("<absolute file>.gputrace")):
         bpy.ops.render.render()

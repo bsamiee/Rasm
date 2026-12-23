@@ -17,6 +17,8 @@ from rasm.materials.exchange.exports.sources import material_source, MaterialExp
 from rasm.records.faults import Outcome
 from rasm.textures.errors import MaterialXError
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class MaterialExportContext(Protocol):
     """Blender context around one exported material."""
@@ -36,6 +38,9 @@ class SceneExportContext(Protocol):
 
     def get_prim_map(self) -> Mapping[object, list[bpy.types.ID]]:
         """Returns the data-blocks behind each prim path."""
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def export_hook(*, renamed_uv: bool, retain_materialx: bool, universal: bool, report: Callable[[Outcome[None]], None], engine: str = "CYCLES") -> type[bpy.types.USDHook]:
@@ -74,5 +79,7 @@ def export_hook(*, renamed_uv: bool, retain_materialx: bool, universal: bool, re
     name = "OpenPBRPreviewFallback"
     return type(name, (bpy.types.USDHook,), {"bl_idname": name, "bl_label": "OpenPBR Preview", "on_export": staticmethod(on_export), "on_material_export": staticmethod(on_material_export)})
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["export_hook"]

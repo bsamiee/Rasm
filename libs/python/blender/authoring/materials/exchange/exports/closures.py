@@ -17,6 +17,8 @@ from rasm.materials.exchange.exports.sources import MaterialExport, socket_input
 from rasm.nodes.trees.traversal import SocketOccurrence
 from rasm.textures.errors import MaterialXError
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def closure_author(
     export: MaterialExport, operand: Callable[[SocketOccurrence, str], object], sample: Callable[[object], Field], /, *, universal: bool
@@ -138,5 +140,7 @@ def author_displacement(export: MaterialExport, root: SocketOccurrence, operand:
     usd.Prim.SetCustomDataByKey(owner, "blender:displacementMethod", method)
     return scalar("multiply", offset, scalar("multiply", gain, stage_scale if world else export.meshes.world_scale())) if universal else None
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

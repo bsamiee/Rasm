@@ -10,6 +10,8 @@ from rasm.materials.exchange.imports.materials import import_material
 from rasm.nodes.trees.editing import tree_of
 from rasm.testing.outcomes import settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_materialx_unlit_import_preserves_emission_transmission_and_cutout(identity: Identity, tmp_path: Path) -> None:
     """Preserve distinct cutout, emission, and transmission in an imported surface."""

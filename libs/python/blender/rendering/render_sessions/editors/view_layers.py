@@ -31,6 +31,8 @@ from rasm.render_outputs.view_layers.collections import view_layer_split
 from rasm.render_outputs.view_layers.selection import soloed, used
 from rasm.render_outputs.view_layers.tags import colors, LAYER_TAG, moved_layer, Palette, Role, SATURATION, toggled_override, VALUE
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class RenameScope(Enum):
     """Scenes a rename reaches."""
@@ -89,7 +91,7 @@ class Clipboard(bpy.types.PropertyGroup):
     scope: Annotated[str, bpy.props.EnumProperty(name="Layers", description="View layers the paste writes", items=enum_choices(PasteScope))]
 
 
-# --- [COMMANDS]
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @Operator.of(Clipboard, options=frozenset())
@@ -203,6 +205,8 @@ def view_layer_override(call: Call[Overriding]) -> Outcome[Answer]:
     return rooted(bpy.types.ViewLayer, call.context).bind(overridden).map(lambda _: Done())
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 LAYERS: Final = Section(
     key="layers",
     title=Some("View Layers"),
@@ -255,6 +259,7 @@ OVERRIDES: Final = Section(
     ),
 )
 
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
     "LAYERS",

@@ -14,7 +14,9 @@ from rasm.lighting.errors import LightingReason
 from rasm.lighting.solar import Daylight, Polar, Site, SolarDay, Study, SunPaths, SunPosition
 from rasm.testing.outcomes import refused, settled
 
-# --- [SITE_VALIDATION]
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [SITES]
 
 
 @pytest.mark.parametrize("zone", ["", "Mars/Olympus", "Invalid/Timezone"])
@@ -31,7 +33,7 @@ def test_site_bounds_latitude_longitude_and_north_on_decode(raw: dict[str, float
         msgspec.convert(raw, Site)
 
 
-# --- [SUN_POSITION_ORACLES]
+# --- [POSITIONS]
 
 
 @pytest.mark.parametrize(
@@ -104,7 +106,7 @@ def test_apparent_refraction_applies_above_horizon_cutoff_and_vanishes_below() -
     assert deltas[len(below) + 1] == pytest.approx(expected_zero, abs=1e-4)
 
 
-# --- [SOLAR_DAY]
+# --- [DAYS]
 
 
 def test_solar_day_mid_latitude_equinox_matches_sunrise_noon_sunset_physics() -> None:
@@ -152,7 +154,7 @@ def test_solar_day_handles_international_date_line_longitudes(latitude_deg: floa
     assert day.light.sunrise < day.noon < day.light.sunset
 
 
-# --- [SUN_PATHS]
+# --- [PATHS]
 
 
 @pytest.mark.parametrize("year, expected_days", [(2025, 365), (2024, 366)])
@@ -182,7 +184,7 @@ def test_sun_paths_arcs_distinguish_cyclic_daytime_loops_from_open_horizon_cross
     assert all(len(piece) > 1 and numpy.all(piece[:, 2] >= 0.0) for piece, _ in arcs)
 
 
-# --- [STUDIES_AND_DST]
+# --- [STUDIES]
 
 
 @pytest.mark.parametrize(

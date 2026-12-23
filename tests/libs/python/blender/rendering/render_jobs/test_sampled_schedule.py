@@ -5,6 +5,8 @@ from functools import partial
 from rasm.render_jobs.queues.inventory import Job, RenderQueue
 from rasm.render_jobs.workers.supervision import LocalMachine
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_sampled_schedule_uses_configured_frame_count_and_keeps_movie_together(make_job: partial[Job]) -> None:
     """Respect the sampling interval without splitting a movie across workers."""

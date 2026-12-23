@@ -51,10 +51,9 @@ from rasm.render_sessions.execution.render import reads_render
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
 
 type Owner = bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeGroup
-
-
 type Preparation = tuple[bpy.types.SceneCompositorEffect, StageTarget]
 
 
@@ -301,6 +300,9 @@ class StagedScene:
         )
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def repointed(owner: Owner, group: bpy.types.NodeTree, /) -> Outcome[None]:
     match owner:
         case bpy.types.SceneCompositorEffect():
@@ -337,5 +339,7 @@ def copied_group[T: bpy.types.NodeTree](scope: ExitStack, tree: T) -> Outcome[T]
     failed = partial(Fault.of, Reason.FAILED, copy)
     return tracked(scope, bpy.data.node_groups.remove, catch(copy, exception=RuntimeError)().map_error(failed).bind(lambda clone: option.of_optional(clone).to_result_with(failed)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Preparation"]

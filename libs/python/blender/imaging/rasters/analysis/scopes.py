@@ -15,6 +15,8 @@ from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import Frozen
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Histogram(Frozen, frozen=True, kw_only=True, eq=False):
     """Covered luminance and channel counts, linear to one, then four log stops, with union and per-channel clipping summaries."""
@@ -230,6 +232,9 @@ class Chromaticity(Frozen, frozen=True, kw_only=True, eq=False):
         return combined(built, xyz(config, working).bind(lambda transform: converted(config, transform, covered)), chromaticities(config, working), shown)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def density_trace(density: NDArray[numpy.float64]) -> tuple[NDArray[numpy.float32], NDArray[numpy.float32]]:
     """Returns occupied bin centers in unit coordinates and normalized log-count weights."""
     indices = numpy.nonzero(density > 0.0)
@@ -238,5 +243,7 @@ def density_trace(density: NDArray[numpy.float64]) -> tuple[NDArray[numpy.float3
     peak = weights.max(initial=0.0)
     return centers.astype(numpy.float32), (weights / (peak or 1.0)).astype(numpy.float32)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Bands", "ChromaticProfile", "Chromaticity", "Clipping", "Histogram", "StopHistogram", "Vectorscope", "density_trace"]

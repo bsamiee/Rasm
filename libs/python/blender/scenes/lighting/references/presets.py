@@ -7,6 +7,8 @@ from typing import Final
 from rasm.lighting.references.distributions import Gel
 from rasm.lighting.references.images import Blinds, Dapple, Highlight, ReferenceImage, Rim
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class ReferenceFamily(IntEnum):
     """Lighting reference family."""
@@ -85,5 +87,6 @@ REFERENCES: Final = MappingProxyType({
     for name, recipe in recipes.items()
 })
 
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["REFERENCES", "ReferenceFamily"]

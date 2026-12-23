@@ -65,17 +65,15 @@ from ..catalog import effect_chain
 from ..effects.grade.exposure import gain
 from .viewer import CHROME_STATE, displayed_slot, hold_original, IMAGE_SPACE, loupe_program, LoupeState, LoupeZoom, toggle_chrome
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type SlotKey = tuple[Handle[bpy.types.Scene], str]
-
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 IMAGE_AREA: Final = image_editor()
 SCOPE_SWITCHES: Final = (("histogram", ScopeKind.STOP_HISTOGRAM, Align.START), ("vectorscope", ScopeKind.VECTORSCOPE, Align.END), ("chromaticity", ScopeKind.CHROMATICITY, Align.CENTER))
+SIGNAL: Final = Resource[Signal](made=lambda _identity: nullcontext(Signal()))
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type SlotKey = tuple[Handle[bpy.types.Scene], str]
 
 
 class Charted(bpy.types.PropertyGroup):
@@ -124,76 +122,11 @@ class CapturedFrame(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tr
         return self.view.form(self.config, rgba(self.linear), self.working).bind(uploaded)
 
 
-# --- [STATE] ----------------------------------------------------------------------------
-
 FRAMES: Final = Resource[dict[tuple[int, str], CapturedFrame]](made=lambda _identity: nullcontext({}), renewed=Some(lambda _frames: {}))
-SIGNAL: Final = Resource[Signal](made=lambda _identity: nullcontext(Signal()))
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def shown_slot(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor) -> SlotKey | None:
-    """The scene-owned Render Result and slot displayed by the editor."""
-    return displayed_slot(scene, space).map(lambda slot: (Handle.of(slot[0]), slot[2])).to_optional()
-
-
-def selected_slot(scene: bpy.types.Scene, space: bpy.types.Space | None, /) -> Option[tuple[bpy.types.Scene, int, str]]:
-    """Uses the requesting editor's exact slot or the scene's active slot outside an Image Editor."""
-    return displayed_slot(scene, space) if isinstance(space, bpy.types.SpaceImageEditor) else active_render_slot(scene).map(lambda slot: (scene, *slot))
-
-
-def stop_contour_mask(samples: Samples, covered: NDArray[numpy.bool], /) -> NDArray[numpy.float32]:
-    """Marks edges where neighboring covered pixels cross a whole-stop threshold."""
-    stops = numpy.floor(StopHistogram.stop_of(samples.luminance))
-    rows = numpy.pad(covered[:-1, :] & covered[1:, :] & (stops[1:, :] != stops[:-1, :]), ((0, 1), (0, 0)))
-    columns = numpy.pad(covered[:, :-1] & covered[:, 1:] & (stops[:, 1:] != stops[:, :-1]), ((0, 0), (0, 1)))
-    return numpy.asarray(rows | columns, dtype=numpy.float32)
-
-
-def captured_frame(identity: Identity, scene: bpy.types.Scene, space: bpy.types.Space | None, /) -> Option[CapturedFrame]:
-    """Looks up the analysis for the live render image and selected slot."""
-    frame = next((FRAMES[identity].get((image.session_uid, name)) for owner, _, name in selected_slot(scene, space).to_list() if (image := owner.render_image) is not None), None)
-    return option.of_optional(frame)
-
-
-def clipping(identity: Identity, context: bpy.types.Context) -> Option[ClippedCounts]:
-    """Returns cached clipping counts for the current render slot."""
-    return option.of_optional(context.scene).bind(lambda scene: captured_frame(identity, scene, context.space_data)).bind(lambda frame: frame.clipped.to_option())
-
-
-def clipping_masks(codes: NDArray[numpy.uint8 | numpy.uint16]) -> tuple[NDArray[numpy.float32], NDArray[numpy.float32]]:
-    """Computes off-draw low and high union clipping masks from written integer codes."""
-    clip = Clipping.of(codes)
-    return (numpy.any(clip.low_channels, axis=-1).astype(numpy.float32), numpy.any(clip.high_channels, axis=-1).astype(numpy.float32))
-
-
-@Operator.of(Empty, condition=Some(IMAGE_SPACE), options=frozenset())
-def cycle_loupe(call: Call[Empty]) -> Outcome[Answer]:
-    """Enable the cursor loupe and cycle magnification 1:1 -> 2:1 -> 4:1 -> Off."""
-
-    def cycled(screen: bpy.types.Screen, held: Charted) -> Outcome[Answer]:
-        zooms = tuple(LoupeZoom)
-        prior = LoupeZoom.__members__.get(held.loupe_zoom, zooms[0])
-        following = zooms[zooms.index(prior) + 1 :] if held.loupe else zooms
-        zoom = next(iter(following), zooms[0])
-        note = f"Loupe {zoom.caption}" if following else "Loupe Off"
-
-        def redrawn(_: None) -> Answer:
-            seq.iter(lambda area: area.tag_redraw())(screen.areas)
-            return Done(notes=(("INFO", note),))
-
-        return assigned(held, {("loupe",): bool(following), ("loupe_zoom",): zoom.name}).bind(lambda _: SIGNAL[call.identity].fired()).map(redrawn)
-
-    return rooted(bpy.types.Screen, call.context).bind(lambda screen: FrameCharts.switches.read(call.identity, screen).bind(partial(cycled, screen)))
-
-
-# --- [SERVICES] -------------------------------------------------------------------------
 
 
 class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
     """Captured render scopes, off-draw clipping and whole-stop contour masks, and a cursor loupe."""
-
-    # --- [STATE]
 
     low: Icon = "TRIA_LEFT"
     high: Icon = "TRIA_RIGHT"
@@ -202,6 +135,29 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
     contour: Color = (1.0, 0.85, 0.15, 0.85)
     switches: ClassVar[Attachment[Charted]] = Attachment(key="charts", form=Charted, owner=bpy.types.Screen)
     prerequisites: ClassVar[tuple[Declaration, ...]] = (switches, FRAMES, SIGNAL, CHROME_STATE, programs(loupe_program.cache_clear), PreviewQueue())
+
+    def acquisitions(self, identity: Identity) -> Outcome[Acquisitions]:
+        """Returns render capture, scoped charts, clipping and contour masks, a cursor loupe, and Image keybindings."""
+        refreshes = (SIGNAL[identity], *((self.switches, name) for name in annotated(Charted)))
+
+        def invalidated() -> Outcome[None]:
+            PreviewQueue.invalidate(identity, scene=bpy.context.scene)
+            return SIGNAL[identity].fired()
+
+        return self.switches.bound(identity).map(
+            lambda attached: (
+                ResultRead(capture=partial(self.captured, identity), codes=True),
+                *(ScopeOverlay(kind=kind, source=self.scope_sample, enabled=partial(self.switch_enabled, name), shown=RESULT, corner=corner) for name, kind, corner in SCOPE_SWITCHES),
+                overlaid(lambda _metrics: self.read(identity, lambda held: held.low or held.high or held.contours, self.tinted), draw_masks, RESULT, refreshes, draw_type="POST_VIEW"),
+                Overlay[LoupeState](area=IMAGE_AREA, read=partial(self.loupe_read, identity), drawn=LoupeState.drawn, refreshes=refreshes, cursor=Some("IMAGE_EDITOR"), respect_overlays=False),
+                *Subscription.on(attached.form, *(name for name, _, _ in SCOPE_SWITCHES), body=invalidated),
+                *Subscription.on(bpy.types.SpaceImageEditor, "render_slot", body=invalidated),
+                Keymap(
+                    keymap="Image",
+                    bindings=tuple((chord, Placement.context(bpy.ops.wm.context_toggle, ("screen", attached.name, name))) for chord, name in ((Chord(type="O"), "high"), (Chord(type="U"), "low"))),
+                ),
+            )
+        )
 
     # --- [FRAMES]
 
@@ -336,30 +292,63 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
             key=self.switches.key, rows=tuple(Property(target=Member(root=self.switches, path=(name,))) for name in annotated(Charted) if name not in {"low", "high"}), condition=Some(RESULT)
         )
 
-    # --- [REGISTRATION]
 
-    def acquisitions(self, identity: Identity) -> Outcome[Acquisitions]:
-        """Returns render capture, scoped charts, clipping and contour masks, a cursor loupe, and Image keybindings."""
-        refreshes = (SIGNAL[identity], *((self.switches, name) for name in annotated(Charted)))
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
-        def invalidated() -> Outcome[None]:
-            PreviewQueue.invalidate(identity, scene=bpy.context.scene)
-            return SIGNAL[identity].fired()
 
-        return self.switches.bound(identity).map(
-            lambda attached: (
-                ResultRead(capture=partial(self.captured, identity), codes=True),
-                *(ScopeOverlay(kind=kind, source=self.scope_sample, enabled=partial(self.switch_enabled, name), shown=RESULT, corner=corner) for name, kind, corner in SCOPE_SWITCHES),
-                overlaid(lambda _metrics: self.read(identity, lambda held: held.low or held.high or held.contours, self.tinted), draw_masks, RESULT, refreshes, draw_type="POST_VIEW"),
-                Overlay[LoupeState](area=IMAGE_AREA, read=partial(self.loupe_read, identity), drawn=LoupeState.drawn, refreshes=refreshes, cursor=Some("IMAGE_EDITOR"), respect_overlays=False),
-                *Subscription.on(attached.form, *(name for name, _, _ in SCOPE_SWITCHES), body=invalidated),
-                *Subscription.on(bpy.types.SpaceImageEditor, "render_slot", body=invalidated),
-                Keymap(
-                    keymap="Image",
-                    bindings=tuple((chord, Placement.context(bpy.ops.wm.context_toggle, ("screen", attached.name, name))) for chord, name in ((Chord(type="O"), "high"), (Chord(type="U"), "low"))),
-                ),
-            )
-        )
+def shown_slot(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor) -> SlotKey | None:
+    """The scene-owned Render Result and slot displayed by the editor."""
+    return displayed_slot(scene, space).map(lambda slot: (Handle.of(slot[0]), slot[2])).to_optional()
+
+
+def selected_slot(scene: bpy.types.Scene, space: bpy.types.Space | None, /) -> Option[tuple[bpy.types.Scene, int, str]]:
+    """Uses the requesting editor's exact slot or the scene's active slot outside an Image Editor."""
+    return displayed_slot(scene, space) if isinstance(space, bpy.types.SpaceImageEditor) else active_render_slot(scene).map(lambda slot: (scene, *slot))
+
+
+def stop_contour_mask(samples: Samples, covered: NDArray[numpy.bool], /) -> NDArray[numpy.float32]:
+    """Marks edges where neighboring covered pixels cross a whole-stop threshold."""
+    stops = numpy.floor(StopHistogram.stop_of(samples.luminance))
+    rows = numpy.pad(covered[:-1, :] & covered[1:, :] & (stops[1:, :] != stops[:-1, :]), ((0, 1), (0, 0)))
+    columns = numpy.pad(covered[:, :-1] & covered[:, 1:] & (stops[:, 1:] != stops[:, :-1]), ((0, 0), (0, 1)))
+    return numpy.asarray(rows | columns, dtype=numpy.float32)
+
+
+def captured_frame(identity: Identity, scene: bpy.types.Scene, space: bpy.types.Space | None, /) -> Option[CapturedFrame]:
+    """Looks up the analysis for the live render image and selected slot."""
+    frame = next((FRAMES[identity].get((image.session_uid, name)) for owner, _, name in selected_slot(scene, space).to_list() if (image := owner.render_image) is not None), None)
+    return option.of_optional(frame)
+
+
+def clipping(identity: Identity, context: bpy.types.Context) -> Option[ClippedCounts]:
+    """Returns cached clipping counts for the current render slot."""
+    return option.of_optional(context.scene).bind(lambda scene: captured_frame(identity, scene, context.space_data)).bind(lambda frame: frame.clipped.to_option())
+
+
+def clipping_masks(codes: NDArray[numpy.uint8 | numpy.uint16]) -> tuple[NDArray[numpy.float32], NDArray[numpy.float32]]:
+    """Computes off-draw low and high union clipping masks from written integer codes."""
+    clip = Clipping.of(codes)
+    return (numpy.any(clip.low_channels, axis=-1).astype(numpy.float32), numpy.any(clip.high_channels, axis=-1).astype(numpy.float32))
+
+
+@Operator.of(Empty, condition=Some(IMAGE_SPACE), options=frozenset())
+def cycle_loupe(call: Call[Empty]) -> Outcome[Answer]:
+    """Enable the cursor loupe and cycle magnification 1:1 -> 2:1 -> 4:1 -> Off."""
+
+    def cycled(screen: bpy.types.Screen, held: Charted) -> Outcome[Answer]:
+        zooms = tuple(LoupeZoom)
+        prior = LoupeZoom.__members__.get(held.loupe_zoom, zooms[0])
+        following = zooms[zooms.index(prior) + 1 :] if held.loupe else zooms
+        zoom = next(iter(following), zooms[0])
+        note = f"Loupe {zoom.caption}" if following else "Loupe Off"
+
+        def redrawn(_: None) -> Answer:
+            seq.iter(lambda area: area.tag_redraw())(screen.areas)
+            return Done(notes=(("INFO", note),))
+
+        return assigned(held, {("loupe",): bool(following), ("loupe_zoom",): zoom.name}).bind(lambda _: SIGNAL[call.identity].fired()).map(redrawn)
+
+    return rooted(bpy.types.Screen, call.context).bind(lambda screen: FrameCharts.switches.read(call.identity, screen).bind(partial(cycled, screen)))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

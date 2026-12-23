@@ -22,6 +22,8 @@ from rasm.records.faults import Fault, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class OperatorButton(Iconed, frozen=True, kw_only=True):
     """Operator button over a placement or command with published context members."""
@@ -84,26 +86,13 @@ class Opens(Iconed, frozen=True, kw_only=True):
         getattr(layout, function.identifier)(name, **{**self.keywords, **icon_keywords(function, self.icon, icon, layout, context, lambda: (Some(lambda ui: ui.wcol_menu), False))})
 
 
-@contextmanager
-def operator_context(layout: bpy.types.UILayout, context: "rna_enums.OperatorContextItems") -> Generator[None]:
-    """Uses an operator execution context for the enclosed controls."""
-    prior = layout.operator_context
-    layout.operator_context = context
-    try:
-        yield
-    finally:
-        layout.operator_context = prior
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def operator_button(layout: bpy.types.UILayout, identity: Identity, placement: Placement, keywords: Keywords = MappingProxyType({}), /) -> Outcome[None]:
     """Draws an operator button over a placement built this redraw, `keywords` its `operator` parameters."""
     operator = FUNCTIONS["operator"]
     return draw_button(layout, operator, placement.resolved(identity), keywords, invoked=is_invoked(placement.operator))
-
-
-def is_invoked(operator: object) -> bool:
-    """Whether an operator runs `invoke`, every operator but an extension command without invoke form or seed."""
-    return not isinstance(operator, Operator) or operator.invoked
 
 
 def draw_button(layout: bpy.types.UILayout, function: bpy.types.Function, operator: tuple[str, Pairs], keywords: Keywords, *, invoked: bool) -> Outcome[None]:
@@ -117,6 +106,22 @@ def draw_button(layout: bpy.types.UILayout, function: bpy.types.Function, operat
     return filled(operator, properties)
 
 
+def is_invoked(operator: object) -> bool:
+    """Whether an operator runs `invoke`, every operator but an extension command without invoke form or seed."""
+    return not isinstance(operator, Operator) or operator.invoked
+
+
+@contextmanager
+def operator_context(layout: bpy.types.UILayout, context: "rna_enums.OperatorContextItems") -> Generator[None]:
+    """Uses an operator execution context for the enclosed controls."""
+    prior = layout.operator_context
+    layout.operator_context = context
+    try:
+        yield
+    finally:
+        layout.operator_context = prior
+
+
 def is_operator_context(value: str, /) -> "TypeIs[rna_enums.OperatorContextItems]":
     """Identifies a native operator execution context through its RNA enum."""
     match rna_definition(bpy.types.UILayout).properties["operator_context"]:
@@ -125,5 +130,7 @@ def is_operator_context(value: str, /) -> "TypeIs[rna_enums.OperatorContextItems
         case _:
             return False
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Opens", "OperatorButton", "is_invoked", "operator_button"]

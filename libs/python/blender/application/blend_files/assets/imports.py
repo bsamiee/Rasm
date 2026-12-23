@@ -21,6 +21,8 @@ from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def loading(method: "rna_enums.AssetImportMethodItems", *, relative: bool) -> LoadOptions:
     """Returns the `BlendDataLibraries.load` flags for an asset import method."""
@@ -116,5 +118,7 @@ def bundled[T: bpy.types.ID](kind: type[T], name: str, /, *, root: Path | None =
     found = catch(lambda: sorted(root.rglob("*.blend")), exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, root)).bind(first)
     return joined(lambda path, method: asset_loaded(path, kind, name, loading(method, relative=True)), found, essential())
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["acquired", "bundled", "import_options", "imported", "loading"]

@@ -16,6 +16,8 @@ from rasm.editors.layout.rows import ConditionalRow, FUNCTIONS, Keywords, RowDra
 from rasm.editors.resources.icons import Icons, IconValue
 from rasm.records.faults import Outcome
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Label(Iconed, frozen=True, kw_only=True):
     """Fixed text, or texts and keyword sets read each redraw and drawn untranslated, through a label function, `label_multiline` unless stated."""
@@ -92,5 +94,7 @@ class Link(Iconed, frozen=True, kw_only=True):
         iconed = icon_keywords(function, self.icon, icon, layout, context)
         getattr(layout, function.identifier)(**{**chosen, "url": href, "text": caption, "translate": self.translate, **iconed})
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Label", "Link", "TextBox"]

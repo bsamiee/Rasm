@@ -10,6 +10,8 @@ from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture, traced
 from rasm.testing.outcomes import settled
 
+# --- [BENCHMARKS] -----------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("height,width", [(720, 1280), (1080, 1920)], ids=("size=1280x720", "size=1920x1080"))
 def test_temporal_two_motion_neighbors(benchmark: BenchmarkFixture, height: int, width: int) -> None:

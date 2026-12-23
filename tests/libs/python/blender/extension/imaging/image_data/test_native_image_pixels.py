@@ -14,6 +14,8 @@ from rasm.image_data.sources.tags import ImageTag, Tag
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_native_non_color_read_preserves_rows_and_reuses_the_destination() -> None:
     """Read into supplied storage without changing the source row order."""

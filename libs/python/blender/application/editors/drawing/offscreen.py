@@ -26,6 +26,8 @@ from rasm.editors.resources.theme import CLEAR
 from rasm.editors.screens.areas import Located
 from rasm.records.faults import Outcome, typed
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type OffscreenFormat = Literal["RGBA8", "RGBA16", "RGBA16F", "RGBA32F"]
 
 
@@ -112,7 +114,7 @@ class OffscreenPool:
         seq.iter(lambda target: target[0].free())(idle.values())
 
 
-OFFSCREENS: Final = Resource[OffscreenPool](made=lambda _identity: closing(OffscreenPool()), file_scoped=True)
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def render_viewport(
@@ -142,5 +144,11 @@ def render_viewport(
 
     return typed(bpy.types.SpaceView3D, located.area, located.area.spaces.active).bind(lambda editor: located.region_of().bind(partial(painted, editor)))
 
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+OFFSCREENS: Final = Resource[OffscreenPool](made=lambda _identity: closing(OffscreenPool()), file_scoped=True)
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["OFFSCREENS", "Offscreen", "OffscreenFormat", "OffscreenPool", "render_viewport"]

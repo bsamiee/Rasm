@@ -11,11 +11,35 @@ import pytest
 from rasm.records.trees import diff, merge, Owner, reached, revert, transfer, Tree
 from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, fixture_word, traced
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _EDIT_DENSITY = pytest.mark.parametrize("edited", [100, 4], ids=lambda stride: f"edited={1 / stride:.0%}")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def canonical(tree: Tree[int, str, str], /) -> tuple[tuple[str, ...], dict[str, tuple[dict[str, int], tuple[str, ...]]]]:
+    """Returns a tree's roots and each owner's values and children, free of row order."""
+    return tree.roots, {key: (dict(owner.rows), owner.children) for key, owner in tree.rows}
+
+
+def _builtin(value: object, /) -> object:
+    """Encodes an edit's optional parent and read-only value mappings."""
+    match value:
+        case Some() | Nothing():
+            return value.to_optional()
+        case Mapping():
+            return dict(value)
+        case _:
+            raise NotImplementedError(type(value))
+
+
+def digest(value: object, /) -> str:
+    """Returns the digest of a deterministic encoding of edits or a canonical tree, each edit named by its kind."""
+    return digest_bytes(msgspec.json.encode(value, order="deterministic", enc_hook=_builtin))
+
+
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 @pytest.fixture(params=(100, 10_000), ids=lambda count: f"owners={count}")
@@ -64,27 +88,6 @@ def _edited_tree(before: Tree[int, str, str], /, *, stride: int) -> Tree[int, st
             *((key, Owner(rows=(("x", fixture_word(139, index) % 500 + 1), ("y", 0), ("z", 1), ("rank", -1)))) for index, (key,) in enumerate(inserted.values())),
         ),
     )
-
-
-def canonical(tree: Tree[int, str, str], /) -> tuple[tuple[str, ...], dict[str, tuple[dict[str, int], tuple[str, ...]]]]:
-    """Returns a tree's roots and each owner's values and children, free of row order."""
-    return tree.roots, {key: (dict(owner.rows), owner.children) for key, owner in tree.rows}
-
-
-def _builtin(value: object, /) -> object:
-    """Encodes an edit's optional parent and read-only value mappings."""
-    match value:
-        case Some() | Nothing():
-            return value.to_optional()
-        case Mapping():
-            return dict(value)
-        case _:
-            raise NotImplementedError(type(value))
-
-
-def digest(value: object, /) -> str:
-    """Returns the digest of a deterministic encoding of edits or a canonical tree, each edit named by its kind."""
-    return digest_bytes(msgspec.json.encode(value, order="deterministic", enc_hook=_builtin))
 
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------

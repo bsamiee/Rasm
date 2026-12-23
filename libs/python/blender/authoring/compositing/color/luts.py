@@ -23,7 +23,31 @@ from rasm.rasters.color.processors import converted, processor
 from rasm.records.faults import Outcome
 from rasm.records.stores import content_hash
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 TILES: Final = Ownership(kind=bpy.types.Image, key="table", saved=Saved.USED)
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def tabled(key: Key, name: str, lattice: Lattice, plane: NDArray[numpy.float32], source: Expr, config: PyOpenColorIO.Config) -> Outcome[Expr]:
+    """Samples packed outputs at lattice-encoded coordinates."""
+    match lattice.shaper:
+        case Uniform(low=low, high=high):
+            scale = max(abs(low), abs(high))
+            encoded = vector("DIVIDE", vector("SUBTRACT", vector("DIVIDE", source, (scale,) * 3), (low / scale,) * 3), (high / scale - low / scale,) * 3)
+        case Logarithmic(low=low, span=span):
+            tiny = float(numpy.finfo(numpy.float32).tiny)
+            encoded = xyz(*(math("MULTIPLY_ADD", math("LOGARITHM", math("MAXIMUM", source[axis] + 2.0**low, tiny), 2.0), 1.0 / span, -low / span) for axis in AXES))
+        case Rational():
+            positive = vector("MAXIMUM", source, (0.0,) * 3)
+            encoded = positive / (positive + (1.0,) * 3)
+
+    def sampled_table(data: str) -> Expr:
+        image = Generated(ownership=TILES, content=content_hash(Lattice, lattice, arrays=(plane,)), name=name, plane=lambda: Ok(Some(plane)), tag=Tag(space=Some(data)))
+        return tetrahedral(encoded, Expr(kind=bpy.types.CompositorNodeImage, content=Some(image), socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(key), float(lattice.size))
+
+    return space_item(config, PyOpenColorIO.ROLE_DATA).map(sampled_table)
 
 
 @grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_tetrahedral"))
@@ -67,26 +91,6 @@ def tetrahedral(encoded: Annotated[Expr, bpy.types.NodeSocketVector], tile: Anno
     return {"color": sum(terms[1:], terms[0])}
 
 
-def tabled(key: Key, name: str, lattice: Lattice, plane: NDArray[numpy.float32], source: Expr, config: PyOpenColorIO.Config) -> Outcome[Expr]:
-    """Samples packed outputs at lattice-encoded coordinates."""
-    match lattice.shaper:
-        case Uniform(low=low, high=high):
-            scale = max(abs(low), abs(high))
-            encoded = vector("DIVIDE", vector("SUBTRACT", vector("DIVIDE", source, (scale,) * 3), (low / scale,) * 3), (high / scale - low / scale,) * 3)
-        case Logarithmic(low=low, span=span):
-            tiny = float(numpy.finfo(numpy.float32).tiny)
-            encoded = xyz(*(math("MULTIPLY_ADD", math("LOGARITHM", math("MAXIMUM", source[axis] + 2.0**low, tiny), 2.0), 1.0 / span, -low / span) for axis in AXES))
-        case Rational():
-            positive = vector("MAXIMUM", source, (0.0,) * 3)
-            encoded = positive / (positive + (1.0,) * 3)
-
-    def sampled_table(data: str) -> Expr:
-        image = Generated(ownership=TILES, content=content_hash(Lattice, lattice, arrays=(plane,)), name=name, plane=lambda: Ok(Some(plane)), tag=Tag(space=Some(data)))
-        return tetrahedral(encoded, Expr(kind=bpy.types.CompositorNodeImage, content=Some(image), socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(key), float(lattice.size))
-
-    return space_item(config, PyOpenColorIO.ROLE_DATA).map(sampled_table)
-
-
 def latticed(key: Key, name: str, config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform, lattice: Lattice, source: Expr) -> Outcome[Expr]:
     """Samples a transform with no node form at the lattice's nodes into a tetrahedral table of the straight RGB source."""
     return lattice.samples().bind(lambda samples: converted(config, transform_op, samples)).bind(lambda plane: tabled(key, name, lattice, plane, source, config))
@@ -111,5 +115,7 @@ def curved(config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform, 
 
     return processor(config, transform_op).map(tables)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["TILES", "curved", "latticed", "tabled"]

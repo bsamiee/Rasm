@@ -32,9 +32,13 @@ from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.faults import Fault, Outcome
 from rasm.scene_editing.objects.creation import owned_object
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 CLOUD_OBJECT: Final = Ownership(kind=bpy.types.Object, key="cloud_layer", saved=Saved.USED, single=False)
 CLOUD_MESH: Final = Ownership(kind=bpy.types.Mesh, key=CLOUD_OBJECT.key, saved=Saved.USED, single=False)
 CLOUD_MATERIAL: Final = Ownership(kind=bpy.types.Material, key=CLOUD_OBJECT.key, saved=Saved.USED, single=False)
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class CloudLayer(bpy.types.PropertyGroup):
@@ -51,6 +55,9 @@ class CloudLayer(bpy.types.PropertyGroup):
     extinction: Annotated[float, bpy.props.FloatProperty(name="Extinction (1/m)", min=0.0, soft_max=0.1, default=0.015, precision=4)]
     diameter: Annotated[float, bpy.props.FloatProperty(name="Droplet Diameter (μm)", min=0.0, max=50.0, default=20.0)]
     albedo: Annotated[Color, bpy.props.FloatVectorProperty(name="Scattering Albedo", subtype="COLOR", size=3, min=0.0, max=1.0, default=(0.999, 0.999, 0.999))]
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @grouped(kind=bpy.types.ShaderNodeTree, key=Some(item_key("worlds", "cloud_density")), name=Some(bpy.path.display_name("cloud_density")))
@@ -150,5 +157,7 @@ def cloud_place(call: Call[CloudLayer]) -> Outcome[Done]:
     """Adds an editable atmospheric cloud volume to the scene."""
     return rooted(bpy.types.Scene, call.context).bind(lambda scene: placed_cloud(scene, call.properties, call.identity)).map(lambda _: Done())
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["CloudLayer", "cloud_density", "placed_cloud"]

@@ -15,6 +15,8 @@ from rasm.materials.exchange.usd_shaders import input_value, shader_output, valu
 from rasm.nodes.trees.traversal import SocketOccurrence
 from rasm.textures.errors import MaterialXError
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 # --- [TEXTURES]
 
 
@@ -120,5 +122,7 @@ def normal_recorder(export: MaterialExport, /, *, native: bool = True) -> Callab
 
     return record
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

@@ -32,9 +32,6 @@ class LogTarget(StrEnum):
     STDERR = auto()
 
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
-
 @Parameter(name="*", group=Group.create_ordered("Process"))
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Settings:

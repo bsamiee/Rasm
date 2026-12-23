@@ -16,6 +16,8 @@ from rasm.editors.layout.members import At, ResolvedMember
 from rasm.editors.resources.theme import Metrics
 from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Move = Callable[[bpy.types.Context, int, int], Outcome[None]]
 
 
@@ -48,6 +50,9 @@ class Drag:
     def selected(self, target: int) -> Outcome[None]:
         self.current = target
         return write_index(self.selection, target)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def supports_dragging(move: Option[Move], collection: ResolvedMember[bpy.types.CollectionProperty]) -> bool:
@@ -95,5 +100,7 @@ def drag_began[O: Struct](where: Option[Predicate[O]], name: str, collection: bp
 
     return joined(state, option.of_optional(context.ui_list).to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member="ui_list")), pointer(name))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Move"]

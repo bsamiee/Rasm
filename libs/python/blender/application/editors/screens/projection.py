@@ -7,6 +7,8 @@ from bpy_extras.view3d_utils import location_3d_to_region_2d, region_2d_to_locat
 from expression import NOTHING, Option, option, Some, try_downcast
 from mathutils import Vector
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def _region_view(context: bpy.types.Context) -> Option[tuple[bpy.types.Region, bpy.types.RegionView3D]]:
     match context.region, context.region_data:
@@ -30,5 +32,7 @@ def ray(context: bpy.types.Context, point: Sequence[float], /, *, clamp: float |
     """Returns the world-space ray origin and unit direction through a 3D View region pixel."""
     return _region_view(context).map(lambda target: (region_2d_to_origin_3d(target[0], target[1], point, clamp=clamp), region_2d_to_vector_3d(*target, point)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["project", "ray", "unproject"]

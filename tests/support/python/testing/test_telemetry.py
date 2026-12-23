@@ -2,6 +2,8 @@
 
 import pytest
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_telemetry_isolates_every_case_and_restores_the_session(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> None:
     """Failed fixture setup restores telemetry settings, logging, providers, and context before the next case."""

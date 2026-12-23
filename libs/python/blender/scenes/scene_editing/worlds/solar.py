@@ -17,6 +17,8 @@ from rasm.records.faults import Outcome
 from rasm.scene_editing.worlds.atmosphere import angular_sky
 from rasm.scene_editing.worlds.environment import effective_worlds, followers
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def solar_channels(identity: Identity, tree: bpy.types.NodeTree, /) -> Outcome[tuple[tuple[bpy.types.NodeTree, RnaPath, Callable[[SunPosition], NDArray[numpy.float64]]], ...]]:
     """Collect tracked animation channels and remove keys from former followers."""
@@ -61,5 +63,7 @@ def channels(node: bpy.types.Node, heading: float, *, all_models: bool = False) 
         case _:
             return ()
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["clear_solar_keys", "editable_world_trees", "solar_channels"]

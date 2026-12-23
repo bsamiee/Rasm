@@ -12,6 +12,8 @@ from rasm.datablocks.rna.paths import Native, rna_definition, RnaPath, Step, Str
 from rasm.datablocks.rna.values import Value
 from rasm.records.faults import Outcome
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 LEADING: Final[Mapping[bpy.types.Property, int]] = MappingProxyType({
     struct.bl_rna.properties[name]: rank
     for rank, (struct, name) in enumerate((
@@ -27,6 +29,8 @@ LEADING: Final[Mapping[bpy.types.Property, int]] = MappingProxyType({
         (bpy.types.DriverTarget, "id_type"),
     ))
 })
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def differing[K: RnaPath | Descriptor](root: Native, members: Mapping[K, Value]) -> dict[K, Value]:
@@ -56,5 +60,7 @@ def sequenced[W](writes: Iterable[tuple[RnaPath, Native, Descriptor, W]]) -> tup
 
     return tuple(sorted(writes, key=order))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["differing", "sequenced", "written"]

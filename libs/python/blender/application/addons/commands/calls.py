@@ -13,6 +13,8 @@ from rasm.addons.commands.results import Answer
 from rasm.addons.lifecycle.identity import Identity
 from rasm.records.faults import Outcome
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Call[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
     """Body invocation with context, operator properties, chosen paths, and `Operator.options` runtime flags."""
@@ -35,6 +37,9 @@ class BoundBody[S, T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True):
         return self.binding(call.identity).bind(lambda bound: self.step(bound, call))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def documented[**P, R](run: Callable[P, R], /) -> tuple[str, str]:
     """Returns callable metadata through wrappers, partials, and bound bodies."""
     unwrapped: object = inspect.unwrap(run)
@@ -46,5 +51,7 @@ def documented[**P, R](run: Callable[P, R], /) -> tuple[str, str]:
         case _:
             return type(unwrapped).__name__, inspect.getdoc(unwrapped) or ""
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["BoundBody", "Call"]

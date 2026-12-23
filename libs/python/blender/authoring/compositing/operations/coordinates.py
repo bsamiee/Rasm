@@ -20,6 +20,12 @@ from rasm.nodes.interfaces.menus import MenuItem, MenuItems
 from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.geometry.frames import Homography
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+PIN_ROWS: Final = tuple(Socket(key=key, kind=bpy.types.NodeSocketVector, description="Corner pin homography row") for key in ("first", "second", "third"))
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Border(IntEnum):
     """Sampling past an image edge, valued by OpenImageIO's wrap mode."""
@@ -36,7 +42,6 @@ class Border(IntEnum):
 
 
 BORDERS: Final = MenuItems.of(Border)
-PIN_ROWS: Final = tuple(Socket(key=key, kind=bpy.types.NodeSocketVector, description="Corner pin homography row") for key in ("first", "second", "third"))
 
 
 class PixelGrid(msgspec.Struct, frozen=True, kw_only=True):
@@ -160,6 +165,11 @@ class FrameSpace(msgspec.Struct, frozen=True, kw_only=True):
         return switched(inverted(pixel).at("Invertible", bpy.types.NodeSocketBool), (0.0, 0.0, 0.0, 0.0), image)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [EXTENTS]
+
+
 def dimensions(image: Scalar) -> Expr:
     """Data-window size of an image in pixels."""
     return Expr(kind=bpy.types.CompositorNodeImageInfo, inputs=(("Image", image),), socket="Dimensions", socket_type=bpy.types.NodeSocketVector)
@@ -168,6 +178,9 @@ def dimensions(image: Scalar) -> Expr:
 def shorter(extent: Expr) -> Expr:
     """Builds smaller side of 2D extent."""
     return math("MINIMUM", extent["X"], extent["Y"])
+
+
+# --- [PROJECTION]
 
 
 def pin_rows(homography: Option[Homography]) -> dict[Key, Value]:
@@ -185,6 +198,9 @@ def pinned(fraction: Expr, rows: tuple[Expr, Expr, Expr], *, forward: bool) -> E
     front = vector("DOT_PRODUCT", last_row, vector("ADD", planar, (0.0, 0.0, 1.0))) > 0.0
     position = where(front, transformed(planar, mapping, kind=bpy.types.FunctionNodeProjectPoint), (0.0, 0.0, 0.0))
     return vector("MULTIPLY_ADD", (0.0, 0.0, 1.0), fraction["Z"] * front, position)
+
+
+# --- [SAMPLING]
 
 
 def uv_mapped(image: Term, uv: Term, *, interpolation: Term = "Bilinear", extension: tuple[Term, Term] = ("Clip", "Clip"), socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketColor) -> Expr:
@@ -239,5 +255,7 @@ def extended(source: Scalar, uv: Expr, borders: Border | Scalar | tuple[Border |
     image, cov = uv_mapped(source, xyz(x, y, uv["Z"]), interpolation=interpolation, extension=(x_extension, y_extension)), x_coverage * y_coverage
     return with_alpha(image, cov, masked=True) if clipped and isinstance(cov, Expr) else image
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["BORDERS", "PIN_ROWS", "Border", "FrameSpace", "PixelGrid", "dimensions", "extended", "folded", "pin_rows", "pinned", "shorter", "uv_mapped"]

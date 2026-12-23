@@ -27,6 +27,8 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired
 from rasm.records.fields import Name
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 @final
 class Valued[T](msgspec.Struct, frozen=True, omit_defaults=True, rename={"_structure": "structure"}):
@@ -50,6 +52,9 @@ class Valued[T](msgspec.Struct, frozen=True, omit_defaults=True, rename={"_struc
     def rebased(self, prefix: Key) -> Option[Snapshot]:
         """Returns the captured values at the item keys under `prefix` in place of their own."""
         return self.captured.map(lambda values: rebased(values, (self.prefix, prefix)))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def recorded(rows: SceneEffects, identity: Identity, scene: bpy.types.Scene) -> Outcome[dict[Name, Valued[Entry]]]:
@@ -142,5 +147,7 @@ def projected(current: Mapping[Name, Valued[Entry]], recipe: Mapping[Name, Value
         name: val for name, val in changed.items() if name not in current
     }
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Valued", "applied", "projected", "recorded"]

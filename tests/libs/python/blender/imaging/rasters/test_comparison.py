@@ -13,6 +13,8 @@ from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("colorspace", ["sRGB - Display", "Display P3 - Display"])
 def test_display_flip_agrees_with_nvidia_for_different_encodings(ocio_config: PyOpenColorIO.Config, colorspace: str) -> None:

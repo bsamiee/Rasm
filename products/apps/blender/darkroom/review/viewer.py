@@ -43,7 +43,7 @@ from rasm.render_sessions.capture.results import active_render_slot
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [STATE] ----------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 IMAGE_SPACE: Final = Setting(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("IMAGE_EDITOR",))
 NEUTRAL_VIEW: Final = MappingProxyType[RnaPath, Value]({
@@ -60,9 +60,6 @@ CHROME_STATE: Final = Resource[dict[tuple[AreaRef, int], dict[RnaPath, Value]]](
 
 type Restore = Callable[[], Outcome[None]]
 type Original = tuple[Restore, bool]
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class LoupeZoom(IntEnum):
@@ -167,9 +164,6 @@ void main() {
     info.push_constant("BOOL", "encode")
     info.push_constant("VEC4", "borderColor")
     return quad_batch(info)
-
-
-# --- [COMMANDS] -------------------------------------------------------------------------
 
 
 def restore_stage(ref: Option[AreaRef], address: int, stage: "rna_enums.SpaceImageRenderStageItems") -> Outcome[None]:

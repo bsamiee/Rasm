@@ -24,7 +24,7 @@ from rasm.typography.rules.spacing import Spacing
 from rasm.typography.shaping.corpus import Corpus
 from rasm.typography.shaping.runs import Binary
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _RULES = tuple(pytest.param(kind, id=f"rule={kind.__name__.lower()}") for kind in (Outlines, Marks, Joins, Anchors, Spacing, Records))
 

@@ -17,6 +17,8 @@ from rasm.nodes.interfaces.zones import SocketItem, ZoneItems, ZoneSection
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 STORED_ATTRIBUTES: Final[Mapping[type[bpy.types.NodeSocket], tuple["rna_enums.AttributeTypeItems", str, tuple[int, ...], type[numpy.float32 | numpy.int32 | numpy.bool_]]]] = MappingProxyType({
     bpy.types.NodeSocketFloat: ("FLOAT", "value", (), numpy.float32),
     bpy.types.NodeSocketInt: ("INT", "value", (), numpy.int32),
@@ -26,6 +28,10 @@ STORED_ATTRIBUTES: Final[Mapping[type[bpy.types.NodeSocket], tuple["rna_enums.At
     bpy.types.NodeSocketColor: ("FLOAT_COLOR", "color", (4,), numpy.float32),
     bpy.types.NodeSocketMatrix: ("FLOAT4X4", "value", (4, 4), numpy.float32),
 })
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [ATTRIBUTES]
 
 
 def column(name: Term, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat) -> Expr:
@@ -37,14 +43,6 @@ def column(name: Term, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeS
         socket="Attribute",
         socket_type=socket_type,
         structure_type="FIELD",
-    )
-
-
-def at_index(value: Term, domain: "rna_enums.AttributeDomainItems", index: Expr, /) -> Expr:
-    """Evaluates a field at an element of the current geometry on the given domain."""
-    shape = widest(value)
-    return Expr(
-        kind=bpy.types.GeometryNodeFieldAtIndex, inputs=(("Value", value), ("Index", index)), members={"domain": domain, "data_type": STORED_ATTRIBUTES[base_socket(shape)][0]}, socket_type=shape
     )
 
 
@@ -61,8 +59,6 @@ def stored(geometry: Term, name: Term, value: Expr, /, *, domain: "rna_enums.Att
 
 
 POSITION: Final = column("position", bpy.types.NodeSocketVector)
-
-
 W: Final = column("w")
 
 
@@ -78,6 +74,17 @@ def capture(geometry: Term, domain: "rna_enums.AttributeDomainItems", fields: Ma
         socket_type=bpy.types.NodeSocketGeometry,
     )
     return node, project_sockets(node, ZoneSection.CAPTURE, ports, structure_type="FIELD")
+
+
+# --- [EVALUATION]
+
+
+def at_index(value: Term, domain: "rna_enums.AttributeDomainItems", index: Expr, /) -> Expr:
+    """Evaluates a field at an element of the current geometry on the given domain."""
+    shape = widest(value)
+    return Expr(
+        kind=bpy.types.GeometryNodeFieldAtIndex, inputs=(("Value", value), ("Index", index)), members={"domain": domain, "data_type": STORED_ATTRIBUTES[base_socket(shape)][0]}, socket_type=shape
+    )
 
 
 def to_lists(count: Term, source: Expr | Mapping[str, Term], outputs: Iterable[SocketItem], /) -> Mapping[str, Expr]:
@@ -106,5 +113,7 @@ def to_grids(topology: Term, fields: Iterable[tuple[SocketItem, Term]], /, *, to
     )
     return project_sockets(node, section, ports, structure_type="GRID")
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["POSITION", "STORED_ATTRIBUTES", "W", "at_index", "capture", "column", "stored", "to_grids", "to_lists"]

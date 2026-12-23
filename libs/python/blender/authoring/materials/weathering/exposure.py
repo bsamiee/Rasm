@@ -12,6 +12,10 @@ from rasm.nodes.geometry.matrices import composed
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [OBJECTS]
+
 
 def object_info(object_: Term, *, instance: bool = False) -> Expr:
     """Read an object's geometry, optionally as an instance."""
@@ -34,6 +38,9 @@ def located(object_: Term, frame: Expr) -> Expr:
     info = object_info(object_)
     realized = Expr.of(bpy.types.GeometryNodeRealizeInstances, info, socket_type=bpy.types.NodeSocketGeometry)
     return placed(realized, composed(frame, info.at("Transform", bpy.types.NodeSocketMatrix)))
+
+
+# --- [SAMPLING]
 
 
 def raycast(geometry: Term, origin: Expr, offset: Expr, value: Expr) -> Expr:
@@ -80,6 +87,9 @@ def total(geometry: Expr, field: Expr, output: str = "Sum", *, domain: "rna_enum
     return Expr(kind=bpy.types.GeometryNodeAttributeStatistic, inputs=(("Geometry", geometry), ("Attribute", field)), members={"data_type": "FLOAT", "domain": domain}, socket=output)
 
 
+# --- [COVERAGE]
+
+
 def unit(value: Term) -> Expr:
     """Clamp the coverage field to the unit interval."""
     return math("MULTIPLY", value, 1.0, clamp=True)
@@ -95,5 +105,7 @@ def layered(geometry: Expr, attribute: Term, coverage: Expr, *, domain: "rna_enu
     """Accumulate coverage over the previously stored attribute."""
     return stored(geometry, attribute, mixed(unit(coverage), column(attribute), 1.0), domain=domain)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["closest", "layered", "located", "object_info", "placed", "raycast", "sampled", "total"]

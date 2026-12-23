@@ -22,6 +22,8 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Positive, Unit
 from rasm.records.stores import content_hash
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type _Moments = tuple[int, NDArray[numpy.float64], NDArray[numpy.float64], NDArray[numpy.float64]]
 
 
@@ -155,6 +157,9 @@ class Population(msgspec.Struct, frozen=True, kw_only=True):
         return numpy.column_stack((across, up)), radii, gains
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def _updated(state: _Moments | None, sample: NDArray[numpy.float64]) -> _Moments:
     if state is None:
         origin = numpy.array(sample, dtype=numpy.float64, copy=True)
@@ -250,5 +255,7 @@ def transmitted(gains: NDArray[numpy.float64], coverage: NDArray[numpy.float64])
     """Returns light passing every nearer disc, the product over `(discs, points)` coverage of one less each disc's gain-weighted coverage."""
     return numpy.asarray(numpy.prod(1.0 - gains[:, None] * coverage, axis=0), dtype=numpy.float64)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Disc", "Estimate", "Population", "Precision", "footprint", "footprints", "integrated", "placement", "transmitted"]

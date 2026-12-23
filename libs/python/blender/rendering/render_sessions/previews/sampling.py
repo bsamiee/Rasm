@@ -19,6 +19,8 @@ from rasm.records.stores import ContentHash
 from rasm.render_sessions.previews.fingerprints import content_fingerprint
 from rasm.render_sessions.previews.runtime import PreviewScene
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Sampling:
@@ -81,5 +83,7 @@ class Sampling:
 
         return self.scene.resolve().bind(resolved).bind(lambda values: self.view.map(lambda view: view.form(self.config, values)).default_value(Ok(values)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Sampling"]

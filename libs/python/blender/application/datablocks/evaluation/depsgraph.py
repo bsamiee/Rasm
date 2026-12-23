@@ -12,6 +12,8 @@ from rasm.datablocks.errors import HostReason
 from rasm.datablocks.evaluation.transforms import matrix_rows
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class SceneSample(msgspec.Struct, frozen=True):
     """Scene position before time remapping."""
@@ -54,6 +56,9 @@ class Instance(msgspec.Struct, frozen=True, kw_only=True):
     show_self: bool
     show_particles: bool
     instancing: Option[Instancing]
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def instances(depsgraph: bpy.types.Depsgraph, *, where: Callable[[bpy.types.Object], bool] = bool) -> tuple[Instance, ...]:
@@ -113,5 +118,7 @@ def playback[T](view_layer: bpy.types.ViewLayer, moments: Iterable[SceneSample],
             SceneSample.preserve(restore, scene)
         return accumulated(sampled(moment).map(lambda value: (moment, value)) for moment in dict.fromkeys(requested)).map(lambda values: tuple(map(dict(values).__getitem__, requested)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Instance", "Instancing", "SceneSample", "evaluated_depsgraph", "instances", "iter_instances", "playback"]

@@ -31,7 +31,7 @@ lazy from ..outlines import measure, paths
 lazy from ..shaping.corpus import Corpus
 lazy from ..shaping.runs import Binary
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Anchors(measures.Rule, frozen=True, kw_only=True):
@@ -274,8 +274,6 @@ class Anchors(measures.Rule, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [ANCHORS]
-
 
 def _anchored(above: float, below: float, stack: float, widths: Mapping[str, float], stem: paths.Box, glyph: Glyph, /) -> Glyph:
     """Anchors a mark at its foot, wide past the vowel width, marks stacked on it a stack gap past its head, a base over and under its outline column of each width, a ligature so per component arm above 0.8 of the stem, half a stem joined, or per equal strip where it draws fewer, carets between."""
@@ -318,9 +316,6 @@ def _anchored(above: float, below: float, stack: float, widths: Mapping[str, flo
             *carets,
         ),
     )
-
-
-# --- [NEIGHBOURS]
 
 
 def _neighbors(owner: Glyph, candidates: Iterable[Glyph], /) -> Iterable[tuple[Glyph, bool, float, bool]]:

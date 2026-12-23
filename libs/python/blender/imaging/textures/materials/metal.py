@@ -17,6 +17,8 @@ from numpy.typing import NDArray
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.textures.materials.maps import MaterialMaps, Plane
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class _Metal:
     def __init__(self, path: Path) -> None:
@@ -233,6 +235,9 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return Error(Fault.of(Reason.FAILED, pattern, error))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def _positive(value: object) -> bool:
     limits = numpy.finfo(numpy.float32)
     span = numpy.asarray(value, numpy.float64)
@@ -309,5 +314,7 @@ def _payload(pattern: str, layout: numpy.dtype[numpy.void], finish: Mapping[str,
         ),
     ).map(lambda _: (_record(layout, values | {"finish": settings}), b"".join(items.tobytes() for items in rows.values())))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["MaterialLibrary"]

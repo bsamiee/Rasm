@@ -27,6 +27,8 @@ from rasm.telemetry.otlp import Collector
 from rasm.telemetry.process import instrumented
 from rasm.telemetry.settings import LogSettings
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Telemetry(AbstractContextManager["Telemetry"]):
     """Log file and local span provider for one enabled extension."""
@@ -42,6 +44,15 @@ class Telemetry(AbstractContextManager["Telemetry"]):
         self._export: TracerProvider | None = None
         self._logged: set[str] = set()
         self._lock = Lock()
+
+    @property
+    def path(self) -> Path:
+        """Rotating log path for the active service."""
+        return self.logs / f"{self._service}.log"
+
+    def handler(self, path: Path, /) -> logging.Handler:
+        """Makes a handler for a subprocess log with the active service identity."""
+        return self.settings.handler(path, service=self._service, version=self._version)
 
     # --- [LIFECYCLE]
 
@@ -69,10 +80,6 @@ class Telemetry(AbstractContextManager["Telemetry"]):
     def __exit__(self, *_: object) -> None:
         self._scope.close()
 
-    def _closed(self) -> None:
-        self._export, self._configuration = None, None
-        self._resources.close()
-
     def _opened(self, configuration: tuple[LogSettings, Option[Collector], bool], /) -> None:
         settings, collector, _ = configuration
         package = self.logger.name
@@ -90,6 +97,10 @@ class Telemetry(AbstractContextManager["Telemetry"]):
             self.tracer, self._export = held.get_tracer(package), held
             self.settings, self._configuration = settings, configuration
             self._resources.push(stack.pop_all())
+
+    def _closed(self) -> None:
+        self._export, self._configuration = None, None
+        self._resources.close()
 
     def configured(self, settings: LogSettings, collector: Option[Collector], /) -> Outcome[None]:
         """Reopens the log and span provider when their active inputs change."""
@@ -126,16 +137,7 @@ class Telemetry(AbstractContextManager["Telemetry"]):
             else:
                 self._closed()
 
-    @property
-    def path(self) -> Path:
-        """Rotating log path for the active service."""
-        return self.logs / f"{self._service}.log"
-
-    def handler(self, path: Path, /) -> logging.Handler:
-        """Makes a handler for a subprocess log with the active service identity."""
-        return self.settings.handler(path, service=self._service, version=self._version)
-
-    # --- [TRACING]
+    # --- [RECORDING]
 
     def spanned[T](self, name: str, operation: Callable[[], Outcome[T]], /) -> Outcome[T]:
         """Runs work in a span and records the first failure."""
@@ -148,8 +150,6 @@ class Telemetry(AbstractContextManager["Telemetry"]):
                 return faults
 
             return operation().map_error(failed)
-
-    # --- [LOGGING]
 
     def logged(self, faults: tuple[Fault, ...], /) -> None:
         """Logs one occurrence of each fault per loaded file."""
@@ -185,5 +185,7 @@ class Telemetry(AbstractContextManager["Telemetry"]):
 
         return translated
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Telemetry"]

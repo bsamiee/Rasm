@@ -37,7 +37,11 @@ from rasm.render_outputs.framing.regions import Extents, Framing, RenderRegion, 
 from rasm.scene_editing.cameras.framing import widened
 from rasm.scene_editing.cameras.views import render_cameras
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 CAMERA_VIEW: Final = Setting(descriptor=Descriptor(root=bpy.types.RegionView3D, prop=bpy.types.RegionView3D.bl_rna.properties["view_perspective"]), accepted=("CAMERA",))
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Grown(msgspec.Struct, frozen=True, kw_only=True):
@@ -56,12 +60,10 @@ class Overscan(bpy.types.PropertyGroup):
 class Framed(msgspec.Struct, frozen=True, kw_only=True):
     """Overscan attachment and stored pre-render state."""
 
-    # --- [STATE]
-
     attached: Attached[Overscan]
     recovery: Recovery[Grown]
 
-    # --- [VALUES]
+    # --- [ACCESS]
 
     def read(self, scene: bpy.types.Scene, extent: Option[Extents] = NOTHING) -> Framing:
         """Reads native framing and attached overscan, `extent` in place of the native one when given."""
@@ -74,7 +76,7 @@ class Framed(msgspec.Struct, frozen=True, kw_only=True):
             assigned(self.attached.struct(scene), {("overscan",): framing.extent.overscan}) if isinstance(framing.extent, Whole) else Ok(None),
         ).map(lambda _: None)
 
-    # --- [RENDER_SCOPE]
+    # --- [RENDERING]
 
     def base(self, scene: bpy.types.Scene) -> Outcome[Option[Framing]]:
         """Returns original camera framing, Nothing outside a grown render."""
@@ -131,6 +133,48 @@ class Framed(msgspec.Struct, frozen=True, kw_only=True):
         return option.of_optional(context.scene).map(lambda scene: "{} x {} px rendered".format(*self.read(scene).pixels()))
 
 
+class FrameSize(msgspec.Struct, frozen=True, kw_only=True):
+    """Framing attachment, border commands, native-panel readings, and load restoration."""
+
+    key: ClassVar[Key] = "framing"
+    attachment: ClassVar[Attachment[Overscan]] = Attachment(key=key, form=Overscan, owner=bpy.types.Scene)
+    prerequisites: ClassVar[tuple[Registrable, ...]] = (attachment,)
+
+    def bound(self, identity: Identity) -> Outcome[Framed]:
+        """Binds registered overscan and its recovery."""
+        recovery = Recovery(stored=Stored.keyed(identity.manifest.id, f"{self.key}_recovery", msgspec.msgpack.Decoder(Grown)), before_after_of=lambda grown: grown.ends)
+        return self.attachment.bound(identity).map(lambda attached: Framed(attached=attached, recovery=recovery))
+
+    def acquisitions(self, identity: Identity) -> Acquisitions:
+        """Returns declarations with callbacks binding after registration."""
+        return (
+            camera_border,
+            selection_border,
+            Append(target=RENDER_PT_format, rows=(Label(text=lambda context: identity.telemetry.settled(self.bound(identity)).bind(lambda framed: framed.caption(context)).to_list()),)),
+            Append(
+                target=RENDER_PT_frame_range,
+                rows=(
+                    Label(
+                        text=lambda context: [
+                            ", ".join(
+                                f"{label} {bpy.utils.smpte_from_frame(end - start + 1)}, {end - start + 1} frames"
+                                for label, start, end in (("Total", scene.frame_start, scene.frame_end), ("Preview", scene.frame_preview_start, scene.frame_preview_end))[: 1 + scene.use_preview_range]
+                            )
+                            for scene in option.of_optional(context.scene).to_list()
+                        ]
+                    ),
+                ),
+            ),
+            UnitHandler(
+                handlers=bpy.app.handlers.load_post,
+                body=lambda: self.bound(identity).bind(lambda framed: accumulated(framed.recovery.reverted(scene) for scene in bpy.data.scenes).map(lambda _: None)),
+            ),
+        )
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def projected_region(scene: bpy.types.Scene, objects: Iterable[bpy.types.Object]) -> Outcome[Region]:
     """Project object bounds clipped to the scene camera's depth interval and frame."""
     camera = scene.camera
@@ -171,43 +215,6 @@ def selection_border(call: Call[Empty]) -> Outcome[Answer]:
     return FrameSize().bound(call.identity).bind(lambda framed: framed.selected(call))
 
 
-class FrameSize(msgspec.Struct, frozen=True, kw_only=True):
-    """Framing attachment, border commands, native-panel readings, and load restoration."""
-
-    key: ClassVar[Key] = "framing"
-    attachment: ClassVar[Attachment[Overscan]] = Attachment(key=key, form=Overscan, owner=bpy.types.Scene)
-    prerequisites: ClassVar[tuple[Registrable, ...]] = (attachment,)
-
-    def bound(self, identity: Identity) -> Outcome[Framed]:
-        """Binds registered overscan and its recovery."""
-        recovery = Recovery(stored=Stored.keyed(identity.manifest.id, f"{self.key}_recovery", msgspec.msgpack.Decoder(Grown)), before_after_of=lambda grown: grown.ends)
-        return self.attachment.bound(identity).map(lambda attached: Framed(attached=attached, recovery=recovery))
-
-    def acquisitions(self, identity: Identity) -> Acquisitions:
-        """Returns declarations with callbacks binding after registration."""
-        return (
-            camera_border,
-            selection_border,
-            Append(target=RENDER_PT_format, rows=(Label(text=lambda context: identity.telemetry.settled(self.bound(identity)).bind(lambda framed: framed.caption(context)).to_list()),)),
-            Append(
-                target=RENDER_PT_frame_range,
-                rows=(
-                    Label(
-                        text=lambda context: [
-                            ", ".join(
-                                f"{label} {bpy.utils.smpte_from_frame(end - start + 1)}, {end - start + 1} frames"
-                                for label, start, end in (("Total", scene.frame_start, scene.frame_end), ("Preview", scene.frame_preview_start, scene.frame_preview_end))[: 1 + scene.use_preview_range]
-                            )
-                            for scene in option.of_optional(context.scene).to_list()
-                        ]
-                    ),
-                ),
-            ),
-            UnitHandler(
-                handlers=bpy.app.handlers.load_post,
-                body=lambda: self.bound(identity).bind(lambda framed: accumulated(framed.recovery.reverted(scene) for scene in bpy.data.scenes).map(lambda _: None)),
-            ),
-        )
-
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["FrameSize", "Framed", "Grown", "Overscan", "camera_border", "projected_region", "selection_border"]

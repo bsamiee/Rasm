@@ -37,7 +37,7 @@ from rasm.rasters.files.buffers import pixels
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import accumulated, joined, Outcome
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 STEP: Final = Socket(key="step", kind=bpy.types.NodeSocketFloat, description="Luminance contour spacing in stops", min_value=0.1, default_value=1.0)
 CONTOUR_WIDTH: Final = Socket(key="width", kind=bpy.types.NodeSocketFloat, description="Contour line width in pixels", min_value=0.0, default_value=2.0)
@@ -73,16 +73,7 @@ QUANTILE: Final = Socket(
 CEILING: Final = Socket(key="ceiling", kind=bpy.types.NodeSocketFloat, description="Maximum automatic gain", min_value=1.0, default_value=64.0)
 MEASURED_GAIN: Final = Socket(key="measured_gain", kind=bpy.types.NodeSocketFloat, description="Automatic gain measured from Reach", hide_in_modifier=True, min_value=0.0, default_value=0.0)
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def diagonal_hatch(source: Expr, spacing: Scalar, duty: Scalar) -> Expr:
-    """Returns a 45-degree pixel-space hatch mask repeating every `spacing` pixels with active share `duty`."""
-    pixel = PixelGrid.of(source).point
-    return math("FRACT", (pixel["X"] + pixel["Y"]) / math("MAXIMUM", spacing, 1.0)) < duty
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Contours(CompositorRecord, frozen=True, kw_only=True):
@@ -206,6 +197,15 @@ class Difference(StagedEffect, frozen=True, kw_only=True):
         )
 
     requested = staticmethod(precise)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def diagonal_hatch(source: Expr, spacing: Scalar, duty: Scalar) -> Expr:
+    """Returns a 45-degree pixel-space hatch mask repeating every `spacing` pixels with active share `duty`."""
+    pixel = PixelGrid.of(source).point
+    return math("FRACT", (pixel["X"] + pixel["Y"]) / math("MAXIMUM", spacing, 1.0)) < duty
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

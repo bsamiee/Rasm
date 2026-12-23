@@ -16,7 +16,7 @@ lazy from ..outlines import paths
 lazy from ..shaping.corpus import Corpus
 lazy from ..shaping.runs import Binary
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Scale(measures.Rule, frozen=True, kw_only=True):

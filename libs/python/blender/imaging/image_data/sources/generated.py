@@ -17,6 +17,8 @@ from rasm.rasters.color.processors import called
 from rasm.records.faults import Outcome
 from rasm.records.stores import content_hash, ContentHash
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def generated_identity(scope: type[object], digest_form: object, subject: str, /) -> Outcome[tuple[PyOpenColorIO.Config, ContentHash]]:
     """Binds the content hash to the color configuration used to interpret the plane."""
@@ -53,5 +55,7 @@ def acquire_generated(
 
     return ownership.reused(namespace, of=of, content=identity).map(lambda image: Ok(Some(image))).default_with(lambda: plane().bind(lambda values: values.map(owned_image).default_value(Ok(NOTHING))))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["acquire_generated", "generated_identity"]

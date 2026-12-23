@@ -8,6 +8,8 @@ from expression import Some
 from rasm.render_outputs.view_layers.passes import synced
 from rasm.testing.outcomes import settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_shader_aovs_respect_exclusion_and_restore_artist_passes_after_capture(scene: bpy.types.Scene) -> None:
     """Scope nested shader passes to visible materials and preserve existing AOVs."""

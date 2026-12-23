@@ -17,12 +17,12 @@ from rasm.records.stores import content_hash, RecordFile
 from rasm.testing.bench import allocated, BenchmarkFixture, counted, digest_bytes, fixture_word, traced, written
 from rasm.testing.outcomes import settled
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _EPOCH = datetime(2026, 1, 1, tzinfo=UTC)
 _RECORDS = (100, 10_000)
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Entry(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
@@ -43,7 +43,7 @@ class Batch(msgspec.Struct, frozen=True, kw_only=True):
     entries: tuple[Entry, ...]
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 def _batch(records: int, /) -> Batch:
@@ -61,9 +61,6 @@ def _batch(records: int, /) -> Batch:
         for index in range(records)
     )
     return Batch(revision=0, entries=entries)
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
 
 
 @pytest.fixture(params=_RECORDS, ids=lambda count: f"records={count}")

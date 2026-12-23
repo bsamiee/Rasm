@@ -18,7 +18,7 @@ from mypy.util import correct_relative_import, split_target
 
 from .edits import dotted
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Project(msgspec.Struct, frozen=True, kw_only=True):
@@ -91,9 +91,6 @@ def _manifest(folder: Path, /) -> _Manifest:
         ),
         _Manifest(),
     )
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
 
 
 @lru_cache(maxsize=1)

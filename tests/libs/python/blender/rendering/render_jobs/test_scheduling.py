@@ -12,6 +12,8 @@ import pytest
 from rasm.render_jobs.queues.inventory import Frames, Job, MarkedCamera, Marker, RenderQueue
 from rasm.render_jobs.workers.supervision import LocalMachine
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_frames_range_validation_and_step_semantics() -> None:
     """Frames refuses start > end, treats step=0 as a single frame at start, and preserves negative ranges."""

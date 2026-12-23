@@ -12,7 +12,7 @@ from rasm.blender_host.plugin import Installed
 from rasm.blender_host.sampling import EffectPlacement, PreviewSampler
 from rasm.testing.arrays import synthetic_hdr_grid
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 @pytest.mark.blender_gpu

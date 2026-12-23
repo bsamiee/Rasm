@@ -18,6 +18,8 @@ from rasm.datablocks.ids.references import Handle, holder, IdName, retained
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 @pytest.fixture
 def cube(scene: bpy.types.Scene) -> bpy.types.Object:
@@ -27,6 +29,9 @@ def cube(scene: bpy.types.Scene) -> bpy.types.Object:
     assert obj is not None
     assert obj.name in scene.objects
     return obj
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_handle_survives_undo_and_expires_on_embedded_tree_removal(cube: bpy.types.Object) -> None:

@@ -32,6 +32,8 @@ from rasm.nodes.trees.writes import written_member
 from rasm.records.faults import Fault, Outcome, paired, Reason
 from rasm.records.stores import ContentHash
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class ImageFrames(msgspec.Struct, frozen=True, kw_only=True):
     """Image sequence start, duration, and offset in frames."""
@@ -116,15 +118,21 @@ class Generated(ImageContent, frozen=True, kw_only=True, eq=False):
     plane: Callable[[], Outcome[Option[NDArray[numpy.float32]]]]
     tag: Tag = Tag()
 
-    def acquire(self, namespace: str, *, of: Option[bpy.types.ID] = NOTHING, scope: Option[ExitStack] = NOTHING) -> Outcome[Option[bpy.types.Image]]:
-        """Acquire the cached or newly packed image. A missing plane yields Nothing."""
-        return generated_identity(type(self), self.digest_form, self.name).bind(lambda resolved: self._acquire(namespace, resolved, of=of, scope=scope))
-
     @property
     @override
     def digest_form(self) -> object:
         """Declaration identity without evaluating the plane."""
         return (self.ownership.key, self.content, self.name, self.tag)
+
+    def acquire(self, namespace: str, *, of: Option[bpy.types.ID] = NOTHING, scope: Option[ExitStack] = NOTHING) -> Outcome[Option[bpy.types.Image]]:
+        """Acquire the cached or newly packed image. A missing plane yields Nothing."""
+        return generated_identity(type(self), self.digest_form, self.name).bind(lambda resolved: self._acquire(namespace, resolved, of=of, scope=scope))
+
+    def _acquire(
+        self, namespace: str, resolved: tuple[PyOpenColorIO.Config, ContentHash], /, *, of: Option[bpy.types.ID] = NOTHING, scope: Option[ExitStack] = NOTHING
+    ) -> Outcome[Option[bpy.types.Image]]:
+        config, content = resolved
+        return acquire_generated(self.ownership, namespace, config, content, self.name, self.plane, self.tag, of=of, scope=scope)
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
@@ -145,11 +153,8 @@ class Generated(ImageContent, frozen=True, kw_only=True, eq=False):
             )
         )
 
-    def _acquire(
-        self, namespace: str, resolved: tuple[PyOpenColorIO.Config, ContentHash], /, *, of: Option[bpy.types.ID] = NOTHING, scope: Option[ExitStack] = NOTHING
-    ) -> Outcome[Option[bpy.types.Image]]:
-        config, content = resolved
-        return acquire_generated(self.ownership, namespace, config, content, self.name, self.plane, self.tag, of=of, scope=scope)
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def framed_holder(live: bpy.types.Node) -> Outcome[bpy.types.ImageUser | bpy.types.CompositorNodeImage]:
@@ -162,5 +167,7 @@ def framed_holder(live: bpy.types.Node) -> Outcome[bpy.types.ImageUser | bpy.typ
         case _:
             return Error(Fault.of(Reason.ABSENT, live, member="image_user"))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Generated", "ImageContent", "ImageFrames", "Loaded", "framed_holder"]

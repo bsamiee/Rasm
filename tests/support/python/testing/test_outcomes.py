@@ -8,11 +8,16 @@ import pytest
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.testing.outcomes import raised, refused, settled
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 class _DomainReason(StrEnum):
     """Distinct reason enum sharing a template with `Reason.FAILED` to test identity matching."""
 
     SAME_TEXT = Reason.FAILED.value
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("outcome, expected", [(Ok(42), 42), (Ok(""), ""), (Ok(None), None)], ids=["int", "empty-str", "none"])

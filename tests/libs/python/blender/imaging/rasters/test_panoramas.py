@@ -29,6 +29,8 @@ from rasm.rasters.geometry.panoramas import (
     to_polar,
 )
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 _PROJECTIONS: tuple[Panoramas, ...] = (
     Rectilinear(aspect=16.0 / 9.0, field_of_view=math.radians(90.0), shift=(0.08, -0.05)),
     Equirectangular(),
@@ -41,7 +43,9 @@ _PROJECTIONS: tuple[Panoramas, ...] = (
     Panini(field_of_view=math.radians(110.0), distance=1.4, compression=0.35),
 )
 
-# --- [PANORAMAS]
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [PROJECTIONS]
 
 
 @pytest.mark.parametrize("projection", _PROJECTIONS, ids=lambda p: type(p).__name__)
@@ -134,7 +138,7 @@ def test_rectilinear_falloff_obeys_cosine_fourth_law() -> None:
     numpy.testing.assert_allclose(lens.falloff((numpy.array([0.4, 0.9]), numpy.array([0.7, 1.2]), numpy.ones(2))), [1.0, 1 / 9], atol=1e-12)
 
 
-# --- [CAMERAS_AND_VIEWS]
+# --- [VIEWS]
 
 
 def test_camera_to_screen_and_to_world_roundtrip_and_reject_rear_points() -> None:
@@ -176,7 +180,7 @@ def test_panorama_frames_quads_at_requested_share() -> None:
     assert PanoramaView(source=MirrorBall()).framing(outside_ball, 0.8) is NOTHING
 
 
-# --- [FOLDS_POLAR_AND_ARITHMETIC]
+# --- [COORDINATES]
 
 
 def test_folded_exhibits_dihedral_symmetry_and_scales_radius_by_inverse_zoom() -> None:
@@ -195,6 +199,9 @@ def test_polar_transforms_invert_each_other_on_inscribed_disc(s: float, t: float
     """to_polar and from_polar are exact inverses over the interior of the unit disc."""
     pt = (numpy.array([s]), numpy.array([t]), numpy.array([1.0]))
     numpy.testing.assert_allclose(to_polar(from_polar(pt, ARRAYS), ARRAYS), pt, atol=1e-12)
+
+
+# --- [ARITHMETIC]
 
 
 @pytest.mark.parametrize("profile, expected", [("SIN", [0.0, 0.5, 1.0, 0.5]), ("SAW", [0.0, 0.25, 0.5, 0.75]), ("TRI", [0.0, 0.5, 1.0, 0.5])])

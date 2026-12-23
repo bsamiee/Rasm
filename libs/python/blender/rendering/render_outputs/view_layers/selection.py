@@ -14,6 +14,8 @@ from rasm.datablocks.rna.paths import id_data, rooted
 from rasm.editors.layout.presets import Listing
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def used(scene: bpy.types.Scene) -> tuple[bpy.types.ViewLayer, ...]:
     """Returns scene layers with `use` on, in list order."""
@@ -75,5 +77,7 @@ def layer_listing[T: msgspec.Struct](
         applied=lambda context, value: rooted(bpy.types.Scene, context).bind(lambda scene: spread(value, used(scene), captured, same, applied, f"Used view layers of {scene.name} match preset")),
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["assign_use", "layer_listing", "layer_of", "solo_uses", "soloed", "spread", "used"]

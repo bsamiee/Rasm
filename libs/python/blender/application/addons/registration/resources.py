@@ -16,12 +16,12 @@ from rasm.records.faults import Outcome
 if TYPE_CHECKING:
     from rasm.addons.registration.declarations import Acquisitions, Declaration
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 @dataclass(eq=False, slots=True, kw_only=True)
 class Resource[T]:
     """One resource per enabled extension, with optional file ownership."""
-
-    # --- [STATE]
 
     made: Callable[[Identity], AbstractContextManager[T]]
     renewed: Option[Callable[[T], T]] = NOTHING
@@ -29,7 +29,7 @@ class Resource[T]:
     prerequisites: "tuple[Declaration, ...]" = ()
     _readers: dict[Identity, Callable[[], Option[T]]] = field(default_factory=dict, init=False)
 
-    # --- [VALUES]
+    # --- [ACCESS]
 
     def __getitem__(self, identity: Identity, /) -> T:
         """Return the current value or raise KeyError outside its lifetime."""
@@ -92,5 +92,7 @@ class Resource[T]:
         """Bind the resource lifetime to the owning registration."""
         return ((Tier.RESOURCES, self.held(identity)),)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Resource"]

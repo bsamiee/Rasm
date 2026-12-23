@@ -20,6 +20,19 @@ from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+HIGHLIGHTS: Final = Interface(
+    inputs=(
+        Socket(key="threshold", kind=StockInput(node=bpy.types.CompositorNodeGlare, input="Highlights Threshold")),
+        Socket(key="smoothness", kind=StockInput(node=bpy.types.CompositorNodeGlare, input="Highlights Smoothness")),
+    )
+)
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [HIGHLIGHTS]
+
 
 def glare(
     image: Term,
@@ -37,17 +50,78 @@ def glare(
     return Expr(kind=bpy.types.CompositorNodeGlare, inputs=tuple(merged.items()), socket=output, socket_type=bpy.types.NodeSocketColor)
 
 
-HIGHLIGHTS: Final = Interface(
-    inputs=(
-        Socket(key="threshold", kind=StockInput(node=bpy.types.CompositorNodeGlare, input="Highlights Threshold")),
-        Socket(key="smoothness", kind=StockInput(node=bpy.types.CompositorNodeGlare, input="Highlights Smoothness")),
-    )
-)
-
-
 def highlight(source: Scalar, threshold: Scalar, smoothness: Scalar) -> Expr:
     """Read unclamped highlights at full quality."""
     return glare(source, threshold=threshold, smoothness=smoothness, output="Highlights")
+
+
+# --- [SMOOTHING]
+
+
+def bilateral(value: Expr, guide: Expr, coverage: Expr, frame: FrameSpace, fallback: Scalar, *, bounds: tuple[float, float], pairs: int, radius: float) -> Expr:
+    """Smooths a value within guide slices through a coverage-weighted bilateral grid, cells holding no coverage reading the fallback."""
+    low, high = bounds
+    position = math("MULTIPLY_ADD", guide, 1.0 / (high - low), low / (low - high), clamp=True)
+    weights = tuple(math("SUBTRACT", 1.0, abs(math("MULTIPLY_ADD", position, float(2 * pairs - 1), float(-index))), clamp=True) for index in range(2 * pairs))
+    weighted = coverage * value
+    sides: tuple[tuple[Component, Component], ...] = (("Red", "Green"), ("Blue", "Alpha"))
+
+    size = frame.pixel_size((radius, radius, 0.0))
+
+    def blurred_pair(lower: int, upper: int) -> Expr:
+        return blurred(rgba(*(moment * weights[index] for index in (lower, upper) for moment in (weighted, coverage))), size)
+
+    cells = tuple(
+        (weights[index], grid[moment], grid[mass]) for lower in range(0, 2 * pairs, 2) for grid in (blurred_pair(lower, lower + 1),) for index, (moment, mass) in zip((lower, lower + 1), sides)
+    )
+    first, *rest = cells
+    numerator, denominator = (reduce(lambda total, cell: math("MULTIPLY_ADD", cell[0], cell[side], total), rest, math("MULTIPLY", first[0], first[side])) for side in (1, 2))
+    return where(denominator > 0.0, numerator / denominator, fallback)
+
+
+def blurred(
+    image: Term, size: Term, *, kind: Term = "Gaussian", extend_bounds: Term | None = None, separable: Term | None = None, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketColor
+) -> Expr:
+    """Blur over a pixel size per axis using the native kernel and bounds controls."""
+    controls = (("Extend Bounds", extend_bounds), ("Separable", separable))
+    inputs = (("Image", image), ("Size", size), ("Type", kind), *((key, value) for key, value in controls if value is not None))
+    return Expr(kind=bpy.types.CompositorNodeBlur, inputs=inputs, socket="Image", socket_type=socket_type)
+
+
+def filtered(image: Term, kind: Term, *, factor: Term = 1.0) -> Expr:
+    """Apply a native filter kernel at the supplied factor."""
+    return Expr(kind=bpy.types.CompositorNodeFilter, inputs=(("Image", image), ("Fac", factor), ("Type", kind)), socket="Image", socket_type=bpy.types.NodeSocketColor)
+
+
+def denoised(image: Term, /, *, albedo: Term | None = None, normal: Term | None = None, hdr: Term | None = None, prefilter: Term | None = None, quality: Term | None = None) -> Expr:
+    """Applies native spatial denoising with optional guides and the host's defaults for omitted controls."""
+    controls = (("Albedo", albedo), ("Normal", normal if albedo is not None else None), ("HDR", hdr), ("Prefilter", prefilter), ("Quality", quality))
+    return Expr(
+        kind=bpy.types.CompositorNodeDenoise, inputs=(("Image", image), *((socket, value) for socket, value in controls if value is not None)), socket="Image", socket_type=bpy.types.NodeSocketColor
+    )
+
+
+# --- [CONVOLUTION]
+
+
+def convolve_psf(image: Term, kernel_image: Term, /, *, color: bool = True, normalize: bool = False) -> Expr:
+    """Convolves `image` with a point-spread function image on Blender's `CompositorNodeConvolve`."""
+    kernel_type, kernel_socket = ("Color", "Color Kernel") if color else ("Float", "Float Kernel")
+    return Expr(
+        kind=bpy.types.CompositorNodeConvolve,
+        inputs=(("Image", image), ("Kernel Data Type", kernel_type), (kernel_socket, kernel_image), ("Normalize Kernel", normalize)),
+        socket="Image",
+        socket_type=bpy.types.NodeSocketColor,
+    )
+
+
+def convolved(source: Term, kernel: Generated) -> Expr:
+    """Convolves a source by a generated color kernel, unnormalized."""
+    image = Expr(kind=bpy.types.CompositorNodeImage, content=Some(kernel), socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(kernel.ownership.key)
+    return convolve_psf(source, image)
+
+
+# --- [SAMPLING]
 
 
 def ranked(source: Expr, offsets: tuple[tuple[float, float], ...], rank: int) -> tuple[Expr, Expr]:
@@ -78,27 +152,6 @@ def ranked(source: Expr, offsets: tuple[tuple[float, float], ...], rank: int) ->
     return reduce(staged, stages, taps)[count - rank][0], sum((valid for _, valid in taps[1:]), taps[0][1])
 
 
-def bilateral(value: Expr, guide: Expr, coverage: Expr, frame: FrameSpace, fallback: Scalar, *, bounds: tuple[float, float], pairs: int, radius: float) -> Expr:
-    """Smooths a value within guide slices through a coverage-weighted bilateral grid, cells holding no coverage reading the fallback."""
-    low, high = bounds
-    position = math("MULTIPLY_ADD", guide, 1.0 / (high - low), low / (low - high), clamp=True)
-    weights = tuple(math("SUBTRACT", 1.0, abs(math("MULTIPLY_ADD", position, float(2 * pairs - 1), float(-index))), clamp=True) for index in range(2 * pairs))
-    weighted = coverage * value
-    sides: tuple[tuple[Component, Component], ...] = (("Red", "Green"), ("Blue", "Alpha"))
-
-    size = frame.pixel_size((radius, radius, 0.0))
-
-    def blurred_pair(lower: int, upper: int) -> Expr:
-        return blurred(rgba(*(moment * weights[index] for index in (lower, upper) for moment in (weighted, coverage))), size)
-
-    cells = tuple(
-        (weights[index], grid[moment], grid[mass]) for lower in range(0, 2 * pairs, 2) for grid in (blurred_pair(lower, lower + 1),) for index, (moment, mass) in zip((lower, lower + 1), sides)
-    )
-    first, *rest = cells
-    numerator, denominator = (reduce(lambda total, cell: math("MULTIPLY_ADD", cell[0], cell[side], total), rest, math("MULTIPLY", first[0], first[side])) for side in (1, 2))
-    return where(denominator > 0.0, numerator / denominator, fallback)
-
-
 def tiled(tile: Expr, position: Expr, density: Scalar, correlation: NDArray[numpy.float64]) -> Expr:
     """Samples a wrapped tile of standard normal scores, each channel divided by the deviation bilinear interpolation leaves at its sub-texel phase."""
     step = 1.0 / 256.0
@@ -121,45 +174,6 @@ def tiled(tile: Expr, position: Expr, density: Scalar, correlation: NDArray[nump
 
     red, green, blue, alpha = map(restored, ("Red", "Green", "Blue", "Alpha"), *map(tuple, numpy.asarray(correlation, dtype=numpy.float64).tolist()))
     return rgba(red, green, blue, alpha)
-
-
-def blurred(
-    image: Term, size: Term, *, kind: Term = "Gaussian", extend_bounds: Term | None = None, separable: Term | None = None, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketColor
-) -> Expr:
-    """Blur over a pixel size per axis using the native kernel and bounds controls."""
-    controls = (("Extend Bounds", extend_bounds), ("Separable", separable))
-    inputs = (("Image", image), ("Size", size), ("Type", kind), *((key, value) for key, value in controls if value is not None))
-    return Expr(kind=bpy.types.CompositorNodeBlur, inputs=inputs, socket="Image", socket_type=socket_type)
-
-
-def filtered(image: Term, kind: Term, *, factor: Term = 1.0) -> Expr:
-    """Apply a native filter kernel at the supplied factor."""
-    return Expr(kind=bpy.types.CompositorNodeFilter, inputs=(("Image", image), ("Fac", factor), ("Type", kind)), socket="Image", socket_type=bpy.types.NodeSocketColor)
-
-
-def denoised(image: Term, /, *, albedo: Term | None = None, normal: Term | None = None, hdr: Term | None = None, prefilter: Term | None = None, quality: Term | None = None) -> Expr:
-    """Applies native spatial denoising with optional guides and the host's defaults for omitted controls."""
-    controls = (("Albedo", albedo), ("Normal", normal if albedo is not None else None), ("HDR", hdr), ("Prefilter", prefilter), ("Quality", quality))
-    return Expr(
-        kind=bpy.types.CompositorNodeDenoise, inputs=(("Image", image), *((socket, value) for socket, value in controls if value is not None)), socket="Image", socket_type=bpy.types.NodeSocketColor
-    )
-
-
-def convolve_psf(image: Term, kernel_image: Term, /, *, color: bool = True, normalize: bool = False) -> Expr:
-    """Convolves `image` with a point-spread function image on Blender's `CompositorNodeConvolve`."""
-    kernel_type, kernel_socket = ("Color", "Color Kernel") if color else ("Float", "Float Kernel")
-    return Expr(
-        kind=bpy.types.CompositorNodeConvolve,
-        inputs=(("Image", image), ("Kernel Data Type", kernel_type), (kernel_socket, kernel_image), ("Normalize Kernel", normalize)),
-        socket="Image",
-        socket_type=bpy.types.NodeSocketColor,
-    )
-
-
-def convolved(source: Term, kernel: Generated) -> Expr:
-    """Convolves a source by a generated color kernel, unnormalized."""
-    image = Expr(kind=bpy.types.CompositorNodeImage, content=Some(kernel), socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(kernel.ownership.key)
-    return convolve_psf(source, image)
 
 
 def block_mean(frame: FrameSpace, source: Scalar, length: Scalar) -> Expr:
@@ -215,5 +229,7 @@ def block_mean(frame: FrameSpace, source: Scalar, length: Scalar) -> Expr:
     averaged = pass_1d(pass_1d(source, "X"), "Y")
     return switched(math("GREATER_THAN", length, 0.0), source, averaged)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["HIGHLIGHTS", "bilateral", "block_mean", "blurred", "convolve_psf", "convolved", "denoised", "filtered", "glare", "highlight", "ranked", "tiled"]

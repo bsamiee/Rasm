@@ -22,9 +22,13 @@ from rasm.datablocks.rna.writes import written
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.render_jobs.outputs import stepped
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 EDITED: Final = Setting(
     descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, prop=bpy.types.SpaceNodeEditor.bl_rna.properties["tree_type"]), accepted=(bpy.types.CompositorNodeTree.__name__,)
 ) & Setting(descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, owner=("edit_tree",), prop=bpy.types.ID.bl_rna.properties["is_editable"]))
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Replace(bpy.types.PropertyGroup):
@@ -50,6 +54,9 @@ class Rename(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     prop: bpy.types.StringProperty
     before: str
     requested: str
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def planned_edits(node: bpy.types.CompositorNodeOutputFile | bpy.types.NodeFrame, transform: Callable[[str], Outcome[Option[str]]]) -> Outcome[tuple[Rename, ...]]:
@@ -146,5 +153,7 @@ def output_version(call: Call[Bump]) -> Outcome[Answer]:
         case _:
             return Error(Fault.of(Reason.ABSENT, "bpy.context", member="active_node"))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Bump", "Rename", "Replace", "applied_renames", "output_replace", "output_version", "planned_edits", "planned_replacements"]

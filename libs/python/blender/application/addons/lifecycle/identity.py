@@ -24,6 +24,8 @@ from rasm.datablocks.ids.marks import identifier, Key, prefix
 from rasm.datablocks.rna.paths import addon_preferences, root_in, Struct
 from rasm.records.faults import combined, Fault, Outcome, Reason
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 FORMS: Final[Mapping[type[Struct], str]] = MappingProxyType({
     **{
         base: f"{{ID}}_{infix}_{{key}}"
@@ -42,6 +44,8 @@ FORMS: Final[Mapping[type[Struct], str]] = MappingProxyType({
     bpy.types.Operator: "{id}.{key}",
     bpy.types.PropertyGroup: "{ID}_{key}",
 })
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Manifest(msgspec.Struct, frozen=True, kw_only=True):
@@ -66,48 +70,12 @@ class Manifest(msgspec.Struct, frozen=True, kw_only=True):
 class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Enabled extension context holding manifest metadata, user folder, telemetry, and scheduler."""
 
-    # --- [STATE]
-
     package: str
     manifest: Manifest
     folder: Path
     telemetry: Telemetry
     scheduler: Scheduler
     listeners: EventListeners = msgspec.field(default_factory=EventListeners)
-
-    # --- [NAMES]
-
-    def name(self, base: type[Struct], key: Key, /) -> str:
-        """Derive the registered class name for a Blender type."""
-        match base:
-            case bpy.types.RenderEngine:
-                scope, stem = self.manifest.id.upper(), key.upper()
-                return (
-                    f"{scope}_{stem}"
-                    if scope and not scope.startswith("_") and len(scope.encode()) + len(stem.encode()) < 31
-                    else f"_{b32encode(uuid5(NAMESPACE_URL, f'{self.manifest.id}/{key}').bytes).decode().rstrip('=')}"
-                )
-            case _:
-                return FORMS[base].format(ID=self.manifest.id.upper(), id=self.manifest.id.lower(), key=key, BASE=base.__name__)
-
-    def identifier(self, key: Key, /) -> str:
-        """Qualify the key with the extension identity."""
-        return identifier(self.manifest.id, key)
-
-    def owns(self, identifier: str, /) -> bool:
-        """Whether an identifier takes the manifest prefix, a property, record, or command the extension declares."""
-        return identifier.startswith(self.manifest.prefix)
-
-    # --- [READS]
-
-    @property
-    def installed(self) -> Path:
-        """Loaded extension directory for Blender APIs that take filesystem paths."""
-        return Path(getfile(sys.modules[self.package])).parent
-
-    def preferences[T: bpy.types.AddonPreferences](self, kind: type[T], /) -> Option[T]:
-        """Reads the extension's add-on preferences as kind (`bpy.types.AddonPreferences` for any), Nothing while disabled or holding another class."""
-        return root_in(bpy.types.Preferences, bpy.context).bind(lambda preferences: addon_preferences(preferences, self.package)).bind(lambda held: Some(held) if isinstance(held, kind) else NOTHING)
 
     @classmethod
     def read(cls, package: str, /) -> Outcome["Identity"]:
@@ -130,5 +98,37 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         return combined(built, manifest, folder)
 
+    def name(self, base: type[Struct], key: Key, /) -> str:
+        """Derive the registered class name for a Blender type."""
+        match base:
+            case bpy.types.RenderEngine:
+                scope, stem = self.manifest.id.upper(), key.upper()
+                return (
+                    f"{scope}_{stem}"
+                    if scope and not scope.startswith("_") and len(scope.encode()) + len(stem.encode()) < 31
+                    else f"_{b32encode(uuid5(NAMESPACE_URL, f'{self.manifest.id}/{key}').bytes).decode().rstrip('=')}"
+                )
+            case _:
+                return FORMS[base].format(ID=self.manifest.id.upper(), id=self.manifest.id.lower(), key=key, BASE=base.__name__)
+
+    def identifier(self, key: Key, /) -> str:
+        """Qualify the key with the extension identity."""
+        return identifier(self.manifest.id, key)
+
+    def owns(self, identifier: str, /) -> bool:
+        """Whether an identifier takes the manifest prefix, a property, record, or command the extension declares."""
+        return identifier.startswith(self.manifest.prefix)
+
+    @property
+    def installed(self) -> Path:
+        """Loaded extension directory for Blender APIs that take filesystem paths."""
+        return Path(getfile(sys.modules[self.package])).parent
+
+    def preferences[T: bpy.types.AddonPreferences](self, kind: type[T], /) -> Option[T]:
+        """Reads the extension's add-on preferences as kind (`bpy.types.AddonPreferences` for any), Nothing while disabled or holding another class."""
+        return root_in(bpy.types.Preferences, bpy.context).bind(lambda preferences: addon_preferences(preferences, self.package)).bind(lambda held: Some(held) if isinstance(held, kind) else NOTHING)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Identity", "Manifest"]

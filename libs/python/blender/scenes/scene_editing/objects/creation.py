@@ -14,6 +14,8 @@ from rasm.datablocks.ids.blocks import kept_block, retained
 from rasm.datablocks.ids.ownership import Ownership
 from rasm.records.faults import Fault, Outcome, typed
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def spawned(name: str, data: bpy.types.ID | None, collection: bpy.types.Collection, *, configure: Callable[[bpy.types.Object], Outcome[object]] = Ok) -> Outcome[bpy.types.Object]:
     """Creates and configures an object before linking it into the collection."""
@@ -56,5 +58,7 @@ def owned_object[D: bpy.types.ID](
             scope,
         )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["owned_object", "spawned"]

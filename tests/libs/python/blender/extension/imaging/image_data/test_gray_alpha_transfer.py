@@ -6,6 +6,8 @@ import numpy
 from rasm.image_data.pixels.arrays import filled
 from rasm.testing.outcomes import settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_luminance_and_explicit_alpha_fill_native_rgba_in_bottom_up_order() -> None:
     """Check luminance replication and row orientation independently of alpha."""

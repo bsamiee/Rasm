@@ -13,6 +13,8 @@ from rasm.render_jobs.workers.commands import HostCommands
 from rasm.render_jobs.workers.supervision import LocalMachine, Run, supervise
 from rasm.testing.outcomes import settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 @pytest.mark.enable_socket
 def test_whole_output_retry_restarts_movie_after_partial_receipt(make_job: partial[Job], frame_worker: Callable[[str], HostCommands]) -> None:

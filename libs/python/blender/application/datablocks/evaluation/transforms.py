@@ -6,6 +6,8 @@ from mathutils import Matrix
 from rasm.datablocks.errors import HostReason
 from rasm.records.faults import Fault, Outcome
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def matrix_rows(matrix: Matrix, /) -> tuple[tuple[float, ...], ...]:
     """Copies a matrix as immutable rows."""
@@ -25,5 +27,7 @@ def frame_delta(source: Matrix, destination: Matrix, /) -> Outcome[Matrix]:
     except ValueError as error:
         return Error(Fault.of(HostReason.REFUSED, Matrix.inverted, error))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["frame_delta", "matrix_rows"]

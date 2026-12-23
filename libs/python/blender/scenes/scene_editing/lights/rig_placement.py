@@ -20,6 +20,8 @@ from rasm.records.faults import Fault, joined, Outcome, Reason
 from rasm.records.fields import Positive
 from rasm.scene_editing.objects.geometry import bound_corners
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class RigFocus(Enum):
     """Rig center, valued by its label and description."""
@@ -49,6 +51,9 @@ class RigSetup(bpy.types.PropertyGroup):
     reference: Annotated[bpy.types.Image | None, bpy.props.PointerProperty(type=bpy.types.Image, name="Reference", description="Image a matched rig reads")]
     size: Annotated[int, bpy.props.IntProperty(name="Reference Width", min=1, default=256)]
     height: Annotated[int, bpy.props.IntProperty(name="Reference Height", description="Height in pixels, zero uses the width", min=0)]
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def rig_frame(
@@ -132,5 +137,7 @@ def rig_frame(
 
     return evaluated_depsgraph(layer).bind(ready)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["RigSetup", "rig_frame"]

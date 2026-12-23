@@ -27,7 +27,11 @@ from rasm.records.faults import Fault, Outcome, Reason
 
 from .review.viewer import IMAGE_SPACE
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
+
+TIFF_EXTENSIONS: Final = (".tif", ".tiff")
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class TiffLayerRow(bpy.types.PropertyGroup):
@@ -42,11 +46,6 @@ class TiffInspection(bpy.types.PropertyGroup):
     filepath: Annotated[str, bpy.props.StringProperty(name="Layered TIFF", description="Layered TIFF path to inspect for Photoshop layer names", subtype="FILE_PATH")]
     layers: Annotated[PropertyRows[TiffLayerRow], bpy.props.CollectionProperty(type=TiffLayerRow, name="Layers", description="Layer names read from the inspected TIFF")]
 
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-TIFF_EXTENSIONS: Final = (".tif", ".tiff")
-TIFF_INSPECTION: Final = Attachment(key="tiff_inspector", form=TiffInspection, owner=bpy.types.Scene)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -78,9 +77,6 @@ def inspected(call: Call[Empty], selected: Option[Path] = NOTHING, /) -> Outcome
         )
 
     return rooted(bpy.types.Scene, call.context).bind(lambda scene: TIFF_INSPECTION.read(call.identity, scene).bind(partial(read, scene)))
-
-
-# --- [COMMANDS] -------------------------------------------------------------------------
 
 
 @Operator.of(Empty, invoke=Some(Open[Empty](extensions=lambda _: TIFF_EXTENSIONS)), icon=Some("FILE_FOLDER"), options=frozenset())
@@ -116,6 +112,7 @@ def inspect_active_tiff(call: Call[Empty]) -> Outcome[Answer]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
+TIFF_INSPECTION: Final = Attachment(key="tiff_inspector", form=TiffInspection, owner=bpy.types.Scene)
 inspection: Final = Collapsible(
     key=Some("layered_tiff_inspector"),
     title=Some("Layered TIFF Inspector"),

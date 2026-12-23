@@ -18,6 +18,8 @@ from rasm.scene_editing.lights.sun import sun_place, sun_remove
 from rasm.scene_editing.objects.collections import created, deleted, duplicated, grouped, instanced, ungrouped
 from rasm.testing.outcomes import refused, settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_collections_duplicated_remaps_pointers_preserves_order_and_rolls_back(scene: bpy.types.Scene) -> None:
     """`duplicated` deep-copies collection trees, remaps RNA and IDProperty pointers inside the copy, inserts after original, and rolls back on fault."""

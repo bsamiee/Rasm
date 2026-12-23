@@ -5,7 +5,11 @@ import bpy
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import definition_at, rna_definition, Struct
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type MessageKey = bpy.types.Property | bpy.types.Struct | type[Struct] | tuple[bpy.types.Struct | type[Struct], str] | Descriptor
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def publish_rna(key: MessageKey, /) -> None:
@@ -25,5 +29,7 @@ def publish_rna(key: MessageKey, /) -> None:
             schema = source if isinstance(source, bpy.types.Struct) else rna_definition(source)
             bpy.msgbus.publish_rna(key=getattr(bpy.types, schema.identifier, source))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["MessageKey", "publish_rna"]

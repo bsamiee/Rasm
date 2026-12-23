@@ -20,7 +20,11 @@ from rasm.nodes.interfaces.menus import MenuItem, MenuItems
 from rasm.nodes.interfaces.sockets import base_socket, DefaultInput, StructureType
 from rasm.nodes.interfaces.stock import StockInput, StockSpec, template_kind
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 SINGLE_MAX: Final = float(numpy.finfo(numpy.float32).max)
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Socket(msgspec.Struct, frozen=True, kw_only=True):
@@ -46,69 +50,6 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
     default_attribute_name: str | None = None
     items: tuple[MenuItem, ...] = ()
     settings: tuple[tuple[RnaPath, Value], ...] = ()
-
-    @property
-    def title(self) -> str:
-        """Stated name, else the key's display name."""
-        return bpy.path.display_name(self.key) if self.name is None else self.name
-
-    @property
-    def stock(self) -> Option[StockInput]:
-        """Stock node input the socket takes its declaration from, Nothing for a stated class."""
-        return option.of_optional(try_downcast(StockInput, self.kind))
-
-    @property
-    def refined(self) -> type[bpy.types.NodeSocket]:
-        """Concrete socket class or static template type before resolution."""
-        return template_kind(self.kind) if isinstance(self.kind, StockInput) else self.kind
-
-    def resolved(self, specs: Mapping[StockInput, StockSpec], /) -> "Socket":
-        """Applies native defaults to the socket while preserving explicit overrides."""
-        match specs.get(self.kind) if isinstance(self.kind, StockInput) else None:
-            case StockSpec() as spec:
-                return msgspec.structs.replace(
-                    self,
-                    kind=spec.kind,
-                    description=self.description or spec.description,
-                    min_value=spec.min_value if self.min_value is None else self.min_value,
-                    max_value=spec.max_value if self.max_value is None else self.max_value,
-                    default_value=spec.default_value if self.default_value is None else self.default_value,
-                )
-            case None:
-                return self
-
-    @property
-    def base(self) -> type[bpy.types.NodeSocket]:
-        """Base socket class an interface item takes as its socket type."""
-        return base_socket(self.refined)
-
-    @property
-    def members(self) -> dict[RnaPath, Value]:
-        """Interface members by path in write order: subtype, dimensions, finite bounds, default, and socket attributes."""
-        kind = self.refined
-        base = base_socket(kind)
-        properties = kind.bl_rna.properties
-        limited = self.min_value is not None or self.max_value is not None
-        match catch(properties.__getitem__, exception=KeyError)("default_value").to_option() if kind is not base or limited else NOTHING:
-            case Some(bpy.types.FloatProperty() | bpy.types.IntProperty() as prop):
-                bounded = limited or prop.hard_min > -SINGLE_MAX or prop.hard_max < SINGLE_MAX
-                subtype = None if kind is base or prop.subtype in {"NONE", "UNSIGNED"} else prop.subtype
-                dimensions = prop.array_length if kind is not base and prop.is_array else None
-                low, high = (prop.hard_min, prop.hard_max) if bounded else (None, None)
-            case Some(bpy.types.StringProperty(subtype=value)):
-                subtype, dimensions, low, high = None if value == "NONE" else value, None, None, None
-            case _:
-                subtype, dimensions, low, high = None, None, None, None
-        overrides = {
-            "min_value": low if self.min_value is None else self.min_value,
-            "max_value": high if self.max_value is None else self.max_value,
-            "hide_value": True if self.hide_value is None and self.default_input not in {None, "VALUE"} else self.hide_value,
-        }
-        return {
-            (name,): value
-            for name, value in {"subtype": subtype, "dimensions": dimensions, **msgspec.structs.asdict(self), **overrides}.items()
-            if name not in {"key", "kind", "name", "description", "items", "settings"} and value is not None
-        } | dict(self.settings)
 
     @classmethod
     def of(cls, key: Key, annotation: object, default: Value | Enum = None, /, *, metadata: Iterable[object] = ()) -> Option[Self]:
@@ -167,5 +108,70 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
             case _:
                 return NOTHING
 
+    @property
+    def title(self) -> str:
+        """Stated name, else the key's display name."""
+        return bpy.path.display_name(self.key) if self.name is None else self.name
+
+    @property
+    def stock(self) -> Option[StockInput]:
+        """Stock node input the socket takes its declaration from, Nothing for a stated class."""
+        return option.of_optional(try_downcast(StockInput, self.kind))
+
+    @property
+    def refined(self) -> type[bpy.types.NodeSocket]:
+        """Concrete socket class or static template type before resolution."""
+        return template_kind(self.kind) if isinstance(self.kind, StockInput) else self.kind
+
+    @property
+    def base(self) -> type[bpy.types.NodeSocket]:
+        """Base socket class an interface item takes as its socket type."""
+        return base_socket(self.refined)
+
+    @property
+    def members(self) -> dict[RnaPath, Value]:
+        """Interface members by path in write order: subtype, dimensions, finite bounds, default, and socket attributes."""
+        kind = self.refined
+        base = base_socket(kind)
+        properties = kind.bl_rna.properties
+        limited = self.min_value is not None or self.max_value is not None
+        match catch(properties.__getitem__, exception=KeyError)("default_value").to_option() if kind is not base or limited else NOTHING:
+            case Some(bpy.types.FloatProperty() | bpy.types.IntProperty() as prop):
+                bounded = limited or prop.hard_min > -SINGLE_MAX or prop.hard_max < SINGLE_MAX
+                subtype = None if kind is base or prop.subtype in {"NONE", "UNSIGNED"} else prop.subtype
+                dimensions = prop.array_length if kind is not base and prop.is_array else None
+                low, high = (prop.hard_min, prop.hard_max) if bounded else (None, None)
+            case Some(bpy.types.StringProperty(subtype=value)):
+                subtype, dimensions, low, high = None if value == "NONE" else value, None, None, None
+            case _:
+                subtype, dimensions, low, high = None, None, None, None
+        overrides = {
+            "min_value": low if self.min_value is None else self.min_value,
+            "max_value": high if self.max_value is None else self.max_value,
+            "hide_value": True if self.hide_value is None and self.default_input not in {None, "VALUE"} else self.hide_value,
+        }
+        return {
+            (name,): value
+            for name, value in {"subtype": subtype, "dimensions": dimensions, **msgspec.structs.asdict(self), **overrides}.items()
+            if name not in {"key", "kind", "name", "description", "items", "settings"} and value is not None
+        } | dict(self.settings)
+
+    def resolved(self, specs: Mapping[StockInput, StockSpec], /) -> "Socket":
+        """Applies native defaults to the socket while preserving explicit overrides."""
+        match specs.get(self.kind) if isinstance(self.kind, StockInput) else None:
+            case StockSpec() as spec:
+                return msgspec.structs.replace(
+                    self,
+                    kind=spec.kind,
+                    description=self.description or spec.description,
+                    min_value=spec.min_value if self.min_value is None else self.min_value,
+                    max_value=spec.max_value if self.max_value is None else self.max_value,
+                    default_value=spec.default_value if self.default_value is None else self.default_value,
+                )
+            case None:
+                return self
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Socket"]

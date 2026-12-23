@@ -19,6 +19,8 @@ from rasm.nodes.trees.editing import group_tree
 from rasm.nodes.trees.links import SocketAddress
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type InterfaceItem = bpy.types.NodeTreeInterfaceSocket | bpy.types.NodeTreeInterfacePanel
 
 
@@ -121,9 +123,14 @@ class InterfaceKeys(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         self.tree[self.slot] = [{"key": key, "identifier": identifier} for key, identifier in items.items()]
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def grouped_value(namespace: str, tree: bpy.types.NodeTree, node: bpy.types.Node, key: Key) -> Outcome[Value]:
     """Reads a group node input value by its group's interface item key."""
     return InterfaceKeys.of(tree, namespace).node_socket(node, key).bind(lambda held: Descriptor.resolve(held, ("default_value",), bpy.types.Property).map(lambda descriptor: descriptor.read(held)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["InterfaceItem", "InterfaceKeys", "grouped_value"]

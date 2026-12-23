@@ -27,7 +27,11 @@ from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.geometry.frames import Raster
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type StageTarget = tuple[tuple[bpy.types.CompositorNodeGroup, ...], CompositorEffect, Entry[StagedEffect], Mapping[tuple[bpy.types.CompositorNodeGroup, ...], tuple[Key, ...]]]
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def preview_stack(
@@ -102,5 +106,7 @@ def stack_stages(stacking: LayerStackService, tree: bpy.types.NodeTree) -> Outco
 
     return stacking.read(tree).bind(lambda record: accumulated(map(targets, record.layers))).map(lambda layers: tuple(itertools.chain.from_iterable(layers)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["StageTarget", "preview_stack", "stack_stages"]

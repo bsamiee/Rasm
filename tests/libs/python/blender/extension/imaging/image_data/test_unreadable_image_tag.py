@@ -8,6 +8,8 @@ from rasm.image_data.sources.tags import ImageTag
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_corrupt_file_has_no_color_tag_until_native_reload_decodes_it(tmp_path: Path) -> None:
     """A failed decode must leave color metadata unavailable until reload."""

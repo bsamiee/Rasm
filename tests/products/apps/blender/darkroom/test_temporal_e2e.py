@@ -36,7 +36,7 @@ class _CaptureRecord(TypedDict):
     attributes: dict[str, object]
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 @pytest.mark.enable_socket

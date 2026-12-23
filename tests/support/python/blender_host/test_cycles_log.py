@@ -2,6 +2,8 @@
 
 from rasm.blender_host.bench.cycles_log import CyclesMetrics, parse_cycles_log
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_cycles_log_uses_the_final_view_timing_and_ignores_non_device_peaks() -> None:
     """A view layer's footer and sample average describe its final view."""

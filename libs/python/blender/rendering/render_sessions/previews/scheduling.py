@@ -22,6 +22,8 @@ from rasm.render_sessions.capture.results import INTERMEDIATES
 from rasm.render_sessions.previews.pending import Feed, PENDING, PendingPreviews, PreviewJob
 from rasm.render_sessions.previews.revisions import REVISIONS
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class PreviewBudget(bpy.types.PropertyGroup):
     """Preview renders allowed per step and time before starting another one."""
@@ -167,5 +169,7 @@ class PreviewFeed(msgspec.Struct, frozen=True, kw_only=True):
             PreviewQueue.arm(identity, backlog)
             yield ()
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["PreviewBudget", "PreviewFeed", "PreviewQueue"]

@@ -21,6 +21,8 @@ from rasm.render_jobs.queues.inventory import RENDER_QUEUE_DECODER, RenderQueue,
 from rasm.render_jobs.queues.leases import leased, locked
 from rasm.render_jobs.queues.progress import Ending, Progress, PROGRESS_DECODER
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class RunFile(StrEnum):
     """Run file suffix after the key of the plan or queue it belongs to."""
@@ -187,5 +189,7 @@ class QueueFiles(msgspec.Struct, frozen=True, kw_only=True):
             else Ok(None)
         )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["QueueFiles", "RunFile"]

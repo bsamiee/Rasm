@@ -19,6 +19,8 @@ from rasm.datablocks.rna.enums import choices
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 class _CallbackHost(bpy.types.PropertyGroup):
     """Property group exercising static positional-only update callbacks and dynamic enum string interning."""
@@ -27,6 +29,9 @@ class _CallbackHost(bpy.types.PropertyGroup):
     dynamic: Annotated[str, bpy.props.EnumProperty(items=(("INIT", "Init", "", "NONE", 0),))]
     counter: Annotated[int, bpy.props.IntProperty(default=0, min=-5, max=20)]
     flag: Annotated[bool, bpy.props.BoolProperty(default=False)]
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_hosted_callbacks_enforce_arity_and_intern_dynamic_enum_strings(registered: Registered, scene: bpy.types.Scene) -> None:

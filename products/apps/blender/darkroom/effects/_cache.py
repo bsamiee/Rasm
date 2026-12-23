@@ -14,7 +14,7 @@ from rasm.addons.registration.resources import Resource
 from rasm.records.faults import Outcome
 from rasm.records.stores import ContentHash
 
-# --- [RESOURCES] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 PLANES: Resource[LRUCache[ContentHash, NDArray[numpy.float64]]] = Resource(made=lambda _: nullcontext(LRUCache(256 * 1024**2, getsizeof=lambda plane: plane.nbytes)), file_scoped=True)
 

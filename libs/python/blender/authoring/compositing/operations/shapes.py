@@ -24,6 +24,17 @@ from rasm.rasters.geometry.arithmetic import periodic, WaveProfile
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+WAVE_PROFILE: Final = Descriptor.of(bpy.types.ShaderNodeTexWave, ("wave_profile",), bpy.types.EnumProperty).prop
+PROFILE_SOCKET: Final = Socket(
+    key="profile", kind=bpy.types.NodeSocketMenu, description="Periodic profile of each cycle", default_value=WAVE_PROFILE.enum_items[WAVE_PROFILE.default].name, items=MenuItems.of(WAVE_PROFILE).items
+)
+STEPS_SOCKET: Final = Socket(key="steps", kind=bpy.types.NodeSocketInt, description="Levels each cycle holds past its first, continuous at 0 and a square wave at 1 over Saw", min_value=0)
+PROFILE: Final = Interface(inputs=(PROFILE_SOCKET, STEPS_SOCKET))
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Join(Enum):
     """Smooth boolean of two regions, valued by signs and width Math operation."""
@@ -32,14 +43,6 @@ class Join(Enum):
     UNION = (1.0, 1.0, "MAXIMUM")
     DIFFERENCE = (-1.0, 1.0, None)
     INTERSECTION = (-1.0, -1.0, "MINIMUM")
-
-
-WAVE_PROFILE: Final = Descriptor.of(bpy.types.ShaderNodeTexWave, ("wave_profile",), bpy.types.EnumProperty).prop
-PROFILE_SOCKET: Final = Socket(
-    key="profile", kind=bpy.types.NodeSocketMenu, description="Periodic profile of each cycle", default_value=WAVE_PROFILE.enum_items[WAVE_PROFILE.default].name, items=MenuItems.of(WAVE_PROFILE).items
-)
-STEPS_SOCKET: Final = Socket(key="steps", kind=bpy.types.NodeSocketInt, description="Levels each cycle holds past its first, continuous at 0 and a square wave at 1 over Saw", min_value=0)
-PROFILE: Final = Interface(inputs=(PROFILE_SOCKET, STEPS_SOCKET))
 
 
 class Bounded(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -81,6 +84,11 @@ class Bounded(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return type(self)(distance=abs(self.distance + half) - half, width=half * 2.0)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [ROTATION]
+
+
 def rotated(direction: Expr, angle: Scalar, *, axis: Literal["X_AXIS", "Y_AXIS", "Z_AXIS"] = "Z_AXIS", inverted: bool = False) -> Expr:
     """Turns a vector about one axis through Vector Rotate, clockwise when inverted."""
     return Expr(
@@ -95,6 +103,9 @@ def rotated(direction: Expr, angle: Scalar, *, axis: Literal["X_AXIS", "Y_AXIS",
 def turned(frame: FrameSpace, origin: Expr, angle: Scalar) -> Expr:
     """Returns the frame position about an origin in frame fractions, turned back through angle."""
     return rotated(frame.point - origin * frame.extent, angle, inverted=True)
+
+
+# --- [REGIONS]
 
 
 def box(point: Expr, width: Expr, height: Expr, roundness: Expr) -> Bounded:
@@ -208,6 +219,9 @@ def coverage(distance: Scalar, width: Option[Scalar], softness: Scalar, pixel: S
     return width.map(lambda bound: math("MINIMUM", ramp, math("MULTIPLY_ADD", growth, 2.0, bound) / span)).default_value(ramp)
 
 
+# --- [PROFILES]
+
+
 def linear(local: Expr, length: Expr, sweep: Expr) -> Expr:
     """Parameter across X over `length`, swept back into chevrons along Y by `sweep`."""
     return (local["X"] - abs(local["Y"]) * sweep) / length
@@ -242,6 +256,8 @@ def profiled(read: Callable[[Socket], Expr], cycles: tuple[Expr, *tuple[Expr, ..
     waves = menus(read(PROFILE_SOCKET), {items[profile]: tuple(periodic(profile, cycle, EXPRESSIONS) for cycle in cycles) for profile in get_args(WaveProfile.__value__)})
     return tuple(switched(steps, wave, math("MINIMUM", math("FLOOR", wave * (steps + 1.0)) / steps, 1.0)) for wave in waves)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
     "PROFILE",

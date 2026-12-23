@@ -10,7 +10,7 @@ from .modules import Module
 from .rules import Rule
 from .traversal import descended, evaluated, walked
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorSilencedParameter(Rule):

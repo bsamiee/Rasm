@@ -8,11 +8,16 @@ import PyOpenColorIO
 from rasm.rasters.color.authoring import ConfigBuild
 from rasm.testing.outcomes import settled
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 def _lut_view(name: str, gamma: float) -> PyOpenColorIO.ViewTransform:
     table = PyOpenColorIO.Lut3DTransform(gridSize=5)
     table.setData(numpy.power(table.getData(), gamma))
     return PyOpenColorIO.ViewTransform(PyOpenColorIO.REFERENCE_SPACE_SCENE, name=name, fromReference=PyOpenColorIO.GroupTransform([table]))
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_staged_extracts_inline_luts_to_clf_filters_inactive_families_and_evaluates_identically(ocio_config: PyOpenColorIO.Config, tmp_path: pathlib.Path) -> None:

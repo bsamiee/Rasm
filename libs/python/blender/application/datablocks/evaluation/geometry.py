@@ -18,6 +18,8 @@ from rasm.records.faults import Fault, Outcome
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class AttributeColumn(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Detached attribute in its native domain and value order."""
@@ -77,76 +79,7 @@ class Geometry(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     matrix_world: tuple[tuple[float, ...], ...] | None = None
 
 
-def _bulk[T: numpy.float32 | numpy.int32 | numpy.bool_, V](data: "bpy.types.bpy_prop_collection[V]", member: str, dtype: type[T], /, shape: tuple[int, ...] = ()) -> NDArray[T]:
-    values = numpy.empty((len(data), *shape), dtype=dtype)
-    data.foreach_get(member, values.reshape(-1))
-    return values
-
-
-def attribute_values(attribute: bpy.types.Attribute, /) -> NDArray[numpy.float32 | numpy.int32 | numpy.bool_]:
-    """Copies a numeric attribute in RNA's scalar format, with matrix rows in NumPy axis order."""
-    definition = attribute.bl_rna.properties["data"]
-    element = definition.fixed_type if isinstance(definition, bpy.types.CollectionProperty) else None
-    member = next((prop for prop in (() if element is None else element.properties) if isinstance(prop, bpy.types.FloatProperty | bpy.types.IntProperty | bpy.types.BoolProperty)), None)
-    if member is None:
-        raise TypeError(attribute.data_type)
-    shape = tuple(filter(None, member.array_dimensions))
-    values = _bulk(getattr(attribute, definition.identifier), member.identifier, DTYPES[type(member)], shape)
-    return values.swapaxes(-1, -2) if len(shape) == 2 else values
-
-
-def attribute_columns(
-    owner: bpy.types.Mesh | bpy.types.PointCloud | bpy.types.Curves | bpy.types.GreasePencil | bpy.types.GreasePencilDrawing, /, names: Iterable[str] | None = None
-) -> tuple[AttributeColumn, ...]:
-    """Copies all available attributes, or distinct named attributes in requested order."""
-    attributes = owner.attributes
-    return tuple(
-        AttributeColumn(
-            name=attribute.name,
-            domain=attribute.domain,
-            data_type=attribute.data_type,
-            values=tuple(value.value for value in attribute.data) if isinstance(attribute, bpy.types.StringAttribute) else attribute_values(attribute),
-        )
-        for attribute in (attributes if names is None else map(attributes.get, dict.fromkeys(names)))
-        if attribute is not None
-    )
-
-
-def _mesh(mesh: bpy.types.Mesh, names: tuple[str, ...], /) -> MeshGeometry:
-    corners = mesh.loops
-    faces = mesh.polygons
-    offsets = numpy.empty(len(faces) + 1, dtype=numpy.int32)
-    faces.foreach_get("loop_start", offsets[:-1])
-    offsets[-1] = len(corners)
-    return MeshGeometry(
-        positions=_bulk(mesh.vertices, "co", numpy.float32, (3,)),
-        edges=_bulk(mesh.edges, "vertices", numpy.int32, (2,)),
-        corner_vertices=_bulk(corners, "vertex_index", numpy.int32),
-        corner_edges=_bulk(corners, "edge_index", numpy.int32),
-        face_offsets=offsets,
-        face_materials=_bulk(faces, "material_index", numpy.int32),
-        materials=tuple(IdName.of(material) if material is not None else None for material in mesh.materials),
-        attributes=attribute_columns(mesh, names),
-    )
-
-
-def _curves(curves: bpy.types.Curves, names: tuple[str, ...], /) -> CurvesGeometry:
-    return CurvesGeometry(
-        positions=_bulk(curves.position_data, "vector", numpy.float32, (3,)),
-        curve_offsets=_bulk(curves.curve_offset_data, "value", numpy.int32),
-        materials=tuple(IdName.of(material) if material is not None else None for material in curves.materials),
-        attributes=attribute_columns(curves, names),
-    )
-
-
-def evaluated_geometry[T](source: bpy.types.Object, depsgraph: bpy.types.Depsgraph, read: Callable[[bpy.types.Object, bpy.types.GeometrySet], T], /) -> Outcome[T]:
-    """Copies values from evaluated geometry while its geometry set stays alive."""
-    try:
-        evaluated = (source.original or source).evaluated_get(depsgraph)
-        held = evaluated.evaluated_geometry()
-        return Ok(read(evaluated, held))
-    except (KeyError, ReferenceError, RuntimeError, TypeError) as error:
-        return Error(Fault.of(HostReason.REFUSED, source, error))
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def geometry(
@@ -200,5 +133,79 @@ def geometry(
 
     return evaluated_geometry(source, depsgraph, lambda evaluated, held: project(held, matrix_rows(evaluated.matrix_world)))
 
+
+def _mesh(mesh: bpy.types.Mesh, names: tuple[str, ...], /) -> MeshGeometry:
+    corners = mesh.loops
+    faces = mesh.polygons
+    offsets = numpy.empty(len(faces) + 1, dtype=numpy.int32)
+    faces.foreach_get("loop_start", offsets[:-1])
+    offsets[-1] = len(corners)
+    return MeshGeometry(
+        positions=_bulk(mesh.vertices, "co", numpy.float32, (3,)),
+        edges=_bulk(mesh.edges, "vertices", numpy.int32, (2,)),
+        corner_vertices=_bulk(corners, "vertex_index", numpy.int32),
+        corner_edges=_bulk(corners, "edge_index", numpy.int32),
+        face_offsets=offsets,
+        face_materials=_bulk(faces, "material_index", numpy.int32),
+        materials=tuple(IdName.of(material) if material is not None else None for material in mesh.materials),
+        attributes=attribute_columns(mesh, names),
+    )
+
+
+def _curves(curves: bpy.types.Curves, names: tuple[str, ...], /) -> CurvesGeometry:
+    return CurvesGeometry(
+        positions=_bulk(curves.position_data, "vector", numpy.float32, (3,)),
+        curve_offsets=_bulk(curves.curve_offset_data, "value", numpy.int32),
+        materials=tuple(IdName.of(material) if material is not None else None for material in curves.materials),
+        attributes=attribute_columns(curves, names),
+    )
+
+
+def evaluated_geometry[T](source: bpy.types.Object, depsgraph: bpy.types.Depsgraph, read: Callable[[bpy.types.Object, bpy.types.GeometrySet], T], /) -> Outcome[T]:
+    """Copies values from evaluated geometry while its geometry set stays alive."""
+    try:
+        evaluated = (source.original or source).evaluated_get(depsgraph)
+        held = evaluated.evaluated_geometry()
+        return Ok(read(evaluated, held))
+    except (KeyError, ReferenceError, RuntimeError, TypeError) as error:
+        return Error(Fault.of(HostReason.REFUSED, source, error))
+
+
+def attribute_columns(
+    owner: bpy.types.Mesh | bpy.types.PointCloud | bpy.types.Curves | bpy.types.GreasePencil | bpy.types.GreasePencilDrawing, /, names: Iterable[str] | None = None
+) -> tuple[AttributeColumn, ...]:
+    """Copies all available attributes, or distinct named attributes in requested order."""
+    attributes = owner.attributes
+    return tuple(
+        AttributeColumn(
+            name=attribute.name,
+            domain=attribute.domain,
+            data_type=attribute.data_type,
+            values=tuple(value.value for value in attribute.data) if isinstance(attribute, bpy.types.StringAttribute) else attribute_values(attribute),
+        )
+        for attribute in (attributes if names is None else map(attributes.get, dict.fromkeys(names)))
+        if attribute is not None
+    )
+
+
+def attribute_values(attribute: bpy.types.Attribute, /) -> NDArray[numpy.float32 | numpy.int32 | numpy.bool_]:
+    """Copies a numeric attribute in RNA's scalar format, with matrix rows in NumPy axis order."""
+    definition = attribute.bl_rna.properties["data"]
+    element = definition.fixed_type if isinstance(definition, bpy.types.CollectionProperty) else None
+    member = next((prop for prop in (() if element is None else element.properties) if isinstance(prop, bpy.types.FloatProperty | bpy.types.IntProperty | bpy.types.BoolProperty)), None)
+    if member is None:
+        raise TypeError(attribute.data_type)
+    shape = tuple(filter(None, member.array_dimensions))
+    values = _bulk(getattr(attribute, definition.identifier), member.identifier, DTYPES[type(member)], shape)
+    return values.swapaxes(-1, -2) if len(shape) == 2 else values
+
+
+def _bulk[T: numpy.float32 | numpy.int32 | numpy.bool_, V](data: "bpy.types.bpy_prop_collection[V]", member: str, dtype: type[T], /, shape: tuple[int, ...] = ()) -> NDArray[T]:
+    values = numpy.empty((len(data), *shape), dtype=dtype)
+    data.foreach_get(member, values.reshape(-1))
+    return values
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["AttributeColumn", "CurvesGeometry", "Geometry", "GeometryInstances", "MeshGeometry", "PointGeometry", "attribute_columns", "attribute_values", "evaluated_geometry", "geometry"]

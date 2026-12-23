@@ -22,6 +22,8 @@ from rasm.textures.synthesis.plans import PatchPlan
 from rasm.textures.synthesis.sampling import field_sampler, footprint_kernel, periodic_repeats, pixel_batches, pixel_coordinates, pixel_grid, rotate_tangents, weighted_mean, weighted_mode
 from rasm.textures.synthesis.seams import cut, feathered_plan, level_heights
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type _Match = tuple[tuple[bool, int, float], Placement, Mask, FloatPlane, FloatPlane, Phase, FloatPlane]
 
 
@@ -317,6 +319,9 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
         return Ok(feathered_plan(result, captures, relief, requested, pinned | retained, self.feather))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def _patch_origins(target: Raster, patch_shape: tuple[int, int], overlap: float, generator: numpy.random.Generator) -> Iterator[tuple[int, int]]:
     shape, patch = numpy.asarray(target.shape), numpy.asarray(patch_shape)
     counts = numpy.ceil(shape / numpy.maximum(1.0, patch * (1.0 - overlap))).astype(numpy.intp)
@@ -338,5 +343,7 @@ def _block_tiles[T: numpy.float32 | numpy.float64 | numpy.int32 | numpy.bool](pl
     padded = numpy.pad(plane, ((0, (-rows) % size), (0, (-columns) % size), *((0, 0),) * len(channels)))
     return padded.reshape(padded.shape[0] // size, size, padded.shape[1] // size, size, *channels).swapaxes(1, 2).reshape(-1, size**2, *channels)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Synthesis"]

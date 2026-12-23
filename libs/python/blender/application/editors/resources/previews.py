@@ -17,6 +17,8 @@ from rasm.editors.resources.theme import Checker, Metrics
 from rasm.editors.screens.regions import redrawn
 from rasm.records.faults import Fault, Outcome
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class PreviewKey(msgspec.Struct, frozen=True, kw_only=True):
     """Key, tile side in pixels, and checker of a drawn tile."""
@@ -49,8 +51,6 @@ class PreviewKey(msgspec.Struct, frozen=True, kw_only=True):
 
 class Previews:
     """Preview collection of one extension and the finished request per slot, pixelless requests included."""
-
-    # --- [STATE]
 
     __slots__ = ("_serials", "collection", "held")
 
@@ -109,6 +109,9 @@ class Previews:
                 return Ok(None)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def filled_u8(preview: bpy.types.ImagePreview, rgba_u8: NDArray[numpy.uint8], /) -> None:
     """Writes bottom-first premultiplied RGBA into both native 8-bit preview buffers."""
     height, width, _ = rgba_u8.shape
@@ -128,6 +131,10 @@ def _previews(_identity: object, /) -> Generator[Previews]:
         yield Previews(collection)
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 PREVIEWS: Final = Resource(made=_previews)
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["PREVIEWS", "PreviewKey", "filled_u8"]

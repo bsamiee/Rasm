@@ -39,6 +39,8 @@ from rasm.render_sessions.staging.replay import Replay
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class _StagedJob:
     """Prepares a frame range and replays its captured passes through one native render."""
@@ -203,5 +205,7 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
 
         return call.selected_layer(scene).bind(scoped)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["StagedRender"]

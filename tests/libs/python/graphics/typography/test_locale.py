@@ -11,11 +11,11 @@ from rasm.typography.faces.layout import Ligatures, Single
 from rasm.typography.outlines.paths import bounds, pieces
 from rasm.typography.rules.locale import Locale
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 NASKH = Face(family="Probe", style="Regular", genre=TextNaskh())
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_locale_derives_the_six_signs_persian_dimensions_need(rebuilt: functools.partial[Source], outers: Callable[[Source, str], tuple[tuple[float, float], ...]]) -> None:

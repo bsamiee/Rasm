@@ -62,7 +62,7 @@ def _looped(target: Expression, sequence: Expression, /) -> tuple[tuple[Expressi
     return ((sequence, found := value_type(sequence)), *_unpacked(target, _element(found)))
 
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorIteratedAbsence(Rule):

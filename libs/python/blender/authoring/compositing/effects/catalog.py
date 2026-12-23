@@ -36,6 +36,8 @@ from rasm.records.faults import accumulated, Fault, joined, Outcome, paired, Rea
 from rasm.render_outputs.framing.overscan import FrameSize
 from rasm.scene_editing.cameras import settings
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Owned(msgspec.Struct, frozen=True, kw_only=True):
     """Entry whose group holds the ownership mark of an offered effect."""
@@ -47,13 +49,11 @@ class Owned(msgspec.Struct, frozen=True, kw_only=True):
 class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Scene effects in editing order, with exclusive ranks, pinned groups and stage boundaries."""
 
-    # --- [STATE]
-
     phases: tuple[Phase, ...]
     pinned: tuple[Pinned, ...] = ()
     borders: tuple[StageBorder, ...] = ()
 
-    # --- [OFFERED_ROWS]
+    # --- [EFFECTS]
 
     @cached_property
     def rows(self) -> tuple[CompositorEffect, ...]:
@@ -248,7 +248,7 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return self.found(identity, scene, name).bind(removed_entry)
 
-    # --- [SCENE_SETTINGS]
+    # --- [RECONCILIATION]
 
     def release(self, identity: Identity, scene: bpy.types.Scene, row: CompositorEffect, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
         """Restores held scene settings and prior camera values left unchanged, reapplying camera holds of remaining effects."""
@@ -267,8 +267,6 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 else released
             )
             return retained(camera_values, rollback, scope)
-
-    # --- [REFRESHING]
 
     def refreshed(self, identity: Identity, scene: bpy.types.Scene) -> Outcome[bool]:
         """Separates per-entry groups, places missing pinned entries, and releases stale holds, answering whether an entry changed."""
@@ -313,5 +311,7 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
         )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["EffectCatalog", "Owned"]

@@ -30,13 +30,13 @@ from rasm.render_sessions.previews.revisions import REVISIONS
 from rasm.render_sessions.tiles.rendering import Tiled, TilePlan, TileRenderer
 from rasm.render_sessions.tiles.sources import effect_preview, EffectPreview, prepare_proxy, Proxy
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type TileSlot = tuple[Handle[bpy.types.Scene], PreviewPriority, Hashable]
-
-
 type FrameContext = tuple[Snapshot, DisplayView, float | None, float, ContentHash | None, int]
-
-
 type RequestedTile = tuple[TileSlot, int, EffectScale, Option[Region], object, TilePlan, FrameContext]
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def schedule_tiles(tiles: TileRenderer, identity: Identity, /) -> Outcome[tuple[PreviewJob, ...]]:
@@ -158,5 +158,7 @@ def schedule_tiles(tiles: TileRenderer, identity: Identity, /) -> Outcome[tuple[
     failed = tuple(job_item for _, jobs in results for job_item in jobs)
     return (joined(lambda _erased, staged: scheduled(plans, staged), erased, lighting.prepared()) if plans else erased.map(lambda _: ())).map(lambda jobs: (*jobs, *failed))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

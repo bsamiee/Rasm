@@ -13,6 +13,8 @@ from wakepy import keep
 
 from rasm.records.faults import Fault, Outcome, paired, Reason
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def awake[T](operation: Callable[[], Outcome[T]], /) -> Outcome[T]:
     """Runs operation while wakepy's `keep.running` mode holds off system sleep, the display free to sleep, a mode failing to activate running nothing."""
@@ -33,5 +35,7 @@ def shutdown() -> Outcome[None]:
         return Error(Fault.of(Reason.FAILED, shlex.join(argv), error))
     return Ok(None)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["awake", "shutdown"]

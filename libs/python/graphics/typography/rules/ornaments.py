@@ -16,7 +16,7 @@ lazy from ..faces.glyphs import Glyph, Ornament, Point, Source
 lazy from ..faces.names import GlyphName
 lazy from ..outlines import paths
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Ornaments(measures.Rule, frozen=True, kw_only=True):

@@ -22,7 +22,7 @@ from rasm.rasters.geometry.panoramas import PanoramaView
 from rasm.records.faults import Outcome
 from rasm.records.fields import Case, Frozen
 
-type Finding = Reversed | Skewed | Wide | Clipped
+# --- [VALUES] ---------------------------------------------------------------------------
 
 COLORCHECKER_CLASSIC_ILLUMINANT: Final[tuple[float, float]] = (0.345702914918791, 0.358538596679933)
 
@@ -111,6 +111,8 @@ SPYDERCHECKR_24_PATCHES: Final[tuple[tuple[str, tuple[float, float, float]], ...
     ("E6 (Black 2)", (0.0248551698, 0.0258980980, 0.0222499522)),
 )
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 # --- [CHARTS]
 
 
@@ -168,7 +170,21 @@ class PublishedChart(IntEnum):
         )
 
 
+PUBLISHED_CHARTS: Final[Mapping[PublishedChart, ChartData]] = MappingProxyType({
+    PublishedChart.COLORCHECKER_CLASSIC: ChartData(
+        name="ColorChecker24 - After November 2014", patches=COLORCHECKER_CLASSIC_NAMES, xyy=COLORCHECKER_CLASSIC_XYY, illuminant=COLORCHECKER_CLASSIC_ILLUMINANT
+    ),
+    PublishedChart.SPYDERCHECKR_24: ChartData(
+        name="SpyderCheckr 24",
+        patches=tuple(name for name, _ in SPYDERCHECKR_24_PATCHES),
+        xyy=xyz_to_xyy(numpy.array(tuple(row for _, row in SPYDERCHECKR_24_PATCHES), dtype=numpy.float64)),
+        illuminant=D50_ILLUMINANT_XY,
+    ),
+})
+
 # --- [PLACEMENT]
+
+type Finding = Reversed | Skewed | Wide | Clipped
 
 
 class Reversed(Case, frozen=True, kw_only=True):
@@ -300,17 +316,7 @@ class ChartPlacement(msgspec.Struct, frozen=True, kw_only=True):
         return msgspec.structs.replace(self, quad=option.of_optional(self.panorama).map(lambda panorama: Quad.of(panorama.to_panorama(quad.samples))).default_value(quad))
 
 
-PUBLISHED_CHARTS: Final[Mapping[PublishedChart, ChartData]] = MappingProxyType({
-    PublishedChart.COLORCHECKER_CLASSIC: ChartData(
-        name="ColorChecker24 - After November 2014", patches=COLORCHECKER_CLASSIC_NAMES, xyy=COLORCHECKER_CLASSIC_XYY, illuminant=COLORCHECKER_CLASSIC_ILLUMINANT
-    ),
-    PublishedChart.SPYDERCHECKR_24: ChartData(
-        name="SpyderCheckr 24",
-        patches=tuple(name for name, _ in SPYDERCHECKR_24_PATCHES),
-        xyy=xyz_to_xyy(numpy.array(tuple(row for _, row in SPYDERCHECKR_24_PATCHES), dtype=numpy.float64)),
-        illuminant=D50_ILLUMINANT_XY,
-    ),
-})
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
     "COLORCHECKER_CLASSIC_ILLUMINANT",

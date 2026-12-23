@@ -4,6 +4,8 @@ import bpy
 
 from rasm.nodes.expressions.terms import Expr
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def geometry_mask(name: str, /) -> Expr:
     """Reads the scalar value of a geometry attribute, with zero for a missing attribute."""
@@ -25,5 +27,7 @@ def transport_inputs(prefix: str, /) -> dict[str, Expr]:
     }
     return {port: geometry_mask(f"{prefix}_{field}") for port, field in fields.items()} | {"flow_direction": geometry_mask(f"{prefix}_direction").at("Vector", bpy.types.NodeSocketVector)}
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["geometry_mask", "transport_inputs"]

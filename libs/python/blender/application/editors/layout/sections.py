@@ -32,6 +32,12 @@ from rasm.editors.layout.stores import Replacement, Store
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import label
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+DEFAULT_CONTEXT: Final = msgspec.convert(bpy.app.translations.contexts.default, str)
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Holders = Callable[[Struct, bpy.types.Context], tuple[Struct, ...]]
 type StoreDraws = tuple[RowDraw, Callable[[RowDraw], RowDraw]]
 
@@ -53,9 +59,6 @@ class Container(Protocol):
     def children(self) -> tuple[RowContent, ...]:
         """Rows the declaration holds."""
         ...
-
-
-DEFAULT_CONTEXT: Final = msgspec.convert(bpy.app.translations.contexts.default, str)
 
 
 class Items(msgspec.Struct, frozen=True, kw_only=True):
@@ -224,6 +227,9 @@ class SectionDraws:
     present: Callable[[bpy.types.Context], bool]
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def draw_holders(reach: Holders, draw: RowDraw, absent: RowDraw | None, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context, /) -> None:
     """Draws over the reached holders or draws the absence content over the original holder."""
     match reach(holder, context):
@@ -270,15 +276,9 @@ def stored(store: Store, identity: Identity) -> Outcome[StoreDraws]:
     return host.bind(bound)
 
 
-# --- [WALKS]
-
-
 def sections_in(rows: Iterable[object]) -> Iterator[Section]:
     """Yields each section before its descendants."""
     return (found for row in rows for found in chain((row,) if isinstance(row, Section) else (), sections_in(row.children) if isinstance(row, Container) else ()))
-
-
-# --- [FIELDS]
 
 
 def field_rows(struct: type[Struct], key: Key, replacements: Mapping[str, Replacement] = MappingProxyType({})) -> tuple[RowContent, ...]:
@@ -309,13 +309,12 @@ def customized(struct: type[Struct], layout: bpy.types.UILayout, holder: Struct,
     seq.iter(lambda member: rna_prop_ui.draw(layout, context, member, struct))(context_path(holder).to_list())
 
 
-# --- [HOLDERS]
-
-
 def held_structs[P: bpy.types.Property](bound: ResolvedMember[P], holder: Struct, context: bpy.types.Context) -> tuple[Struct, ...]:
     """Struct the bound pointer reaches from the holder, or each item of the bound collection."""
     found = bound.at(holder, context).bind(lambda at: struct_at(at[0], at[1:])).to_optional()
     return tuple(found) if is_collection(found) else () if found is None else (found,)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Items", "Section", "SectionDraws", "Selection", "field_rows"]

@@ -8,6 +8,8 @@ from rasm.lighting.rigs.emitters import LightRole, Point, Spot, Sun
 from rasm.lighting.rigs.layouts import Matched
 from rasm.lighting.rigs.placement import Fixture, Rig
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 RIGS: Final = MappingProxyType({
     "Three-Point": Rig.measured(
         Fixture(role=LightRole.KEY, offset=(1.6, -1.6, 0.30), watts=250.0, side=0.6, temperature=5500.0),
@@ -57,5 +59,6 @@ RIGS: Final = MappingProxyType({
     "Underlight": Rig(color_strength=0.9, distance=2.4, layout=Matched(key=Spot(), softness=0.9, rim=None, fill=math.log2(0.15), tint=(1.0, 0.95, 0.9))),
 })
 
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["RIGS"]

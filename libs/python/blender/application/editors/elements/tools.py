@@ -34,6 +34,8 @@ from rasm.records.fields import label
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Tool[S = None](msgspec.Struct, frozen=True, kw_only=True):
     """Toolbar tool labelled by its key, running an operator, with its icon, key bindings, widget group, cursor drawing, and header settings."""
@@ -58,8 +60,6 @@ class Tool[S = None](msgspec.Struct, frozen=True, kw_only=True):
 class Tools[S = None](msgspec.Struct, frozen=True, kw_only=True):
     """Tools of one toolbar space and context mode, the first after a tool `after` names or at the end, each later tool after its predecessor."""
 
-    # --- [STATE]
-
     space: "rna_enums.SpaceTypeItems"
     tools: tuple[Tool[S], *tuple[Tool[S], ...]]
     mode: Option[str] = NOTHING
@@ -67,14 +67,10 @@ class Tools[S = None](msgspec.Struct, frozen=True, kw_only=True):
     separator: bool = False
     group: bool = False
 
-    # --- [ACTIVATION]
-
     def activation(self, identity: Identity, tool: Tool[S], *, cycle: bool = False, as_fallback: bool = False, while_held: bool = False) -> Placement:
         """Activates the tool persistently or until the trigger is released."""
         target = {"name": identity.name(bpy.types.Operator, tool.key), "space_type": self.space}
         return Placement(bpy.ops.wm.tool_set_by_id_hold, target) if while_held else Placement(bpy.ops.wm.tool_set_by_id, {**target, "cycle": cycle, "as_fallback": as_fallback})
-
-    # --- [REGISTRATION]
 
     def acquisitions(self, identity: Identity) -> Acquisitions:
         """Returns what every tool holds, then the toolbar registration."""
@@ -178,6 +174,9 @@ class Tools[S = None](msgspec.Struct, frozen=True, kw_only=True):
             yield each(placed, zip(tools, names, (None, *names[:-1]), strict=True))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def draw_tool_settings(
     operator: str, draws: tuple[Option[RowDraw], Option[RowDraw], Option[RowDraw]], context: bpy.types.Context, layout: bpy.types.UILayout, tool: bpy.types.WorkSpaceTool, *, extra: bool = False
 ) -> None:
@@ -197,5 +196,7 @@ def draw_tool_settings(
             seq.iter(lambda draw: draw(layout, tool.gizmo_group_properties(tool.widget), context))(widgeted.filter(lambda _: bool(tool.widget)).to_list())
             seq.iter(lambda _: layout.popover(TOPBAR_PT_tool_settings_extra.bl_idname, text="..."))(extras.to_list())
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Tool", "Tools", "draw_tool_settings"]

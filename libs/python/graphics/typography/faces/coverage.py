@@ -7,7 +7,7 @@ import msgspec
 lazy from expression import Option, option
 lazy from fontTools.unicodedata import block
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Excluded(msgspec.Struct, frozen=True, kw_only=True):

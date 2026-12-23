@@ -52,7 +52,7 @@ from .project import Project, project
 from .symbols import resolved
 from .traversal import descended, evaluated, paired, walked
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Module(msgspec.Struct, frozen=True, eq=False, dict=True):

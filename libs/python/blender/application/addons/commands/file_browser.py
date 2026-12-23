@@ -20,6 +20,8 @@ from rasm.records.faults import Fault, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class _Browsed(bpy.types.Operator):
     """Operator a file or folder browser fills, the accepted folder its `directory`."""
@@ -126,6 +128,9 @@ class Save[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
         return (_browser(body, base, _Saving, chosen, opened, native=ExportHelper, members={"filename_ext": property(extension)}, properties={"filter_glob": _globbed(self.extensions), **unchecked}),)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def _browser[T: bpy.types.PropertyGroup, O: bpy.types.Operator](
     body: Body[T],
     base: type[bpy.types.Operator],
@@ -167,5 +172,7 @@ def _present(paths: tuple[Path, ...], /) -> tuple[Path, ...]:
     """Returns the paths that exist, raising on stat refusal."""
     return tuple(path for path in paths if path.exists(follow_symlinks=False))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Folder", "Open", "Save"]

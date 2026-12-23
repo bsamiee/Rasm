@@ -12,6 +12,8 @@ from rasm.render_jobs.queues.progress import Ending, Progress
 from rasm.render_jobs.workers.commands import HostCommands
 from rasm.testing.outcomes import settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_expired_queue_removes_only_its_snapshot_receipts(local_queue: RenderQueue, host: HostCommands, tmp_path: Path) -> None:
     """Pruning one expired run leaves other snapshots and unrelated output intact."""

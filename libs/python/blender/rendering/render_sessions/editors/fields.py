@@ -19,6 +19,8 @@ from rasm.nodes.graphs.content import Content
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.records import item_key
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type FilePath = Annotated[str, msgspec.Meta(min_length=1)]
 
 
@@ -32,6 +34,9 @@ class FieldInfo(msgspec.Struct, frozen=True, kw_only=True):
     def names(self) -> tuple[str, ...]:
         """Field names along the native member path."""
         return tuple(member.__name__ for member in self.lens)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def declared_fields(record: msgspec.Struct, /) -> Mapping[Key, tuple[FieldInfo, object]]:
@@ -106,5 +111,7 @@ def field_numeric(annotation: object, /) -> Option[Callable[[float], Value]]:
         case _:
             return NOTHING
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["FieldInfo", "FilePath", "field_cases"]

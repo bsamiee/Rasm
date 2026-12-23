@@ -17,6 +17,12 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.editors.drawing.rectangles import Rect
 from rasm.editors.resources.theme import Color, display_color, Metrics
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+SHADOW_LEVELS: Final = MappingProxyType({item.identifier: item.value for item in Descriptor.of(bpy.types.ThemeUserInterface, ("text_shadow_type",), bpy.types.EnumProperty).prop.enum_items_static})
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Align(Enum):
     """Label width fraction before its anchor."""
@@ -24,9 +30,6 @@ class Align(Enum):
     START = 0.0
     CENTER = 0.5
     END = 1.0
-
-
-SHADOW_LEVELS: Final = MappingProxyType({item.identifier: item.value for item in Descriptor.of(bpy.types.ThemeUserInterface, ("text_shadow_type",), bpy.types.EnumProperty).prop.enum_items_static})
 
 
 class Shadow(msgspec.Struct, frozen=True, kw_only=True):
@@ -60,6 +63,9 @@ class FontStyle(msgspec.Struct, frozen=True, kw_only=True):
     rotation: float = 0.0
     monochrome: bool = False
     fallback: bool = True
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @contextmanager
@@ -97,5 +103,7 @@ def typeset(metrics: Metrics, style: FontStyle) -> Generator[None]:
     finally:
         blf.disable(font, flags)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Align", "FontStyle", "Shadow"]

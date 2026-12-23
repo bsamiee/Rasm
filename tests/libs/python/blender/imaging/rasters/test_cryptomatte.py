@@ -16,6 +16,8 @@ from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_cryptomatte_clamps_exponents_partitions_views_computes_coverage_and_refuses_bad_manifests(tmp_path: pathlib.Path) -> None:
     """Cryptomatte clamps exponents to [1, 254], splits per-part views, measures areas/fills, and refuses invalid inputs."""

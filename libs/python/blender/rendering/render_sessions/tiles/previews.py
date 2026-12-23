@@ -34,11 +34,13 @@ from rasm.render_sessions.tiles.jobs import schedule_tiles
 from rasm.render_sessions.tiles.rendering import Tiled, TileRenderer, TileState
 from rasm.render_sessions.tiles.sources import EffectPreview, Proxy
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
     """Offer compositor tiles on demand and refresh them as scene content changes."""
 
-    # --- [DEMAND]
+    # --- [PROXIES]
 
     def has_proxy(self, identity: Identity, scene: bpy.types.Scene, /) -> bool:
         """Whether the scene has a captured source render for picture previews."""
@@ -47,6 +49,8 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
     def proxy_key(self, identity: Identity, scene: bpy.types.Scene, /, *, slot: int | None = None) -> Option[ContentHash]:
         """Identity of the captured source and framing, optionally restricted to its native render slot."""
         return option.of_optional(self.states[identity].get(Handle.of(scene))).bind(lambda state: state.proxy).filter(lambda held: slot is None or held.slot == slot).map(lambda held: held.key)
+
+    # --- [PREVIEWS]
 
     def sample(
         self, identity: Identity, scene: bpy.types.Scene, slot: Hashable, record: Tiled, /, *, side: int, scale: EffectScale = EffectScale.BROAD, crop: Option[Region] = NOTHING
@@ -106,11 +110,11 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
 
         return Ok(shown)
 
+    # --- [REGISTRATION]
+
     def jobs(self, identity: Identity, _context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
         """Returns jobs for demanded picture and icon tiles."""
         return schedule_tiles(self, identity)
-
-    # --- [REGISTRATION]
 
     def acquisitions(self, identity: Identity) -> Acquisitions:
         """Returns tile state, previews, event-driven feed, preview scene, and completed-render proxy capture."""
@@ -177,5 +181,7 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
             SceneHandler(handlers=bpy.app.handlers.frame_change_post, body=invalidated),
         )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["EffectTiles"]

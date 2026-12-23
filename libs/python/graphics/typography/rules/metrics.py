@@ -18,7 +18,7 @@ lazy from ..outlines import measure, paths
 lazy from ..shaping.corpus import Corpus
 lazy from ..shaping.runs import Binary
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Metrics(measures.Rule, frozen=True, kw_only=True):

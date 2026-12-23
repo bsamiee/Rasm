@@ -32,15 +32,14 @@ from rasm.scene_editing.viewport.slices import SlicePicture
 from ..catalog import effect_chain
 from .viewer import displayed_slot
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 MAX_STRIPS: Final = 9
 MAX_SPREAD: Final = 1024.0
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Candidate[K] = tuple[K, str, Tiled, EffectScale, bool]
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class TestStrip(bpy.types.PropertyGroup):
@@ -103,6 +102,8 @@ class Stepped(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [CAPTURES]
 
 
 def proof_capture(identity: Identity, context: bpy.types.Context) -> Option[tuple[bpy.types.Scene, ContentHash]]:

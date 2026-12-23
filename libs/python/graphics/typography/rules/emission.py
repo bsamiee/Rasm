@@ -18,7 +18,7 @@ lazy from ufoLib2 import Font
 lazy from ..faces.glyphs import Source
 lazy from ..faces.layout import Adjustment, Chain, Contextual, Lifts, Ligatures, Lookups, Pairs, Positions, Single
 
-# --- [SERVICES] -------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class FeatureWriter(msgspec.Struct, frozen=True, kw_only=True):

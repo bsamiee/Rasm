@@ -8,6 +8,8 @@ import bpy
 from rasm.datablocks.rna.definitions import redeclared
 from rasm.datablocks.rna.descriptors import Descriptor
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 SKY_TYPE: Final = Descriptor.of(bpy.types.ShaderNodeTexSky, ("sky_type",), bpy.types.EnumProperty).prop
 
 SKY_DEFAULT: Final = SKY_TYPE.default
@@ -27,6 +29,8 @@ SKY: Final = MappingProxyType({
     if isinstance(prop := bpy.types.ShaderNodeTexSky.bl_rna.properties[name], bpy.types.FloatProperty | bpy.types.BoolProperty)
 })
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Sky(bpy.types.PropertyGroup):
     """Atmosphere and sun settings declared from the native Sky Texture."""
@@ -38,9 +42,14 @@ class Sky(bpy.types.PropertyGroup):
     __annotations__ = {name: redeclared(prop) for name, prop in SKY.items()}
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def angular_sky(model: str, /) -> bool:
     """Returns whether this native model uses solar angles and supports a disc."""
     return "sun_disc" in SKY_FIELDS.get(model, ())
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["SKY", "SKY_FIELDS", "SKY_TYPE", "SOLAR_ANGLES", "SUN_SIZE", "Sky", "angular_sky"]

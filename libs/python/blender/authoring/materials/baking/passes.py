@@ -11,10 +11,9 @@ from rasm.nodes.expressions.terms import Term
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
 
 type Signal = bpy.types.NodeSocket | Channel | tuple[Channel, Channel, Channel]
-
-
 type Source = rna_enums.BakePassTypeItems | ShaderField | Normals | Mapping[bpy.types.Material, Signal]
 
 
@@ -95,5 +94,7 @@ class BakeOptions(TypedDict):
     groups: NotRequired[Mapping[bpy.types.Material, bpy.types.ShaderNodeGroup]]
     tiles: NotRequired[tuple[int, ...]]
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Bake", "BakeOptions", "Channel", "Normals", "Projection", "ShaderField", "Signal", "Source"]

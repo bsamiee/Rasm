@@ -12,6 +12,8 @@ from expression.extra.result import catch
 from rasm.datablocks.errors import HostReason
 from rasm.records.faults import Fault, Outcome, Reason
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def copied_block[T: bpy.types.ID](block: T, /) -> Outcome[T]:
     """Copies a Blender data-block, returning an absent fault when Blender refuses a copy."""
@@ -58,5 +60,7 @@ def released(blocks: tuple[bpy.types.ID, ...], *, data: bpy.types.BlendData | No
         .map_error(partial(Fault.of, HostReason.REFUSED, blocks))
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["copied_block", "kept_block", "released", "retained", "tracked"]

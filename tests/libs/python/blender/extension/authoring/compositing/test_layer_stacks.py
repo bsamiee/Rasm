@@ -26,6 +26,8 @@ from rasm.nodes.interfaces.records import item_key
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 class _FirstEffect(PassThrough, frozen=True, kw_only=True):
     """Pointwise effect in the first phase."""
@@ -52,6 +54,9 @@ def _offered_bundle() -> tuple[SceneEffects, CompositorEffect, CompositorEffect,
     tail = CompositorEffect(_TailEffect, holds=Holds(scene=Snapshot.of(bpy.types.Scene, {("render", "use_compositing"): True, ("render", "film_transparent"): True})))
     offered = SceneEffects(phases=(Phase(key="first", members=(first,)), Phase(key="rivals", members=((rival_a, rival_b),)), Phase(key="last", members=(tail,))))
     return offered, first, rival_a, rival_b, tail
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_offered_effects_phase_rank_rivals_holds_and_ownership_modes(registered: Registered, scene: bpy.types.Scene) -> None:

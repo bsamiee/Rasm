@@ -26,15 +26,12 @@ from rasm.typography.rules.fits import Outlines
 from rasm.typography.rules.joins import Joins
 from rasm.typography.shaping.runs import Binary
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 NASKH = Face(family="Probe", style="Regular", genre=TextNaskh())
 BEH = {"uni0628": (600, ((0, 0, 600, 150), (265, -200, 335, -130)))}
 
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [SHAPES]
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 def _rect(xmin: float, ymin: float, xmax: float, ymax: float, *, cw: bool = False) -> tuple[Point, ...]:
@@ -42,7 +39,9 @@ def _rect(xmin: float, ymin: float, xmax: float, ymax: float, *, cw: bool = Fals
     return ccw[::-1] if cw else ccw
 
 
-# --- [CONTOURS_AND_PIECES]
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [CONTOURS]
 
 
 def test_pieces_pairs_holes_with_smallest_outer_and_binary_groups_nested_islands() -> None:
@@ -86,7 +85,7 @@ def test_all_off_curve_and_implicit_midpoint_quadratic_contours_match_fonttools_
     assert recorded(rec) == ((Point(x=0.0, y=0.0), Point(x=100.0, y=50.0, on=False), Point(x=200.0, y=0.0)),)
 
 
-# --- [NIB_SWEEP]
+# --- [NIBS]
 
 
 @given(
@@ -117,9 +116,6 @@ def test_swept_closed_contour_includes_closing_edge() -> None:
     """`swept(..., closed=True)` sweeps the closing segment from last vertex back to first, strictly exceeding `closed=False`."""
     triangle = ((Point(x=0.0, y=0.0), Point(x=200.0, y=0.0), Point(x=100.0, y=200.0)),)
     assert area(swept(triangle, 30.0, 45.0, closed=True)) > area(swept(triangle, 30.0, 45.0, closed=False))
-
-
-# --- [EXTRUSION_AND_MONOLINE]
 
 
 @given(
@@ -156,7 +152,7 @@ def test_monoline_closed_square_matches_analytic_rounded_frame_area() -> None:
     assert area(frame) == pytest.approx(expected, rel=1e-2, abs=6.0)
 
 
-# --- [OUTLINE_REBUILDS]
+# --- [REBUILDS]
 
 
 @pytest.mark.parametrize(

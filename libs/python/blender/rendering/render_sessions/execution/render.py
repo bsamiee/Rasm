@@ -24,8 +24,7 @@ from rasm.render_sessions.execution.engine import Tile
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-
-type Render = Callable[[Identity, bpy.types.Scene, RenderCall], Outcome[frozenset[rna_enums.OperatorReturnItems]]]
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class RenderCall(msgspec.Struct, frozen=True, kw_only=True):
@@ -55,6 +54,11 @@ class RenderCall(msgspec.Struct, frozen=True, kw_only=True):
     def selected_layer(self, scene: bpy.types.Scene, /) -> Outcome[Option[bpy.types.ViewLayer]]:
         """Resolves the requested layer against the render scene, absent for a multilayer render."""
         return self.layer.map(lambda name: layer_of(scene, name).map(Some)).default_value(Ok(NOTHING))
+
+
+type Render = Callable[[Identity, bpy.types.Scene, RenderCall], Outcome[frozenset[rna_enums.OperatorReturnItems]]]
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @contextmanager
@@ -91,5 +95,7 @@ def reads_render(node: bpy.types.Node) -> TypeGuard[bpy.types.CompositorNodeRLay
         case _:
             return False
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Render", "RenderCall", "native", "render_scope"]

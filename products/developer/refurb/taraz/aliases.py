@@ -32,7 +32,7 @@ from .rules import Rule
 from .symbols import named, special, TYPING
 from .traversal import walked
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorAliasedBinding(Rule):

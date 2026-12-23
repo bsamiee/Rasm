@@ -16,8 +16,13 @@ import msgspec
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Case
 
-type Field = TextField | NumberField
-type Part = Text | Field
+# --- [VALUES] ---------------------------------------------------------------------------
+
+BRACES: Final = re.compile(r"[{}\x00]")
+SEPARATOR: Final = re.compile(r"[\W_]")
+VERSION: Final = re.compile(r"(?i)(?<![^\W\d_])(?:version|v)[._]?(\d+)")
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class TextKey(StrEnum):
@@ -51,11 +56,6 @@ class Output(StrEnum):
     PREVIEW = auto()
 
 
-BRACES: Final = re.compile(r"[{}\x00]")
-SEPARATOR: Final = re.compile(r"[\W_]")
-VERSION: Final = re.compile(r"(?i)(?<![^\W\d_])(?:version|v)[._]?(\d+)")
-
-
 class Text(Case, frozen=True, kw_only=True):
     """Literal text."""
 
@@ -73,6 +73,10 @@ class NumberField(Case, frozen=True, kw_only=True):
 
     key: NumberKey
     width: Annotated[int, msgspec.Meta(ge=1, le=9)]
+
+
+type Field = TextField | NumberField
+type Part = Text | Field
 
 
 class Fields(msgspec.Struct, frozen=True, kw_only=True):
@@ -241,8 +245,7 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         )
 
 
-def _padded(width: int, count: int) -> str:
-    return f"{count:0{width + (count < 0)}d}"
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def stepped(text: str, offset: int) -> Option[str]:
@@ -255,5 +258,11 @@ def stepped(text: str, offset: int) -> Option[str]:
         .map(lambda last: VERSION.sub(lambda found: found[0].removesuffix(found[1]) + _padded(len(found[1]), last + offset) if int(found[1]) == last else found[0], text))
     )
 
+
+def _padded(width: int, count: int) -> str:
+    return f"{count:0{width + (count < 0)}d}"
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Field", "Fields", "NumberField", "NumberKey", "Output", "OutputName", "Text", "TextField", "TextKey", "stepped"]

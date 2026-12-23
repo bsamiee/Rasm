@@ -29,10 +29,9 @@ from rasm.records.fields import label
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
 
 type Draw[T] = Callable[[bpy.types.UILayout, bpy.types.Context, T, Identity], None]
-
-
 type Poll = classmethod[type, [bpy.types.Context], bool]
 
 
@@ -85,8 +84,6 @@ class Command(msgspec.Struct, frozen=True, kw_only=True):
     Commands of one kind and key are one host operator and equal whatever callables they hold, a registration acquiring one twice registering it once.
     """
 
-    # --- [STATE]
-
     condition: Option[Condition] = NOTHING
     icon: Option["rna_enums.IconItems"] = NOTHING
     options: frozenset["rna_enums.OperatorTypeFlagItems"] = frozenset({"UNDO"})
@@ -133,8 +130,6 @@ class Command(msgspec.Struct, frozen=True, kw_only=True):
         """Provide the classes and resources the command registers."""
         ...
 
-    # --- [CLASS_MEMBERS]
-
     def namespace(self, name: str, /) -> dict[str, object]:
         """Derive the operator label, undo flags and polling behavior."""
         options = self.options | {"REGISTER"}
@@ -152,8 +147,6 @@ class Command(msgspec.Struct, frozen=True, kw_only=True):
 
 class Operator[T: bpy.types.PropertyGroup](Command, frozen=True, kw_only=True):
     """Form group, identity-bound callbacks, body, and invoke form, keyed by the body function name unless stated."""
-
-    # --- [STATE]
 
     form: type[T]
     run: Callable[[Call[T]], Outcome[Answer]]
@@ -238,12 +231,8 @@ class Operator[T: bpy.types.PropertyGroup](Command, frozen=True, kw_only=True):
 class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
     """Callbacks one operator class composes over its command."""
 
-    # --- [STATE]
-
     command: Operator[T]
     identity: Identity
-
-    # --- [HOSTS]
 
     @staticmethod
     def properties(operator: bpy.types.Operator, /) -> T:
@@ -259,81 +248,7 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
         fields = {name: definition for form in (base, *reversed(mixins)) for name, definition in annotated(form).items()}
         return type(base.__name__, (*mixins, base), {**namespace, "__annotations__": {**fields, **properties}})
 
-    # --- [REPORTS]
-
-    @staticmethod
-    def noted(operator: bpy.types.Operator, entries: Iterable[ReportEntry], outcome: "rna_enums.OperatorReturnItems", /) -> set["rna_enums.OperatorReturnItems"]:
-        """Reports entries, returning outcome."""
-        seq.iter(lambda entry: operator.report({entry[0]}, entry[1]))(entries)
-        return {outcome}
-
-    @staticmethod
-    def reported(operator: bpy.types.Operator, result: Outcome[set["rna_enums.OperatorReturnItems"]], /) -> set["rna_enums.OperatorReturnItems"]:
-        """Returns native flags and reports faults as a canceled operation."""
-        return result.default_with(lambda faults: Body.noted(operator, rendered(faults), "CANCELLED"))
-
-    @staticmethod
-    def finished(operator: bpy.types.Operator, result: Outcome[Answer], /) -> set["rna_enums.OperatorReturnItems"]:
-        """Reports body result as notes and skipped faults with FINISHED, a reason with CANCELLED, or rendered faults with CANCELLED."""
-        match result.merge():
-            case Done(notes=notes, skipped=skipped):
-                return Body.noted(operator, (*notes, *(("WARNING", text) for _, text in rendered(skipped))), "FINISHED")
-            case Unchanged(reason=reason):
-                return Body.noted(operator, (("INFO", reason),), "CANCELLED")
-            case tuple(faults):
-                return Body.noted(operator, rendered(faults), "CANCELLED")
-
-    # --- [EXECUTION]
-
-    def call(self, operator: bpy.types.Operator, context: bpy.types.Context, paths: tuple[Path, ...] = (), /) -> Call[T]:
-        """Captures the live arguments shared by invocation and execution."""
-        return Call(identity=self.identity, context=context, properties=self.properties(operator), paths=paths, options=operator.options)
-
-    def performed(self, operator: bpy.types.Operator, context: bpy.types.Context, paths: tuple[Path, ...] = (), /) -> Outcome[Answer]:
-        """Runs the command over operator properties, chosen paths, and runtime options inside one telemetry span."""
-        return self.identity.telemetry.spanned(operator.bl_idname, lambda: self.command.run(self.call(operator, context, paths)))
-
-    def chose(self, operator: bpy.types.Operator, context: bpy.types.Context, paths: tuple[Path, ...], /) -> set["rna_enums.OperatorReturnItems"]:
-        """Runs the command over the paths a browser chose and reports its result, unmet fault when no path was chosen."""
-        return self.finished(operator, Ok(paths).filter_with(bool, lambda _: Fault.of(Reason.UNMET, self.command.title, member="chosen file")).bind(partial(self.performed, operator, context)))
-
-    def browsing[O: bpy.types.Operator](
-        self, chosen: Callable[[O, bpy.types.Context], Outcome[set["rna_enums.OperatorReturnItems"]]], /
-    ) -> Callable[[O, bpy.types.Context], set["rna_enums.OperatorReturnItems"]]:
-        """Checks the originating condition after the browser hands control back."""
-
-        def execute(operator: O, context: bpy.types.Context) -> set["rna_enums.OperatorReturnItems"]:
-            available = self.command.condition.filter(lambda _: operator.options.is_invoke).map(lambda condition: condition.check(context)).default_value(Ok(None))
-            return self.reported(operator, available.bind(lambda _: chosen(operator, context)))
-
-        return execute
-
-    @property
-    def execute(self) -> Callable[[bpy.types.Operator, bpy.types.Context], set["rna_enums.OperatorReturnItems"]]:
-        """Run the command and report its outcome to Blender."""
-        return lambda operator, context: self.finished(operator, self.performed(operator, context))
-
-    def modal_finished(self, operator: bpy.types.Operator, context: bpy.types.Context, release: Callable[[Option[bpy.types.Context]], Outcome[None]], /) -> set["rna_enums.OperatorReturnItems"]:
-        """Runs the command after a modal run, releasing the run kept on Done and rolled back otherwise."""
-        result = self.performed(operator, context)
-        match result:
-            case Ok(Done() as done):
-                skipped = release(NOTHING).swap().default_value(())
-                return self.finished(operator, Ok(msgspec.structs.replace(done, skipped=(*done.skipped, *skipped))))
-            case _:
-                return self.finished(operator, combined(lambda answer, _: answer, result, release(Some(context))))
-
-    # --- [DRAWING]
-
-    def drawing(self, drawn: Draw[T], /) -> Callable[[bpy.types.Operator, bpy.types.Context], None]:
-        """Builds a host draw callback over the command's properties."""
-
-        def draw(operator: bpy.types.Operator, context: bpy.types.Context) -> None:
-            seq.iter(lambda layout: drawn(layout, context, self.properties(operator), self.identity))(option.of_optional(operator.layout).to_list())
-
-        return draw
-
-    # --- [INVOCATION]
+    # --- [CALLBACKS]
 
     def invoking[O: bpy.types.Operator](
         self, opening: Callable[[O, bpy.types.Context, bpy.types.Event], Outcome[Iterable[str] | None]], /
@@ -362,6 +277,81 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
 
         return invoke
 
+    def drawing(self, drawn: Draw[T], /) -> Callable[[bpy.types.Operator, bpy.types.Context], None]:
+        """Builds a host draw callback over the command's properties."""
+
+        def draw(operator: bpy.types.Operator, context: bpy.types.Context) -> None:
+            seq.iter(lambda layout: drawn(layout, context, self.properties(operator), self.identity))(option.of_optional(operator.layout).to_list())
+
+        return draw
+
+    def browsing[O: bpy.types.Operator](
+        self, chosen: Callable[[O, bpy.types.Context], Outcome[set["rna_enums.OperatorReturnItems"]]], /
+    ) -> Callable[[O, bpy.types.Context], set["rna_enums.OperatorReturnItems"]]:
+        """Checks the originating condition after the browser hands control back."""
+
+        def execute(operator: O, context: bpy.types.Context) -> set["rna_enums.OperatorReturnItems"]:
+            available = self.command.condition.filter(lambda _: operator.options.is_invoke).map(lambda condition: condition.check(context)).default_value(Ok(None))
+            return self.reported(operator, available.bind(lambda _: chosen(operator, context)))
+
+        return execute
+
+    @property
+    def execute(self) -> Callable[[bpy.types.Operator, bpy.types.Context], set["rna_enums.OperatorReturnItems"]]:
+        """Run the command and report its outcome to Blender."""
+        return lambda operator, context: self.finished(operator, self.performed(operator, context))
+
+    # --- [EXECUTION]
+
+    def call(self, operator: bpy.types.Operator, context: bpy.types.Context, paths: tuple[Path, ...] = (), /) -> Call[T]:
+        """Captures the live arguments shared by invocation and execution."""
+        return Call(identity=self.identity, context=context, properties=self.properties(operator), paths=paths, options=operator.options)
+
+    def performed(self, operator: bpy.types.Operator, context: bpy.types.Context, paths: tuple[Path, ...] = (), /) -> Outcome[Answer]:
+        """Runs the command over operator properties, chosen paths, and runtime options inside one telemetry span."""
+        return self.identity.telemetry.spanned(operator.bl_idname, lambda: self.command.run(self.call(operator, context, paths)))
+
+    def chose(self, operator: bpy.types.Operator, context: bpy.types.Context, paths: tuple[Path, ...], /) -> set["rna_enums.OperatorReturnItems"]:
+        """Runs the command over the paths a browser chose and reports its result, unmet fault when no path was chosen."""
+        return self.finished(operator, Ok(paths).filter_with(bool, lambda _: Fault.of(Reason.UNMET, self.command.title, member="chosen file")).bind(partial(self.performed, operator, context)))
+
+    def modal_finished(self, operator: bpy.types.Operator, context: bpy.types.Context, release: Callable[[Option[bpy.types.Context]], Outcome[None]], /) -> set["rna_enums.OperatorReturnItems"]:
+        """Runs the command after a modal run, releasing the run kept on Done and rolled back otherwise."""
+        result = self.performed(operator, context)
+        match result:
+            case Ok(Done() as done):
+                skipped = release(NOTHING).swap().default_value(())
+                return self.finished(operator, Ok(msgspec.structs.replace(done, skipped=(*done.skipped, *skipped))))
+            case _:
+                return self.finished(operator, combined(lambda answer, _: answer, result, release(Some(context))))
+
+    # --- [REPORTS]
+
+    @staticmethod
+    def noted(operator: bpy.types.Operator, entries: Iterable[ReportEntry], outcome: "rna_enums.OperatorReturnItems", /) -> set["rna_enums.OperatorReturnItems"]:
+        """Reports entries, returning outcome."""
+        seq.iter(lambda entry: operator.report({entry[0]}, entry[1]))(entries)
+        return {outcome}
+
+    @staticmethod
+    def reported(operator: bpy.types.Operator, result: Outcome[set["rna_enums.OperatorReturnItems"]], /) -> set["rna_enums.OperatorReturnItems"]:
+        """Returns native flags and reports faults as a canceled operation."""
+        return result.default_with(lambda faults: Body.noted(operator, rendered(faults), "CANCELLED"))
+
+    @staticmethod
+    def finished(operator: bpy.types.Operator, result: Outcome[Answer], /) -> set["rna_enums.OperatorReturnItems"]:
+        """Reports body result as notes and skipped faults with FINISHED, a reason with CANCELLED, or rendered faults with CANCELLED."""
+        match result.merge():
+            case Done(notes=notes, skipped=skipped):
+                return Body.noted(operator, (*notes, *(("WARNING", text) for _, text in rendered(skipped))), "FINISHED")
+            case Unchanged(reason=reason):
+                return Body.noted(operator, (("INFO", reason),), "CANCELLED")
+            case tuple(faults):
+                return Body.noted(operator, rendered(faults), "CANCELLED")
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def polled(condition: Option[Condition]) -> Mapping[str, Poll]:
     """Returns the `poll` class member testing condition, empty when absent.
@@ -380,5 +370,7 @@ def polled(condition: Option[Condition]) -> Mapping[str, Poll]:
 
     return condition.map(lambda _: {"poll": classmethod(poll)}).default_with(dict[str, Poll])
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Body", "Command", "Draw", "Empty", "Invoke", "Operator", "Options", "Pick", "Poll", "polled"]

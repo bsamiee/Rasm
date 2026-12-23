@@ -16,6 +16,8 @@ from rasm.records.faults import Fault, Outcome, Reason
 from rasm.render_outputs.framing.regions import Framing
 from rasm.render_sessions.execution.engine import Tile
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Replay:
     """Retains one frame's tiles in memory or reopens layers from captured files."""
@@ -66,5 +68,7 @@ class Replay:
             .map(lambda _: self.readers.update({key: lambda layer: catch(loaded, exception=OSError)(layer).map_error(partial(Fault.of, Reason.UNREADABLE, path))}))
         )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

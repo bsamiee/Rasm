@@ -11,11 +11,11 @@ from .rules import Rule
 from .symbols import based, fullname, resolved
 from .traversal import descended, evaluated
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _FIELDS = ("identifier", "name", "description", "icon", "value")
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorEnumItemWithoutValue(Rule):

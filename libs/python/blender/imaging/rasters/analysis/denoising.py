@@ -10,6 +10,8 @@ from numpy.typing import NDArray
 from rasm.rasters.files.buffers import applied
 from rasm.records.faults import Fault, Outcome, Reason
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def denoise(
     color: NDArray[numpy.float32],
@@ -62,5 +64,7 @@ def _bound(device: mitsuba_oidn.Device, native: mitsuba_oidn.Filter, name: str, 
     native.set_image(name, staged, mitsuba_oidn.Format.Float3, width, height)
     return staged
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["denoise"]

@@ -27,7 +27,7 @@ from .modules import Module
 from .rules import Rule
 from .traversal import bound, descended
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _MARKERS = frozenset(f"__{name}__" for name in ("repr", "str", "format", "bool", "copy", "deepcopy", "reduce", "reduce_ex", "new", "init_subclass"))
 
@@ -58,7 +58,7 @@ def _marking(statement: Statement, /) -> bool:
             return False
 
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorIdentitySentinel(Rule):

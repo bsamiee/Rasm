@@ -14,6 +14,8 @@ from rasm.image_data.color.views import working_space
 from rasm.nodes.interfaces.runtime import runtime_socket
 from rasm.nodes.interfaces.sockets import interface_sockets
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class PreviewState(msgspec.Struct, frozen=True, kw_only=True):
     """Current scene and effect inputs without deep graph or image reads."""
@@ -83,7 +85,7 @@ class SceneRevisions:
         )
 
 
-REVISIONS: Final = Resource[SceneRevisions](made=lambda _identity: nullcontext(SceneRevisions()))
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def effect_socket_summary(entry: bpy.types.SceneCompositorEffect) -> tuple[str, bool, bool, int, tuple[tuple[str, Value], ...]]:
@@ -96,5 +98,11 @@ def effect_socket_summary(entry: bpy.types.SceneCompositorEffect) -> tuple[str, 
     )
     return entry.name, entry.enable_for_render, entry.enable_for_preview, group.session_uid if group is not None else 0, sockets
 
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+REVISIONS: Final = Resource[SceneRevisions](made=lambda _identity: nullcontext(SceneRevisions()))
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["REVISIONS", "PreviewState", "SceneRevisions"]

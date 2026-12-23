@@ -25,6 +25,8 @@ from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.interfaces.stock import StockInput, StockSpec
 from rasm.records.faults import Outcome
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Body[**P](Protocol):
     """Named function `grouped` declares as a group, read by its name and declaring module."""
@@ -56,6 +58,9 @@ class Group[**P](msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
         """Places the group node over arguments bound like the body, read at the output of `key`."""
         values = self.__signature__.bind(*args, **kwargs).arguments
         return place_group(self.group, {name: MenuItem.of(value).name if isinstance(value, Enum) else value for name, value in values.items()}, key)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def build_group(
@@ -144,5 +149,7 @@ def grouped[**P](
 
     return declared
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Body", "Group", "build_group", "grouped"]

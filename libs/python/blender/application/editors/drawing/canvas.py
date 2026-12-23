@@ -25,17 +25,18 @@ from rasm.editors.drawing.state import Blend, blended, draw_batch, matrices, Pol
 from rasm.editors.resources.theme import Checker, Color, Metrics, overlaps, shaded_color, Theme, widget_colors
 from rasm.records.faults import Outcome
 
-type DrawType = Literal["PRE_VIEW", "POST_VIEW", "POST_PIXEL", "BACKDROP"]
+# --- [VALUES] ---------------------------------------------------------------------------
 
 CLIPPED_UBO: Final = frozenset({"UNIFORM_COLOR", "FLAT_COLOR", "SMOOTH_COLOR"})
-
 CLIPPED_POLYLINE: Final = frozenset({"POLYLINE_UNIFORM_COLOR"})
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type DrawType = Literal["PRE_VIEW", "POST_VIEW", "POST_PIXEL", "BACKDROP"]
 
 
 class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Draw state of one region, with lazy clip planes for clipping 3D views and optional cursor pointer."""
-
-    # --- [STATE]
 
     metrics: Metrics
     extent: Rect
@@ -43,8 +44,6 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     region: bpy.types.Region
     clipping: Option[bpy.types.RegionView3D] = NOTHING
     pointer: Option[tuple[int, int]] = NOTHING
-
-    # --- [CONTEXT]
 
     @classmethod
     def of(cls, area: bpy.types.Area, region: bpy.types.Region, phase: DrawType = "POST_PIXEL", pointer: Option[tuple[int, int]] = NOTHING) -> Self:
@@ -118,15 +117,13 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 gpu.state.scissor_set(*prior)
         return None
 
+    def _framebuffer_rect(self, rect: Rect) -> Rect:
+        x, y, width, height = gpu.state.viewport_get()
+        viewport = Rect(x=x, y=y, width=width, height=height)
+        origin = (self.region.x, self.region.y) if self.pointer.is_some() else (x, y)
+        return rect.intersection(self.extent).translated(*origin).intersection(viewport)
+
     # --- [SHADERS]
-
-    @cached_property
-    def _clip_buffer(self) -> Option[gpu.types.GPUUniformBuf]:
-        def uploaded(view: bpy.types.RegionView3D) -> gpu.types.GPUUniformBuf:
-            values = numpy.concatenate((numpy.identity(4, numpy.float32).ravel(), numpy.asarray(view.clip_planes, numpy.float32).ravel()))
-            return gpu.types.GPUUniformBuf(gpu.types.Buffer("FLOAT", values.shape, memoryview(values)))
-
-        return self.clipping.map(uploaded)
 
     def shader(self, name: str) -> Program:
         """Returns a built-in program with lazy clip-plane binding on clipped 3D draws."""
@@ -146,6 +143,14 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case _:
                 return gpu.shader.from_builtin(name), UNCLIPPED
 
+    @cached_property
+    def _clip_buffer(self) -> Option[gpu.types.GPUUniformBuf]:
+        def uploaded(view: bpy.types.RegionView3D) -> gpu.types.GPUUniformBuf:
+            values = numpy.concatenate((numpy.identity(4, numpy.float32).ravel(), numpy.asarray(view.clip_planes, numpy.float32).ravel()))
+            return gpu.types.GPUUniformBuf(gpu.types.Buffer("FLOAT", values.shape, memoryview(values)))
+
+        return self.clipping.map(uploaded)
+
     def lines(self, width: float, shader: Polyline = "POLYLINE_UNIFORM_COLOR", *, smooth: bool = True) -> Program:
         """Prepares a polyline program at device-pixel width."""
         bound, clip = self.shader(shader)
@@ -157,57 +162,6 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             clip()
 
         return bound, setup
-
-    def points(self, data: gpu.types.GPUStorageBuf, count: int, *, size: float = 1.0) -> None:
-        """Draws a square per stored point with a device-pixel size and no global point state changes."""
-        shader, quad = point_program()
-        UNCLIPPED()
-        shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
-        shader.uniform_float("pointSize", size * self.metrics.pixel_size)
-        shader.storage_block("samples", data)
-        quad.draw_instanced(shader, instance_count=count)
-
-    def _framebuffer_rect(self, rect: Rect) -> Rect:
-        x, y, width, height = gpu.state.viewport_get()
-        viewport = Rect(x=x, y=y, width=width, height=height)
-        origin = (self.region.x, self.region.y) if self.pointer.is_some() else (x, y)
-        return rect.intersection(self.extent).translated(*origin).intersection(viewport)
-
-    def read(self, rect: Rect, *, data: gpu.types.Buffer | None = None, slot: int = 0, channels: int = 4) -> Outcome[NDArray[numpy.float32]]:
-        """Reads top-first color from a region-local rectangle."""
-        return captured(self._framebuffer_rect(rect), data=data, slot=slot, channels=channels)
-
-    def read_depth(self, rect: Rect, *, data: gpu.types.Buffer | None = None) -> Outcome[NDArray[numpy.float32]]:
-        """Reads top-first depth from a region-local rectangle."""
-        return captured_depth(self._framebuffer_rect(rect), data=data)
-
-    # --- [TEXT]
-
-    def measured(self, text: str, style: FontStyle) -> tuple[float, float]:
-        """Returns the width and height text takes in a font style."""
-        with typeset(self.metrics, style):
-            return blf.dimensions(style.font, text)
-
-    def label(self, text: str, at: tuple[float, float], color: Color, style: FontStyle, *, width: float | None = None, vertical: Align = Align.START) -> None:
-        """Draws text with the requested anchor, fitting it at grapheme boundaries when given a width."""
-        font, x, y = style.font, *at
-        with blended("ALPHA"), typeset(self.metrics, style):
-            measured = (0.0, 0.0) if width is None and style.align is Align.START and vertical is Align.START else blf.dimensions(font, text)
-            if width is not None and measured[0] > width:
-                candidates = (f"{text[:end]}…" for end in reversed(tuple(grapheme_cluster_boundaries(text))) if end < len(text))
-                text, measured = next(((candidate, dimensions) for candidate in candidates if (dimensions := blf.dimensions(font, candidate))[0] <= width), ("", (0.0, 0.0)))
-            reach, rise = measured[0] * style.align.value, measured[1] * vertical.value
-            cosine, sine = math.cos(style.rotation), math.sin(style.rotation)
-            blf.color(font, *color)
-            blf.position(font, x - reach * cosine + rise * sine, y - reach * sine - rise * cosine, 0.0)
-            UNCLIPPED()
-            blf.draw(font, text)
-
-    @staticmethod
-    def gradient(rect: Rect, bottom: Color, top: Color) -> None:
-        """Draws a vertical fade between display colors over the active projection."""
-        with blended("ALPHA_PREMULT"):
-            pattern(rect, bottom, top)
 
     # --- [PRIMITIVES]
 
@@ -263,6 +217,15 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Draws a rounded frame via the reusable instanced storage buffer with zero per-rect GPU buffer allocations."""
         self.frames((RoundedRect(rect=rect, fill=fill, edge=edge, radius=radius, edge_width=edge_width),))
 
+    def points(self, data: gpu.types.GPUStorageBuf, count: int, *, size: float = 1.0) -> None:
+        """Draws a square per stored point with a device-pixel size and no global point state changes."""
+        shader, quad = point_program()
+        UNCLIPPED()
+        shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
+        shader.uniform_float("pointSize", size * self.metrics.pixel_size)
+        shader.storage_block("samples", data)
+        quad.draw_instanced(shader, instance_count=count)
+
     @staticmethod
     def picture(
         source: gpu.types.GPUTexture | bpy.types.Image,
@@ -291,5 +254,45 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         if min(rect.width, rect.height, style.cell) > 0:
             pattern(rect, style.secondary, style.primary, cell=style.cell)
 
+    @staticmethod
+    def gradient(rect: Rect, bottom: Color, top: Color) -> None:
+        """Draws a vertical fade between display colors over the active projection."""
+        with blended("ALPHA_PREMULT"):
+            pattern(rect, bottom, top)
+
+    # --- [TEXT]
+
+    def measured(self, text: str, style: FontStyle) -> tuple[float, float]:
+        """Returns the width and height text takes in a font style."""
+        with typeset(self.metrics, style):
+            return blf.dimensions(style.font, text)
+
+    def label(self, text: str, at: tuple[float, float], color: Color, style: FontStyle, *, width: float | None = None, vertical: Align = Align.START) -> None:
+        """Draws text with the requested anchor, fitting it at grapheme boundaries when given a width."""
+        font, x, y = style.font, *at
+        with blended("ALPHA"), typeset(self.metrics, style):
+            measured = (0.0, 0.0) if width is None and style.align is Align.START and vertical is Align.START else blf.dimensions(font, text)
+            if width is not None and measured[0] > width:
+                candidates = (f"{text[:end]}…" for end in reversed(tuple(grapheme_cluster_boundaries(text))) if end < len(text))
+                text, measured = next(((candidate, dimensions) for candidate in candidates if (dimensions := blf.dimensions(font, candidate))[0] <= width), ("", (0.0, 0.0)))
+            reach, rise = measured[0] * style.align.value, measured[1] * vertical.value
+            cosine, sine = math.cos(style.rotation), math.sin(style.rotation)
+            blf.color(font, *color)
+            blf.position(font, x - reach * cosine + rise * sine, y - reach * sine - rise * cosine, 0.0)
+            UNCLIPPED()
+            blf.draw(font, text)
+
+    # --- [READS]
+
+    def read(self, rect: Rect, *, data: gpu.types.Buffer | None = None, slot: int = 0, channels: int = 4) -> Outcome[NDArray[numpy.float32]]:
+        """Reads top-first color from a region-local rectangle."""
+        return captured(self._framebuffer_rect(rect), data=data, slot=slot, channels=channels)
+
+    def read_depth(self, rect: Rect, *, data: gpu.types.Buffer | None = None) -> Outcome[NDArray[numpy.float32]]:
+        """Reads top-first depth from a region-local rectangle."""
+        return captured_depth(self._framebuffer_rect(rect), data=data)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Canvas", "DrawType"]

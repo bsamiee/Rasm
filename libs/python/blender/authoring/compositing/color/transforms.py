@@ -27,7 +27,8 @@ from rasm.rasters.color.processors import GRAY, lin_to_log, luma, processor
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import combined, Fault, Outcome, Reason
 
-type ColorBalanceType = Literal["Lift/Gamma/Gain", "Offset/Power/Slope (ASC-CDL)", "White Point"]
+# --- [VALUES] ---------------------------------------------------------------------------
+
 COLOR_INPUT: Final = Socket(key="image", kind=bpy.types.NodeSocketColor)
 COLOR_RESULT: Final = Socket(key="result", name="Image", kind=bpy.types.NodeSocketColor)
 AXES: Final[tuple[Component, Component, Component]] = ("X", "Y", "Z")
@@ -36,6 +37,14 @@ MATRIX: Final = tuple(
     for key, description in (("red", "First matrix row"), ("green", "Second matrix row"), ("blue", "Third matrix row"), ("offset", "Matrix offset"))
 )
 SATURATION_LUMA: Final = tuple(PyOpenColorIO.CDLTransform().getSatLumaCoefs())
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type ColorBalanceType = Literal["Lift/Gamma/Gain", "Offset/Power/Slope (ASC-CDL)", "White Point"]
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [SPACES]
 
 
 def space_item(config: PyOpenColorIO.Config, name: str) -> Outcome[str]:
@@ -82,10 +91,7 @@ def convert_to_display(image: Term, view: DisplayView, /, *, invert: Term = Fals
     return directed(formed, gamma(formed, view.inverse_gamma) if graded else formed, scaled(formed, -view.exposure) if exposed else formed)
 
 
-def color_balance(image: Term, kind: ColorBalanceType = "Lift/Gamma/Gain", /, *, factor: Term = 1.0, inputs: Mapping[str | int, Term] | Mapping[str, Term] = MappingProxyType({})) -> Expr:
-    """Applies the selected color balance method with the supplied input controls."""
-    merged: dict[str | int, Term] = {"Image": image, "Factor": factor, "Type": kind, **inputs}
-    return Expr(kind=bpy.types.CompositorNodeColorBalance, inputs=tuple(merged.items()), socket="Image", socket_type=bpy.types.NodeSocketColor)
+# --- [ALPHA]
 
 
 def pointwise_color(key: Key, entering: Expr, operation: Callable[[Expr], Outcome[Expr]]) -> Outcome[Expr]:
@@ -112,21 +118,12 @@ def with_alpha(image: Term, alpha: Term, *, masked: bool = False) -> Expr:
     )
 
 
-def rgb_converter_group(key: Key, name: str, body: Callable[[Expr, Expr, Expr], tuple[Expr, Expr, Expr]]) -> Outcome[NodeGroup]:
-    """Converts RGB channels and passes alpha unchanged."""
-    image = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor)
-    rgb = body(image["Red"], image["Green"], image["Blue"])
-    return build_group(key, Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: rgba(*rgb, image["Alpha"])}, bpy.types.CompositorNodeTree, name=Some(name))
+# --- [COORDINATES]
 
 
 def logarithmic(direction: PyOpenColorIO.TransformDirection, image: Term) -> Outcome[Expr]:
     """Places OCIO channel stop coordinates of an image, the LogCamera encoding forward and its decoding inverse."""
     return logarithmic_group(direction).map(lambda group: place_group(group, {COLOR_INPUT.key: image}, COLOR_RESULT.key))
-
-
-def hsy(config: PyOpenColorIO.Config, direction: PyOpenColorIO.TransformDirection, image: Term) -> Outcome[Expr]:
-    """Places OCIO linear HSY coordinates of an image over the configuration's scene-linear luma weights."""
-    return luma(config).bind(lambda weights: hsy_group(direction, tuple(map(float, weights)))).map(lambda group: place_group(group, {COLOR_INPUT.key: image}, COLOR_RESULT.key))
 
 
 @cache
@@ -157,6 +154,11 @@ def logarithmic_group(direction: PyOpenColorIO.TransformDirection) -> Outcome[No
 
     key, title, channel = ("lin_to_log", "Lin to Log", encoded) if forward else ("log_to_lin", "Log to Lin", decoded)
     return rgb_converter_group(key, title, lambda red, green, blue: (channel(red, 0), channel(green, 1), channel(blue, 2)))
+
+
+def hsy(config: PyOpenColorIO.Config, direction: PyOpenColorIO.TransformDirection, image: Term) -> Outcome[Expr]:
+    """Places OCIO linear HSY coordinates of an image over the configuration's scene-linear luma weights."""
+    return luma(config).bind(lambda weights: hsy_group(direction, tuple(map(float, weights)))).map(lambda group: place_group(group, {COLOR_INPUT.key: image}, COLOR_RESULT.key))
 
 
 @cache
@@ -210,53 +212,11 @@ def hsy_group(direction: PyOpenColorIO.TransformDirection, weights: tuple[float,
     return rgb_converter_group("rgb_to_hsy" if forward else "hsy_to_rgb", "RGB to HSY" if forward else "HSY to RGB", forward_hsy if forward else inverse_hsy)
 
 
-def spanned(points: tuple[Expr, ...], white: Term) -> Expr:
-    """RGB-to-XYZ matrix of chromaticity points, columns scaled to the XYZ white."""
-    columns = matrix({
-        cell: value
-        for column, point in enumerate(points, 1)
-        for cell, value in (((1, column), point["X"] / point["Y"]), ((2, column), 1.0), ((3, column), (1.0 - point["X"] - point["Y"]) / point["Y"]))
-    })
-    return composed(columns, transform(scale=transformed(white, inverted(columns), kind=bpy.types.FunctionNodeTransformDirection)))
-
-
-def extreme(operation: Literal["MINIMUM", "MAXIMUM"], value: Expr) -> Expr:
-    """Smallest or largest component of a vector."""
-    x, y, z = (value[axis] for axis in AXES)
-    return math(operation, math(operation, x, y), z)
-
-
-def nonnegative(color: Expr) -> Expr:
-    """Desaturates negative channels toward the non-negative channel mean."""
-    level = math("MAXIMUM", vector("DOT_PRODUCT", color, (1.0 / 3.0,) * 3), 0.0)
-    return mixed(math("MINIMUM", level / (level - extreme("MINIMUM", color)), 1.0), xyz(level, level, level), color)
-
-
-def preserved(rendering: Expr, shaped: Expr, hue: Expr) -> Expr:
-    """Restores the rendering channel order's hue across curved channels, channel sum kept."""
-    swapped = rendering["X"] > rendering["Y"]
-
-    def xy(value: Expr) -> tuple[Expr, Expr]:
-        return where(swapped, value["Y"], value["X"]), where(swapped, value["X"], value["Y"])
-
-    low, high = xy(rendering)
-    below, above = rendering["Z"] < low, rendering["Z"] > high
-
-    def ranked(value: Expr) -> tuple[Expr, Expr, Expr]:
-        smaller, larger = xy(value)
-        return where(below, value["Z"], smaller), where(above, larger, where(below, smaller, value["Z"])), where(above, value["Z"], larger)
-
-    (r_min, r_mid, r_max), (f_min, f_mid, f_max) = ranked(rendering), ranked(shaped)
-    share = (r_mid - r_min) / (r_max - r_min)
-    naive = mixed(hue, f_mid, math("MULTIPLY_ADD", f_max - f_min, share, f_min))
-    total = mixed(r_min / (r_min + r_mid) * 2.0, f_min + f_max + naive, vector("DOT_PRODUCT", shaped, (1.0,) * 3))
-    rest_low, rest_high = total - f_max, total - f_min
-    mid_low = mixed(hue, f_mid, mixed(share, rest_low, f_max)) / math("MULTIPLY_ADD", hue, 1.0 - share, 1.0)
-    mid_high = mixed(hue, f_mid, mixed(share, f_min, rest_high)) / math("MULTIPLY_ADD", hue, share, 1.0)
-    high_hue = naive > f_mid
-    middle, minimum, maximum = where(high_hue, mid_high, mid_low), where(high_hue, f_min, rest_low - mid_low), where(high_hue, rest_high - mid_high, f_max)
-    toward = vector("MULTIPLY_ADD", vector("SIGN", rendering - r_max), maximum - middle, maximum + minimum - middle)
-    return vector("MULTIPLY_ADD", vector("SIGN", rendering - r_min), middle - minimum, toward)
+def rgb_converter_group(key: Key, name: str, body: Callable[[Expr, Expr, Expr], tuple[Expr, Expr, Expr]]) -> Outcome[NodeGroup]:
+    """Converts RGB channels and passes alpha unchanged."""
+    image = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor)
+    rgb = body(image["Red"], image["Green"], image["Blue"])
+    return build_group(key, Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: rgba(*rgb, image["Alpha"])}, bpy.types.CompositorNodeTree, name=Some(name))
 
 
 def ycc(color: Expr, weights: tuple[float, float, float]) -> tuple[Expr, Expr, Expr]:
@@ -271,6 +231,9 @@ def from_ycc(level: Expr, blue_difference: Expr, red_difference: Expr, weights: 
     red_weight, green_weight, blue_weight = weights
     red, blue = level + red_difference * (2.0 * (1.0 - red_weight)), level + blue_difference * (2.0 * (1.0 - blue_weight))
     return xyz(red, (level - red * red_weight - blue * blue_weight) / green_weight, blue)
+
+
+# --- [MATRICES]
 
 
 def matrix_values(config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform) -> Outcome[dict[Key, Value]]:
@@ -295,10 +258,23 @@ def matrixed(color: Expr, rows: tuple[Expr, Expr, Expr], offset: Expr) -> Expr:
     return transformed(color, matrix(cells))
 
 
-def saturated(color: Expr, saturation: Scalar) -> Expr:
-    """Scales RGB away from OCIO's CDL luma by a saturation."""
-    level = vector("DOT_PRODUCT", color, SATURATION_LUMA)
-    return vector("MULTIPLY_ADD", color - level, saturation, level)
+def spanned(points: tuple[Expr, ...], white: Term) -> Expr:
+    """RGB-to-XYZ matrix of chromaticity points, columns scaled to the XYZ white."""
+    columns = matrix({
+        cell: value
+        for column, point in enumerate(points, 1)
+        for cell, value in (((1, column), point["X"] / point["Y"]), ((2, column), 1.0), ((3, column), (1.0 - point["X"] - point["Y"]) / point["Y"]))
+    })
+    return composed(columns, transform(scale=transformed(white, inverted(columns), kind=bpy.types.FunctionNodeTransformDirection)))
+
+
+# --- [GRADING]
+
+
+def color_balance(image: Term, kind: ColorBalanceType = "Lift/Gamma/Gain", /, *, factor: Term = 1.0, inputs: Mapping[str | int, Term] | Mapping[str, Term] = MappingProxyType({})) -> Expr:
+    """Applies the selected color balance method with the supplied input controls."""
+    merged: dict[str | int, Term] = {"Image": image, "Factor": factor, "Type": kind, **inputs}
+    return Expr(kind=bpy.types.CompositorNodeColorBalance, inputs=tuple(merged.items()), socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
 def cdl(color: Expr, slope: Expr, offset: Expr, power: Expr, saturation: Scalar) -> Expr:
@@ -323,6 +299,15 @@ def primary(
     return saturated(contrasted, saturation)
 
 
+def saturated(color: Expr, saturation: Scalar) -> Expr:
+    """Scales RGB away from OCIO's CDL luma by a saturation."""
+    level = vector("DOT_PRODUCT", color, SATURATION_LUMA)
+    return vector("MULTIPLY_ADD", color - level, saturation, level)
+
+
+# --- [GAMUT]
+
+
 def gamut_compression(color: Expr, *, limits: tuple[Expr | float, Expr | float, Expr | float], thresholds: tuple[Expr | float, Expr | float, Expr | float], power: Expr | float) -> Expr:
     """`FixedFunctionTransform` `FIXED_FUNCTION_ACES_GAMUT_COMP_13` with bounded powers and a defined zero-achromatic case."""
     channels = (color["Red"], color["Green"], color["Blue"])
@@ -339,6 +324,21 @@ def gamut_compression(color: Expr, *, limits: tuple[Expr | float, Expr | float, 
         return where(floor < distance, achromatic * (1.0 - sign * pulled), where(abs(sign), value, 0.0))
 
     return rgba(*map(channel, channels, limits, thresholds))
+
+
+def nonnegative(color: Expr) -> Expr:
+    """Desaturates negative channels toward the non-negative channel mean."""
+    level = math("MAXIMUM", vector("DOT_PRODUCT", color, (1.0 / 3.0,) * 3), 0.0)
+    return mixed(math("MINIMUM", level / (level - extreme("MINIMUM", color)), 1.0), xyz(level, level, level), color)
+
+
+def extreme(operation: Literal["MINIMUM", "MAXIMUM"], value: Expr) -> Expr:
+    """Smallest or largest component of a vector."""
+    x, y, z = (value[axis] for axis in AXES)
+    return math(operation, math(operation, x, y), z)
+
+
+# --- [TONE]
 
 
 def st2084(values: Expr, direction: PyOpenColorIO.TransformDirection) -> Expr:
@@ -369,6 +369,35 @@ def eetf(codes: Expr, *, source: Scalar, target: Scalar, black: Scalar = 0.0, kn
     lifted = rolled * gain + ((1.0 - rolled) ** exponent * lift + (floor - lift))
     return vector("SCALE", vector("MINIMUM", vector("MAXIMUM", lifted, floor), peak), reference)
 
+
+def preserved(rendering: Expr, shaped: Expr, hue: Expr) -> Expr:
+    """Restores the rendering channel order's hue across curved channels, channel sum kept."""
+    swapped = rendering["X"] > rendering["Y"]
+
+    def xy(value: Expr) -> tuple[Expr, Expr]:
+        return where(swapped, value["Y"], value["X"]), where(swapped, value["X"], value["Y"])
+
+    low, high = xy(rendering)
+    below, above = rendering["Z"] < low, rendering["Z"] > high
+
+    def ranked(value: Expr) -> tuple[Expr, Expr, Expr]:
+        smaller, larger = xy(value)
+        return where(below, value["Z"], smaller), where(above, larger, where(below, smaller, value["Z"])), where(above, value["Z"], larger)
+
+    (r_min, r_mid, r_max), (f_min, f_mid, f_max) = ranked(rendering), ranked(shaped)
+    share = (r_mid - r_min) / (r_max - r_min)
+    naive = mixed(hue, f_mid, math("MULTIPLY_ADD", f_max - f_min, share, f_min))
+    total = mixed(r_min / (r_min + r_mid) * 2.0, f_min + f_max + naive, vector("DOT_PRODUCT", shaped, (1.0,) * 3))
+    rest_low, rest_high = total - f_max, total - f_min
+    mid_low = mixed(hue, f_mid, mixed(share, rest_low, f_max)) / math("MULTIPLY_ADD", hue, 1.0 - share, 1.0)
+    mid_high = mixed(hue, f_mid, mixed(share, f_min, rest_high)) / math("MULTIPLY_ADD", hue, share, 1.0)
+    high_hue = naive > f_mid
+    middle, minimum, maximum = where(high_hue, mid_high, mid_low), where(high_hue, f_min, rest_low - mid_low), where(high_hue, rest_high - mid_high, f_max)
+    toward = vector("MULTIPLY_ADD", vector("SIGN", rendering - r_max), maximum - middle, maximum + minimum - middle)
+    return vector("MULTIPLY_ADD", vector("SIGN", rendering - r_min), middle - minimum, toward)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
     "AXES",

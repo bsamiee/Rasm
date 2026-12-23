@@ -27,6 +27,8 @@ from rasm.nodes.trees.writes import written_member
 from rasm.rasters.color.processors import called, space_processor
 from rasm.records.faults import accumulated, completed, Outcome
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 @dataclass(slots=True)
 class PreviousSpace:
@@ -99,6 +101,10 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             yield self.previous, Startup(body=seeded), DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.ID,), checked))
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 WORKING_SPACE: Final = WorkingSpace()
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["WORKING_SPACE"]

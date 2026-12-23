@@ -30,15 +30,7 @@ from rasm.records.faults import accumulated, Outcome
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-
-class MaskOperation(Enum):
-    """Join of a key with the coverage of the masks before it, clamped to unit coverage."""
-
-    _value_: "rna_enums.NodeMathItems"
-    ADD = "MAXIMUM"
-    SUBTRACT = "SUBTRACT"
-    MULTIPLY = "MULTIPLY"
-
+# --- [VALUES] ---------------------------------------------------------------------------
 
 KEY: Final = Socket(key="key", kind=bpy.types.NodeSocketFloat)
 LUMINANCE: Final = Socket(key="luminance", kind=bpy.types.NodeSocketFloat)
@@ -108,11 +100,40 @@ SCALE_SOCKET: Final = Socket(key="scale", kind=bpy.types.NodeSocketFloat)
 FRAMED_SOCKETS: Final = (COLOR_INPUT, ASPECT_SOCKET, SCALE_SOCKET)
 RUNNING_SOCKET: Final = Socket(key="running", kind=bpy.types.NodeSocketFloat)
 FIRST_SOCKET: Final = Socket(key="first_mask", kind=bpy.types.NodeSocketBool, description="Starts a new coverage chain")
+INVERT_SOCKET: Final = Socket(key="invert", kind=bpy.types.NodeSocketBool, description="Select key complement")
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class MaskOperation(Enum):
+    """Join of a key with the coverage of the masks before it, clamped to unit coverage."""
+
+    _value_: "rna_enums.NodeMathItems"
+    ADD = "MAXIMUM"
+    SUBTRACT = "SUBTRACT"
+    MULTIPLY = "MULTIPLY"
+
+
+OPERATION_SOCKET: Final = Socket(
+    key="operation", kind=bpy.types.NodeSocketMenu, description="Join with the masks before it", default_value=MenuItem.of(MaskOperation.ADD).name, items=MenuItems.of(MaskOperation).items
+)
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [INPUTS]
 
 
 def input_socket(socket: Socket) -> Expr:
     """Group input expression for `socket` at its own key and refined type."""
     return group_input(socket.key, socket.refined)
+
+
+def relayed(outer: Callable[[Key], Term], interface: Interface) -> dict[Key, Term]:
+    """Returns operands for a group's input sockets and panel toggles."""
+    return {item.key: outer(item.key) for item in declared_inputs(interface)}
+
+
+# --- [LUMINANCE]
 
 
 def luminance(config: PyOpenColorIO.Config, image: Term) -> Outcome[Expr]:
@@ -125,6 +146,9 @@ def luminance_group(config: PyOpenColorIO.Config) -> Outcome[NodeGroup]:
     return converted_color("xyz", config, PyOpenColorIO.ROLE_SCENE_LINEAR, PyOpenColorIO.ROLE_INTERCHANGE_DISPLAY, input_socket(COLOR_INPUT)).bind(
         lambda xyz_space: build_group("working_luminance", Interface(inputs=(COLOR_INPUT,), outputs=(LUMINANCE,)), {LUMINANCE.key: xyz_space["Green"]}, bpy.types.CompositorNodeTree)
     )
+
+
+# --- [EDGES]
 
 
 def stroke_field(core: Expr, width: Scalar, /) -> tuple[Expr, Expr]:
@@ -159,6 +183,9 @@ def edge(distance: Expr, softness: Expr) -> Mapping[Key, Expr]:
 def band(value: Expr, low: Expr, high: Expr, softness: Expr) -> Mapping[Key, Expr]:
     """Feathered interval key, empty when high is below low."""
     return {KEY.key: edge(value - low, softness) * edge(high - value, softness) * (1.0 - (high < low))}
+
+
+# --- [KEYS]
 
 
 def framed_key_group(key: Key, interface: Interface, body: Callable[[FrameSpace], Expr]) -> Outcome[NodeGroup]:
@@ -242,6 +269,16 @@ def matte(luminance_node_group: NodeGroup) -> Outcome[NodeGroup]:
     return build_group("track_matte", interface, {KEY.key: abs(complement - clamped)}, bpy.types.CompositorNodeTree)
 
 
+KEYING: Final[tuple[tuple[MenuItem, Interface, Callable[[PyOpenColorIO.Config], Outcome[NodeGroup]]], ...]] = (
+    (SHAPED_ITEM, SHAPE, lambda _: shape()),
+    (QUALIFIED_ITEM, QUALIFIER, qualifier),
+    (TRANSITIONED_ITEM, TRANSITION, lambda _: wipe()),
+)
+CHOICE_SOCKET: Final = Socket(key="key", kind=bpy.types.NodeSocketMenu, description="Shape, qualifier, or transition", default_value=SHAPED_ITEM.name, items=tuple(item for item, _, _ in KEYING))
+
+# --- [COVERAGE]
+
+
 def mask(config: PyOpenColorIO.Config) -> Outcome[NodeGroup]:
     """Returns the group joining one mask's key onto the running coverage of the masks before it."""
     heads = (*FRAMED_SOCKETS, RUNNING_SOCKET, FIRST_SOCKET)
@@ -259,11 +296,6 @@ def mask(config: PyOpenColorIO.Config) -> Outcome[NodeGroup]:
 
     interface = msgspec.structs.replace(MASK, inputs=(*heads, *MASK.inputs), outputs=(COVERAGE_SOCKET,))
     return accumulated(build(config) for _, _, build in KEYING).map(keyed).bind(lambda key: build_group("mask", interface, {COVERAGE_SOCKET.key: key}, bpy.types.CompositorNodeTree))
-
-
-def relayed(outer: Callable[[Key], Term], interface: Interface) -> dict[Key, Term]:
-    """Returns operands for a group's input sockets and panel toggles."""
-    return {item.key: outer(item.key) for item in declared_inputs(interface)}
 
 
 def masked(count: int) -> tuple[InterfacePanel, ...]:
@@ -286,21 +318,12 @@ def mask_coverage(count: int, image: Term, aspect: Term, scale: Term, outer: Cal
     return mask(config).map(lambda group: Some(chained(group))) if count else Ok(NOTHING)
 
 
-KEYING: Final[tuple[tuple[MenuItem, Interface, Callable[[PyOpenColorIO.Config], Outcome[NodeGroup]]], ...]] = (
-    (SHAPED_ITEM, SHAPE, lambda _: shape()),
-    (QUALIFIED_ITEM, QUALIFIER, qualifier),
-    (TRANSITIONED_ITEM, TRANSITION, lambda _: wipe()),
-)
-CHOICE_SOCKET: Final = Socket(key="key", kind=bpy.types.NodeSocketMenu, description="Shape, qualifier, or transition", default_value=SHAPED_ITEM.name, items=tuple(item for item, _, _ in KEYING))
-OPERATION_SOCKET: Final = Socket(
-    key="operation", kind=bpy.types.NodeSocketMenu, description="Join with the masks before it", default_value=MenuItem.of(MaskOperation.ADD).name, items=MenuItems.of(MaskOperation).items
-)
-INVERT_SOCKET: Final = Socket(key="invert", kind=bpy.types.NodeSocketBool, description="Select key complement")
 MASK: Final = Interface(
     inputs=(CHOICE_SOCKET, OPERATION_SOCKET, INVERT_SOCKET),
     panels=tuple(InterfacePanel.of(item_key(CHOICE_SOCKET.key, item.name.lower()), interface, name=item.name, description=item.description) for item, interface, _ in KEYING),
 )
 
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
     "ASPECT_SOCKET",

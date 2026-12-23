@@ -9,7 +9,9 @@ import pytest
 from rasm.rasters.geometry.frames import displaced, Homography, Quad, Raster, Region, slope, softened, StMap, tapped
 from rasm.testing.outcomes import settled
 
-# --- [REGION_AND_RASTER]
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [REGIONS]
 
 
 @pytest.mark.parametrize("kwargs", [{"left": 0.6, "right": 0.4}, {"bottom": 0.8, "top": 0.2}])
@@ -54,7 +56,7 @@ def test_raster_corners_and_centers_are_top_first_with_exact_steps() -> None:
     numpy.testing.assert_allclose(raster.centers[[0, -1], [0, -1]], [[-1.0, 15.0], [5.0, 11.0]])
 
 
-# --- [QUAD_AND_HOMOGRAPHY]
+# --- [HOMOGRAPHIES]
 
 
 @pytest.mark.parametrize(
@@ -90,7 +92,7 @@ def test_homography_recovers_known_projective_camera_and_masks_beyond_horizon(u:
     assert numpy.isfinite(beyond).all()
 
 
-# --- [WARPS_AND_FIELDS]
+# --- [FIELDS]
 
 
 @pytest.mark.parametrize("wrap", [OpenImageIO.Wrap.Black, OpenImageIO.Wrap.Clamp, OpenImageIO.Wrap.Periodic, OpenImageIO.Wrap.Mirror])

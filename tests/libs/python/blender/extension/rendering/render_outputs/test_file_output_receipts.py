@@ -12,6 +12,8 @@ from rasm.render_outputs.files.nodes import FileItem, FileItems, FileLabels
 from rasm.render_outputs.files.receipts import node_files, Written
 from rasm.testing.outcomes import settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_multilayer_receipt_tracks_real_file_and_ignores_muted_outputs(camera_scene: bpy.types.Scene, tmp_path: Path) -> None:
     """Match the written EXR and suppress receipts for muted links or nodes."""

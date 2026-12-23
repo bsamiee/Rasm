@@ -25,6 +25,8 @@ from rasm.nodes.trees.links import linked_sockets, links_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.faults import completed, Fault, Outcome, Reason
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def group_outputs(groups: Mapping[bpy.types.Material, bpy.types.ShaderNodeGroup], namespace: str | None, material: bpy.types.Material | None, /) -> dict[str | int, bpy.types.NodeSocket]:
     """Index the selected shader group or the unambiguous outputs of all material groups."""
@@ -136,5 +138,7 @@ def route_signal(
     kind, inlet = (bpy.types.ShaderNodeBsdfDiffuse, "Normal") if isinstance(route, Normals) else (bpy.types.ShaderNodeEmission, "Color")
     return signal.bind(lambda socket: node(kind).bind(lambda added: wired(added, ((inlet, socket),)))).bind(lambda ready: connected(ready.outputs[0]))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

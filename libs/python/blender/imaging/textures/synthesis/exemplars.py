@@ -12,6 +12,8 @@ from scipy.fft import irfft, next_fast_len, rfft
 from rasm.rasters.geometry.frames import Raster
 from rasm.records.fields import Count, NonNegative
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type FloatPlane = NDArray[numpy.float32 | numpy.float64]
 type Category = numpy.bool | numpy.int8 | numpy.int16 | numpy.int32 | numpy.int64 | numpy.uint8 | numpy.uint16 | numpy.uint32 | numpy.uint64 | numpy.bytes_ | numpy.str_
 type Indices = NDArray[numpy.intp]
@@ -64,6 +66,9 @@ class Captured(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     support: Mask
     phase: Phase
     labels: tuple[int, ...]
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def capture(source: Exemplar) -> Captured:
@@ -127,5 +132,7 @@ def exemplar_scale(captures: tuple[Captured, ...]) -> NDArray[numpy.float64]:
     scales = numpy.asarray(tuple(map(spread, observed.T)), dtype=numpy.float64)
     return numpy.maximum(scales, numpy.finfo(numpy.float32).eps)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Captured", "Category", "Exemplar", "FloatPlane", "Indices", "Mask", "Phase", "Placement", "Transfer", "Window", "capture", "exemplar_extent", "exemplar_scale"]

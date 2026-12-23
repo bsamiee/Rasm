@@ -22,7 +22,7 @@ from ..effects.grade.primary import GAIN, OFFSET, primary, S_CONTRAST, saturatio
 from ..effects.optics import glare
 from ..effects.optics.lens import FALLOFF, SHAPE_FEATHER, SHAPE_OUTLINE, SHAPE_SIZE, SHAPED, vignette, VIGNETTE_AMOUNT, VIGNETTE_HIGHLIGHTS
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 MIX: Final = path_key(BLEND, OPACITY)
 GRAIN_AMOUNT: Final = path_key(FILM, GRANULARITY)

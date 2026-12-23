@@ -19,6 +19,8 @@ from rasm.addons.registration.resources import Resource
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.stores import content_hash
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class LutSession:
     """Per-session LUT modification stamps, active OCIO-bypass aliases, and managed temporary alias folder."""
@@ -30,15 +32,15 @@ class LutSession:
         self.files: dict[str, tuple[tuple[int, int, int, int, int], str]] = {}
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 @contextmanager
 def lut_session(identity: Identity) -> Generator[LutSession]:
     """Holds a session-scoped temporary folder for modified LUT reload aliases until extension unregister."""
     base = bpy.app.tempdir if bpy.app.tempdir and Path(bpy.app.tempdir).is_dir() else None
     with TemporaryDirectory(prefix=f"{identity.manifest.id}_luts_", dir=base) as folder:
         yield LutSession(Path(folder))
-
-
-STAMPS: Final = Resource[LutSession](made=lut_session)
 
 
 def reloaded(identity: Identity, path: str, config: PyOpenColorIO.Config) -> Outcome[str]:
@@ -80,5 +82,11 @@ def reloaded(identity: Identity, path: str, config: PyOpenColorIO.Config) -> Out
 
     return catch(resolved.stat, exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, resolved)).bind(held)
 
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+STAMPS: Final = Resource[LutSession](made=lut_session)
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["reloaded"]

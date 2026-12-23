@@ -23,6 +23,8 @@ from rasm.records.faults import Outcome
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class _Suppressing(bpy.types.Operator):
     """Confirmation operator whose checkbox clears the add-on preferences flag after a run."""
@@ -151,6 +153,9 @@ class Suppressible[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_o
         return (body.derived(base, {"draw": body.drawing(drawn), "execute": execute, "invoke": body.invoking(asked)}, _Suppressing),)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def confirmed[S, T: bpy.types.PropertyGroup](
     binding: Callable[[Identity], Outcome[S]],
     message: Callable[[S, bpy.types.Context, T], Outcome[tuple[str, ...]]],
@@ -165,5 +170,7 @@ def confirmed[S, T: bpy.types.PropertyGroup](
     seq.iter(lambda line: layout.label(text=line, translate=False))(identity.telemetry.settled(binding(identity).bind(lambda bound: message(bound, context, properties))).default_value(()))
     seq.iter(lambda name: layout.prop(properties, name))(fields)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Popup", "Suppressible", "confirmed"]

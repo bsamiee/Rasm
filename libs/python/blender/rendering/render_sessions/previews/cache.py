@@ -17,6 +17,8 @@ from rasm.datablocks.evaluation.updates import updated
 from rasm.records.faults import Outcome
 from rasm.render_sessions.capture.results import INTERMEDIATES
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class PreviewCache[K: Hashable, R, V]:
     """Current request generation and optional published value per source slot."""
@@ -95,5 +97,7 @@ class PreviewCache[K: Hashable, R, V]:
                 ),
             )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["PreviewCache"]

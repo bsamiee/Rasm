@@ -18,6 +18,8 @@ from rasm.rasters.color.identifiers import named_space
 from rasm.rasters.color.processors import called, color_space, WorkingSpace
 from rasm.records.faults import Fault, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type AlphaMode = Literal["STRAIGHT", "PREMUL", "CHANNEL_PACKED", "NONE"]
 
 
@@ -96,6 +98,9 @@ class Tag(msgspec.Struct, frozen=True, kw_only=True):
                 return False
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def is_tiled(path: str, /) -> bool:
     """Recognize Blender tile placeholders in the filename."""
     return any(token in bpy.path.basename(path) for token in ("<UDIM>", "<UVTILE>"))
@@ -126,5 +131,7 @@ def image_tag(tag: Tag, config: PyOpenColorIO.Config | None = None) -> Outcome[T
         )
     ).default_value(Ok(tag))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["AlphaMode", "ImageTag", "Tag", "has_colorspace", "image_tag", "is_data", "is_tiled"]

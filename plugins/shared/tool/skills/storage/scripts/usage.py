@@ -57,6 +57,19 @@ match sys.platform:
     case _:
         raise SystemExit("APFS storage inspection requires macOS")
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_TOP, _WORKERS = 40, 4
+_TREE_REQUEST = struct.pack("<HHIIIII", 5, 0, 0xA2060401, 0, 0x4, 0x7, 0x1308)
+_NAME, _OBJECT, _FILE = map(struct.Struct, ("<I16xIIiI", "<q8xIIQ", "<IqqqQQI"))
+_CLONE_ID, _PRIVATE_SIZE = 0x100, 0x8
+_READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW_ANY | os.O_NONBLOCK
+_COPYFILE_METADATA, _RENAME_SWAP, _ACL_TYPE_EXTENDED = 0x7, 0x12, 0x100
+_BIRTH_REQUEST = struct.pack("<HHIIIII", 5, 0, 0x200, 0, 0, 0, 0)
+_TIMES_REQUEST = struct.pack("<HHIIIII", 5, 0, 0x1600, 0, 0, 0, 0)
+_RESOURCE_FORK = b"com.apple.ResourceFork"
+_HELD_FLAGS = stat.UF_IMMUTABLE | stat.SF_IMMUTABLE | stat.UF_APPEND | stat.SF_APPEND | stat.UF_COMPRESSED | stat.SF_DATALESS
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -96,20 +109,7 @@ class _Bytes(int):
         return f"{self / (1 << (s * 10)):.1f}{('B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB')[s]}" if (s := min(max(abs(self).bit_length() - 1, 0) // 10, 6)) else f"{self:d}B"
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_TOP, _WORKERS, _HEAD = 40, 4, _Bytes(1 << 20)
-_TREE_REQUEST = struct.pack("<HHIIIII", 5, 0, 0xA2060401, 0, 0x4, 0x7, 0x1308)
-_NAME, _OBJECT, _FILE = map(struct.Struct, ("<I16xIIiI", "<q8xIIQ", "<IqqqQQI"))
-_CLONE_ID, _PRIVATE_SIZE = 0x100, 0x8
-_READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW_ANY | os.O_NONBLOCK
-_COPYFILE_METADATA, _RENAME_SWAP, _ACL_TYPE_EXTENDED = 0x7, 0x12, 0x100
-_BIRTH_REQUEST = struct.pack("<HHIIIII", 5, 0, 0x200, 0, 0, 0, 0)
-_TIMES_REQUEST = struct.pack("<HHIIIII", 5, 0, 0x1600, 0, 0, 0, 0)
-_RESOURCE_FORK = b"com.apple.ResourceFork"
-_HELD_FLAGS = stat.UF_IMMUTABLE | stat.SF_IMMUTABLE | stat.UF_APPEND | stat.SF_APPEND | stat.UF_COMPRESSED | stat.SF_DATALESS
-
-# --- [MODELS] ---------------------------------------------------------------------------
+_HEAD = _Bytes(1 << 20)
 
 
 class _Usage(msgspec.Struct, frozen=True, gc=False):
@@ -182,7 +182,7 @@ class _Folder(msgspec.Struct, frozen=True, gc=False):
     refused: tuple[tuple[str, int], ...]
 
 
-# --- [SERVICES] -------------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _checked(result: int, /) -> int:
@@ -222,7 +222,13 @@ def _libc() -> ctypes.CDLL:
     return libc
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+@contextmanager
+def _opened(path: str, directory: int | None = None, flags: int = _READ_FLAGS, /) -> Generator[int]:
+    with ExitStack() as closing:
+        descriptor = os.open(path, flags, dir_fd=directory)
+        closing.callback(os.close, descriptor)
+        yield descriptor
+
 
 # --- [WALK]
 
@@ -319,14 +325,6 @@ async def _walk(root: str, floor: int, /) -> tuple[_Folder, ...]:
 
 def _redundant(group: tuple[_File, ...], /) -> int:
     return sum((allocated := {item.stream: item.allocated for item in group}).values()) - max(allocated.values())
-
-
-@contextmanager
-def _opened(path: str, directory: int | None = None, flags: int = _READ_FLAGS, /) -> Generator[int]:
-    with ExitStack() as closing:
-        descriptor = os.open(path, flags, dir_fd=directory)
-        closing.callback(os.close, descriptor)
-        yield descriptor
 
 
 def _matches(entry: _File, current: os.stat_result, /) -> bool:
@@ -578,7 +576,6 @@ def _clone_file(kept: _File, item: _File, /) -> None:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-
 app = App(help=__doc__)
 
 
@@ -692,6 +689,8 @@ async def usage(target: Path = Path("/System/Volumes/Data"), floor: Annotated[_B
     )
     return status
 
+
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 if __name__ == "__main__":
     app()

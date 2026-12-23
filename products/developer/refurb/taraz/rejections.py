@@ -34,7 +34,7 @@ from .rules import Rule
 from .symbols import fullname
 from .traversal import walked
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _REJECTIONS = frozenset(map(fullname, (TypeError, ValueError, AttributeError, KeyError, IndexError, LookupError, OverflowError, RuntimeError)))
 
@@ -78,7 +78,7 @@ def _swallowing(kind: Expression | None, name: NameExpr | None, handler: Block, 
     )
 
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorSwallowedRejection(Rule):

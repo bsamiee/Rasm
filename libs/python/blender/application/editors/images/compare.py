@@ -41,6 +41,8 @@ from rasm.editors.resources.textures import Texture
 from rasm.editors.resources.theme import display_color, hdr_active, Metrics
 from rasm.records.faults import combined, Outcome
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Mode(Enum):
     """Before frame layout: hidden, wiped along either axis, or set beside the shown frame."""
@@ -105,6 +107,125 @@ class _Wipe(msgspec.Struct, frozen=True):
     def section(self, bounds: Rect, start: float, end: float, /) -> Rect:
         """Replaces the bounds along the wipe axis with a clip interval or its rule."""
         return bounds.located(start, bounds.y, end - start, bounds.height) if self.axis == 0 else bounds.located(bounds.x, start, bounds.width, end - start)
+
+
+class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
+    """Before frame over images of `kinds` under each screen's compare, with its split handle, header toggles, and commands."""
+
+    key: Key
+    icon: Icon
+    read: Callable[[Identity, Metrics], Outcome[Option[Texture[tuple[str, str]]]]]
+    kinds: tuple[str, ...] = ("RENDER_RESULT",)
+    refreshes: Callable[[Identity], tuple[Refresh, ...] | Outcome[tuple[Refresh, ...]]] = lambda _identity: ()
+
+    @cached_property
+    def state(self) -> Attachment[Compare]:
+        """Screen compare."""
+        return Attachment(key=self.key, form=Compare, owner=bpy.types.Screen)
+
+    @property
+    def shown(self) -> Condition:
+        """Condition matching image kinds and the Render Viewer when render results are accepted."""
+        matching = image_type(self.kinds)
+        return (RENDER_VIEWER | matching) if "RENDER_RESULT" in self.kinds else matching
+
+    @property
+    def header(self) -> tuple[Layout]:
+        """Layout and swap toggles, drawn while the editor shows an image of `kinds`."""
+        return (
+            Layout(
+                rows=(
+                    Property(target=Member(root=self.state, path=("mode",)), icon=Some(self.icon)),
+                    native_row(lambda layout: layout.separator(type="SPACE")),
+                    Property(target=Member(root=self.state, path=("swapped",)), keywords={"icon_only": True}, icon=Some("ARROW_LEFTRIGHT")),
+                ),
+                visible=Some(self.shown),
+            ),
+        )
+
+    @property
+    def prerequisites(self) -> tuple[Declaration, ...]:
+        """Screen compare the handle, overlay, and header bind."""
+        return (self.state,)
+
+    def acquisitions(self, identity: Identity) -> Outcome[Acquisitions]:
+        """Returns the compare, its commands, the split handle, the before frame overlay, and its shader release."""
+
+        def rows(attached: Attached[Compare], refreshes: tuple[Refresh, ...]) -> Acquisitions:
+            def read(metrics: Metrics) -> Outcome[Option[tuple[Compare, Texture[tuple[str, str]]]]]:
+                match self.compared(attached, bpy.context):
+                    case Some(compare):
+                        return self.read(identity, metrics).map(lambda texture: texture.map(lambda image: (compare, image)))
+                    case _:
+                        return Ok(NOTHING)
+
+            bind = TargetHandler[_Wipe].vector(read=_Wipe.offset, write=_Wipe.moved)
+            handle = point_handle(bind, size=HANDLE, origin=_Wipe.origin)
+            return (
+                self.showing,
+                self.mirroring,
+                self.swapping,
+                GizmoGroup(key=self.key, space="IMAGE_EDITOR", gizmos=(handle,), read=lambda context: Ok(self.wiped(attached, context)), condition=Some(self.shown)),
+                overlaid(read, _draw_compare, self.shown, refreshes),
+                COMPARE_PROGRAMS,
+            )
+
+        refreshes = self.refreshes(identity)
+        return combined(rows, self.state.bound(identity), refreshes if isinstance(refreshes, Ok | Error) else Ok(refreshes))
+
+    # --- [COMMANDS]
+
+    def screened[T: bpy.types.PropertyGroup](self, call: Call[T], path: RnaPath, value: Callable[[Compare], Value]) -> Outcome[Answer]:
+        """Writes one change of the calling screen's compare."""
+        return rooted(bpy.types.Screen, call.context).bind(lambda screen: self.state.read(call.identity, screen)).bind(lambda held: written(held, path, value(held))).map(lambda _: Done())
+
+    def show_compare(self, call: Call[Showing]) -> Outcome[Answer]:
+        """Show the before frame in a layout, hiding it while it shows in that layout."""
+        wanted = call.properties.mode
+        return self.screened(call, ("mode",), lambda held: Mode.OFF.name if held.mode == wanted else wanted)
+
+    def mirror_split(self, call: Call[Empty]) -> Outcome[Answer]:
+        """Mirror the wipe across the frame."""
+        return self.screened(call, ("split",), lambda held: 1.0 - held.split)
+
+    def swap_sides(self, call: Call[Empty]) -> Outcome[Answer]:
+        """Draw the before frame on the other side of the split."""
+        return self.screened(call, ("swapped",), lambda held: not held.swapped)
+
+    @cached_property
+    def showing(self) -> Operator[Showing]:
+        """Command toggling a layout, keyed `show_<key>`."""
+        return Operator.of(Showing, condition=Some(self.shown), options=frozenset(), named=Some(f"show_{self.key}"))(self.show_compare)
+
+    @cached_property
+    def mirroring(self) -> Operator[Empty]:
+        """Command mirroring the split, keyed `mirror_<key>`."""
+        return Operator.of(Empty, condition=Some(self.shown), options=frozenset(), icon=Some("MOD_MIRROR"), named=Some(f"mirror_{self.key}"))(self.mirror_split)
+
+    @cached_property
+    def swapping(self) -> Operator[Empty]:
+        """Command swapping the sides, keyed `swap_<key>`."""
+        return Operator.of(Empty, condition=Some(self.shown), options=frozenset(), icon=Some("ARROW_LEFTRIGHT"), named=Some(f"swap_{self.key}"))(self.swap_sides)
+
+    # --- [HANDLES]
+
+    @staticmethod
+    def compared(attached: Attached[Compare], context: bpy.types.Context) -> Option[Compare]:
+        """Returns the context screen's compare while it shows the before frame."""
+        return root_in(bpy.types.Screen, context).map(attached.struct).filter(lambda held: Mode[held.mode] is not Mode.OFF)
+
+    def wiped(self, attached: Attached[Compare], context: bpy.types.Context) -> Option[_Wipe]:
+        """Returns a shown wipe with the frame and visible frame middle from the frame origin."""
+        match self.compared(attached, context), context.area, context.region:
+            case Some(held), bpy.types.Area() as area, bpy.types.Region() as region if (mode := Mode[held.mode]) is not Mode.SIDE_BY_SIDE:
+                frame = framed(region)
+                visible = frame.intersection(Canvas.of(area, region).extent)
+                return Some(_Wipe(held, frame, visible, int(mode is Mode.HORIZONTAL_WIPE))).filter(lambda wipe: min(wipe.visible.width, wipe.visible.height) > 0.0)
+            case _:
+                return NOTHING
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _composition(
@@ -181,128 +302,6 @@ def _draw_compare(state: tuple[Compare, Texture[tuple[str, str]]], canvas: Canva
         canvas.label(label, (x, y), tint, FontStyle(size=style, align=align))
 
 
-class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Before frame over images of `kinds` under each screen's compare, with its split handle, header toggles, and commands."""
-
-    # --- [STATE]
-
-    key: Key
-    icon: Icon
-    read: Callable[[Identity, Metrics], Outcome[Option[Texture[tuple[str, str]]]]]
-    kinds: tuple[str, ...] = ("RENDER_RESULT",)
-    refreshes: Callable[[Identity], tuple[Refresh, ...] | Outcome[tuple[Refresh, ...]]] = lambda _identity: ()
-
-    @cached_property
-    def state(self) -> Attachment[Compare]:
-        """Screen compare."""
-        return Attachment(key=self.key, form=Compare, owner=bpy.types.Screen)
-
-    @property
-    def shown(self) -> Condition:
-        """Condition matching image kinds and the Render Viewer when render results are accepted."""
-        matching = image_type(self.kinds)
-        return (RENDER_VIEWER | matching) if "RENDER_RESULT" in self.kinds else matching
-
-    @property
-    def prerequisites(self) -> tuple[Declaration, ...]:
-        """Screen compare the handle, overlay, and header bind."""
-        return (self.state,)
-
-    # --- [COMMANDS]
-
-    def screened[T: bpy.types.PropertyGroup](self, call: Call[T], path: RnaPath, value: Callable[[Compare], Value]) -> Outcome[Answer]:
-        """Writes one change of the calling screen's compare."""
-        return rooted(bpy.types.Screen, call.context).bind(lambda screen: self.state.read(call.identity, screen)).bind(lambda held: written(held, path, value(held))).map(lambda _: Done())
-
-    def show_compare(self, call: Call[Showing]) -> Outcome[Answer]:
-        """Show the before frame in a layout, hiding it while it shows in that layout."""
-        wanted = call.properties.mode
-        return self.screened(call, ("mode",), lambda held: Mode.OFF.name if held.mode == wanted else wanted)
-
-    def mirror_split(self, call: Call[Empty]) -> Outcome[Answer]:
-        """Mirror the wipe across the frame."""
-        return self.screened(call, ("split",), lambda held: 1.0 - held.split)
-
-    def swap_sides(self, call: Call[Empty]) -> Outcome[Answer]:
-        """Draw the before frame on the other side of the split."""
-        return self.screened(call, ("swapped",), lambda held: not held.swapped)
-
-    @cached_property
-    def showing(self) -> Operator[Showing]:
-        """Command toggling a layout, keyed `show_<key>`."""
-        return Operator.of(Showing, condition=Some(self.shown), options=frozenset(), named=Some(f"show_{self.key}"))(self.show_compare)
-
-    @cached_property
-    def mirroring(self) -> Operator[Empty]:
-        """Command mirroring the split, keyed `mirror_<key>`."""
-        return Operator.of(Empty, condition=Some(self.shown), options=frozenset(), icon=Some("MOD_MIRROR"), named=Some(f"mirror_{self.key}"))(self.mirror_split)
-
-    @cached_property
-    def swapping(self) -> Operator[Empty]:
-        """Command swapping the sides, keyed `swap_<key>`."""
-        return Operator.of(Empty, condition=Some(self.shown), options=frozenset(), icon=Some("ARROW_LEFTRIGHT"), named=Some(f"swap_{self.key}"))(self.swap_sides)
-
-    # --- [HANDLES]
-
-    @staticmethod
-    def compared(attached: Attached[Compare], context: bpy.types.Context) -> Option[Compare]:
-        """Returns the context screen's compare while it shows the before frame."""
-        return root_in(bpy.types.Screen, context).map(attached.struct).filter(lambda held: Mode[held.mode] is not Mode.OFF)
-
-    def wiped(self, attached: Attached[Compare], context: bpy.types.Context) -> Option[_Wipe]:
-        """Returns a shown wipe with the frame and visible frame middle from the frame origin."""
-        match self.compared(attached, context), context.area, context.region:
-            case Some(held), bpy.types.Area() as area, bpy.types.Region() as region if (mode := Mode[held.mode]) is not Mode.SIDE_BY_SIDE:
-                frame = framed(region)
-                visible = frame.intersection(Canvas.of(area, region).extent)
-                return Some(_Wipe(held, frame, visible, int(mode is Mode.HORIZONTAL_WIPE))).filter(lambda wipe: min(wipe.visible.width, wipe.visible.height) > 0.0)
-            case _:
-                return NOTHING
-
-    # --- [SECTIONS]
-
-    @property
-    def header(self) -> tuple[Layout]:
-        """Layout and swap toggles, drawn while the editor shows an image of `kinds`."""
-        return (
-            Layout(
-                rows=(
-                    Property(target=Member(root=self.state, path=("mode",)), icon=Some(self.icon)),
-                    native_row(lambda layout: layout.separator(type="SPACE")),
-                    Property(target=Member(root=self.state, path=("swapped",)), keywords={"icon_only": True}, icon=Some("ARROW_LEFTRIGHT")),
-                ),
-                visible=Some(self.shown),
-            ),
-        )
-
-    # --- [REGISTRATION]
-
-    def acquisitions(self, identity: Identity) -> Outcome[Acquisitions]:
-        """Returns the compare, its commands, the split handle, the before frame overlay, and its shader release."""
-
-        def rows(attached: Attached[Compare], refreshes: tuple[Refresh, ...]) -> Acquisitions:
-            def read(metrics: Metrics) -> Outcome[Option[tuple[Compare, Texture[tuple[str, str]]]]]:
-                match self.compared(attached, bpy.context):
-                    case Some(compare):
-                        return self.read(identity, metrics).map(lambda texture: texture.map(lambda image: (compare, image)))
-                    case _:
-                        return Ok(NOTHING)
-
-            bind = TargetHandler[_Wipe].vector(read=_Wipe.offset, write=_Wipe.moved)
-            handle = point_handle(bind, size=HANDLE, origin=_Wipe.origin)
-            return (
-                self.showing,
-                self.mirroring,
-                self.swapping,
-                GizmoGroup(key=self.key, space="IMAGE_EDITOR", gizmos=(handle,), read=lambda context: Ok(self.wiped(attached, context)), condition=Some(self.shown)),
-                overlaid(read, _draw_compare, self.shown, refreshes),
-                COMPARE_PROGRAMS,
-            )
-
-        refreshes = self.refreshes(identity)
-        return combined(rows, self.state.bound(identity), refreshes if isinstance(refreshes, Ok | Error) else Ok(refreshes))
-
-
 @cache
 def channeled_program() -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
     """Builds the HDR/wide-gamut-aware single-channel grayscale shader and unit quad."""
@@ -331,6 +330,10 @@ def diagonal_batch() -> gpu.types.GPUBatch:
     return batch_for_shader(gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR"), "LINES", {"pos": (QUAD[0], QUAD[-1])})
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 COMPARE_PROGRAMS: Final = programs(channeled_program.cache_clear, diagonal_batch.cache_clear)
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Compare", "CompareView", "Mode", "Showing"]

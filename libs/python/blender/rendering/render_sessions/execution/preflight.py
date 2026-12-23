@@ -36,6 +36,8 @@ from rasm.render_outputs.paths.templates import OutputPath, Pathed
 from rasm.render_outputs.view_layers.selection import used
 from rasm.render_sessions.errors import SessionReason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Shader(bpy.types.PropertyGroup):
     """Shader node class to list material users of."""
@@ -46,8 +48,6 @@ class Shader(bpy.types.PropertyGroup):
 class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Audit operators and dispatch condition."""
 
-    # --- [CONDITIONS]
-
     condition: ClassVar[conditions.AllOf] = (
         Pathed.unsaved
         & conditions.Count(
@@ -56,8 +56,6 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         )
         & conditions.Job(kind="RENDER")
     )
-
-    # --- [COMMANDS]
 
     @cached_property
     def operators(self) -> tuple[Operator[Empty] | Operator[Shader], ...]:
@@ -135,18 +133,17 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return active_id(call.context).bind(opened)
 
-    # --- [REGISTRATION]
-
     def acquisitions(self, _identity: Identity, /) -> Acquisitions:
         """Returns audit operators for registration."""
         return self.operators
-
-    # --- [SECTIONS]
 
     @cached_property
     def section(self) -> Section:
         """Audit buttons and Find Missing Files."""
         return Section(key="preflight", rows=(*(OperatorButton(target=row) for row in self.operators), OperatorButton(target=Placement(bpy.ops.file.find_missing_files))))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def preflight_ocio() -> Outcome[None]:
@@ -227,5 +224,7 @@ def shader_rows(kinds: tuple[type[bpy.types.ShaderNode], ...]) -> tuple[tuple[st
     """Returns enum rows of shader classes, cached so the host's dynamic enum reads keep their strings."""
     return tuple((kind.__name__, rna.name, rna.description) for kind in kinds for rna in (rna_definition(kind),))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Preflight", "preflight_ocio", "preflight_scene"]

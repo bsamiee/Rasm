@@ -10,7 +10,7 @@ import sysexits
 from rasm.cli.results import exited
 from rasm.records.faults import Fault, Outcome, Reason
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 class _Report(msgspec.Struct, frozen=True, kw_only=True):
@@ -18,7 +18,7 @@ class _Report(msgspec.Struct, frozen=True, kw_only=True):
     duration: timedelta
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(

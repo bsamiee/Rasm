@@ -16,8 +16,12 @@ from rasm.nodes.trees.traversal import feeds
 from rasm.rasters.color.identifiers import named_space
 from rasm.rasters.color.viewing import DisplayView
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type ColorOrigin = str | DisplayView
 type TraceState = tuple[bpy.types.NodeSocket, tuple[bpy.types.CompositorNodeGroup, ...]]
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def entering_space(config: PyOpenColorIO.Config, entry: bpy.types.SceneCompositorEffect, identifier: str) -> Option[str]:
@@ -31,9 +35,6 @@ def entering_space(config: PyOpenColorIO.Config, entry: bpy.types.SceneComposito
         if identifier == first
         else source
     ).bind(lambda origin: origin_space(config, origin))
-
-
-# --- [TRACES]
 
 
 def origin_space(config: PyOpenColorIO.Config, origin: ColorOrigin) -> Option[str]:
@@ -140,5 +141,7 @@ def flow(config: PyOpenColorIO.Config, entries: Iterable[bpy.types.SceneComposit
 
     return reduce(lambda held, entry: held.bind(lambda origin: exited(entry, origin)), entries, Some(entering))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ColorOrigin", "entering_space", "flow", "linear_space", "origin_space", "trace_origin", "traced"]

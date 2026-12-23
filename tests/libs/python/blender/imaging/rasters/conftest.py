@@ -5,6 +5,8 @@ from copy import deepcopy
 import PyOpenColorIO
 import pytest
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 @pytest.fixture
 def raw_ocio_config() -> PyOpenColorIO.Config:

@@ -19,7 +19,7 @@ from .rules import Rule
 from .symbols import fullname, typed
 from .traversal import descended
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _LOGGERS = frozenset(map(fullname, (FilteringBoundLogger, BindableLogger, structlog.BoundLoggerBase, AsyncBoundLogger)))
 _FACTORIES = frozenset(map(fullname, (structlog.get_logger, structlog.stdlib.get_logger, structlog.wrap_logger)))
@@ -72,7 +72,7 @@ def _slots(argument: Expression, kind: ArgKind, /) -> tuple[tuple[Expression, in
             return ()
 
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorLostLogField(Rule):

@@ -17,7 +17,7 @@ lazy from refurb_taraz.edits import applied
 lazy from refurb_taraz.fixes import main
 lazy from refurb_taraz.rules import Rule
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _MARKER = re.compile(r"#\s*expect:\s*(?P<items>.*)$")
 _ITEM = re.compile(r'(?:(?P<version>\d+\.\d+)\s+)?(?P<code>[A-Z]+\d+)(?:\s+@(?P<column>\d+))?(?P<parts>(?:\s+(?:`[^`]+`|"[^"]+"))*)\s*(?:;\s*|$)')
@@ -80,18 +80,7 @@ def _missing(line: int, item: re.Match[str], matches: tuple[Error, ...], /) -> s
             return "".join((f"{location} {code}", *(f" `{span}`" for span in _SPAN.findall(parts)), *(f' "{phrase}"' for phrase in _PHRASE.findall(_SPAN.sub("", parts)))))
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
-    """Collect each source as its own pytest case."""
-    match metafunc.module:
-        case module if module is not None and "case" in metafunc.fixturenames:
-            metafunc.parametrize("case", tuple(module.CASES))
-        case module if module is not None and "repair" in metafunc.fixturenames:
-            metafunc.parametrize("repair", tuple(module.REPAIRS))
-        case _:
-            return
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="module")
@@ -179,3 +168,17 @@ def unmatched(request: pytest.FixtureRequest, version: str, findings: frozendict
     missing = tuple(_missing(line, item, matches) for index, (line, item, matches) in indexed if len(matches) != 1 or claimed[id(matches[0])] != index)
     unexpected = tuple(f"{error.line}:{error.column + 1} {ErrorCode.from_error(type(error))} {error.msg}" for error in found if id(error) not in claimed)
     return missing, unexpected
+
+
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
+
+
+def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
+    """Collect each source as its own pytest case."""
+    match metafunc.module:
+        case module if module is not None and "case" in metafunc.fixturenames:
+            metafunc.parametrize("case", tuple(module.CASES))
+        case module if module is not None and "repair" in metafunc.fixturenames:
+            metafunc.parametrize("repair", tuple(module.REPAIRS))
+        case _:
+            return

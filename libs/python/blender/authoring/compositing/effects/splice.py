@@ -23,6 +23,8 @@ from rasm.nodes.trees.links import endpoints, links_of, preserve_links, reconcil
 from rasm.nodes.trees.reconciliation import install_group, valued
 from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def inserted(
     tree: bpy.types.NodeTree,
@@ -94,5 +96,7 @@ def inserted(
 
     return native(type(tree), bpy.types.ShaderNodeGroup).bind(install)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["inserted"]

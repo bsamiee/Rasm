@@ -19,6 +19,8 @@ from rasm.rasters.geometry.frames import Region
 from rasm.records.faults import Outcome
 from rasm.scene_editing.cameras.projection import CameraProjection
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class RegionBounds(Protocol):
     """Rectangle in region pixels with an operation preserving its concrete type."""
@@ -49,6 +51,9 @@ class _ViewportOptions(TypedDict, total=False):
     do_color_management: bool
     draw_background: bool
     draw_overlays: bool
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def camera_frame[R: RegionBounds](
@@ -152,5 +157,7 @@ def viewport_camera(scene: bpy.types.Scene, space: bpy.types.SpaceView3D, /) -> 
     """Returns the local camera or scene camera used by the 3D View."""
     return option.of_optional(space.camera if space.use_local_camera else scene.camera).filter(lambda item: isinstance(item.data, bpy.types.Camera))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["RegionBounds", "camera_frame", "capture_projection", "read_view3d", "viewport", "viewport_camera", "viewport_texture"]

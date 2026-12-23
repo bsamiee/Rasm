@@ -9,6 +9,8 @@ from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import materialx_library
 from rasm.textures.materialx.graph import graph_values
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_cycle_does_not_alias_or_poison_forwarded_materialx_outputs() -> None:
     """A cycle in one branch leaves both components of a shared vector available in the others."""

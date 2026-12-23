@@ -10,10 +10,6 @@ lazy from fontTools.ttLib.tables.otBase import BaseTable, BaseTTXConverter
 
 type Tag = Annotated[str, msgspec.Meta(min_length=4, max_length=4, pattern=r"\A[!-~]+ *\Z")]
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
-# --- [VALUES]
-
 
 class Adjustment(msgspec.Struct, frozen=True, kw_only=True):
     """GPOS value record in font units."""
@@ -30,9 +26,6 @@ class Chain[T](msgspec.Struct, frozen=True, kw_only=True):
     backtrack: tuple[tuple[str, ...], ...] = ()
     input: tuple[tuple[tuple[str, ...], T], ...]
     lookahead: tuple[tuple[str, ...], ...] = ()
-
-
-# --- [LOOKUPS]
 
 
 class _Lookup(msgspec.Struct, frozen=True, kw_only=True, tag_field="kind", tag=str.lower):

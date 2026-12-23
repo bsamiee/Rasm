@@ -31,6 +31,8 @@ from rasm.render_jobs.workers.commands import HostCommands
 from rasm.render_jobs.workers.supervision import LocalMachine, Run
 from rasm.testing.outcomes import refused, settled
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 @contextmanager
 def _supervising(records: RecordFile[Progress], action: Callable[[], Outcome[Progress]], cancel: Request) -> Generator[Callable[[float], Outcome[Progress]]]:
@@ -59,12 +61,40 @@ def _cancel_raw(progress: Progress) -> bytes:
     return _exchange(progress.control.port, msgspec.json.encode((progress.control.attempt, "cancel_shutdown")) + b"\n")
 
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
+
 def _power_off(calls: list[None], /, *, delay: timedelta = timedelta(0)) -> supervision.PowerOff:
     def performed() -> Outcome[None]:
         calls.append(None)
         return Ok(None)
 
     return supervision.PowerOff(delay=delay, perform=performed)
+
+
+@pytest.fixture
+def retry_worker(frame_worker: Callable[[str], HostCommands]) -> Callable[[str], HostCommands]:
+    """Binds each subprocess exit code to its position in the attempt log."""
+
+    def configured(codes: str) -> HostCommands:
+        exits = tuple(map(int, codes.split(",")))
+        return frame_worker(f"""
+with (Path.cwd() / "attempts").open("a+", encoding="utf-8") as attempts:
+    attempts.seek(0)
+    code = next(islice({exits!r}, len(attempts.readlines()), None), 0)
+    attempts.write(f"{{code}}\\n")
+if code:
+    print(f"worker-crash-{{code}}")
+    raise SystemExit(code)
+render()
+""")
+
+    return configured
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [RECOVERY]
 
 
 @pytest.mark.enable_socket
@@ -166,6 +196,9 @@ def test_supervise_refuses_exhausted_or_unrecoverable_worker_crashes(
     assert fault.cause.returncode == code
     assert f"worker-crash-{code}" in fault.cause.output
     assert len((host.files.folder / "attempts").read_text(encoding="utf-8").splitlines()) == attempts
+
+
+# --- [SHUTDOWN]
 
 
 @pytest.mark.enable_socket
@@ -270,23 +303,3 @@ def test_uncancelled_power_off_runs_once_after_success(local_queue: RenderQueue,
     assert calls == [None]
     now = datetime.now(UTC)
     assert msgspec.structs.replace(progress, ending=None).phase(now, now, timedelta(seconds=30), owned=False) is Liveness.STOPPED
-
-
-@pytest.fixture
-def retry_worker(frame_worker: Callable[[str], HostCommands]) -> Callable[[str], HostCommands]:
-    """Binds each subprocess exit code to its position in the attempt log."""
-
-    def configured(codes: str) -> HostCommands:
-        exits = tuple(map(int, codes.split(",")))
-        return frame_worker(f"""
-with (Path.cwd() / "attempts").open("a+", encoding="utf-8") as attempts:
-    attempts.seek(0)
-    code = next(islice({exits!r}, len(attempts.readlines()), None), 0)
-    attempts.write(f"{{code}}\\n")
-if code:
-    print(f"worker-crash-{{code}}")
-    raise SystemExit(code)
-render()
-""")
-
-    return configured

@@ -35,6 +35,8 @@ from rasm.records.fields import Dated, History, Retention
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
     """Registered pointer property over its target class and the form group it holds, with locks and snapshot history."""
@@ -49,8 +51,6 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         self.form: Final = form
         self.name: Final = name
         self.owner: Final = owner
-
-    # --- [VALUES]
 
     def struct(self, host: Host) -> G:
         """Returns attached form group of host, raising `TypeError` for any other class."""
@@ -223,8 +223,6 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         self.changed: Final = changed
         self._callbacks: Final[Option[Callable[[Identity], AbstractContextManager[Mapping[str, Callbacks[Never]]]]]] = callbacks
 
-    # --- [BINDING]
-
     def bound(self, identity: Identity) -> Outcome[Attached[G]]:
         """Resolve the pointer and its registered property group."""
         name = identity.identifier(self.key)
@@ -254,8 +252,6 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
 
         return self.bound(identity).bind(read)
 
-    # --- [REGISTRATION]
-
     @contextmanager
     def acquisitions(self, identity: Identity) -> Generator[Acquisitions]:
         """Yields cleanly derived scoped group subclasses, pointer, and seed without mutating `self.form`."""
@@ -272,5 +268,7 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
                 *(Startup(body=lambda: seed(identity).bind(Attached(name=name, owner=self.owner, form=derived_form).seeded)) for seed in self.seed.to_list()),
             )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Attached", "Attachment"]

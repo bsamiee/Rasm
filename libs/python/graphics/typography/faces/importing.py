@@ -32,7 +32,7 @@ lazy from .layout import Chain, Contextual, Ligatures, native_layout, Single, su
 lazy from .names import Form, GlyphName
 lazy from .tables import Header
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)

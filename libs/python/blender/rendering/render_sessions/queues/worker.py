@@ -29,6 +29,8 @@ from rasm.render_sessions.queues.records import no_trailing
 from rasm.render_sessions.staging.raw import RawStore
 from rasm.render_sessions.staging.render import StagedRender
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def commanded(dispatcher: Dispatcher, arguments: Run | RenderFrames, trailing: tuple[str, ...]) -> Outcome[int]:
     """Renders pending queue frames or the requested scene frames under an output root."""
@@ -137,5 +139,7 @@ def replay_source(dispatcher: Dispatcher, queue: RenderQueue, job: Job, /) -> Ou
                 RawStore(job=queue.jobs[producer], identity=dispatcher.identity).following
             )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

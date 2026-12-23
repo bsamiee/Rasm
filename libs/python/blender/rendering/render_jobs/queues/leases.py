@@ -11,6 +11,8 @@ from portalocker.utils import LOCK_METHOD
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.render_jobs.errors import JobReason
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 @contextmanager
 def locked(path: Path, *, flags: portalocker.LockFlags = LOCK_METHOD) -> Generator[bool]:
@@ -34,5 +36,7 @@ def leased[T](path: Path, operation: Callable[[], Outcome[T]], *, flags: portalo
             return Error(Fault.of(Reason.FAILED, path, error))
         return operation() if acquired else Error(Fault.of(JobReason.LOCKED, path, member="exclusive queue ownership"))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["leased"]

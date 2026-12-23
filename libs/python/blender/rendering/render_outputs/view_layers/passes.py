@@ -29,6 +29,15 @@ from rasm.records.fields import label
 from rasm.records.trees import reached
 from rasm.render_outputs.view_layers.selection import layer_of, used
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+EMISSION, ENVIRONMENT, OCCLUSION, DEPTH = (
+    Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties[f"use_pass_{name}"]) for name in ("emit", "environment", "ambient_occlusion", "z")
+)
+ENGINE: Final = Descriptor.of(bpy.types.Scene, ("render", "engine"), bpy.types.EnumProperty)
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class PassFlag(enum.Flag):
     """Persisted flag bit of a pass kind, displayed by its member name."""
@@ -108,12 +117,6 @@ class CryptomatteKind(PassFlag):
     def named(cls, name: str) -> Option[Self]:
         """Returns kind with pass name `name`, `Nothing` for another."""
         return option.of_optional(next((member for member in cls if member.pass_name == name), None))
-
-
-EMISSION, ENVIRONMENT, OCCLUSION, DEPTH = (
-    Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties[f"use_pass_{name}"]) for name in ("emit", "environment", "ambient_occlusion", "z")
-)
-ENGINE: Final = Descriptor.of(bpy.types.Scene, ("render", "engine"), bpy.types.EnumProperty)
 
 
 class PassFlags(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -218,7 +221,7 @@ class PassRequest(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-# --- [PASSES]
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def denoising_guides(outputs: Mapping[str, str], family: Option[Family] = NOTHING) -> tuple[str | None, str | None]:
@@ -333,6 +336,8 @@ def synced(scene: bpy.types.Scene, *, layers: Iterable[bpy.types.ViewLayer] | No
 
         return retained(accumulated(map(update, used(scene) if layers is None else dict.fromkeys(layers))).map(lambda _: None), rollback, scope)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
     "DEPTH",

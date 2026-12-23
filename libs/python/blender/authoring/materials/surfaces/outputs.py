@@ -18,7 +18,11 @@ from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.faults import joined, Outcome
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 DISPLACEMENT_METHOD: Final = Descriptor.of(bpy.types.Material, ("displacement_method",), bpy.types.EnumProperty)
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def install_surface(
@@ -59,5 +63,7 @@ def install_surface(
             scope,
         )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["install_surface"]

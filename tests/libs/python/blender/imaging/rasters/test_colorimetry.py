@@ -13,7 +13,9 @@ from rasm.rasters.color.colorimetry import WhitePoint
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
-# --- [WHITE_POINT]
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [WHITE_POINTS]
 
 
 @example(temperature=6500.0, duv=0.008333, scale=4.0)
@@ -36,7 +38,7 @@ def test_white_point_returns_nothing_at_hottest_isotherm_or_degenerate_xyz(trist
     assert WhitePoint.of(tristimulus) is NOTHING
 
 
-# --- [OBSERVER_AND_BLACKBODY]
+# --- [OBSERVERS]
 
 
 def test_spectral_bands_interpolate_at_descending_midpoints_and_zero_pad() -> None:
@@ -74,7 +76,7 @@ def test_coordinates_produce_exact_xy_and_nan_for_nonpositive_sum() -> None:
     assert numpy.all(numpy.isnan(xy[1:]))
 
 
-# --- [CHROMATICITIES_MATCHING_AND_ADAPTATION]
+# --- [CONVERSIONS]
 
 
 @pytest.mark.parametrize(

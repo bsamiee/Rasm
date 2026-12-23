@@ -41,7 +41,11 @@ from rasm.records.faults import Fault, Outcome, paired, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 WINDOW: Final = Setting(descriptor=Descriptor(root=bpy.types.Context, owner=("region",), prop=rna_definition(bpy.types.Region).properties["type"]), accepted=("WINDOW",))
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Picked(bpy.types.PropertyGroup):
@@ -62,8 +66,6 @@ class QuadEdit(msgspec.Struct, frozen=True, kw_only=True):
 class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
     """Quad in frame fractions edited through native image editor handles."""
 
-    # --- [STATE]
-
     key: Key
     read: Callable[[bpy.types.Context], Outcome[Option[QuadEdit]]]
     transform: frozenset[Literal["TRANSLATE", "ROTATE", "SCALE", "SCALE_UNIFORM"]] = frozenset({"TRANSLATE", "SCALE"})
@@ -71,8 +73,6 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
     bounds: Option[Region] = NOTHING
     shown: Condition = msgspec.field(default_factory=lambda: RESULT)
     refreshes: tuple[Refresh, ...] = ()
-
-    # --- [REGISTRATION]
 
     def acquisitions(self, _identity: Identity) -> Acquisitions:
         """Returns the handle group, cached quad outline, and edge batch cache cleanup when corners are edited."""
@@ -164,6 +164,11 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
                 return fractions
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [PICKING]
+
+
 def picking[P: Picked](cursor: "rna_enums.WindowCursorItems", form: type[P], taken: Callable[[Call[P], Region], Outcome[Answer]], shown: Option[Condition] = NOTHING) -> Operator[P]:
     """Returns an operator reading a pick in the main region while `shown` holds as the normalized `Region` `taken` edits."""
 
@@ -214,5 +219,7 @@ def cage_frame(pixels: NDArray[numpy.float64]) -> Matrix:
     center_x, center_y = pixels.mean(axis=0)
     return Matrix(((across_x, up_x, 0.0, center_x), (across_y, up_y, 0.0, center_y), (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["FrameRegion", "Picked", "QuadEdit", "picking"]

@@ -43,15 +43,7 @@ lazy import httptools
 lazy import psutil
 lazy import wcwidth
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class _Layout(StrEnum):
-    FULLSCREEN = "1"
-    MAIN = "0"
-
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _RECORDER_NAME = "preview-recorder"
 _REMOTE = ("desktop", "vscode", "mobile")
@@ -68,10 +60,14 @@ _RECORD = re.compile(rf"\[{_RECORDER_NAME}\] \$\.ui\.log \(to debug\): PREVIEW \
 _MODULE = re.compile(r"hooks module (?P<plugin>\S+)@inline (?P<verdict>(?:loaded|failed to load|reloaded).*)", re.DOTALL)
 _BROKE = re.compile(r"\b(?:skipped|refused|threw|failed|did not load)\b")
 _MEASURES = re.compile(r" in \d+(?:\.\d+)?ms|\(\d+ more times?\)|plugin-toast-\S+")
+_ENCODE_JSON = msgspec.json.Encoder()
+_DECODE_STR = msgspec.json.Decoder(str)
+_DECODE_DICT = msgspec.json.Decoder(dict[str, object])
+_DECODE_MARK = msgspec.json.Decoder(tuple[str, str, str, object])
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
-# --- [REPORT]
+# --- [REPORTS]
 
 
 class _Fact(msgspec.Struct, frozen=True, cache_hash=True):
@@ -82,44 +78,6 @@ class _Fact(msgspec.Struct, frozen=True, cache_hash=True):
     def walk(self, depth: int = 0, /) -> Iterator[tuple[int, _Fact]]:
         yield depth, self
         yield from chain.from_iterable(part.walk(depth + 1) for part in self.parts)
-
-
-# --- [STEPS]
-
-
-class _Step(msgspec.Struct, frozen=True, kw_only=True):
-    label: str
-    typed: str = ""
-    sends: tuple[tuple[str, ...], ...] = ()
-    until: re.Pattern[str] | None = None
-
-    @classmethod
-    def parsed(cls, raw: str, /) -> _Step:
-        kind, _, value = raw.partition(":")
-        match kind, value.split():
-            case "key", [_, *_]:
-                return cls(label=raw, sends=tuple(("send-keys", *keys.split()) for keys in re.sub(r"(?<=\bEscape)\s+", "\n", value).splitlines()))
-            case "resize", [columns, rows] if all(part.isascii() and part.isdecimal() for part in (columns, rows)):
-                return cls(label=raw, sends=(("resize-window", "-x", columns, "-y", rows),))
-            case "wait", [_, *_]:
-                try:
-                    return cls(label=raw, until=re.compile(value))
-                except re.PatternError as error:
-                    raise ValueError(f"{raw}: {error}") from error
-            case "call", [tool, *_]:
-                _DECODE_DICT.decode(value.removeprefix(tool))
-                typed = raw
-            case "say", [_, *_]:
-                _spoken(value)
-                typed = raw
-            case "type", [_, *_]:
-                typed = value
-            case _:
-                raise ValueError(f"{raw}: key:KEYS, type:TEXT, wait:REGEX, resize:COLUMNS ROWS, call:TOOL JSON, say:TEXT")
-        return cls(label=raw, typed=typed, sends=(("send-keys", "-l", typed), ("send-keys", "Enter")))
-
-
-# --- [RECORDS]
 
 
 class _Link(msgspec.Struct, frozen=True, gc=False):
@@ -358,18 +316,12 @@ class _Request(msgspec.Struct, frozen=True):
     stream: bool = False
 
 
-# --- [CODECS]
-
-_ENCODE_JSON = msgspec.json.Encoder()
-_DECODE_STR = msgspec.json.Decoder(str)
-_DECODE_DICT = msgspec.json.Decoder(dict[str, object])
 _DECODE_RECORD = msgspec.json.Decoder(_Record)
 _DECODE_MANIFEST = msgspec.json.Decoder(_Manifest)
 _DECODE_VALIDATION = msgspec.json.Decoder(_Validation)
 _DECODE_REQUEST = msgspec.json.Decoder(_Request)
-_DECODE_MARK = msgspec.json.Decoder(tuple[str, str, str, object])
 
-# --- [SERVICES] -------------------------------------------------------------------------
+# --- [SESSIONS]
 
 
 class _Requests:
@@ -543,6 +495,46 @@ class _Headless:
                 return {"error": " ".join(_leaves(heard)) or f"no answer seconds={_ANSWER:g}"}
 
 
+# --- [PLANS]
+
+
+class _Layout(StrEnum):
+    FULLSCREEN = "1"
+    MAIN = "0"
+
+
+class _Step(msgspec.Struct, frozen=True, kw_only=True):
+    label: str
+    typed: str = ""
+    sends: tuple[tuple[str, ...], ...] = ()
+    until: re.Pattern[str] | None = None
+
+    @classmethod
+    def parsed(cls, raw: str, /) -> _Step:
+        kind, _, value = raw.partition(":")
+        match kind, value.split():
+            case "key", [_, *_]:
+                return cls(label=raw, sends=tuple(("send-keys", *keys.split()) for keys in re.sub(r"(?<=\bEscape)\s+", "\n", value).splitlines()))
+            case "resize", [columns, rows] if all(part.isascii() and part.isdecimal() for part in (columns, rows)):
+                return cls(label=raw, sends=(("resize-window", "-x", columns, "-y", rows),))
+            case "wait", [_, *_]:
+                try:
+                    return cls(label=raw, until=re.compile(value))
+                except re.PatternError as error:
+                    raise ValueError(f"{raw}: {error}") from error
+            case "call", [tool, *_]:
+                _DECODE_DICT.decode(value.removeprefix(tool))
+                typed = raw
+            case "say", [_, *_]:
+                _spoken(value)
+                typed = raw
+            case "type", [_, *_]:
+                typed = value
+            case _:
+                raise ValueError(f"{raw}: key:KEYS, type:TEXT, wait:REGEX, resize:COLUMNS ROWS, call:TOOL JSON, say:TEXT")
+        return cls(label=raw, typed=typed, sends=(("send-keys", "-l", typed), ("send-keys", "Enter")))
+
+
 class _Plan(msgspec.Struct, frozen=True):
     work: Path
     name: str
@@ -602,7 +594,7 @@ class _Plan(msgspec.Struct, frozen=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [SCREEN]
+# --- [TEXT]
 
 
 def _changed_spans(row: _Cells, held: _Cells, /) -> tuple[tuple[int, str, str], ...]:
@@ -623,9 +615,6 @@ def _changed_spans(row: _Cells, held: _Cells, /) -> tuple[tuple[int, str, str], 
         for first, last in zip((*moved[:1], *(right for _, right in breaks)), (*(left for left, _ in breaks), *moved[-1:]), strict=True)
         for cells in (row[first : last + 1],)
     )
-
-
-# --- [TEXT]
 
 
 def _spoken(text: str, /) -> str:
@@ -1025,6 +1014,8 @@ async def preview(
     model_fact = _Fact(f"model: requests={len(sent)} bytes={sum(map(len, bodies))}", reads)
     return _reported(name, began, (validated, *(fact for fact, _ in live), mounted_fact, conversed_fact, *((_Fact("trees", trees),) if trees else ()), model_fact))
 
+
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, signal.getsignal(signal.SIGINT))

@@ -14,14 +14,10 @@ from rasm.materials.surfaces.inputs import product, unit_factor
 from rasm.nodes.expressions.terms import Expr, Term, typed_mix
 from rasm.nodes.interfaces.stock import resolve_stocks, StockInput
 
-type Bsdf = type[bpy.types.ShaderNodeBsdfPrincipled | bpy.types.ShaderNodeBsdfOpenPBR]
-
+# --- [VALUES] ---------------------------------------------------------------------------
 
 FILM_THICKNESS: Final = "Thin Film Thickness"
-
-
 FILM_WEIGHT: Final = "Thin Film Weight"
-
 
 PRINCIPLED_INPUTS: Final[Mapping[str, str | None]] = MappingProxyType({
     "Base Weight": None,
@@ -55,6 +51,10 @@ PRINCIPLED_INPUTS: Final[Mapping[str, str | None]] = MappingProxyType({
     "Geometry Coat Tangent": None,
 })
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Bsdf = type[bpy.types.ShaderNodeBsdfPrincipled | bpy.types.ShaderNodeBsdfOpenPBR]
+
 
 class ThinFilm(msgspec.Struct, frozen=True):
     """An optical film in micrometers with its own index of refraction and area weight."""
@@ -62,10 +62,6 @@ class ThinFilm(msgspec.Struct, frozen=True):
     thickness_um: Term
     ior: Term = None
     weight: Term = None
-
-    def inputs(self, kind: Bsdf, /) -> dict[str, Term]:
-        """Projects micrometers to the native closure's film thickness units."""
-        return bsdf_inputs(kind, ((FILM_THICKNESS, self.thickness_um), ("Thin Film IOR", self.ior), (FILM_WEIGHT, 1.0 if self.weight is None else self.weight)))
 
     @classmethod
     def from_inputs(cls, kind: Bsdf, native: Mapping[str, Term], /) -> Self | None:
@@ -78,6 +74,15 @@ class ThinFilm(msgspec.Struct, frozen=True):
         if kind is bpy.types.ShaderNodeBsdfOpenPBR:
             return cls(width, ior, unit_factor(weight) if weight is not None else stock_default(kind, FILM_WEIGHT))
         return cls(product(width, 0.001), ior, unit_factor(weight) if weight is not None else 1.0)
+
+    def inputs(self, kind: Bsdf, /) -> dict[str, Term]:
+        """Projects micrometers to the native closure's film thickness units."""
+        return bsdf_inputs(kind, ((FILM_THICKNESS, self.thickness_um), ("Thin Film IOR", self.ior), (FILM_WEIGHT, 1.0 if self.weight is None else self.weight)))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [SOCKETS]
 
 
 def ports(terms: Iterable[tuple[str | None, Term]], /) -> dict[str, Term]:
@@ -124,6 +129,9 @@ def stock_default(kind: Bsdf, name: str, /) -> Value:
             raise LookupError(stock, issue)
 
 
+# --- [SHADERS]
+
+
 def mix_shader(factor: Term, uncovered: Expr, covered: Expr, /) -> Expr:
     """Mixes two complete install_surface closures by lateral area fraction."""
     match factor:
@@ -133,6 +141,14 @@ def mix_shader(factor: Term, uncovered: Expr, covered: Expr, /) -> Expr:
             return covered
         case _:
             return Expr.of(bpy.types.ShaderNodeMixShader, factor, uncovered, covered, socket_type=bpy.types.NodeSocketShader)
+
+
+def bsdf(inputs: Mapping[str, Term], /, *, kind: Bsdf = bpy.types.ShaderNodeBsdfPrincipled, coverage: Term | None = None, film: ThinFilm | None = None) -> Expr:
+    """Builds a BSDF from native socket terms, physical cutout, and optical film."""
+    terms = (film.inputs(kind) if film is not None else {}) | ports(inputs.items())
+    alpha = bsdf_socket(kind, "Geometry Opacity") or "Geometry Opacity"
+    supplied = terms | ({} if coverage is None else {alpha: product(unit_factor(terms.get(alpha, 1.0)), unit_factor(coverage))})
+    return _film_area(kind, supplied) if kind is bpy.types.ShaderNodeBsdfPrincipled and FILM_WEIGHT in supplied else _shader(kind, supplied)
 
 
 def _shader(kind: Bsdf | type[bpy.types.ShaderNodeBsdfMetallic], native: Mapping[str, Term], /, **members: Value) -> Expr:
@@ -150,14 +166,6 @@ def _film_area(kind: Bsdf | type[bpy.types.ShaderNodeBsdfMetallic], supplied: di
             return _shader(kind, native, **members)
         case _:
             return mix_shader(weight, _shader(kind, bare, **members), _shader(kind, native, **members))
-
-
-def bsdf(inputs: Mapping[str, Term], /, *, kind: Bsdf = bpy.types.ShaderNodeBsdfPrincipled, coverage: Term | None = None, film: ThinFilm | None = None) -> Expr:
-    """Builds a BSDF from native socket terms, physical cutout, and optical film."""
-    terms = (film.inputs(kind) if film is not None else {}) | ports(inputs.items())
-    alpha = bsdf_socket(kind, "Geometry Opacity") or "Geometry Opacity"
-    supplied = terms | ({} if coverage is None else {alpha: product(unit_factor(terms.get(alpha, 1.0)), unit_factor(coverage))})
-    return _film_area(kind, supplied) if kind is bpy.types.ShaderNodeBsdfPrincipled and FILM_WEIGHT in supplied else _shader(kind, supplied)
 
 
 def conductor_bsdf(
@@ -180,5 +188,7 @@ def conductor_bsdf(
     shader = _film_area(kind, native, fresnel_type="PHYSICAL_CONDUCTOR")
     return shader if opacity == 1.0 else mix_shader(opacity, Expr.of(bpy.types.ShaderNodeBsdfTransparent, socket_type=bpy.types.NodeSocketShader), shader)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Bsdf", "ThinFilm", "bsdf", "bsdf_inputs", "bsdf_socket", "conductor_bsdf", "mix_shader", "stock_default"]

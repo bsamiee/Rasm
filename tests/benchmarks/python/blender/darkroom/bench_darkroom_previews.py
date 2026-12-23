@@ -12,6 +12,8 @@ from rasm.editors.resources.previews import PreviewKey
 from rasm.testing.bench import BenchmarkFixture, digest_bytes
 from rasm.testing.outcomes import settled
 
+# --- [BENCHMARKS] -----------------------------------------------------------------------
+
 
 def test_cached_look_browser_opened(benchmark: BenchmarkFixture, installed: Installed, identity: Identity, camera_scene: bpy.types.Scene) -> None:
     """Measure one live look-catalog feed after a few previews have finished."""

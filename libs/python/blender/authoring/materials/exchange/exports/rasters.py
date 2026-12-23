@@ -24,11 +24,15 @@ from rasm.rasters.files.images import ImageFile, opened, read_file
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.graph import unwrap
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 PREVIEW_ENCODINGS: Final[Mapping[str, str]] = MappingProxyType({
     "": "auto",
     **dict.fromkeys(("srgb_texture", "srgb_rec709_scene", "srgb_rec709_display", "sRGB"), "sRGB"),
     **dict.fromkeys(("lin_rec709", REC709_SCENE, PyOpenColorIO.ROLE_DATA), "raw"),
 })
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class TextureFiles(Struct, frozen=True):
@@ -44,6 +48,8 @@ class TextureFiles(Struct, frozen=True):
     layout: Callable[[str], tuple[int, int]]
     pixels: Callable[[str, Texture], NDArray[numpy.float32]]
 
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [FILES]
 
@@ -251,5 +257,7 @@ def field_rasterizer(stage: object, /, *, config: PyOpenColorIO.Config | None = 
 
     return rasterize
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

@@ -55,6 +55,12 @@ from rasm.render_outputs.view_layers.selection import layer_of
 from rasm.render_sessions.capture.results import RENDER_ORIGINS
 from rasm.render_sessions.execution.render import native, Render, render_scope, RenderCall
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+RENDER_HISTORY: Final = Preference(key="render_history", form=RetentionSettings)
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class TargetSlot(Enum):
     """Render Result slot receiving next render."""
@@ -68,9 +74,6 @@ class Isolation(Enum):
 
     HOLDOUT = auto()
     HIDDEN = auto()
-
-
-RENDER_HISTORY: Final = Preference(key="render_history", form=RetentionSettings)
 
 
 class Launch(bpy.types.PropertyGroup):
@@ -114,8 +117,6 @@ class RenderBinding(msgspec.Struct, frozen=True):
 
 class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Render operators with temporary scene overrides, each render running through `render`."""
-
-    # --- [STATE]
 
     render: Render = native
     override: ClassVar[Attachment[RenderOverride]] = Attachment(key="render_override", form=RenderOverride, owner=bpy.types.Scene)
@@ -274,6 +275,9 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return RENDER_HISTORY.read(identity).map(lambda held: held.retention)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def selected_slot(scope: ExitStack, context: bpy.types.Context, scene: bpy.types.Scene, destination: TargetSlot, title: str, /) -> Outcome[Option[str]]:
     """Selects a slot or defers naming until Blender creates a Render Result."""
     image = scene.render_image
@@ -298,5 +302,7 @@ def selected_slot(scope: ExitStack, context: bpy.types.Context, scene: bpy.types
         case _:
             return Ok(Some(title))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["RENDER_HISTORY", "RenderSlots"]

@@ -21,7 +21,11 @@ from rasm.render_jobs.queues.progress import Forecast
 from rasm.testing.hosting import Answer, Hosted, Received
 from rasm.testing.outcomes import refused, settled
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Server = Callable[[Iterator[Answer]], tuple[str, Sequence[Received]]]
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _status_fault(outcome: Outcome[None], /) -> int:
@@ -30,6 +34,17 @@ def _status_fault(outcome: Outcome[None], /) -> int:
     assert isinstance(fault.cause, httpx2.HTTPStatusError)
     return fault.cause.response.status_code
 
+
+# --- [FIXTURES] -------------------------------------------------------------------------
+
+
+@pytest.fixture
+def server(hosted: Hosted) -> Server:
+    """Hosts the given replies in order, then replies with 200."""
+    return lambda answers: hosted(lambda _: next(answers, Answer()))
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 # --- [VALIDATION]
 
@@ -94,7 +109,7 @@ def test_a_duration_is_stated_in_the_whole_seconds_already_passed(kind: type[Com
     assert (fraction, rendered <= elapsed < rendered + timedelta(seconds=1)) == (None, True), message
 
 
-# --- [DELIVERY_AND_RETRIES]
+# --- [DELIVERY]
 
 
 def test_a_listener_without_a_topic_sends_no_request(hosted: Hosted) -> None:
@@ -196,9 +211,3 @@ def test_a_notice_to_a_closed_port_is_a_connect_fault() -> None:
         port = unused.getsockname()[1]
     outcome = published(Listener(server=Endpoint(url=f"http://127.0.0.1:{port}", timeout=timedelta(seconds=1)), topic="studio"), Test())
     assert len(refused(outcome, Reason.FAILED, cause=httpx2.ConnectError)) == 1
-
-
-@pytest.fixture
-def server(hosted: Hosted) -> Server:
-    """Hosts the given replies in order, then replies with 200."""
-    return lambda answers: hosted(lambda _: next(answers, Answer()))

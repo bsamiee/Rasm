@@ -25,7 +25,7 @@ from rasm.render_sessions.calibration.editing import ChartEditing
 from ..catalog import effect_chain
 from ..effects.grade.colorimetry import MIXER, Primaries, primaries, REMAP
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 FLIP: Final = Path("flip.svg")
 VERTICAL: Final = Path("flip-vertical.svg")

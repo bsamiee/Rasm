@@ -23,6 +23,8 @@ from rasm.render_jobs.workers.supervision import LocalMachine
 from rasm.render_jobs.workers.targets import JobFile, Renderon
 from rasm.render_sessions.queues.records import PrepareArguments, Refused, REFUSED_DECODER, Sent, SENT_DECODER
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Observed(msgspec.Struct, frozen=True, kw_only=True):
     """Plan key, sent record, refusals, and local progress the timer last read."""
@@ -139,7 +141,10 @@ class QueueState:
             self.watching = tick
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 QUEUES: Final = Resource[QueueState](made=QueueState.held)
 
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Observed", "QueueState"]

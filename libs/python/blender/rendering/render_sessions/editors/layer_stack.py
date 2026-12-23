@@ -61,12 +61,16 @@ from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, R
 from rasm.render_sessions.delivery.exports import Layering
 from rasm.render_sessions.editors.effects import node_editors
 
-type Listed = Listing[Valued[LayerStack]] | Listing[Valued[StackLayer]] | Listing[Valued[Entry]]
+# --- [VALUES] ---------------------------------------------------------------------------
 
 ADD_LAYER_KEY: Final[Key] = "add_layer"
 ADD_EFFECT_KEY: Final[Key] = "layer_effect_add"
 SPECIALS_KEY: Final[Key] = f"{OWNERSHIP.key}_specials"
 UNPICKED: Final = "NONE"
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Listed = Listing[Valued[LayerStack]] | Listing[Valued[StackLayer]] | Listing[Valued[Entry]]
 
 
 class StackLook(bpy.types.PropertyGroup):
@@ -78,8 +82,6 @@ class StackLook(bpy.types.PropertyGroup):
 
 class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Controls for editing layer stacks, applying presets, and exporting layered documents."""
-
-    # --- [STATE]
 
     stacks: LayerStacks
     before: Option[CompositorEffect] = NOTHING
@@ -117,11 +119,6 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def entry_preset(self) -> Preset[Valued[Entry]]:
         """Presets of one effect with its blend and input values."""
         return self.build_preset(f"{OWNERSHIP.key}_entry", Entry)
-
-    @cached_property
-    def layering(self) -> Layering:
-        """Layered document export of the head stack at a saved frame."""
-        return Layering(key=OWNERSHIP.key, document=self.document)
 
     # --- [LOOKS]
 
@@ -205,7 +202,23 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         with identity.scheduler.deferred(write) as deferred:
             yield lambda owner, _context: None if self.picking_guard.get() else id_data(bpy.types.Scene, owner).map(lambda scene: deferred(Handle.of(scene))).to_optional()
 
-    # --- [MENUS]
+    # --- [DOCUMENTS]
+
+    @cached_property
+    def layering(self) -> Layering:
+        """Layered document export of the head stack at a saved frame."""
+        return Layering(key=OWNERSHIP.key, document=self.document)
+
+    def document(self, identity: Identity, scene: bpy.types.Scene, frame: Multilayer, depth: Depth) -> Outcome[Document]:
+        """Layered document of the scene's head stack at a saved frame, formed through the stack view, else the scene's."""
+        return joined(
+            lambda stacking, view, config: documents.document(stacking, config, view.default_with(lambda: viewed(scene)), scene, frame, depth),
+            self.stacks.bound(identity),
+            self.view(identity, scene),
+            processors.called(PyOpenColorIO.GetCurrentConfig, frame.path),
+        )
+
+    # --- [CONTROLS]
 
     def menus(self, operators: Mapping[object, Command]) -> tuple[Menu, ...]:
         """Menus adding a layer source, appending an accepted effect, and stack commands beside layer rows."""
@@ -216,15 +229,35 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             Menu(key=SPECIALS_KEY, description="Stack and layer commands beside the layer rows", body=Dropdown(entries=tuple(OperatorButton(target=operators[body]) for body in STACK_COMMANDS))),
         )
 
-    # --- [DOCUMENTS]
+    def preset_listings(self, stacking: LayerStackService) -> tuple[Listing[Valued[LayerStack]], Listing[Valued[StackLayer]], Listing[Valued[Entry]]]:
+        """Stack, active layer, and last effect preset listings."""
 
-    def document(self, identity: Identity, scene: bpy.types.Scene, frame: Multilayer, depth: Depth) -> Outcome[Document]:
-        """Layered document of the scene's head stack at a saved frame, formed through the stack view, else the scene's."""
-        return joined(
-            lambda stacking, view, config: documents.document(stacking, config, view.default_with(lambda: viewed(scene)), scene, frame, depth),
-            self.stacks.bound(identity),
-            self.view(identity, scene),
-            processors.called(PyOpenColorIO.GetCurrentConfig, frame.path),
+        def applied(context: bpy.types.Context, value: Valued[LayerStack] | Valued[StackLayer] | Valued[Entry]) -> Outcome[Answer]:
+            return stacking.applied(context, value).map(lambda wrote: Done() if wrote else Unchanged(reason="Stack matches preset"))
+
+        def matched[T](read: Callable[[bpy.types.Context], Outcome[Valued[T]]], context: bpy.types.Context, values: tuple[Valued[T], ...]) -> Outcome[tuple[bool, ...]]:
+            def equal(held: Valued[T], value: Valued[T]) -> bool:
+                return held.structure == value.structure and value.rebased(held.prefix).map(lambda rebased_vals: rebased_vals == held.values).default_value(value=True)
+
+            return read(context).map(lambda held: tuple(equal(held, value) for value in values))
+
+        def valued_item[T](pick: Callable[[Selection], Outcome[tuple[T, Key]]], context: bpy.types.Context) -> Outcome[Valued[T]]:
+            return stacking.selected(context).bind(
+                lambda held: pick(held).bind(lambda found: captured(stacking.identity, held.entry, found[1]).map(lambda values: Valued(found[0], values=values, prefix=found[1])))
+            )
+
+        def last(held: Selection) -> Outcome[tuple[Entry, Key]]:
+            return held.layer.bind(
+                lambda found: Block.of_seq(tuple(zip(found.effects, found.places))[-1:]).try_head().to_result_with(partial(Fault.of, Reason.ABSENT, found.name, member=item_key(EFFECTS)))
+            )
+
+        stack = partial(valued_item, lambda held: Ok((held.record, "")))
+        layer = partial(valued_item, lambda held: held.layer.map(lambda found: (found, found.key)))
+        effect = partial(valued_item, last)
+        return (
+            Listing(preset=self.preset, current=stack, matches=partial(matched, stack), applied=applied),
+            Listing(preset=self.layer_preset, current=layer, matches=partial(matched, layer), applied=applied),
+            Listing(preset=self.entry_preset, current=effect, matches=partial(matched, effect), applied=applied),
         )
 
     # --- [SECTIONS]
@@ -263,53 +296,6 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 realized((Opens(target=PopupTarget(ADD_EFFECT_KEY, PopupKind.MENU), icon=Some("ADD")),), identity),
             )
         )
-
-    # --- [REGISTRATION]
-
-    @property
-    def prerequisites(self) -> tuple[Declaration, ...]:
-        """Native stacks and editor command bindings."""
-        return self.stacks, self.operating
-
-    def acquisitions(self, identity: Identity) -> Outcome[Acquisitions]:
-        """Registers stack editor controls, listings, and menus."""
-        operators = self.operating[identity]
-        return self.stacks.bound(identity).map(lambda stacking: (*operators.values(), *self.menus(operators), *self.preset_listings(stacking), self.layer_list(stacking), Panel(section=self.presets)))
-
-    # --- [LISTINGS]
-
-    def preset_listings(self, stacking: LayerStackService) -> tuple[Listing[Valued[LayerStack]], Listing[Valued[StackLayer]], Listing[Valued[Entry]]]:
-        """Stack, active layer, and last effect preset listings."""
-
-        def applied(context: bpy.types.Context, value: Valued[LayerStack] | Valued[StackLayer] | Valued[Entry]) -> Outcome[Answer]:
-            return stacking.applied(context, value).map(lambda wrote: Done() if wrote else Unchanged(reason="Stack matches preset"))
-
-        def matched[T](read: Callable[[bpy.types.Context], Outcome[Valued[T]]], context: bpy.types.Context, values: tuple[Valued[T], ...]) -> Outcome[tuple[bool, ...]]:
-            def equal(held: Valued[T], value: Valued[T]) -> bool:
-                return held.structure == value.structure and value.rebased(held.prefix).map(lambda rebased_vals: rebased_vals == held.values).default_value(value=True)
-
-            return read(context).map(lambda held: tuple(equal(held, value) for value in values))
-
-        def valued_item[T](pick: Callable[[Selection], Outcome[tuple[T, Key]]], context: bpy.types.Context) -> Outcome[Valued[T]]:
-            return stacking.selected(context).bind(
-                lambda held: pick(held).bind(lambda found: captured(stacking.identity, held.entry, found[1]).map(lambda values: Valued(found[0], values=values, prefix=found[1])))
-            )
-
-        def last(held: Selection) -> Outcome[tuple[Entry, Key]]:
-            return held.layer.bind(
-                lambda found: Block.of_seq(tuple(zip(found.effects, found.places))[-1:]).try_head().to_result_with(partial(Fault.of, Reason.ABSENT, found.name, member=item_key(EFFECTS)))
-            )
-
-        stack = partial(valued_item, lambda held: Ok((held.record, "")))
-        layer = partial(valued_item, lambda held: held.layer.map(lambda found: (found, found.key)))
-        effect = partial(valued_item, last)
-        return (
-            Listing(preset=self.preset, current=stack, matches=partial(matched, stack), applied=applied),
-            Listing(preset=self.layer_preset, current=layer, matches=partial(matched, layer), applied=applied),
-            Listing(preset=self.entry_preset, current=effect, matches=partial(matched, effect), applied=applied),
-        )
-
-    # --- [EDITORS]
 
     def layer_list(self, stacking: LayerStackService) -> ItemList[bpy.types.PropertyGroup, LayerRow]:
         """Layer list top first with visibility, solo, and matte columns and edit side buttons."""
@@ -421,6 +407,21 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case _:
                 pass
 
+    # --- [REGISTRATION]
+
+    @property
+    def prerequisites(self) -> tuple[Declaration, ...]:
+        """Native stacks and editor command bindings."""
+        return self.stacks, self.operating
+
+    def acquisitions(self, identity: Identity) -> Outcome[Acquisitions]:
+        """Registers stack editor controls, listings, and menus."""
+        operators = self.operating[identity]
+        return self.stacks.bound(identity).map(lambda stacking: (*operators.values(), *self.menus(operators), *self.preset_listings(stacking), self.layer_list(stacking), Panel(section=self.presets)))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def draw_presets(stacking: LayerStackService, creating: Command, listings: tuple[tuple[Listed, RowDraw], ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
     """Draws the preset listing of each held stack, layer, or effect, or New Stack when no stack exists."""
@@ -429,5 +430,7 @@ def draw_presets(stacking: LayerStackService, creating: Command, listings: tuple
     )
     seq.iter(lambda draw: draw(layout, holder, context))(draw for listing, draw in listings if listing.current(context).is_ok())
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["LayerStackEditor"]

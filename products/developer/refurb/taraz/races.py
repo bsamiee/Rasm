@@ -33,7 +33,7 @@ from .rules import Rule
 from .symbols import fullname, resolved
 from .traversal import descended, evaluated, inert, same
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _PATHS = (f"pathlib.{Path.__name__}", "anyio._core._fileio.Path")
 _OS_PATHS = ("os.path", "genericpath", "posixpath", "ntpath")
@@ -90,7 +90,7 @@ def _rewriting(target: Expression, path: Expression, /) -> bool:
     return any(same(part, owner) for owner in descended((path,), lambda node: (node.expr,) if isinstance(node, MemberExpr) else ()) for part in targets)
 
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorRacingTest(Rule):

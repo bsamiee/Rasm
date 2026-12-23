@@ -31,6 +31,8 @@ from rasm.records.fields import Case, label, NonNegative, Unit
 from rasm.scene_editing.objects.selection import targets
 from rasm.scene_editing.objects.state import ObjectState
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type ShadingSetup = Textured | Clay | Emissive | Utility
 
 
@@ -77,6 +79,9 @@ class Utility(Case, frozen=True, kw_only=True):
 
     ownership: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="data", saved=Saved.USED)
     passes: frozenset[DataPass] = frozenset(DataPass)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def shaded(held: bpy.types.Material, setup: ShadingSetup, identity: Identity, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.Material]:
@@ -138,5 +143,7 @@ def referenced(scene: bpy.types.Scene, context: bpy.types.Context) -> Outcome[tu
         targets(Scenes(names=(scene.name,)), context),
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Clay", "DataPass", "Emissive", "ShadingSetup", "Utility", "material", "referenced", "shaded", "stored"]

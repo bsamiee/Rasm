@@ -18,6 +18,8 @@ from rasm.editors.layout.members import marked
 from rasm.editors.layout.rows import ConditionalRow, realized, RowContent, RowDraw
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class SettingsTable(ConditionalRow, frozen=True, kw_only=True):
     """Setting rows across the owners of an edit scope, each compound pointer drawn through its host editor under the cell action."""
@@ -135,6 +137,9 @@ class TreeTable[L: Struct, C: Struct](ConditionalRow, frozen=True, kw_only=True)
         seq.iter(drawn_branch)(branches)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def indented(layout: bpy.types.UILayout, depth: int) -> None:
     """Draws one empty icon cell per level of indentation."""
     seq.iter(lambda _: layout.label(text="", icon="BLANK1"))(range(depth))
@@ -165,5 +170,7 @@ def setting_cell(
 
             seq.iter(edited)(owners)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["SettingsTable", "Tree", "TreeTable"]

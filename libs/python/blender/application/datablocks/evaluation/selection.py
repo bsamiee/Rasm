@@ -14,6 +14,8 @@ from rasm.datablocks.errors import attempt
 from rasm.datablocks.ids.blocks import retained
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type _Element = BMVert | BMEdge | BMFace
 
 
@@ -129,10 +131,15 @@ class _MeshEdit(msgspec.Struct, frozen=True):
         bmesh.update_edit_mesh(self.mesh, loop_triangles=False, destructive=False)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def _activate(attributes: bpy.types.AttributeGroupMesh, name: str | None, /) -> None:
     active = attributes.active
     if (active.name if active is not None else None) != name:
         attributes.active = attributes[name] if name is not None else None
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["MeshSelection"]

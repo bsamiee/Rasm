@@ -14,6 +14,8 @@ from rasm.datablocks.ids.ownership import Ownership, Saved
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.testing.outcomes import refused, settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_made_rolls_back_only_new_allocation_when_fill_refuses(identity: Identity, scene: bpy.types.Scene) -> None:
     """When `filled` refuses, `Ownership.made` deletes only the newly allocated block and leaves existing blocks untouched."""

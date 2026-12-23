@@ -22,6 +22,8 @@ from rasm.records.faults import Outcome
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Drag(msgspec.Struct, frozen=True, kw_only=True):
     """An edit bound to the owner and initial value captured at press."""
@@ -121,5 +123,7 @@ class Shape(msgspec.Struct, frozen=True, kw_only=True):
 
         return (Dragged,)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Drag", "Shape"]

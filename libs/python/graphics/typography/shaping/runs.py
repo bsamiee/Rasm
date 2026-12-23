@@ -21,7 +21,7 @@ lazy from ..faces.glyphs import Point, traced
 lazy from ..faces.tables import Header
 lazy from ..outlines import paths
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Placed(msgspec.Struct, frozen=True, kw_only=True):
@@ -61,9 +61,6 @@ class Shaped(msgspec.Struct, frozen=True, kw_only=True):
         return tuple(tuple(group) for _, group in groupby(self.placed, key=lambda placed: placed.cluster))
 
 
-# --- [SERVICES] -------------------------------------------------------------------------
-
-
 @dataclass(frozen=True, kw_only=True, eq=False)
 class Binary[T: bytes | TTFont = bytes]:
     """Font bytes or native tables with their HarfBuzz reader and geometry caches, released with the binary.
@@ -71,10 +68,23 @@ class Binary[T: bytes | TTFont = bytes]:
     Native tables compile once when opened; later edits enter shaping through a new reader.
     """
 
-    # --- [IDENTITY]
-
     data: T
     font_number: int = 0
+
+    @staticmethod
+    def of(data: bytes, /, *, font_number: int = 0) -> Outcome[Binary[bytes]]:
+        """Opens font bytes through HarfBuzz.
+
+        Args:
+            data: TrueType, OpenType, or font collection file contents.
+            font_number: Index of the face within a collection.
+
+        Returns:
+            Ok(binary), `UNREADABLE` fault for bytes HarfBuzz reads no glyph from.
+        """
+        return Ok(Binary(data=data, font_number=font_number)).filter_with(lambda binary: binary.face.glyph_count > 0, lambda _: Fault.of(Reason.UNREADABLE, "font binary", "HarfBuzz reads no glyph"))
+
+    # --- [IDENTITY]
 
     @override
     def __eq__(self, other: object, /) -> bool:
@@ -86,7 +96,7 @@ class Binary[T: bytes | TTFont = bytes]:
         """Hashes the same byte value or native reader identity used by equality."""
         return hash((self.data, self.font_number)) if isinstance(self.data, bytes) else object.__hash__(self)
 
-    # --- [READS]
+    # --- [TABLES]
 
     @cached_property
     def upem(self) -> int:
@@ -108,19 +118,6 @@ class Binary[T: bytes | TTFont = bytes]:
     def _font(self) -> Font:  # type: ignore[no-any-unimported]
         """Creates the private shaping font from its native face."""
         return Font(self.face)
-
-    @staticmethod
-    def of(data: bytes, /, *, font_number: int = 0) -> Outcome[Binary[bytes]]:
-        """Opens font bytes through HarfBuzz.
-
-        Args:
-            data: TrueType, OpenType, or font collection file contents.
-            font_number: Index of the face within a collection.
-
-        Returns:
-            Ok(binary), `UNREADABLE` fault for bytes HarfBuzz reads no glyph from.
-        """
-        return Ok(Binary(data=data, font_number=font_number)).filter_with(lambda binary: binary.face.glyph_count > 0, lambda _: Fault.of(Reason.UNREADABLE, "font binary", "HarfBuzz reads no glyph"))
 
     @cached_property
     def order(self) -> tuple[str, ...]:
@@ -146,6 +143,41 @@ class Binary[T: bytes | TTFont = bytes]:
     def marks(self) -> frozenset[str]:
         """Glyph names the native GDEF classes as marks."""
         return frozenset(name for glyph, name in enumerate(self.order) if self.face.get_layout_glyph_class(glyph) == OTLayoutGlyphClass.MARK)
+
+    # --- [GEOMETRY]
+
+    @cached_property
+    def outline(self) -> Callable[[str], tuple[tuple[Point, ...], ...]]:
+        """Glyph drawings as quadratic contours, memoized for this binary."""
+        font = self._font
+
+        @cache
+        def drawn(name: str, /) -> tuple[tuple[Point, ...], ...]:
+            return traced(partial(font.draw_glyph_with_pen, font.glyph_from_string(name)))
+
+        return drawn
+
+    @cached_property
+    def extent(self) -> Callable[[str], paths.Box | None]:
+        """Curve extents of glyph drawings, memoized for this binary."""
+        outlines = self.outline
+
+        @cache
+        def measured(glyph: str, /) -> paths.Box | None:
+            return paths.bounds(outlines(glyph))
+
+        return measured
+
+    @cached_property
+    def pieces(self) -> Callable[[str], tuple[tuple[float, tuple[tuple[Point, ...], ...]], ...]]:
+        """Glyph drawings split into `paths.groups` with each group's filled area, largest first, memoized for this binary."""
+        outlines = self.outline
+
+        @cache
+        def split(glyph: str, /) -> tuple[tuple[float, tuple[tuple[Point, ...], ...]], ...]:
+            return tuple(sorted(((paths.area(group), group) for group in paths.groups(outlines(glyph))), key=lambda held: held[0], reverse=True))
+
+        return split
 
     # --- [SHAPING]
 
@@ -204,41 +236,6 @@ class Binary[T: bytes | TTFont = bytes]:
             ),
             serialized=buffer.serialize(font).removeprefix("[").removesuffix("]"),
         )
-
-    # --- [GEOMETRY]
-
-    @cached_property
-    def outline(self) -> Callable[[str], tuple[tuple[Point, ...], ...]]:
-        """Glyph drawings as quadratic contours, memoized for this binary."""
-        font = self._font
-
-        @cache
-        def drawn(name: str, /) -> tuple[tuple[Point, ...], ...]:
-            return traced(partial(font.draw_glyph_with_pen, font.glyph_from_string(name)))
-
-        return drawn
-
-    @cached_property
-    def extent(self) -> Callable[[str], paths.Box | None]:
-        """Curve extents of glyph drawings, memoized for this binary."""
-        outlines = self.outline
-
-        @cache
-        def measured(glyph: str, /) -> paths.Box | None:
-            return paths.bounds(outlines(glyph))
-
-        return measured
-
-    @cached_property
-    def pieces(self) -> Callable[[str], tuple[tuple[float, tuple[tuple[Point, ...], ...]], ...]]:
-        """Glyph drawings split into `paths.groups` with each group's filled area, largest first, memoized for this binary."""
-        outlines = self.outline
-
-        @cache
-        def split(glyph: str, /) -> tuple[tuple[float, tuple[tuple[Point, ...], ...]], ...]:
-            return tuple(sorted(((paths.area(group), group) for group in paths.groups(outlines(glyph))), key=lambda held: held[0], reverse=True))
-
-        return split
 
     @cached_property
     def _placements(self) -> Callable[[str, str | None], tuple[bool, tuple[tuple[Placed, paths.Box], ...]]]:

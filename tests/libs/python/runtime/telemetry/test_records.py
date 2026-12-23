@@ -22,12 +22,12 @@ from structlog.typing import EventDict, WrappedLogger
 from rasm.telemetry.entries import logger, relayed
 from rasm.telemetry.settings import LogSettings
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 pytestmark = pytest.mark.usefixtures("log_settings")
 _JSON = msgspec.json.Decoder(dict[str, object])
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 # --- [RECORDS]
 
@@ -159,6 +159,16 @@ def test_a_path_sink_creates_its_folder_and_rotates_past_its_size(tmp_path: Path
     assert msgspec.json.decode(log.read_bytes().splitlines()[-1], type=dict[str, object])["body"] == "frame 11"
 
 
+def test_each_relayed_line_is_one_info_record_written_as_it_is_consumed(caplog: pytest.LogCaptureFixture) -> None:
+    """Lines lose trailing space and keep leading space, blank lines are left out, a line that is no UTF-8 is its bytes' `repr`, and each is one `INFO` record under the scope once consumed, before the next line exists."""
+    lines = relayed(iter([b"  indented frame 1 \r\n", b"\n", b" \t\n", b"\xffraw\n", b"last"]), caplog.handler, "blender.child")
+    first = next(lines)
+    assert [record.getMessage() for record in caplog.records] == [first]
+    yielded = [first, *lines]
+    assert yielded == ["  indented frame 1", "b'\\xffraw'", "last"]
+    assert [(record.name, record.levelname, record.getMessage()) for record in caplog.records] == [("blender.child", "INFO", text) for text in yielded]
+
+
 # --- [LOGGERS]
 
 
@@ -180,19 +190,6 @@ def test_the_logger_ignores_structlog_process_configuration(log: BoundLogger, en
     structlog.configure(processors=[dropped])
     logger(log.name).info("kept")
     assert [line["body"] for line in entries()] == ["kept"]
-
-
-# --- [RELAYED]
-
-
-def test_each_relayed_line_is_one_info_record_written_as_it_is_consumed(caplog: pytest.LogCaptureFixture) -> None:
-    """Lines lose trailing space and keep leading space, blank lines are left out, a line that is no UTF-8 is its bytes' `repr`, and each is one `INFO` record under the scope once consumed, before the next line exists."""
-    lines = relayed(iter([b"  indented frame 1 \r\n", b"\n", b" \t\n", b"\xffraw\n", b"last"]), caplog.handler, "blender.child")
-    first = next(lines)
-    assert [record.getMessage() for record in caplog.records] == [first]
-    yielded = [first, *lines]
-    assert yielded == ["  indented frame 1", "b'\\xffraw'", "last"]
-    assert [(record.name, record.levelname, record.getMessage()) for record in caplog.records] == [("blender.child", "INFO", text) for text in yielded]
 
 
 # --- [SETTINGS]

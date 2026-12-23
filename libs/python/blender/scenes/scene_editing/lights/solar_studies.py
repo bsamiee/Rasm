@@ -17,6 +17,12 @@ from rasm.lighting.solar import Site, Study
 from rasm.records.faults import Fault, Outcome, paired, Reason
 from rasm.scene_editing.worlds.atmosphere import SUN_SIZE
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+ZONES: Final = tuple(sorted(zoneinfo.available_timezones()))
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Timing(Enum):
     """Sun placement timing, valued by its label and description."""
@@ -24,9 +30,6 @@ class Timing(Enum):
     MOMENT = ("Moment", "Single sun moment")
     DAY = ("Day", "Moments stepped by elapsed minutes")
     SEASON = ("Season", "Moments stepped by days at one clock time")
-
-
-ZONES: Final = tuple(sorted(zoneinfo.available_timezones()))
 
 
 class SunSetup(bpy.types.PropertyGroup):
@@ -78,6 +81,9 @@ class SunSetup(bpy.types.PropertyGroup):
     bevel: Annotated[float, bpy.props.FloatProperty(name="Bevel", description="Analemma tube radius", subtype="DISTANCE", min=0.0, soft_min=0.005, soft_max=0.5, default=0.025)]
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def sited(setup: SunSetup) -> Outcome[tuple[Site, Study]]:
     """Returns the site and timing a setup states, a moment as a one-frame study, `outside` for a site or time zone the record refuses."""
 
@@ -99,5 +105,7 @@ def sited(setup: SunSetup) -> Outcome[tuple[Site, Study]]:
 
     return paired(site(), study().map_error(partial(Fault.of, Reason.OUTSIDE, setup, member="Blender's solar study calendar")))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["SunSetup", "Timing"]

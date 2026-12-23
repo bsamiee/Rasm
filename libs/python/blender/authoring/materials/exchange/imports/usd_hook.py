@@ -21,6 +21,12 @@ from rasm.nodes.controls.images import Loaded
 from rasm.records.faults import Fault, Faults, Outcome, Reason
 from rasm.textures.errors import MaterialXError
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+TEXTURE_IMPORT: Final[ContextVar[Callable[[str], tuple[str, bool]]]] = ContextVar("materialx_texture_import")
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class MaterialImportContext(Protocol):
     """Blender context around one imported material."""
@@ -39,9 +45,6 @@ class SceneImportContext(Protocol):
         """Returns the data-blocks Blender created by prim path."""
 
 
-TEXTURE_IMPORT: Final[ContextVar[Callable[[str], tuple[str, bool]]]] = ContextVar("materialx_texture_import")
-
-
 class PackagedImage(Loaded, frozen=True, kw_only=True):
     """Image inside a USD package that Blender's importer copies out when a node takes it."""
 
@@ -52,6 +55,9 @@ class PackagedImage(Loaded, frozen=True, kw_only=True):
             .bind(lambda file: Loaded(path=file[0], packed=file[1], tag=self.tag).reconcile(live, namespace, scope=scope, rollback=rollback))
             .map(lambda _: None)
         )
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def import_hook(identity: Identity, /, *, copy_textures: bool, report: Callable[[str, Faults | None], None], scene: bpy.types.Scene | None = None) -> type[bpy.types.USDHook]:
@@ -117,5 +123,7 @@ def import_hook(identity: Identity, /, *, copy_textures: bool, report: Callable[
         {"bl_idname": name, "bl_label": "MaterialX Surface", "material_import_poll": staticmethod(poll), "on_material_import": staticmethod(install), "on_import": staticmethod(completed)},
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["import_hook"]

@@ -31,7 +31,7 @@ def _exposed(file: Module, found: Expression, held: Mapping[str, Expression], /)
     )
 
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorLiteralMappingProxy(Rule):

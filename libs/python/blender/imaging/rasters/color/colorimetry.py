@@ -18,8 +18,7 @@ from scipy import constants
 
 from rasm.records.fields import Finite
 
-type Rgb = tuple[Finite, Finite, Finite]
-type YCbCrStandard = Literal["BT.601", "BT.709", "BT.2020"]
+# --- [VALUES] ---------------------------------------------------------------------------
 
 PLANCK_C1: Final = 2.0 * constants.h * constants.c**2
 PLANCK_C2: Final = constants.h * constants.c / constants.k
@@ -31,9 +30,6 @@ SRGB_GAMMA: Final = 2.4
 _CIE_1931: Final = "CIE 1931 2 Degree Standard Observer"
 _D50 = CCS_ILLUMINANTS[_CIE_1931]["D50"]
 D50_ILLUMINANT_XY: Final = (float(_D50[0]), float(_D50[1]))
-
-# --- [TABLES] ---------------------------------------------------------------------------
-
 M_BFD: Final[NDArray[numpy.float64]] = numpy.array(CAT_BRADFORD, dtype=numpy.float64)
 M_BFD.setflags(write=False)
 
@@ -42,6 +38,11 @@ BT709_RGB_TO_XYZ.setflags(write=False)
 
 BT709_XYZ_TO_RGB: Final[NDArray[numpy.float64]] = numpy.array(RGB_COLOURSPACE_BT709.matrix_XYZ_to_RGB, dtype=numpy.float64)
 BT709_XYZ_TO_RGB.setflags(write=False)
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Rgb = tuple[Finite, Finite, Finite]
+type YCbCrStandard = Literal["BT.601", "BT.709", "BT.2020"]
 
 
 class St2084Constants(msgspec.Struct, frozen=True, kw_only=True):
@@ -86,12 +87,9 @@ class WhitePoint(msgspec.Struct, frozen=True, kw_only=True):
         return Some(denominator).filter(lambda total: total > 0.0).bind(solved).filter(lambda white: white.temperature < cls.hottest)
 
 
-def signed_power(values: NDArray[numpy.float64], exponent: float) -> NDArray[numpy.float64]:
-    """Computes sign-preserving real power `sign(x) * |x|^p` without complex NaNs on negative inputs."""
-    return numpy.asarray(numpy.sign(values) * numpy.power(numpy.abs(values), exponent), dtype=numpy.float64)
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
-
-# --- [OBSERVER]
+# --- [SPECTRA]
 
 
 @cache
@@ -238,14 +236,14 @@ def diagram_extent() -> NDArray[numpy.float64]:
     return extent
 
 
-# --- [ADAPTATION_AND_PERCEPTUAL]
-
-
 def bradford_matrix(source: NDArray[numpy.float64], target: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
     """Returns float64 3x3 Bradford chromatic adaptation matrix mapping `source` white to `target` white, each normalized to `Y = 1`."""
     src_cone = M_BFD @ (source / source[1])
     dst_cone = M_BFD @ (target / target[1])
     return numpy.asarray(numpy.linalg.solve(M_BFD, (dst_cone / src_cone)[:, None] * M_BFD), dtype=numpy.float64)
+
+
+# --- [OKLAB]
 
 
 def xyz_to_oklab(tristimulus: NDArray[numpy.float32 | numpy.float64]) -> NDArray[numpy.float64]:
@@ -261,6 +259,11 @@ def oklab_to_xyz(lab: NDArray[numpy.float32 | numpy.float64]) -> NDArray[numpy.f
 
 
 # --- [TRANSFER_FUNCTIONS]
+
+
+def signed_power(values: NDArray[numpy.float64], exponent: float) -> NDArray[numpy.float64]:
+    """Computes sign-preserving real power `sign(x) * |x|^p` without complex NaNs on negative inputs."""
+    return numpy.asarray(numpy.sign(values) * numpy.power(numpy.abs(values), exponent), dtype=numpy.float64)
 
 
 def st2084_eotf(signal: NDArray[numpy.float32 | numpy.float64] | float, *, peak: float = ST2084_CONSTANTS.peak) -> NDArray[numpy.float64]:
@@ -319,6 +322,8 @@ def ycbcr_to_rgb_matrix(weights: tuple[float, float] | None = None, *, standard:
     kg = 1.0 - kr - kb
     return numpy.array([[1.0, 0.0, 2.0 * (1.0 - kr)], [1.0, -2.0 * kb * (1.0 - kb) / kg, -2.0 * kr * (1.0 - kr) / kg], [1.0, 2.0 * (1.0 - kb), 0.0]], dtype=numpy.float64)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
     "BT709_RGB_TO_XYZ",

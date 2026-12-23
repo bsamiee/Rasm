@@ -34,7 +34,7 @@ lazy from .rules.plans import planned
 lazy from .shaping.corpus import Corpus
 lazy from .shaping.runs import Binary
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, kw_only=True)

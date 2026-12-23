@@ -14,7 +14,11 @@ from rasm.nodes.interfaces.sockets import base_socket, DATA_TYPES
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type CompareMode = Literal["ELEMENT", "LENGTH", "AVERAGE", "DOT_PRODUCT", "DIRECTION"]
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def switched(gate: Scalar, off: Term, on: Term, /) -> Expr:
@@ -124,5 +128,7 @@ def compare(
         socket_type=bpy.types.NodeSocketBool,
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["CompareMode", "compare", "enable_output", "equal", "menu", "menus", "switched", "where"]

@@ -41,7 +41,7 @@ lazy from expression.extra.result import catch
 lazy import httpx2
 lazy from more_itertools import map_reduce
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _FAILED = frozenset({"failure", "timed_out", "startup_failure"})
 _SHOWN = 20
@@ -149,18 +149,9 @@ _SECTIONS = frozendict({
         ORDER BY stored.size DESC NULLS LAST, coalesce(miss, 0) + coalesce(partial, 0) DESC, 1""",
 })
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
-
-class _Archive(StrEnum):
-    READ = auto()
-    EXPIRED = auto()
-    REFUSED = auto()
-    UNREAD = auto()
-
-    @property
-    def settled(self) -> bool:
-        return self in {_Archive.READ, _Archive.EXPIRED}
+# --- [RESPONSES]
 
 
 class _Step(msgspec.Struct, frozen=True, gc=False):
@@ -221,6 +212,20 @@ class _Usage(msgspec.Struct, frozen=True, gc=False):
 
 class _Limit(msgspec.Struct, frozen=True, gc=False):
     max_cache_size_gb: int
+
+
+# --- [LOGS]
+
+
+class _Archive(StrEnum):
+    READ = auto()
+    EXPIRED = auto()
+    REFUSED = auto()
+    UNREAD = auto()
+
+    @property
+    def settled(self) -> bool:
+        return self in {_Archive.READ, _Archive.EXPIRED}
 
 
 class _Event(msgspec.Struct, frozen=True, gc=False):
@@ -291,26 +296,6 @@ class _Trace(msgspec.Struct, frozen=True, gc=False):
         )
 
 
-def _logged(archive: zipfile.ZipFile, ran: tuple[_Step, ...], failed: frozenset[int], layout: Mapping[int, str] | str, /) -> Iterator[tuple[int, str]]:
-    first = ran[0].number
-    match layout:
-        case str(member):
-            lines = _log_text(archive.read(member)).splitlines()
-            bounds = tuple(
-                _Bound(
-                    step.number,
-                    step.name,
-                    (step.started_at - timedelta(seconds=1)).astimezone(UTC).strftime(_INSTANT),
-                    ((step.completed_at or step.started_at) + timedelta(seconds=2)).astimezone(UTC).strftime(_INSTANT),
-                )
-                for step in ran
-                if step.started_at
-            )
-            yield from ((number, content) for number, content in _scanned(bounds, lines) if number == first or number in failed or content.startswith("Cache "))
-        case steps:
-            yield from ((number, line) for number, member in steps.items() if b"Cache " in (raw := archive.read(member)) or number == first or number in failed for line in _log_lines(raw))
-
-
 class _Logs(msgspec.Struct, frozen=True, gc=False):
     attempt: int
     logs: _Archive
@@ -343,6 +328,9 @@ class _Logs(msgspec.Struct, frozen=True, gc=False):
             }
         found = {name for name, _ in whole} | steps.keys()
         return cls(attempt, _Archive.READ, tuple(matched.values()), len(running) - len(matched), len(found - matched.keys()))
+
+
+# --- [RUNS]
 
 
 class _Run(msgspec.Struct, frozen=True, gc=False):
@@ -572,7 +560,7 @@ class _Repository(_Owner, frozen=True, gc=False):
             return tuple((name, database.sql(query).to_dicts()) for name, query in _SECTIONS.items())
 
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [CLIENT]
 
 
 @dataclass
@@ -581,9 +569,6 @@ class _ApiError(Exception):
     status: int
     reason: str
     returncode: int = 1
-
-
-# --- [SERVICES] -------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
@@ -651,7 +636,7 @@ class _GitHub:
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [FAILURE]
+# --- [REQUESTS]
 
 
 async def _tried[T, E: BaseException](call: Awaitable[T], /, *kinds: type[E]) -> Result[T, E]:
@@ -678,6 +663,17 @@ def _decoded[T](response: httpx2.Response, decoder: msgspec.json.Decoder[T], /, 
             return value
         case Error(error):
             raise _ApiError(str(response.url), response.status_code, str(error)) from error
+
+
+async def _located(target: str, run: re.Match[str] | None, /) -> tuple[str, str]:
+    match run or _REPO.fullmatch(target):
+        case re.Match() as located if located["repo"]:
+            return located["repo"], located["host"] or ""
+        case _ if run or target in {"", "{owner}/{repo}"}:
+            view = await _ran(msgspec.json.Decoder(_View).decode, "gh", "repo", "view", "--json", "nameWithOwner,url")
+            return view.name_with_owner, urlparse(view.url).hostname or ""
+        case _:
+            raise _ApiError("target", 0, f"Invalid repository, run ID, or run URL: {target}")
 
 
 # --- [REPORT]
@@ -717,6 +713,26 @@ def _section(label: str, rows: Sequence[Mapping[str, object]], /, **fields: obje
 
 
 # --- [LOGS]
+
+
+def _logged(archive: zipfile.ZipFile, ran: tuple[_Step, ...], failed: frozenset[int], layout: Mapping[int, str] | str, /) -> Iterator[tuple[int, str]]:
+    first = ran[0].number
+    match layout:
+        case str(member):
+            lines = _log_text(archive.read(member)).splitlines()
+            bounds = tuple(
+                _Bound(
+                    step.number,
+                    step.name,
+                    (step.started_at - timedelta(seconds=1)).astimezone(UTC).strftime(_INSTANT),
+                    ((step.completed_at or step.started_at) + timedelta(seconds=2)).astimezone(UTC).strftime(_INSTANT),
+                )
+                for step in ran
+                if step.started_at
+            )
+            yield from ((number, content) for number, content in _scanned(bounds, lines) if number == first or number in failed or content.startswith("Cache "))
+        case steps:
+            yield from ((number, line) for number, member in steps.items() if b"Cache " in (raw := archive.read(member)) or number == first or number in failed for line in _log_lines(raw))
 
 
 def _log_text(raw: bytes, /) -> str:
@@ -780,17 +796,6 @@ def _widened(split: Mapping[str, Sequence[str]], shapes: dict[str, str], positio
     return shapes | {key: shape + ("*" if len(distinct[shape]) > 1 and any(map(str.isdigit, part)) else part) for key, shape, part in parts}
 
 
-async def _located(target: str, run: re.Match[str] | None, /) -> tuple[str, str]:
-    match run or _REPO.fullmatch(target):
-        case re.Match() as located if located["repo"]:
-            return located["repo"], located["host"] or ""
-        case _ if run or target in {"", "{owner}/{repo}"}:
-            view = await _ran(msgspec.json.Decoder(_View).decode, "gh", "repo", "view", "--json", "nameWithOwner,url")
-            return view.name_with_owner, urlparse(view.url).hostname or ""
-        case _:
-            raise _ApiError("target", 0, f"Invalid repository, run ID, or run URL: {target}")
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 app = App(help=__doc__)
@@ -851,6 +856,8 @@ async def session(*tokens: Annotated[str, Parameter(show=False, allow_leading_hy
         case Error(error):
             raise error
 
+
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 if __name__ == "__main__":
     app.meta()

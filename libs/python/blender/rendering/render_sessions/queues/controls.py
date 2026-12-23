@@ -23,6 +23,8 @@ from rasm.render_outputs.paths.templates import OutputPath
 from rasm.render_sessions.queues.dispatcher import Dispatcher
 from rasm.render_sessions.queues.preferences import QueuePreferences
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def resume(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
     """Renders the remaining frames of a stopped, failed, or canceled queue."""
@@ -109,5 +111,7 @@ def post_test_notice(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]
     """Posts a test notice to the listener topic."""
     return dispatcher.preference.read(call.identity).bind(lambda preferences: dispatcher.posted(preferences.listener, Test())).map(lambda _: Done(notes=(("INFO", "Notice posted"),)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

@@ -19,6 +19,8 @@ from rasm.materials.exchange.usd_shaders import color_space, input_value
 from rasm.rasters.color.processors import REC709_SCENE
 from rasm.records.faults import Fault, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class PreviewFields(Struct, frozen=True):
     """Preview Surface inputs standing for a closure.
@@ -48,13 +50,7 @@ class TextureNode(Struct, frozen=True):
     links: Mapping[str, str] = MappingProxyType({})
 
 
-def evaluated[T](name: str, calculate: Callable[[], T], /) -> Outcome[T]:
-    """Runs the calculation of one input, describing a failure by the input's name."""
-    try:
-        return Ok(calculate())
-    except (ValueError, ArithmeticError, KeyError, TypeError) as cause:
-        return Error(Fault.of(Reason.FAILED, name, cause))
-
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [REFLECTANCE]
 
@@ -92,6 +88,14 @@ def specular_lobes(values: Mapping[str, Field], dielectric: Field, /) -> dict[st
 
 
 # --- [CLOSURES]
+
+
+def evaluated[T](name: str, calculate: Callable[[], T], /) -> Outcome[T]:
+    """Runs the calculation of one input, describing a failure by the input's name."""
+    try:
+        return Ok(calculate())
+    except (ValueError, ArithmeticError, KeyError, TypeError) as cause:
+        return Error(Fault.of(Reason.FAILED, name, cause))
 
 
 def open_pbr_preview(shader: object, definition: object, sample: Callable[[object], Field], /) -> PreviewFields:
@@ -193,7 +197,7 @@ def area_mix(front: PreviewFields, back: PreviewFields, weight: Field, definitio
     )
 
 
-# --- [NETWORK]
+# --- [NETWORKS]
 
 
 def texture_nodes(samples: tuple[tuple[str, Sample], ...], /) -> tuple[TextureNode, ...]:
@@ -283,5 +287,7 @@ def author_preview(network: ShaderNetwork, values: Mapping[str, object], meshes:
     if "displacement" in values:
         connect(material.CreateDisplacementOutput(), network.output(surface, "displacement"))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

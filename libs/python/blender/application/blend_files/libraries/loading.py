@@ -17,6 +17,8 @@ from rasm.datablocks.errors import HostReason
 from rasm.datablocks.ids.references import collection_name, STORES
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class _LibrarySource(Protocol):
     """Metadata Blender exposes on the input of a blend-library load."""
@@ -57,8 +59,7 @@ class LibraryContents(msgspec.Struct, frozen=True, kw_only=True):
         return self.collections.get(collection_name(kind), ())
 
 
-def _is_library_context(value: object, /) -> TypeIs[AbstractContextManager[tuple[_LibrarySource, object]]]:
-    return isinstance(value, AbstractContextManager)
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _library[**P](open_library: Callable[P, object], /, *args: P.args, **kwargs: P.kwargs) -> AbstractContextManager[tuple[_LibrarySource, object]]:
@@ -66,6 +67,10 @@ def _library[**P](open_library: Callable[P, object], /, *args: P.args, **kwargs:
     if _is_library_context(context):
         return context
     raise RuntimeError("Blender library load did not return a context manager")
+
+
+def _is_library_context(value: object, /) -> TypeIs[AbstractContextManager[tuple[_LibrarySource, object]]]:
+    return isinstance(value, AbstractContextManager)
 
 
 def _contents(source: _LibrarySource, path: Path, stores: Iterable[str], /) -> LibraryContents:
@@ -142,9 +147,6 @@ def blocks_loaded[T: bpy.types.ID](path: Path, kind: type[T], names: tuple[str, 
     return loaded(path, {kind: names}, data=data, **load).map(lambda blocks: blocks[kind])
 
 
-# --- [LIBRARIES]
-
-
 def reloaded(library: bpy.types.Library, path: Option[Path] = NOTHING) -> Outcome[bpy.types.Library]:
     """Reloads library, relocating it to path when given."""
     original = library.filepath
@@ -163,5 +165,7 @@ def reloaded(library: bpy.types.Library, path: Option[Path] = NOTHING) -> Outcom
         lambda: Fault.of(Reason.ABSENT, request, member=bpy.types.Library.__name__)
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["LibraryContents", "LoadOptions", "inspected", "inventory", "loaded", "reloaded"]

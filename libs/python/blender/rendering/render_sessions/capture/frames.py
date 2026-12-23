@@ -25,27 +25,13 @@ from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.stores import ContentHash
 from rasm.render_outputs.files.receipts import Written
 
-type Consume = Callable[[CompletedRender], Outcome[Option[str]]]
-
+# --- [VALUES] ---------------------------------------------------------------------------
 
 COMBINED: Final = "Combined"
 
-
 COMPOSITE: Final = "Composite"
 
-
-def stable_metadata_key(name: str) -> bool:
-    """Returns whether an EXR metadata attribute name is deterministic across identical renders."""
-    return name not in {"Date", "DateTime", "RenderTime", "Memory", "Hostname"} and not (
-        name.startswith("cycles.") and name.rpartition(".")[2] in {"total_time", "render_time", "synchronization_time"}
-    )
-
-
-def header_metadata(file: Multilayer) -> Mapping[str, str]:
-    """Extracts stable string header attributes from the first part of `file`."""
-    return MappingProxyType({
-        param.name: str(param.value) for spec in option.of_optional(next(iter(file.parts.values()), None)).to_list() for param in spec.extra_attribs if stable_metadata_key(param.name)
-    })
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class CanonicalCapture(msgspec.Struct, frozen=True, kw_only=True):
@@ -125,6 +111,9 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return self.raw.to_result_with(partial(Fault.of, Reason.ABSENT, self.file.path, member="raw render source")).bind(lambda raw: source_image(self.file, self.config, raw, layer=layer, view=view))
 
 
+type Consume = Callable[[CompletedRender], Outcome[Option[str]]]
+
+
 class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
     """Production facts and prepared consumers of one native frame."""
 
@@ -175,6 +164,23 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def stable_metadata_key(name: str) -> bool:
+    """Returns whether an EXR metadata attribute name is deterministic across identical renders."""
+    return name not in {"Date", "DateTime", "RenderTime", "Memory", "Hostname"} and not (
+        name.startswith("cycles.") and name.rpartition(".")[2] in {"total_time", "render_time", "synchronization_time"}
+    )
+
+
+def header_metadata(file: Multilayer) -> Mapping[str, str]:
+    """Extracts stable string header attributes from the first part of `file`."""
+    return MappingProxyType({
+        param.name: str(param.value) for spec in option.of_optional(next(iter(file.parts.values()), None)).to_list() for param in spec.extra_attribs if stable_metadata_key(param.name)
+    })
+
+
 def source_image(file: Multilayer, config: PyOpenColorIO.Config, raw: RenderSource, *, layer: Option[str] = NOTHING, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
     """Reads a captured raw encoding and selected native view layer, requiring a choice when no default is proven."""
     return (
@@ -223,5 +229,7 @@ def combined_part(file: Multilayer, config: PyOpenColorIO.Config, *, layer: Opti
 
     return layer.or_else_with(fallback).to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member=COMBINED)).bind(selected)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["CanonicalCapture", "CompletedRender", "Consume", "FrameCapture", "RenderSource", "combined", "combined_part"]

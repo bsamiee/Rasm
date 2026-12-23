@@ -7,6 +7,8 @@ from typing import Final
 from rasm.nodes.expressions.choices import where
 from rasm.nodes.expressions.terms import Expr, math, vector, xyz
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class ExpressionNamespace:
     """Elementwise functions over expressions under their Array API names, `EXPRESSIONS` the namespace a map written over numpy takes."""
@@ -62,5 +64,7 @@ class ExpressionNamespace:
 
 
 EXPRESSIONS: Final = ExpressionNamespace()
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["EXPRESSIONS", "ExpressionNamespace"]

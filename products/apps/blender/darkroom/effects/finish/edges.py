@@ -30,25 +30,7 @@ from rasm.nodes.interfaces.stock import StockInput
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.render_outputs.view_layers.passes import CryptomatteKind, DEPTH, PassRequest
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class IdSource(Enum):
-    """Passes object and material terms compare."""
-
-    CRYPTOMATTE = auto()
-    INDEX = auto()
-
-    def requested(self, layer: str) -> PassRequest:
-        """Requests the object and material passes of the source with the engines writing them."""
-        return PassRequest.indexed(layer, IDENTITIES) if self is IdSource.INDEX else PassRequest.matted(layer, IDENTITIES)
-
-    def pass_name(self, entity: CryptomatteKind) -> Option[str]:
-        """Render pass holding the entity's identities: its index pass, or its first Cryptomatte rank."""
-        return entity.index.map(lambda held: held[1]) if self is IdSource.INDEX else Some(f"{entity.pass_name}00")
-
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 SURFACE: Final = frozenset({DEPTH, Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties["use_pass_normal"])})
 IDENTITIES: Final = CryptomatteKind.OBJECT | CryptomatteKind.MATERIAL
@@ -106,67 +88,22 @@ PAPER: Final = InterfacePanel.of(
     "paper", Interface(inputs=(PAPER_COLOR, UNDERLAY, UNDERLAY_SOFTENING)), description="Flat fill color and optional softened luminance underlay beneath lines, replacing image", toggle=Some(False)
 )
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
-def kuwahara_inputs(*names: str) -> tuple[Socket, ...]:
-    """Declares stock Kuwahara sockets keyed by their native input names."""
-    return tuple(Socket(key=name.lower().replace(" ", "_"), kind=StockInput(node=bpy.types.CompositorNodeKuwahara, input=name)) for name in names)
+class IdSource(Enum):
+    """Passes object and material terms compare."""
 
+    CRYPTOMATTE = auto()
+    INDEX = auto()
 
-def dilated(mask: Scalar, steps: int) -> Expr:
-    """Applies integer step dilation or erosion to a mask."""
-    return Expr(kind=bpy.types.CompositorNodeDilateErode, inputs=(("Mask", mask), ("Size", steps)), socket="Mask")
+    def requested(self, layer: str) -> PassRequest:
+        """Requests the object and material passes of the source with the engines writing them."""
+        return PassRequest.indexed(layer, IDENTITIES) if self is IdSource.INDEX else PassRequest.matted(layer, IDENTITIES)
 
-
-def depth_contours(depth: Expr, depth_gap: Expr, orthographic: Expr) -> tuple[Expr, Expr, Expr]:
-    """Returns occluding silhouette mask, nearest dilated inverse depth, and nearer-side mask from a Depth pass."""
-    inverse = math("DIVIDE", 1.0, depth)
-    coordinate = switched(orthographic, inverse, depth)
-    occluding = math("MULTIPLY", math("DIVIDE", filtered(coordinate, "Laplace"), coordinate), 8.0 / (3.0 * float(numpy.sqrt(2.0)))) > depth_gap
-    nearer = math("LESS_THAN", filtered(inverse, "Soften"), inverse * math("MULTIPLY_ADD", depth_gap, -0.25, 1.0))
-    return occluding, dilated(inverse, 1), nearer
-
-
-def normal_contours(normals: Expr, crease_angle: Expr) -> Expr:
-    """Returns surface crease mask where neighboring normals turn past `crease_angle`."""
-    return (math("GREATER_THAN", dilated(vector("LENGTH", normals), -1), 0.0)) * (vector("LENGTH", filtered(normals, "Sobel")) > math("SINE", crease_angle * 0.5) * 8.0)
-
-
-def world_scale(nearest: Expr, orthographic: Expr, frame_scale: Expr) -> Expr:
-    """Converts a surface world length into a greater-frame-side share at depth `1 / nearest`."""
-    focal = math("MINIMUM", *(abs(cell(camera_info("Projection Matrix"), index, index)) for index in (1, 2))) * 0.5 / frame_scale
-    return switched(orthographic, focal * nearest, focal)
-
-
-def perceptual_contrast(image: Expr, threshold: Expr) -> Expr:
-    """Detects perceptual contours via cube-root lightness compression and three-channel Sobel magnitude."""
-    perceptual = Expr(kind=bpy.types.ShaderNodeGamma, inputs=(("Color", vector("MAXIMUM", image, (0.0, 0.0, 0.0))), ("Gamma", 1.0 / 3.0)), socket="Color", socket_type=bpy.types.NodeSocketColor)
-    return math("DIVIDE", vector("LENGTH", filtered(perceptual, "Sobel")), 4.0 * float(numpy.sqrt(3.0))) > threshold
-
-
-def paper_canvas(shell: GraphInputs, painted: Expr, source: Expr) -> Expr:
-    """Returns flat fill color with separately softened luminance underlay when Paper is on, else `painted`."""
-    fill = shell.input(PAPER, PAPER_COLOR)
-    luma = Expr(kind=bpy.types.CompositorNodeRGBToBW, inputs=(("Image", source),), socket="Val")
-    soft = blurred(luma, shell.space.pixel_size(shell.input(PAPER, UNDERLAY_SOFTENING)))["Red"]
-    clamped = math("MINIMUM", math("MAXIMUM", soft, 0.0), 1.0)
-    underlaid = mixed(shell.input(PAPER, UNDERLAY), fill, rgba(clamped, clamped, clamped, fill["Alpha"]))
-    return switched(shell.input(PAPER), painted, underlaid)
-
-
-def geometry_requested(layer: str) -> Outcome[PassRequest]:
-    """Requests depth and normal passes at full compositor precision."""
-    return Ok(PassRequest(layer=layer, flags=SURFACE, precise=True))
-
-
-def inked(below: Expr, color: Expr, coverage: Expr, /) -> tuple[Expr, Expr]:
-    """Composites a line over a canvas and returns its smoothed coverage."""
-    smooth = Expr(kind=bpy.types.CompositorNodeAntiAliasing, inputs=(("Image", coverage),), socket="Image", socket_type=bpy.types.NodeSocketColor)
-    return Expr(kind=bpy.types.CompositorNodeAlphaOver, inputs=(("Background", below), ("Foreground", color), ("Fac", smooth)), socket="Image", socket_type=bpy.types.NodeSocketColor), smooth
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
+    def pass_name(self, entity: CryptomatteKind) -> Option[str]:
+        """Render pass holding the entity's identities: its index pass, or its first Cryptomatte rank."""
+        return entity.index.map(lambda held: held[1]) if self is IdSource.INDEX else Some(f"{entity.pass_name}00")
 
 
 class Edges(CompositorRecord, frozen=True, kw_only=True):
@@ -267,6 +204,11 @@ class Edges(CompositorRecord, frozen=True, kw_only=True):
         return requested
 
 
+def geometry_requested(layer: str) -> Outcome[PassRequest]:
+    """Requests depth and normal passes at full compositor precision."""
+    return Ok(PassRequest(layer=layer, flags=SURFACE, precise=True))
+
+
 class GeometryOutline(CompositorRecord, frozen=True, kw_only=True):
     """Geometry contours from rendered depth and normal passes, sized in pixels or world scene units."""
 
@@ -285,6 +227,61 @@ class GeometryOutline(CompositorRecord, frozen=True, kw_only=True):
         return Ok(over.keeping(smooth.keyed("lines")))
 
     requested = staticmethod(geometry_requested)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def kuwahara_inputs(*names: str) -> tuple[Socket, ...]:
+    """Declares stock Kuwahara sockets keyed by their native input names."""
+    return tuple(Socket(key=name.lower().replace(" ", "_"), kind=StockInput(node=bpy.types.CompositorNodeKuwahara, input=name)) for name in names)
+
+
+def dilated(mask: Scalar, steps: int) -> Expr:
+    """Applies integer step dilation or erosion to a mask."""
+    return Expr(kind=bpy.types.CompositorNodeDilateErode, inputs=(("Mask", mask), ("Size", steps)), socket="Mask")
+
+
+def depth_contours(depth: Expr, depth_gap: Expr, orthographic: Expr) -> tuple[Expr, Expr, Expr]:
+    """Returns occluding silhouette mask, nearest dilated inverse depth, and nearer-side mask from a Depth pass."""
+    inverse = math("DIVIDE", 1.0, depth)
+    coordinate = switched(orthographic, inverse, depth)
+    occluding = math("MULTIPLY", math("DIVIDE", filtered(coordinate, "Laplace"), coordinate), 8.0 / (3.0 * float(numpy.sqrt(2.0)))) > depth_gap
+    nearer = math("LESS_THAN", filtered(inverse, "Soften"), inverse * math("MULTIPLY_ADD", depth_gap, -0.25, 1.0))
+    return occluding, dilated(inverse, 1), nearer
+
+
+def normal_contours(normals: Expr, crease_angle: Expr) -> Expr:
+    """Returns surface crease mask where neighboring normals turn past `crease_angle`."""
+    return (math("GREATER_THAN", dilated(vector("LENGTH", normals), -1), 0.0)) * (vector("LENGTH", filtered(normals, "Sobel")) > math("SINE", crease_angle * 0.5) * 8.0)
+
+
+def world_scale(nearest: Expr, orthographic: Expr, frame_scale: Expr) -> Expr:
+    """Converts a surface world length into a greater-frame-side share at depth `1 / nearest`."""
+    focal = math("MINIMUM", *(abs(cell(camera_info("Projection Matrix"), index, index)) for index in (1, 2))) * 0.5 / frame_scale
+    return switched(orthographic, focal * nearest, focal)
+
+
+def perceptual_contrast(image: Expr, threshold: Expr) -> Expr:
+    """Detects perceptual contours via cube-root lightness compression and three-channel Sobel magnitude."""
+    perceptual = Expr(kind=bpy.types.ShaderNodeGamma, inputs=(("Color", vector("MAXIMUM", image, (0.0, 0.0, 0.0))), ("Gamma", 1.0 / 3.0)), socket="Color", socket_type=bpy.types.NodeSocketColor)
+    return math("DIVIDE", vector("LENGTH", filtered(perceptual, "Sobel")), 4.0 * float(numpy.sqrt(3.0))) > threshold
+
+
+def paper_canvas(shell: GraphInputs, painted: Expr, source: Expr) -> Expr:
+    """Returns flat fill color with separately softened luminance underlay when Paper is on, else `painted`."""
+    fill = shell.input(PAPER, PAPER_COLOR)
+    luma = Expr(kind=bpy.types.CompositorNodeRGBToBW, inputs=(("Image", source),), socket="Val")
+    soft = blurred(luma, shell.space.pixel_size(shell.input(PAPER, UNDERLAY_SOFTENING)))["Red"]
+    clamped = math("MINIMUM", math("MAXIMUM", soft, 0.0), 1.0)
+    underlaid = mixed(shell.input(PAPER, UNDERLAY), fill, rgba(clamped, clamped, clamped, fill["Alpha"]))
+    return switched(shell.input(PAPER), painted, underlaid)
+
+
+def inked(below: Expr, color: Expr, coverage: Expr, /) -> tuple[Expr, Expr]:
+    """Composites a line over a canvas and returns its smoothed coverage."""
+    smooth = Expr(kind=bpy.types.CompositorNodeAntiAliasing, inputs=(("Image", coverage),), socket="Image", socket_type=bpy.types.NodeSocketColor)
+    return Expr(kind=bpy.types.CompositorNodeAlphaOver, inputs=(("Background", below), ("Foreground", color), ("Fac", smooth)), socket="Image", socket_type=bpy.types.NodeSocketColor), smooth
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

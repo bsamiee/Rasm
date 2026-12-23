@@ -12,12 +12,17 @@ from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
 from rasm.testing.outcomes import settled
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 def _sky(longitude: NDArray[numpy.float64], latitude: NDArray[numpy.float64], /) -> NDArray[numpy.float32]:
     """Continuous panoramic color with a bright horizon and distinguishable bearings."""
     x, y = numpy.broadcast_arrays(longitude, latitude)
     horizon = numpy.exp(-12.0 * numpy.square(y - 0.12))
     return numpy.stack((0.1 + 0.6 * horizon * (1 + numpy.cos(x)), 0.2 + 0.6 * (y / math.pi + 0.5), 0.8 + 0.35 * numpy.sin(x)), axis=-1, dtype=numpy.float32)
+
+
+# --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("width", [2048, 4096], ids="source-width={}".format)

@@ -45,7 +45,11 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, t
 from rasm.records.fields import amended, Lens
 from rasm.render_outputs.view_layers.passes import PassFlags, PassRequest, required
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 FRAME_KEYS: Final = frozenset(socket.key for socket in FRAME)
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Selection(msgspec.Struct, frozen=True, kw_only=True):
@@ -86,8 +90,6 @@ class StackView(bpy.types.PropertyGroup):
 class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
     """Layer stacks bound to one extension: offered effects, optional term filter, stored layer map, layer rows, view attachment, and pass flags."""
 
-    # --- [STATE]
-
     identity: Identity
     rows: SceneEffects
     filtering: Option[TermFiltering]
@@ -112,7 +114,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
         held = rooted(bpy.types.Scene, context).bind(self.head).bind(lambda found: self.read(found[1]).map(lambda record: (*found, record)))
         return combined(lambda held, active: Selection(entry=held[0], tree=held[1], record=held[2], active=active.active), held, rooted(bpy.types.Screen, context).map(self.view.struct))
 
-    # --- [VALUES]
+    # --- [CONTENTS]
 
     def read(self, tree: bpy.types.NodeTree) -> Outcome[LayerStack]:
         """Joins the layer rows with the structure stored on the stack group under each row's key."""
@@ -379,6 +381,9 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def scoped_head(scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, scope: ExitStack, /) -> Outcome[bool]:
     scope.callback(relocated, scene, entry, scene.compositor_effects.find(entry.name))
     return relocated(scene, entry, 0)
@@ -397,5 +402,7 @@ def nested_tree(identity: Identity, tree: bpy.types.NodeTree, layer: StackLayer)
         case _:
             return NOTHING
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["LayerRow", "LayerRows", "LayerStackService", "Selection", "StackView", "stacked_by"]

@@ -28,15 +28,23 @@ from rasm.render_jobs.workers.supervision import LocalMachine, Run
 from rasm.render_jobs.workers.targets import JobFile, Renderon
 from rasm.testing.outcomes import refused, settled
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
-def test_worker_inherits_the_active_span_and_caller_environment() -> None:
-    """A worker launched inside a trace gets its parent and local process settings."""
-    tracer = TracerProvider(shutdown_on_exit=False).get_tracer("render")
-    with tracer.start_as_current_span("submit") as span:
-        context = span.get_span_context()
-        env = traced_environment({"TRACEPARENT": "stale", "OCIO": "studio.ocio"})
-    assert env["TRACEPARENT"] == f"00-{context.trace_id:032x}-{context.span_id:016x}-{context.trace_flags:02x}"
-    assert env["OCIO"] == "studio.ocio"
+
+def _captured_submission(render_worker: Callable[[str], HostCommands], target: LocalMachine | Renderon, queue: RenderQueue) -> tuple[HostCommands, str, str]:
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(5.0)
+        port = listener.getsockname()[1]
+        host = render_worker(f"import socket, sys\nwith socket.create_connection(('127.0.0.1', {port})) as s:\n    s.sendall(sys.argv[-1].encode())\n")
+        written = settled(target.sent(queue, host))
+        connection, _ = listener.accept()
+        with connection, connection.makefile(encoding="utf-8") as payload:
+            return host, written, payload.read()
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [TARGETS]
 
 
 def test_renderon_writes_jsonl_lines_for_unit_and_strided_steps(make_job: partial[Job], host: HostCommands) -> None:
@@ -66,17 +74,6 @@ def test_renderon_refuses_prerequisites_and_negative_frames_and_accumulates_both
     faults = refused(Renderon().sent(queue, host), Reason.OUTSIDE)
     assert tuple((fault.reason, fault.member) for fault in faults) == ((Reason.OUTSIDE, "jobs without prerequisites"), (Reason.OUTSIDE, "nonnegative absolute frames"))
     assert not host.files.path(queue.stem, RunFile.RENDERON).exists()
-
-
-def _captured_submission(render_worker: Callable[[str], HostCommands], target: LocalMachine | Renderon, queue: RenderQueue) -> tuple[HostCommands, str, str]:
-    with socket.create_server(("127.0.0.1", 0)) as listener:
-        listener.settimeout(5.0)
-        port = listener.getsockname()[1]
-        host = render_worker(f"import socket, sys\nwith socket.create_connection(('127.0.0.1', {port})) as s:\n    s.sendall(sys.argv[-1].encode())\n")
-        written = settled(target.sent(queue, host))
-        connection, _ = listener.accept()
-        with connection, connection.makefile(encoding="utf-8") as payload:
-            return host, written, payload.read()
 
 
 @pytest.mark.enable_socket
@@ -120,7 +117,17 @@ def test_job_file_writes_into_override_folder_and_relays_command_output(make_job
     assert fault.cause.returncode == 7
 
 
-# --- [CONTROL_PROTOCOL_AND_HOST_RUN]
+# --- [PROCESSES]
+
+
+def test_worker_inherits_the_active_span_and_caller_environment() -> None:
+    """A worker launched inside a trace gets its parent and local process settings."""
+    tracer = TracerProvider(shutdown_on_exit=False).get_tracer("render")
+    with tracer.start_as_current_span("submit") as span:
+        context = span.get_span_context()
+        env = traced_environment({"TRACEPARENT": "stale", "OCIO": "studio.ocio"})
+    assert env["TRACEPARENT"] == f"00-{context.trace_id:032x}-{context.span_id:016x}-{context.trace_flags:02x}"
+    assert env["OCIO"] == "studio.ocio"
 
 
 @pytest.mark.enable_socket

@@ -15,6 +15,8 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal.rna_enums import WmJobTypeItems
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Condition(msgspec.Struct, frozen=True, kw_only=True):
     """Requirement holding over context and an optional item, composed by `&`, `|` and `~`, its message the phrase an unmet fault states."""
@@ -216,9 +218,14 @@ class AllOf(Condition, frozen=True, kw_only=True):
         return AllOf(conditions=(*self.conditions, other))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def satisfied(condition: Option[Condition], context: bpy.types.Context, item: Option[Struct] = NOTHING, /) -> bool:
     """Whether a stated condition holds over the context and item, every context passing while none is stated."""
     return condition.map(lambda required: required.holds(context, item)).default_value(value=True)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["AllOf", "AnyOf", "Condition", "Count", "Extension", "Job", "Not", "Present", "Setting", "satisfied"]

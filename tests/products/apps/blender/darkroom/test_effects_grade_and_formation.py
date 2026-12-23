@@ -39,7 +39,9 @@ def ocio_rgb(config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform, p
     return numpy.asarray([cpu.applyRGB(rgb.tolist()) for rgb in pixels], dtype=numpy.float32)
 
 
-# --- [EXPOSURE_AND_LEVELS]
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [GRADE]
 
 
 @pytest.mark.parametrize("stops", [-2.0, 0.0, 1.5, 3.0])
@@ -94,9 +96,6 @@ def test_exposure_gain_later_levels_and_local_exposure_invariants(
     boosted = sampler((local_clarity,), step_plane)
     assert float(boosted[8, 9, 0] - boosted[8, 6, 0]) > float(step_plane[8, 9, 0] - step_plane[8, 6, 0])
     assert_pixels_close(boosted[..., 3], step_plane[..., 3], rtol=0.0, atol=1e-5, label="local-exposure-alpha")
-
-
-# --- [PRIMARY_ZONES_SATURATION_COLORIMETRY_AND_LUTS]
 
 
 def test_primary_saturation_zones_and_gamut_compression_match_ocio(
@@ -206,9 +205,6 @@ def test_cdl_and_lookup_cube_lut_match_ocio_cpu_oracles(
         settled(offered.removed(identity, camera_scene, lookup_entry.name))
 
 
-# --- [CURVES_AND_HUE_CURVES]
-
-
 @pytest.mark.parametrize(
     "hue, build_invalid",
     [
@@ -255,7 +251,7 @@ def test_curves_and_hue_curves_match_ocio_spline_grades(
     assert_pixels_close(hue_out[0, :, :3], expected_hue, rtol=2e-2, atol=8e-3, label="hue-curves-vs-ocio")
 
 
-# --- [TONE_AND_FORMATION]
+# --- [FORMATION]
 
 
 def test_neutral_tone_mapper_matches_khronos_pbr_neutral_specification_oracle(

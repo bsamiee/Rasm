@@ -20,6 +20,8 @@ from rasm.blender_host.events import UiPump
 from rasm.records.faults import Outcome
 from rasm.testing.outcomes import settled
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 @dataclass(slots=True)
 class _Tracking:
@@ -96,6 +98,9 @@ def _tracking(addon: ModuleType, ui_pump: UiPump, scene: bpy.types.Scene, initia
         with bpy.context.temp_override(window=window, area=area, region=region if native_region else None):
             assert native("INVOKE_DEFAULT") == {"RUNNING_MODAL"}
         yield held
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 @pytest.mark.blender_ui

@@ -17,12 +17,7 @@ from fontTools.fontBuilder import FontBuilder
 from fontTools.misc.timeTools import timestampSinceEpoch
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type _Contour = tuple[int, int, int, int] | tuple[tuple[int, int], ...]
-type _Drawing = tuple[int, tuple[_Contour, ...]]
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _ARABIC_LETTERS: tuple[tuple[int, tuple[str, str]], ...] = (
     (0x0627, ("R", "ALEF")),
@@ -50,6 +45,11 @@ _ARABIC_LETTERS: tuple[tuple[int, tuple[str, str]], ...] = (
 )
 _LETTER_CODES = frozenset(code for code, _ in _ARABIC_LETTERS)
 _POSITIONS = ("isol", "init", "medi", "fina")
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type _Contour = tuple[int, int, int, int] | tuple[tuple[int, int], ...]
+type _Drawing = tuple[int, tuple[_Contour, ...]]
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -267,3 +267,8 @@ def probe_font(letter_count: int, /, *, with_features: bool, required: Iterable[
     )
     features = f"languagesystem arab dflt;\n{ligature}" if with_features else ""
     return draw_ttf(glyphs, features=features, family="BenchProbe"), joinings, tuple(code for code, _ in chosen)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["draw_ttf", "probe_font"]

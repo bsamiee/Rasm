@@ -44,6 +44,8 @@ from rasm.render_outputs.formats.images import OutputFormat
 from rasm.render_outputs.paths.templates import Pathed
 from rasm.render_outputs.view_layers.passes import PassFlags
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 AFFINE: Final = Interface(
     inputs=(
         Socket(key="position", kind=bpy.types.NodeSocketVector2D, description="Offset in frame fractions", default_value=(0.0, 0.0)),
@@ -55,6 +57,8 @@ AFFINE: Final = Interface(
 )
 
 AFFINE_KEY: Final[Key] = "affine"
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class TermFiltering(msgspec.Struct, frozen=True, kw_only=True):
@@ -79,6 +83,9 @@ class LayerUnit(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     composite: Option[Expr]
     parts: tuple[tuple[str, Expr], ...]
     panel: InterfacePanel
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def planned(
@@ -239,5 +246,7 @@ def source_node_expr(node: Key, source: RenderPass | NodeSource | Recombined, sc
         case NodeSource(node=identifier):
             return subclass(bpy.types.Node, identifier).map(lambda kind: Expr(kind=kind, key=Some(node)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["AFFINE", "TermFiltering", "stack_file"]

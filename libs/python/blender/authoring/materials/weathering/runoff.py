@@ -19,6 +19,8 @@ from rasm.nodes.geometry.zones import foreach_zone
 from rasm.nodes.graphs.groups import grouped
 from rasm.nodes.interfaces.zones import SocketItem
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 @grouped(
     kind=bpy.types.GeometryNodeTree,
@@ -300,5 +302,7 @@ def runoff(
     export_events = boolean_math("AND", timed, compare("NOT_EQUAL", events_attribute, ""))
     return switched(scale > 0.0, geometry, switched(export_events, output, together(imported, events)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["runoff"]

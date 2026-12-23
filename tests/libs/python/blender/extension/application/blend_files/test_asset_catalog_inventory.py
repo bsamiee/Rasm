@@ -7,6 +7,8 @@ import bpy
 from rasm.blend_files.libraries.loading import LibraryContents, loaded
 from rasm.testing.outcomes import settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_asset_library_loads_selected_types_and_unmarked_dependencies(tmp_path: Path, scene: bpy.types.Scene) -> None:
     """Dependencies of selected assets must load even when unmarked."""

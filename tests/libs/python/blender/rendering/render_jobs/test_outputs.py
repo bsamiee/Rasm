@@ -10,9 +10,13 @@ from rasm.records.faults import Reason
 from rasm.render_jobs.outputs import Field, Fields, NumberField, NumberKey, Output, OutputName, stepped, TextField, TextKey
 from rasm.testing.outcomes import refused, settled
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 _SAFE_CHARS = strategies.characters(min_codepoint=33, max_codepoint=126, blacklist_characters='"*:<>?|/\\_-.{}')
 
-# --- [GRAMMAR_AND_REFUSALS]
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [GRAMMAR]
 
 
 @pytest.mark.parametrize(
@@ -57,7 +61,7 @@ def test_output_name_exposes_parsed_fields_and_keys() -> None:
     assert TextField(key=TextKey.SCENE) in name.fields
 
 
-# --- [BIJECTION_AND_COMPOSITION]
+# --- [FIELDS]
 
 
 @given(
@@ -140,7 +144,7 @@ def test_compose_accumulates_every_missing_field_and_supports_written_override()
     assert settled(name.compose(fields, written=placeholder)) == "Main_Hero_####"
 
 
-# --- [PATH_CONTAINMENT]
+# --- [PATHS]
 
 
 def test_path_stays_under_root_and_appends_optional_suffix(tmp_path: Path) -> None:
@@ -179,7 +183,7 @@ def test_path_refuses_symlink_escaping_root(tmp_path: Path) -> None:
     assert len(refused(name.path(root, fields, suffix=".exr"), Reason.OUTSIDE)) == 1
 
 
-# --- [VERSIONING_AND_STEPPING]
+# --- [VERSIONS]
 
 
 def test_next_version_scans_matching_files_and_strips_stem_suffixes(tmp_path: Path) -> None:

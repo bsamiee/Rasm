@@ -17,6 +17,8 @@ from rasm.rasters.files.buffers import premultiplied
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import combined, Fault, Outcome, Reason
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def read(image: bpy.types.Image, colorspace: str, /) -> Outcome[ImageFile]:
     """Copies an image as a top-down associated plane with an explicit encoding."""
@@ -72,5 +74,7 @@ def editor_view(context: bpy.types.Context, image: bpy.types.Image, config: PyOp
 
     return combined(selected, rooted(bpy.types.Scene, context), rooted(bpy.types.SpaceImageEditor, context))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["editor_view", "lighting", "normalized", "read"]

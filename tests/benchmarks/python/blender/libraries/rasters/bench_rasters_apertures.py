@@ -11,6 +11,8 @@ from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
 from rasm.testing.outcomes import settled
 
+# --- [BENCHMARKS] -----------------------------------------------------------------------
+
 
 def test_bake_glare_pupil(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config) -> None:
     """Bake a six-blade, partially obstructed diffraction kernel for an overscanned preview."""

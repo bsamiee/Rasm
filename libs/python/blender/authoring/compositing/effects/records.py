@@ -24,6 +24,8 @@ from rasm.records.faults import Outcome
 from rasm.records.fields import Case, Name
 from rasm.render_outputs.view_layers.passes import PassRequest
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Prepared = OpenImageIO.ImageBuf | Estimate[OpenImageIO.ImageBuf] | Mapping[Key, Value] | tuple[Raster, Raster]
 
 
@@ -65,10 +67,6 @@ class Stage(msgspec.Struct, frozen=True, kw_only=True):
 class CompositorRecord(Case, frozen=True, kw_only=True):
     """Stored effect structure owning its graph and optional CPU and pass operations."""
 
-    @abstractmethod
-    def graph(self, shell: GraphInputs) -> Outcome[Expr | ResultOverBase]:
-        """Build the compositor output from the entering image and the effect inputs."""
-
     @property
     def requested(self) -> Callable[[str], Outcome[PassRequest]] | None:
         """Pass requirements, absent for a graph reading no render passes."""
@@ -78,6 +76,10 @@ class CompositorRecord(Case, frozen=True, kw_only=True):
     def operation_space(self) -> Name | None:
         """Operation colorspace, absent in the scene working space."""
         return None
+
+    @abstractmethod
+    def graph(self, shell: GraphInputs) -> Outcome[Expr | ResultOverBase]:
+        """Build the compositor output from the entering image and the effect inputs."""
 
 
 class PassThrough(CompositorRecord, frozen=True, kw_only=True):
@@ -117,9 +119,14 @@ class Entry[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True,
         return self._record
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def requires_preparation(entry: Entry, /) -> TypeGuard[Entry[StagedEffect]]:
     """Select entries that need a rendered input before their graph runs."""
     return isinstance(entry.record, StagedEffect) and entry.record.has_preparation
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["CompositorRecord", "EffectScale", "Entry", "Mix", "PassThrough", "Prepared", "ResultOverBase", "Stage", "StagedEffect", "requires_preparation"]

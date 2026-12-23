@@ -10,25 +10,64 @@ import gpu
 
 from rasm.editors.drawing.rectangles import Rect
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+UNCLIPPED: Final = partial(gpu.state.clip_distances_set, 0)
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Blend = Literal["NONE", "ALPHA", "ALPHA_PREMULT", "ADDITIVE", "ADDITIVE_PREMULT", "MULTIPLY", "SUBTRACT", "INVERT"]
-
-type DepthTest = Literal["NONE", "ALWAYS", "LESS", "LESS_EQUAL", "EQUAL", "GREATER", "GREATER_EQUAL"]
-
-type Polyline = Literal["POLYLINE_UNIFORM_COLOR", "POLYLINE_FLAT_COLOR", "POLYLINE_SMOOTH_COLOR"]
-
-type Program = tuple[gpu.types.GPUShader, Callable[[], None]]
 
 BLENDS: Final[Mapping[str, Blend]] = MappingProxyType({mode: mode for mode in get_args(Blend.__value__)})
 
+type DepthTest = Literal["NONE", "ALWAYS", "LESS", "LESS_EQUAL", "EQUAL", "GREATER", "GREATER_EQUAL"]
+
 DEPTH_TESTS: Final[Mapping[str, DepthTest]] = MappingProxyType({mode: mode for mode in get_args(DepthTest.__value__)})
 
-UNCLIPPED: Final = partial(gpu.state.clip_distances_set, 0)
+type Polyline = Literal["POLYLINE_UNIFORM_COLOR", "POLYLINE_FLAT_COLOR", "POLYLINE_SMOOTH_COLOR"]
+type Program = tuple[gpu.types.GPUShader, Callable[[], None]]
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @contextmanager
 def matrices() -> Generator[None]:
     """Scopes the native model-view and projection stacks."""
     with gpu.matrix.push_pop(), gpu.matrix.push_pop_projection():
+        yield
+
+
+@contextmanager
+def blended(mode: Blend) -> Generator[None]:
+    """Scopes blend mode, restoring the mode it found."""
+    with _restored(BLENDS[gpu.state.blend_get()], gpu.state.blend_set, mode):
+        yield
+
+
+@contextmanager
+def depth_tested(mode: DepthTest = "LESS_EQUAL", *, write: bool | None = None) -> Generator[None]:
+    """Scopes the depth test and optionally the write mask."""
+    masking = nullcontext() if write is None else _restored(gpu.state.depth_mask_get(), gpu.state.depth_mask_set, write)
+    with _restored(DEPTH_TESTS[gpu.state.depth_test_get()], gpu.state.depth_test_set, mode), masking:
+        yield
+
+
+@contextmanager
+def _restored[T](prior: T, write: Callable[[T], None], value: T) -> Generator[None]:
+    if prior != value:
+        write(value)
+    try:
+        yield
+    finally:
+        write(prior)
+
+
+@contextmanager
+def mapped(rect: Rect) -> Generator[None]:
+    """Scopes a model matrix mapping the unit square onto a rectangle."""
+    with gpu.matrix.push_pop():
+        gpu.matrix.translate((rect.x, rect.y))
+        gpu.matrix.scale((rect.width, rect.height))
         yield
 
 
@@ -53,38 +92,6 @@ def draw_batch(
         batch.draw(shader)
 
 
-@contextmanager
-def _restored[T](prior: T, write: Callable[[T], None], value: T) -> Generator[None]:
-    if prior != value:
-        write(value)
-    try:
-        yield
-    finally:
-        write(prior)
-
-
-@contextmanager
-def blended(mode: Blend) -> Generator[None]:
-    """Scopes blend mode, restoring the mode it found."""
-    with _restored(BLENDS[gpu.state.blend_get()], gpu.state.blend_set, mode):
-        yield
-
-
-@contextmanager
-def depth_tested(mode: DepthTest = "LESS_EQUAL", *, write: bool | None = None) -> Generator[None]:
-    """Scopes the depth test and optionally the write mask."""
-    masking = nullcontext() if write is None else _restored(gpu.state.depth_mask_get(), gpu.state.depth_mask_set, write)
-    with _restored(DEPTH_TESTS[gpu.state.depth_test_get()], gpu.state.depth_test_set, mode), masking:
-        yield
-
-
-@contextmanager
-def mapped(rect: Rect) -> Generator[None]:
-    """Scopes a model matrix mapping the unit square onto a rectangle."""
-    with gpu.matrix.push_pop():
-        gpu.matrix.translate((rect.x, rect.y))
-        gpu.matrix.scale((rect.width, rect.height))
-        yield
-
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Blend", "DepthTest", "Polyline", "Program", "blended", "depth_tested", "draw_batch", "mapped", "matrices"]

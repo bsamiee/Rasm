@@ -43,6 +43,16 @@ from rasm.render_sessions.previews.pending import PreviewPriority
 from rasm.render_sessions.previews.runtime import PreviewScene
 from rasm.render_sessions.tiles.sources import EffectPreview, prepare_proxy, Proxy
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class TileEdit(msgspec.Struct, frozen=True, kw_only=True):
+    """Native stack entry and input values to try in its preview copy."""
+
+    name: str
+    values: Snapshot
+
+
 type Tiled = Valued[Entry] | Valued[LayerStack] | TileEdit | str | tuple[Valued[Entry], ...]
 
 
@@ -52,13 +62,6 @@ class TilePlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     routed: tuple[RoutedEntry, ...]
     offered: tuple[tuple[CompositorEffect, Valued[Entry]], ...]
     stack: Valued[LayerStack] | None = None
-
-
-class TileEdit(msgspec.Struct, frozen=True, kw_only=True):
-    """Native stack entry and input values to try in its preview copy."""
-
-    name: str
-    values: Snapshot
 
 
 class TileState:
@@ -83,8 +86,6 @@ class TileState:
 class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False):
     """Previews compositor effects over a captured frame, fitted or cropped at native resolution."""
 
-    # --- [STATE]
-
     rows: EffectCatalog
     closing: Option[CompositorEffect] = NOTHING
     isolated: bool = False
@@ -101,7 +102,7 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
         """Scene requests, bounded LRU tile caches, and proxies for this effect collection."""
         return Resource[defaultdict[Handle[bpy.types.Scene], TileState]](made=lambda _identity: nullcontext(defaultdict(TileState)), renewed=Some(lambda _held: defaultdict(TileState)))
 
-    # --- [STACKS]
+    # --- [PLANNING]
 
     def closes(self, identity: Identity, item: RoutedEntry) -> bool:
         """Whether the closing effect owns a routed entry."""
@@ -160,6 +161,8 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
                 return Error(Fault.of(Reason.OUTSIDE, record, type(structure), member=LayerStack))
             case entries:
                 return offered(entries, ())
+
+    # --- [RENDERING]
 
     def rendered(
         self, identity: Identity, record: Tiled, side: int, scene: bpy.types.Scene, *, scale: EffectScale = EffectScale.BROAD, crop: Option[Region] = NOTHING
@@ -221,5 +224,7 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
             )
         )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["TileEdit", "TilePlan", "TileRenderer", "TileState", "Tiled"]

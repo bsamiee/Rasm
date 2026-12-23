@@ -7,7 +7,7 @@ from refurb_taraz.forwarding import ErrorForwardingProperty
 from refurb_taraz.partials import ErrorPartialAttribute
 from refurb_taraz.structs import ErrorMutableStruct
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 RULES = (ErrorForwardingProperty, ErrorMutableStruct, ErrorPartialAttribute)
 CASES = frozendict(
@@ -105,7 +105,7 @@ REPAIRS = frozendict(
     )
 )
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_only_mutable_fields_forwarding_properties_and_bound_partials_report(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:

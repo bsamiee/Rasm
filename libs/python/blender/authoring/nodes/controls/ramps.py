@@ -15,6 +15,8 @@ from rasm.nodes.graphs.content import Edited
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Unit
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Stop(msgspec.Struct, frozen=True, kw_only=True):
     """Native color-ramp stop with a position and all four color components."""
@@ -73,6 +75,9 @@ class Ramp(Edited, frozen=True, kw_only=True):
         return _ramp(live).bind(self.applied)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def _ramp(holder: bpy.types.Node | bpy.types.Texture | bpy.types.ColorRamp | bpy.types.NodeSocketClosure | bpy.types.NodeTreeInterfaceSocketClosure, /) -> Outcome[bpy.types.ColorRamp]:
     match holder:
         case bpy.types.ColorRamp():
@@ -85,5 +90,7 @@ def _ramp(holder: bpy.types.Node | bpy.types.Texture | bpy.types.ColorRamp | bpy
             ramp = struct_at(holder, ("color_ramp",), bpy.types.ColorRamp)
     return ramp.to_result_with(partial(Fault.of, Reason.ABSENT, holder, member="color_ramp"))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Ramp", "Stop"]

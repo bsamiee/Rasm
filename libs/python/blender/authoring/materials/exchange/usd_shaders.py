@@ -9,11 +9,17 @@ import PyOpenColorIO
 from rasm.materials.exchange.bindings import CONTEXT, sdf, sdr, shade, usd
 from rasm.textures.errors import MaterialXError
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 MATERIAL_TERMINALS = MappingProxyType({
     shade.Tokens.surface: shade.Material.GetSurfaceOutput,
     shade.Tokens.displacement: shade.Material.GetDisplacementOutput,
     shade.Tokens.volume: shade.Material.GetVolumeOutput,
 })
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [CONNECTIONS]
 
 
 def value_producer(port: object, /, *, terminal: bool = False) -> object | None:
@@ -32,27 +38,6 @@ def value_producer(port: object, /, *, terminal: bool = False) -> object | None:
             return None
         case _:
             raise MaterialXError(attr.GetPath(), "missing, multiple, or incompatible shader producers")
-
-
-def shader_definition(registry: object, shader: object, /) -> object:
-    """Resolves a composed shader's MaterialX definition by its source or its registered identifier."""
-    if identifier := shade.Shader.GetShaderId(shader):
-        return sdr.Registry.GetShaderNodeByIdentifierAndType(registry, identifier, CONTEXT)
-    return shade.Shader.GetShaderNodeForSourceType(shader, CONTEXT)
-
-
-def materialx_declaration(shader: object, definition: object, library: Document, read: Callable[[str], Document], /) -> NodeDef:
-    """Read a shader's definition from its resolved source asset or the standard library."""
-    asset = shade.Shader.GetSourceAsset(shader, CONTEXT)
-    if asset:
-        identifier = shade.Shader.GetSourceAssetSubIdentifier(shader, CONTEXT)
-        scope = read(asset.resolvedPath) if asset.resolvedPath else None
-    else:
-        identifier = sdr.ShaderNode.GetIdentifier(definition) if definition else shade.Shader.GetShaderId(shader)
-        scope = library
-    if scope is not None and identifier and (declaration := scope.getNodeDef(identifier)) is not None:
-        return declaration
-    raise MaterialXError(shade.Shader.GetPath(shader), "unresolved MaterialX definition", identifier, asset)
 
 
 def shader_output(registry: object, attr: object, /) -> tuple[object, object, str]:
@@ -88,6 +73,33 @@ def input_value(shader: object, definition: object, name: str, /) -> tuple[objec
     return value, attr
 
 
+# --- [DEFINITIONS]
+
+
+def shader_definition(registry: object, shader: object, /) -> object:
+    """Resolves a composed shader's MaterialX definition by its source or its registered identifier."""
+    if identifier := shade.Shader.GetShaderId(shader):
+        return sdr.Registry.GetShaderNodeByIdentifierAndType(registry, identifier, CONTEXT)
+    return shade.Shader.GetShaderNodeForSourceType(shader, CONTEXT)
+
+
+def materialx_declaration(shader: object, definition: object, library: Document, read: Callable[[str], Document], /) -> NodeDef:
+    """Read a shader's definition from its resolved source asset or the standard library."""
+    asset = shade.Shader.GetSourceAsset(shader, CONTEXT)
+    if asset:
+        identifier = shade.Shader.GetSourceAssetSubIdentifier(shader, CONTEXT)
+        scope = read(asset.resolvedPath) if asset.resolvedPath else None
+    else:
+        identifier = sdr.ShaderNode.GetIdentifier(definition) if definition else shade.Shader.GetShaderId(shader)
+        scope = library
+    if scope is not None and identifier and (declaration := scope.getNodeDef(identifier)) is not None:
+        return declaration
+    raise MaterialXError(shade.Shader.GetPath(shader), "unresolved MaterialX definition", identifier, asset)
+
+
+# --- [LAYERS]
+
+
 def authored_layer(attr: object, /) -> object:
     """Finds the layer authoring an attribute's static value, which anchors its relative asset paths."""
     root = usd.Attribute.GetPrim(attr).GetStage().GetRootLayer()
@@ -99,6 +111,9 @@ def authored_layer(attr: object, /) -> object:
 def written_by_blender(layer: object, /) -> bool:
     """Identifies a layer Blender's USD exporter wrote."""
     return str(sdf.Layer.documentation.__get__(layer)).startswith("Blender v")
+
+
+# --- [COLOR_SPACES]
 
 
 def color_space_name(token: object, /) -> str:
@@ -117,5 +132,7 @@ def color_space(attr: object, /, *, explicit: str = "", inherit: bool = True) ->
     inherited = (usd.ColorSpaceAPI.ComputeColorSpaceName(attr, None) or sdf.Layer.customLayerData.__get__(authored_layer(attr)).get("colorSpace", "")) if inherit else ""
     return color_space_name(explicit) or color_space_name(usd.Attribute.GetColorSpace(attr) or inherited)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

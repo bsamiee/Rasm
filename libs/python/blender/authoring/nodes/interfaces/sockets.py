@@ -14,11 +14,7 @@ from rasm.records.faults import Fault, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-type DefaultInput = Literal["VALUE", "INDEX", "ID_OR_INDEX", "NORMAL", "POSITION", "INSTANCE_TRANSFORM", "HANDLE_LEFT", "HANDLE_RIGHT", "SCENE_FRAME", "UNIFORM_IMAGE_COORDINATES", "SELF_OBJECT"]
-
-
-type StructureType = Literal["AUTO", "DYNAMIC", "FIELD", "GRID", "LIST", "SINGLE"]
-
+# --- [VALUES] ---------------------------------------------------------------------------
 
 DATA_TYPES: Final[Mapping[type[bpy.types.NodeSocket], "rna_enums.NodeSocketDataTypeItems"]] = MappingProxyType({
     bpy.types.NodeSocketFloat: "FLOAT",
@@ -46,6 +42,13 @@ DATA_TYPES: Final[Mapping[type[bpy.types.NodeSocket], "rna_enums.NodeSocketDataT
     bpy.types.NodeSocketSound: "SOUND",
     bpy.types.NodeSocketIntVector3D: "INT_VECTOR",
 })
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type DefaultInput = Literal["VALUE", "INDEX", "ID_OR_INDEX", "NORMAL", "POSITION", "INSTANCE_TRANSFORM", "HANDLE_LEFT", "HANDLE_RIGHT", "SCENE_FRAME", "UNIFORM_IMAGE_COORDINATES", "SELF_OBJECT"]
+type StructureType = Literal["AUTO", "DYNAMIC", "FIELD", "GRID", "LIST", "SINGLE"]
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def base_socket(kind: type[bpy.types.NodeSocket]) -> type[bpy.types.NodeSocket]:
@@ -99,5 +102,7 @@ def interface_sockets(tree: bpy.types.NodeTree, side: Literal["INPUT", "OUTPUT"]
     """Reads live interface sockets of one native side in tree order, including panel toggles."""
     return (item for item in interface_of(tree).items_tree if isinstance(item, bpy.types.NodeTreeInterfaceSocket) and item.in_out == side)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["DATA_TYPES", "DefaultInput", "StructureType", "base_socket", "interface_of", "interface_sockets", "socket_at", "socket_index"]

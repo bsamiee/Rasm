@@ -19,10 +19,7 @@ from rasm.rasters.color.processors import WorkingSpace
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.fields import Name
 
-type ColorSpace = Annotated[Name, Descriptor(root=bpy.types.ColorManagedInputColorspaceSettings, prop=bpy.types.ColorManagedInputColorspaceSettings.bl_rna.properties["name"])]
-type EmulationMode = Literal["OFF", "AUTO"]
-type ViewOwner = bpy.types.Scene | bpy.types.CompositorNodeConvertToDisplay | bpy.types.ImageFormatSettings
-
+# --- [VALUES] ---------------------------------------------------------------------------
 
 CONFIGURED: Final = Setting(
     descriptor=Descriptor(root=bpy.types.BlendData, owner=("colorspace",), prop=bpy.types.BlendFileColorspace.bl_rna.properties["is_missing_opencolorio_config"]), accepted=(False,)
@@ -30,6 +27,14 @@ CONFIGURED: Final = Setting(
 EXPOSURE: Final = Descriptor.of(bpy.types.ColorManagedViewSettings, ("exposure",), bpy.types.FloatProperty).prop
 NO_LOOK: Final[str] = "None"
 TINT_PER_DUV: Final = 3000.0
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type ColorSpace = Annotated[Name, Descriptor(root=bpy.types.ColorManagedInputColorspaceSettings, prop=bpy.types.ColorManagedInputColorspaceSettings.bl_rna.properties["name"])]
+type EmulationMode = Literal["OFF", "AUTO"]
+type ViewOwner = bpy.types.Scene | bpy.types.CompositorNodeConvertToDisplay | bpy.types.ImageFormatSettings
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def working_space() -> WorkingSpace:
@@ -111,5 +116,7 @@ def view_members(view: DisplayView, /, *, emulation: EmulationMode = "AUTO", ton
     }
     return {("display_settings", "display_device"): view.display, ("display_settings", "emulation"): emulation, **{("view_settings", member): value for member, value in viewing.items()}}
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["CONFIGURED", "EXPOSURE", "NO_LOOK", "ColorSpace", "EmulationMode", "ViewOwner", "bare_view", "sampled_curve_mapping", "tint_of", "view_members", "viewed", "white_of", "working_space"]

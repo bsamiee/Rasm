@@ -61,6 +61,8 @@ from rasm.render_outputs.view_layers.passes import CryptomatteKind, Derived, EMI
 from rasm.render_outputs.view_layers.selection import layer_listing, used
 from rasm.render_outputs.view_layers.tags import colors, LAYER_TAG, LayerTag, Role
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 WATCHED: Final = tuple(
     (owner, owner.bl_rna.properties[member])
     for owner, members in (
@@ -76,41 +78,14 @@ WATCHED: Final = tuple(
     for member in members
 )
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class PassPreset(msgspec.Struct, frozen=True, kw_only=True):
     """Pass flags and routing saved together."""
 
     flags: Snapshot
     routing: Snapshot
-
-
-@Operator.of(Recoloring)
-def ids_recolor(call: Call[Recoloring]) -> Outcome[Answer]:
-    """Set evenly spaced hues on layer ID names, or shuffle their colors among them."""
-    mode = Recolor[call.properties.mode]
-
-    def chosen(held: tuple[tuple[float, float, float], ...]) -> tuple[tuple[float, float, float], ...]:
-        match mode:
-            case Recolor.SPREAD:
-                return colors(len(held), saturation=1.0, value=1.0)
-            case Recolor.SHUFFLE:
-                shuffled = list(held)
-                rng(content_hash(Routing, arrays=(numpy.asarray(held),))).shuffle(shuffled)
-                return tuple(shuffled)
-
-    def painted(layer: bpy.types.ViewLayer, routing: Routing) -> Outcome[Answer]:
-        match flagged(CryptomatteKind, routing.ids):
-            case kinds if not kinds:
-                return Ok(Unchanged(reason=f"{layer.name} draws no ID colors"))
-            case kinds:
-                return accumulated(
-                    entity.color.write(block, (*color, (block.diffuse_color if isinstance(block, bpy.types.Material) else block.color)[3]))
-                    for entity in kinds
-                    for rows in (named_entities(layer, entity),)
-                    for (_, block, _), color in zip(rows, chosen(tuple(color for _, _, color in rows)))
-                ).map(lambda priors: Done() if any(prior.is_some() for prior in priors) else Unchanged(reason=f"{layer.name} ID colors hold chosen colors"))
-
-    return rooted(bpy.types.ViewLayer, call.context).bind(lambda layer: ROUTING.read(call.identity, layer).bind(lambda routing: painted(layer, routing)))
 
 
 class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
@@ -328,6 +303,38 @@ class RoutingRow(ConditionalRow, frozen=True):
         return Section(key=self.key, title=Some("File Output"), rows=(self,), store=Some(Store(attachment=ROUTING, retention=retention)))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+@Operator.of(Recoloring)
+def ids_recolor(call: Call[Recoloring]) -> Outcome[Answer]:
+    """Set evenly spaced hues on layer ID names, or shuffle their colors among them."""
+    mode = Recolor[call.properties.mode]
+
+    def chosen(held: tuple[tuple[float, float, float], ...]) -> tuple[tuple[float, float, float], ...]:
+        match mode:
+            case Recolor.SPREAD:
+                return colors(len(held), saturation=1.0, value=1.0)
+            case Recolor.SHUFFLE:
+                shuffled = list(held)
+                rng(content_hash(Routing, arrays=(numpy.asarray(held),))).shuffle(shuffled)
+                return tuple(shuffled)
+
+    def painted(layer: bpy.types.ViewLayer, routing: Routing) -> Outcome[Answer]:
+        match flagged(CryptomatteKind, routing.ids):
+            case kinds if not kinds:
+                return Ok(Unchanged(reason=f"{layer.name} draws no ID colors"))
+            case kinds:
+                return accumulated(
+                    entity.color.write(block, (*color, (block.diffuse_color if isinstance(block, bpy.types.Material) else block.color)[3]))
+                    for entity in kinds
+                    for rows in (named_entities(layer, entity),)
+                    for (_, block, _), color in zip(rows, chosen(tuple(color for _, _, color in rows)))
+                ).map(lambda priors: Done() if any(prior.is_some() for prior in priors) else Unchanged(reason=f"{layer.name} ID colors hold chosen colors"))
+
+    return rooted(bpy.types.ViewLayer, call.context).bind(lambda layer: ROUTING.read(call.identity, layer).bind(lambda routing: painted(layer, routing)))
+
+
 def unlisted(identity: Identity, context: bpy.types.Context) -> Outcome[tuple[FileSocket, ...]]:
     """Returns context layer sources no file row holds."""
 
@@ -389,5 +396,7 @@ def adding(package: str) -> Operator[bpy.types.PropertyGroup]:
     )
     return Operator(form=form, invoke=Some(Popup.search()), primary=Some("name"), run=pass_file_add)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["PassRouting", "RoutingRow"]

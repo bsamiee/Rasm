@@ -15,6 +15,8 @@ from rasm.blender_host.archive import InstalledOrigins, read_manifest, verify_ar
 from rasm.records.faults import Outcome, Reason
 from rasm.testing.outcomes import refused, settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_read_manifest_decodes_valid_archive_and_refuses_corrupt_inputs(tmp_path: Path, probe_archive: Callable[[str], Path], probe_source: Path) -> None:
     """`read_manifest` decodes valid extension manifests and returns `Reason.UNREADABLE` on bad archives."""

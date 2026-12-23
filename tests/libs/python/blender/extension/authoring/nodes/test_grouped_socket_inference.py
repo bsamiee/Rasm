@@ -11,12 +11,17 @@ from rasm.nodes.graphs.groups import grouped
 from rasm.nodes.trees.reconciliation import install_group
 from rasm.testing.outcomes import settled
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 class Interpolation(StrEnum):
     """Declare a menu sourced from enum annotations."""
 
     NEAREST = "nearest"
     LINEAR = "linear"
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_grouped_anchors_the_enum_menu_and_builds_a_factor_output(identity: Identity) -> None:

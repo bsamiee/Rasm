@@ -10,12 +10,16 @@ import bpy
 from rasm.nodes.trees.traversal import SocketOccurrence, upstream
 from rasm.records.trees import reached
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 EMISSION_INPUTS: Final[Mapping[type[bpy.types.Node], tuple[tuple[str, str], ...]]] = MappingProxyType({
     bpy.types.ShaderNodeEmission: (("Strength", "Color"),),
     bpy.types.ShaderNodeBsdfPrincipled: (("Emission Strength", "Emission Color"),),
     bpy.types.ShaderNodeBsdfOpenPBR: (("Emission Luminance", "Emission Color"),),
     bpy.types.ShaderNodeVolumePrincipled: (("Emission Strength", "Emission Color"), ("Blackbody Intensity", "Blackbody Tint")),
 })
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def strengths(material: bpy.types.Material, /, *, target: Literal["ALL", "EEVEE", "CYCLES"] = "CYCLES") -> tuple[tuple[bpy.types.NodeSocketFloat, bool], ...]:
@@ -58,5 +62,7 @@ def objects_in(owners: Iterable[bpy.types.Scene | bpy.types.ViewLayer | bpy.type
     """Returns distinct objects in first occurrence order across overlapping owner scopes."""
     return tuple(dict.fromkeys(item for owner in owners for item in ((owner,) if isinstance(owner, bpy.types.Object) else owner.objects)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["emitters", "emitting", "objects_in", "strengths"]

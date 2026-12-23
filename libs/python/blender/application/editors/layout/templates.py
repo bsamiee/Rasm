@@ -15,6 +15,8 @@ from rasm.editors.layout.members import At
 from rasm.editors.layout.rows import ConditionalRow, RowDraw
 from rasm.records.faults import Outcome
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Preview(MemberControl, frozen=True, kw_only=True):
     """Data-block pointer drawn as its `template_preview` shaded preview where the host renders one, else as the ID's own preview image."""
@@ -66,5 +68,7 @@ class Shortcut(ConditionalRow, frozen=True, kw_only=True):
         """Draws one key cap per user keymap item under the operator name the host translates."""
         seq.iter(lambda item: layout.template_event_from_keymap_item(item, text=item.name, translate=False))(item for _, item in self.keymap.counterparts(context))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ImageFormat", "Preview", "Shortcut"]

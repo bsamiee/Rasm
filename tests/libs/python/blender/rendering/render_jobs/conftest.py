@@ -19,6 +19,8 @@ from rasm.render_jobs.workers.commands import HostCommands, RunCommand
 from rasm.render_jobs.workers.supervision import LocalMachine, Run
 from rasm.testing.outcomes import settled
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 class _WorkerLog(logging.Handler):
     def __init__(self, ready: Event) -> None:

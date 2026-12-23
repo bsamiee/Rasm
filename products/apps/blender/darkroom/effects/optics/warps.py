@@ -38,7 +38,7 @@ from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import accumulated, combined, Fault, Outcome, paired, Reason
 from rasm.scene_editing.cameras.settings import camera_type
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 # --- [TRANSFORMS]
 
@@ -88,7 +88,7 @@ PANORAMIC: Final = InterfacePanel.of("panoramic", Interface(inputs=(MIRRORED,)),
 MODES: Final = Interface(panels=(KALEIDOSCOPE, TILING, POLAR, PANORAMIC))
 MODE: Final = Socket(key="mode", kind=bpy.types.NodeSocketMenu, description="Frame mapping", default_value=KALEIDOSCOPE.title, items=MODES.menu.items)
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Transform(CompositorRecord, frozen=True, kw_only=True):

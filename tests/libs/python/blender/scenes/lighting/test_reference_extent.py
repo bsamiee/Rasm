@@ -5,6 +5,8 @@ import numpy
 from rasm.lighting.references.images import ReferenceImage
 from rasm.testing.outcomes import settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_reference_plane_samples_rectangular_pixel_centers_in_normalized_coordinates() -> None:
     """Both extents contribute to the gradient through their own pixel centers."""

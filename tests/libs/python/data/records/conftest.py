@@ -7,6 +7,8 @@ import pytest
 
 from rasm.testing.bench import clear_type_lookup_cache, fixture_cache_filter
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 @pytest.fixture(
     params=(

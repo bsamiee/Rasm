@@ -22,6 +22,8 @@ from rasm.rasters.color.processors import called, color_space, WorkingSpace
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
 from rasm.records.stores import committed, files_copied, folder_made
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class ConfigView(msgspec.Struct, frozen=True, kw_only=True):
     """View transform an installation adds from its operation's process space."""
@@ -76,6 +78,24 @@ class ConfigInstall(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return bundled_config().bind(lambda path: called(PyOpenColorIO.Config.CreateFromFile, path, str(path))).bind(merged)
 
+    @cached_property
+    def installing(self) -> Operator[Empty]:
+        """Command installing the build."""
+        return Operator(form=Empty, run=self.install_config, options=frozenset())
+
+    @cached_property
+    def removing(self) -> Operator[Empty]:
+        """Command restoring the configuration the first installation replaced."""
+        return Operator(form=Empty, run=self.remove_config, options=frozenset())
+
+    def install_config(self, call: Call[Empty]) -> Outcome[Done]:
+        """Install extension view transforms read on restart."""
+        return self.written(call.identity).map(lambda path: Done(notes=(("INFO", f"Installed {path}, restart Blender to read it"),)))
+
+    def remove_config(self, call: Call[Empty]) -> Outcome[Done]:
+        """Restore the color configuration the first installation replaced, read on restart."""
+        return self.restored(call.identity).map(lambda path: Done(notes=(("INFO", f"Restored {path}, restart Blender to read it"),)))
+
     def written(self, identity: Identity) -> Outcome[Path]:
         """Installs the complete configuration Blender reads on restart."""
         folder = self.folder
@@ -104,27 +124,11 @@ class ConfigInstall(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             else catch(shutil.rmtree, exception=OSError)(folder).map(lambda _: folder).map_error(partial(Fault.of, Reason.UNWRITABLE, folder))
         )
 
-    def install_config(self, call: Call[Empty]) -> Outcome[Done]:
-        """Install extension view transforms read on restart."""
-        return self.written(call.identity).map(lambda path: Done(notes=(("INFO", f"Installed {path}, restart Blender to read it"),)))
-
-    def remove_config(self, call: Call[Empty]) -> Outcome[Done]:
-        """Restore the color configuration the first installation replaced, read on restart."""
-        return self.restored(call.identity).map(lambda path: Done(notes=(("INFO", f"Restored {path}, restart Blender to read it"),)))
-
-    @cached_property
-    def installing(self) -> Operator[Empty]:
-        """Command installing the build."""
-        return Operator(form=Empty, run=self.install_config, options=frozenset())
-
-    @cached_property
-    def removing(self) -> Operator[Empty]:
-        """Command restoring the configuration the first installation replaced."""
-        return Operator(form=Empty, run=self.remove_config, options=frozenset())
-
     def acquisitions(self, _identity: Identity) -> Acquisitions:
         """Returns install and restore commands."""
         return (self.installing, self.removing)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ConfigInstall", "ConfigView"]

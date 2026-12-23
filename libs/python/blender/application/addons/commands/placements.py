@@ -22,6 +22,8 @@ from rasm.datablocks.rna.paths import rna, rna_definition, RnaPath, Struct
 from rasm.datablocks.rna.values import Value
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Pairs = tuple[tuple[str, Setting], ...]
 
 
@@ -96,6 +98,9 @@ class Macro(Command, frozen=True, kw_only=True):
         return kind, (Tier.OPERATORS, defined())
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def idname(identity: Identity, target: Command | Operation | PopupTarget, /) -> str:
     """Resolves an extension key under its host name form, a class's RNA identifier, or a stock operator's `bpy.ops` path."""
     match target:
@@ -127,5 +132,7 @@ def filled(placed: tuple[str, Pairs], properties: object, /) -> Outcome[None]:
 def expanded(pairs: Iterable[tuple[str, Setting]], prefix: RnaPath = (), /) -> Iterator[tuple[RnaPath, Value]]:
     return chain.from_iterable(expanded(value.items(), path) if isinstance(value, Mapping) else ((path, value),) for name, value in pairs for path in ((*prefix, name),))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Macro", "Pairs", "Placement", "PopupKind", "PopupTarget", "filled", "idname"]

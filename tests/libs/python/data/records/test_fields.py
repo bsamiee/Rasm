@@ -13,12 +13,12 @@ import pytest
 
 from rasm.records.fields import amended, AtLeastOne, Bearing, Case, Count, Dated, Finite, focused, Frozen, History, Inclination, Lens, Name, NonNegative, Percent, Positive, Retention, Unit, words
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _T0 = datetime.datetime(2025, 6, 15, 12, 0, 0, tzinfo=datetime.UTC)
 _SUBNORMAL = sys.float_info.min / 2.0
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 class _ArrayHolder(Frozen, frozen=True, kw_only=True):
@@ -53,7 +53,7 @@ class _Scene(msgspec.Struct, frozen=True, kw_only=True):
     items: tuple[_DerivedItem, ...]
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 # --- [DOMAINS]
 
@@ -92,7 +92,27 @@ def test_dated_requires_timezone_aware_moment() -> None:
         msgspec.convert({"moment": "2025-06-15T12:00:00", "value": "d"}, Dated[str])
 
 
-# --- [BASES]
+@pytest.mark.parametrize(
+    "name,expected",
+    [
+        ("", ()),
+        ("___---   ///", ()),
+        ("simple", ("simple",)),
+        ("ALLCAPS", ("ALLCAPS",)),
+        ("camelCase", ("camel", "Case")),
+        ("HDRTone", ("HDR", "Tone")),
+        ("XMLHTTPRequest", ("XMLHTTP", "Request")),
+        ("RGB2HSV", ("RGB", "2", "HSV")),
+        ("v001_render-pass 2.exr", ("v", "001", "render", "pass", "2", "exr")),
+        ("12345", ("12345",)),
+    ],
+)
+def test_words_splits_case_changes_acronyms_digits_and_separators(name: str, expected: tuple[str, ...]) -> None:
+    """`words` splits identifiers at case transitions, digit runs, and separators while keeping acronym runs intact."""
+    assert words(name) == expected
+
+
+# --- [RECORDS]
 
 
 def test_frozen_locks_direct_and_optional_arrays_while_preserving_other_fields() -> None:
@@ -210,29 +230,6 @@ def test_history_step_rejects_out_of_bounds_and_caps_far_stack() -> None:
     assert tuple(history.step(offset, current, retention) for offset in (0, 4, -2)) == (NOTHING, NOTHING, NOTHING)
 
     assert history.step(3, current, Retention(capacity=2)) == Some(("v2", History(future=(entries[1], entries[0])), History(past=entries[:3], future=(current, entries[3]))))
-
-
-# --- [NAMES]
-
-
-@pytest.mark.parametrize(
-    "name,expected",
-    [
-        ("", ()),
-        ("___---   ///", ()),
-        ("simple", ("simple",)),
-        ("ALLCAPS", ("ALLCAPS",)),
-        ("camelCase", ("camel", "Case")),
-        ("HDRTone", ("HDR", "Tone")),
-        ("XMLHTTPRequest", ("XMLHTTP", "Request")),
-        ("RGB2HSV", ("RGB", "2", "HSV")),
-        ("v001_render-pass 2.exr", ("v", "001", "render", "pass", "2", "exr")),
-        ("12345", ("12345",)),
-    ],
-)
-def test_words_splits_case_changes_acronyms_digits_and_separators(name: str, expected: tuple[str, ...]) -> None:
-    """`words` splits identifiers at case transitions, digit runs, and separators while keeping acronym runs intact."""
-    assert words(name) == expected
 
 
 # --- [LENSES]

@@ -22,7 +22,7 @@ from rasm.records.faults import Fault, Outcome, Reason
 from .catalog import effect_chain
 from .effects.grade.luts import lookup
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 LUT_EXTENSIONS: Final = LutFormat.readable_suffixes()
 PLATE_EXTENSIONS: Final = (".exr", ".png")

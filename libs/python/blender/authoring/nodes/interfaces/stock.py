@@ -21,8 +21,9 @@ from rasm.nodes.interfaces.sockets import DATA_TYPES, interface_sockets, socket_
 from rasm.nodes.trees.editing import created, new_group
 from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
 
-SOCKET_BY_TEMPLATE: Final[Mapping[str, type[bpy.types.NodeSocket]]] = MappingProxyType({"VALUE": bpy.types.NodeSocketFloat, **{kind: socket for socket, kind in DATA_TYPES.items()}})
+# --- [VALUES] ---------------------------------------------------------------------------
 
+SOCKET_BY_TEMPLATE: Final[Mapping[str, type[bpy.types.NodeSocket]]] = MappingProxyType({"VALUE": bpy.types.NodeSocketFloat, **{kind: socket for socket, kind in DATA_TYPES.items()}})
 
 TREES: Final[Mapping[type[bpy.types.Node], type[bpy.types.NodeTree]]] = MappingProxyType({
     bpy.types.CompositorNode: bpy.types.CompositorNodeTree,
@@ -31,6 +32,8 @@ TREES: Final[Mapping[type[bpy.types.Node], type[bpy.types.NodeTree]]] = MappingP
     bpy.types.ShaderNode: bpy.types.ShaderNodeTree,
     bpy.types.TextureNode: bpy.types.TextureNodeTree,
 })
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class StockInput(msgspec.Struct, frozen=True, kw_only=True):
@@ -49,6 +52,9 @@ class StockSpec(msgspec.Struct, frozen=True, kw_only=True):
     min_value: float | None = None
     max_value: float | None = None
     default_value: Value = None
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def resolve_stocks(requests: Iterable[StockInput], /, *, stocks: dict[StockInput, StockSpec] | None = None) -> Outcome[Mapping[StockInput, StockSpec]]:
@@ -155,5 +161,7 @@ def static_kind(node: type[bpy.types.Node], address: str | int, /, *, output: bo
         case _:
             return None
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["StockInput", "StockSpec", "resolve_stocks"]

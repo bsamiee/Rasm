@@ -30,7 +30,7 @@ from rasm.render_outputs.formats.images import OutputFormat, Settings
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [RECORDS] --------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class ItemBinding(TypedDict):
@@ -170,7 +170,7 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
             _set_property(output, key, value)
 
 
-# --- [NATIVE ITEMS] ----------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _file_node(live: bpy.types.Node, /) -> Outcome[bpy.types.CompositorNodeOutputFile]:
@@ -246,5 +246,7 @@ def _binding(identifier: str, wanted: FileItem, item: bpy.types.NodeCompositorFi
 def _members(item: FileItem, /) -> Mapping[RnaPath, Value]:
     return {path: value for path, value in item.members().items() if path not in {("name",), ("label",)}}
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["FileItem", "FileItems", "FileLabels"]

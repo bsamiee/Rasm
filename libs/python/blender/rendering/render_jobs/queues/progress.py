@@ -22,6 +22,8 @@ from rasm.render_jobs.errors import JobReason
 from rasm.render_jobs.queues.control import ControlAddress, Request
 from rasm.render_jobs.queues.inventory import Job, RenderQueue
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Liveness(Enum):
     """State of unfinished run."""
@@ -137,9 +139,9 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True):
         return Counter(step[0] for step in self.marked if step in queue)
 
 
-# --- [CODECS] --------------------------------------------------------------------------
-
 PROGRESS_DECODER: Final = msgspec.json.Decoder(Progress)
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def observed(path: Path) -> Outcome[Option[tuple[Progress, datetime.datetime]]]:
@@ -152,5 +154,7 @@ def observed(path: Path) -> Outcome[Option[tuple[Progress, datetime.datetime]]]:
 
     return RecordFile(path=path, decoder=PROGRESS_DECODER).found().bind(lambda found: found.map(beaten).default_value(Ok(NOTHING)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["PROGRESS_DECODER", "Ending", "Forecast", "FrameTime", "Liveness", "Progress", "observed"]

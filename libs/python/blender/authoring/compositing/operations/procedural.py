@@ -24,6 +24,8 @@ from rasm.nodes.interfaces.records import decoded, item_key
 from rasm.records.faults import joined, Outcome
 from rasm.records.fields import Case, Positive
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Basis = Perlin | Voronoi | Wave | Gabor | Magic | White
 
 
@@ -79,6 +81,8 @@ class White(Case, frozen=True, kw_only=True):
 
 BASIS_KINDS: Final = get_args(Basis.__value__)
 TEXTURE_SOCKET: Final = Socket(key="texture", kind=bpy.types.NodeSocketMenu, description="Texture case", items=MenuItems.of(Basis).items)
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def cased[T: msgspec.Struct](kinds: tuple[type[T], ...], current: T) -> tuple[T, ...]:
@@ -161,5 +165,7 @@ def drawn(case: Basis, point: Expr, time: Scalar, offset: Expr, read: Option[Cal
         case _:
             return density, density
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Basis", "Gabor", "Magic", "Perlin", "Voronoi", "Wave", "White", "based", "bases", "drawn", "textured"]

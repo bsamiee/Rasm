@@ -15,7 +15,7 @@ from . import measures
 lazy from ..faces.glyphs import Glyph, Letter, Ligature, Source
 lazy from ..outlines import paths
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Joins(measures.Rule, frozen=True, kw_only=True):

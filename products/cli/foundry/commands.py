@@ -32,6 +32,13 @@ async def _performed(
     return await Builds.opened(declaration, name, output=output, cache=cache).abind(action)
 
 
+source = partial(_performed, Builds.source)
+build = partial(_performed, Builds.build)
+check = partial(_performed, Builds.check)
+approve = partial(_performed, Builds.approve)
+run = partial(_performed, Builds.run)
+
+
 async def publish(declaration: Path, destination: Path, /, name: str | None = None, *, output: Path, cache: Annotated[Path, Parameter(parse=False)]) -> Outcome[tuple[Report, ...]]:
     """Publishes each face a name selects in a set declaration into a destination folder as TrueType and WOFF2, once every selected face's current build passes its check.
 
@@ -46,12 +53,3 @@ async def publish(declaration: Path, destination: Path, /, name: str | None = No
         One report per face in declaration order, or the faults of staging, verification, or writing a published file.
     """
     return await _performed(partial(Builds.publish, destination=destination), declaration, name, output=output, cache=cache)
-
-
-# --- [COMMANDS] -------------------------------------------------------------------------
-
-source = partial(_performed, Builds.source)
-build = partial(_performed, Builds.build)
-check = partial(_performed, Builds.check)
-approve = partial(_performed, Builds.approve)
-run = partial(_performed, Builds.run)

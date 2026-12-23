@@ -30,14 +30,7 @@ lazy import pygit2
 lazy import pyromark.event
 lazy import yaml
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type _Kind = Literal["user", "feedback", "project", "reference"]
-type _Text = Annotated[str, msgspec.Meta(pattern=r"\S")]
-type _Oid = Annotated[str, msgspec.Meta(pattern=r"^(?:[0-9a-fA-F]{40})?$")]
-type _Row = _Issue | _Change | _Head | _Reverted | _Refusal
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _INDEX_NAME = "MEMORY.md"
 _TOPIC = "[!.]*.md"
@@ -46,7 +39,11 @@ _FRONTMATTER_LIMIT = 30
 _DESCRIPTION_LIMIT = 150
 _RECALL_BYTES = 4096
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type _Kind = Literal["user", "feedback", "project", "reference"]
+type _Text = Annotated[str, msgspec.Meta(pattern=r"\S")]
+type _Oid = Annotated[str, msgspec.Meta(pattern=r"^(?:[0-9a-fA-F]{40})?$")]
 
 
 class _Metadata(msgspec.Struct, frozen=True, gc=False):
@@ -114,6 +111,8 @@ class _Reverted(msgspec.Struct, frozen=True, gc=False, tag="Reverted", tag_field
 class _Refusal(msgspec.Struct, frozen=True, gc=False, tag="Refusal", tag_field="_tag"):
     message: str
 
+
+type _Row = _Issue | _Change | _Head | _Reverted | _Refusal
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -411,6 +410,8 @@ def undo(memory: Path, /) -> tuple[_Row, ...]:
                         _commit(repo, head, tree_id, f"Undo dream {target.short_id}", source="undo", reverts=str(target.id))
                         return (*_graded(issues, ()), *_changes(head.tree.diff_to_tree(repo[tree_id].peel(pygit2.Tree)), ()), _Reverted(target.short_id), *_head(repo))
 
+
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 if __name__ == "__main__":
     app()

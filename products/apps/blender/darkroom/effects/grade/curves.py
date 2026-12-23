@@ -39,19 +39,16 @@ from rasm.render_sessions.editors.viewers import READ
 
 from .colorimetry import unread
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type Knots = tuple[Knot, ...]
-type Grades = Curves | HueCurves
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 NEUTRAL_RGB: Final = PyOpenColorIO.GradingRGBCurve(PyOpenColorIO.GRADING_LIN)
 NEUTRAL_HUE: Final = PyOpenColorIO.GradingHueCurve(PyOpenColorIO.GRADING_LIN)
 NEUTRAL_KNOTS: Final = tuple(NEUTRAL_RGB.master.getControlPoints())
 STOPS: Final = (NEUTRAL_KNOTS[0].x, NEUTRAL_KNOTS[-1].x)
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Knots = tuple[Knot, ...]
 
 
 class Knot(msgspec.Struct, frozen=True, kw_only=True, array_like=True):
@@ -272,6 +269,8 @@ class HueCurves(CurveGrade, frozen=True, kw_only=True):
 
         return hsy(shell.config, PyOpenColorIO.TRANSFORM_DIR_FORWARD, shell.color).bind(lambda spaced: logarithmic(PyOpenColorIO.TRANSFORM_DIR_FORWARD, spaced).bind(partial(lifted, spaced)))
 
+
+type Grades = Curves | HueCurves
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

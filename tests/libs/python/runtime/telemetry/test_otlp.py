@@ -15,7 +15,7 @@ import pytest
 from rasm.telemetry.otlp import Collector
 from rasm.testing.hosting import Answer, Hosted
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(

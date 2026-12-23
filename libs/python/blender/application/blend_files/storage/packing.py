@@ -18,6 +18,8 @@ from rasm.blend_files.storage.sessions import BlendFile, Pending
 from rasm.datablocks.errors import HostReason
 from rasm.records.faults import Fault, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Pack(msgspec.Struct, frozen=True, kw_only=True):
     """Packed blend file, copied files, faults for skipped files, and total/copied transfer counts."""
@@ -78,6 +80,9 @@ class PackReport(BATPackReporter):
                 )
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def packing(
     target: Path | FileTransferProtocol,
     finished: Callable[[Outcome[Pack]], Outcome[object] | None],
@@ -116,5 +121,7 @@ def packing(
 
     return session.path.filter(lambda _: not session.dirty).to_result_with(lambda: Fault.of(Reason.UNMET, "session", member="saved session file")).bind(started)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Pack", "packing"]

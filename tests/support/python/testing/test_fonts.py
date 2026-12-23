@@ -6,6 +6,8 @@ from fontTools.ttLib import TTFont
 
 from rasm.testing.fonts import draw_ttf, probe_font
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_draw_ttf_serializes_outline_metrics_and_face_identity() -> None:
     """The compiled outline, metrics, and style describe the drawn face."""

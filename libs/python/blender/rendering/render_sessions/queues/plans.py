@@ -18,6 +18,8 @@ from rasm.render_jobs.queues.inventory import FixedCamera, Frames, JobCamera, Ma
 from rasm.render_sessions.setups.members import Members
 from rasm.scene_editing.cameras.views import camera_cuts
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class RenderScope(Enum):
     """Dispatch render scope."""
@@ -55,6 +57,8 @@ class Plan(msgspec.Struct, frozen=True, kw_only=True):
 
 
 PLAN_DECODER: Final = msgspec.json.Decoder(Plan)
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def scene_of(name: str) -> Outcome[bpy.types.Scene]:
@@ -98,5 +102,7 @@ def plan_scenes(context: bpy.types.Context, dispatch: Dispatch, moment: datetime
 
     return rooted(bpy.types.Scene, context).bind(reached).bind(lambda scopes: Ok(Plan(moment=moment, scopes=scopes)) if scopes else Error(Fault.of(Reason.ABSENT, context, member=dispatch.scope)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Dispatch", "JobScope", "Plan", "RenderScope", "plan_scenes", "ranged"]

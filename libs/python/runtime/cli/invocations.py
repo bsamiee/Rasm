@@ -23,7 +23,7 @@ lazy from rasm.telemetry.settings import LogSettings
 lazy from .results import exited
 lazy from .settings import Folder, LogTarget, Settings
 
-# --- [SERVICES] -------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

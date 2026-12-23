@@ -15,7 +15,7 @@ from tenacity import retry_if_result, RetryCallState, Retrying, stop_after_attem
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.render_jobs.queues.progress import Forecast
 
-type Notice = Started | Estimated | Completed | Cancelled | Failed | Test
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Endpoint(msgspec.Struct, frozen=True, kw_only=True):
@@ -113,21 +113,9 @@ class Test(Posted, frozen=True, kw_only=True):
     template = "Render queue notifications configured"
 
 
-def whole(span: datetime.timedelta) -> datetime.timedelta:
-    """Truncates a duration down to whole seconds."""
-    return span - span % datetime.timedelta(seconds=1)
+type Notice = Started | Estimated | Completed | Cancelled | Failed | Test
 
-
-def awaited(state: RetryCallState, /) -> float:
-    """Returns the delay from Retry-After or the jittered exponential wait."""
-    stated = option.of_optional(state.outcome).map(lambda outcome: outcome.result().headers.get("retry-after", "").strip()).default_value("")
-    return (
-        float(stated)
-        if stated.isdecimal()
-        else catch(parsedate_to_datetime, exception=ValueError)(stated)
-        .map(lambda moment: max((moment.replace(tzinfo=moment.tzinfo or datetime.UTC) - datetime.datetime.now(datetime.UTC)).total_seconds(), 0.0))
-        .default_with(lambda _: wait_exponential_jitter()(state))
-    )
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def published(listener: Listener, notice: Notice, *, client: httpx2.Client | None = None, transport: httpx2.BaseTransport | None = None) -> Outcome[None]:
@@ -155,5 +143,24 @@ def published(listener: Listener, notice: Notice, *, client: httpx2.Client | Non
         return Error(Fault.of(Reason.FAILED, str(error.request.url), error))
     return Ok(None)
 
+
+def awaited(state: RetryCallState, /) -> float:
+    """Returns the delay from Retry-After or the jittered exponential wait."""
+    stated = option.of_optional(state.outcome).map(lambda outcome: outcome.result().headers.get("retry-after", "").strip()).default_value("")
+    return (
+        float(stated)
+        if stated.isdecimal()
+        else catch(parsedate_to_datetime, exception=ValueError)(stated)
+        .map(lambda moment: max((moment.replace(tzinfo=moment.tzinfo or datetime.UTC) - datetime.datetime.now(datetime.UTC)).total_seconds(), 0.0))
+        .default_with(lambda _: wait_exponential_jitter()(state))
+    )
+
+
+def whole(span: datetime.timedelta) -> datetime.timedelta:
+    """Truncates a duration down to whole seconds."""
+    return span - span % datetime.timedelta(seconds=1)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Cancelled", "Completed", "Endpoint", "Estimated", "Failed", "Listener", "Notice", "Started", "Test", "published"]

@@ -24,6 +24,8 @@ from rasm.records.faults import Outcome
 from rasm.records.fields import label
 from rasm.textures.materials.maps import MaterialMaps
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Coat(msgspec.Struct, frozen=True, kw_only=True):
     """A dielectric coat with its own relief. Height follows optical weight unless a separate height weight accounts for spatial filtering."""
@@ -239,15 +241,15 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         return {"surface": shader, "displacement": displaced, **values, "coarse_m": mesh, **phase_signals}
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def _declared_sockets(fields: type[SurfaceFields] | type[Coat], /) -> dict[str, str]:
     return {name: get_args(annotation)[1] for name, annotation in get_type_hints(fields, include_extras=True).items() if get_origin(annotation) is Annotated}
 
 
 _SURFACE_SOCKETS = _declared_sockets(SurfaceFields)
-
-
 _COAT_SOCKETS = _declared_sockets(Coat)
-
 
 _PORTS = (
     {("normal" if name == "substrate_normal" else name): socket for name, socket in _SURFACE_SOCKETS.items()}
@@ -265,32 +267,6 @@ def relief(
         bump(bump_m, distance=units, strength=strength, normal=normal, filter_width=filter_width) if bump_m not in {None, 0.0} else normal,
         displacement(displacement_m, midlevel=reference_m, scale=units, space="WORLD") if displacement_m is not None and displacement_m != reference_m else None,
     )
-
-
-def _closure(surface: SurfaceFields, kind: Bsdf, native: Mapping[str, Term], film: ThinFilm | None, /) -> Expr:
-    if surface.conductor is None or (weight := unit_factor(surface.conductor[2])) == 0.0:
-        return bsdf(native, kind=kind)
-    ior, extinction, _ = surface.conductor
-    roughness = input_value(kind, _PORTS["roughness"], native)
-    normal, tangent, anisotropy, opacity = (native.get(socket_name(kind, _PORTS[name])) for name in ("normal", "tangent", "anisotropy", "opacity"))
-    match kind, tangent, anisotropy:
-        case bpy.types.ShaderNodeBsdfOpenPBR, None, _:
-            anisotropy = None
-        case bpy.types.ShaderNodeBsdfOpenPBR, _, amount if amount not in {None, 0.0}:
-            roughness, anisotropy = aspect_fit(math("POWER", roughness, 4.0), math("SUBTRACT", 1.0, unit_factor(amount)))
-        case _:
-            pass
-    shader = conductor_bsdf(
-        ior,
-        extinction,
-        roughness=roughness,
-        anisotropy=anisotropy,
-        normal=normal,
-        tangent=tangent,
-        opacity=value_or(opacity, 1.0),
-        film_nm=(product(film.thickness_um, 1000.0), film.ior, film.weight) if film is not None else (None, None, None),
-    )
-    return shader if weight == 1.0 else mix_shader(weight, bsdf(native, kind=kind), shader)
 
 
 def _realized(surface: SurfaceFields, kind: Bsdf, meters_per_unit: Term, target: Term, shifted: Term, filter_width: Term, /) -> tuple[Expr, dict[str, Term]]:
@@ -337,6 +313,32 @@ def _realized(surface: SurfaceFields, kind: Bsdf, meters_per_unit: Term, target:
     return _closure(surface, kind, native, film), controls | resolved | optics | interference | values
 
 
+def _closure(surface: SurfaceFields, kind: Bsdf, native: Mapping[str, Term], film: ThinFilm | None, /) -> Expr:
+    if surface.conductor is None or (weight := unit_factor(surface.conductor[2])) == 0.0:
+        return bsdf(native, kind=kind)
+    ior, extinction, _ = surface.conductor
+    roughness = input_value(kind, _PORTS["roughness"], native)
+    normal, tangent, anisotropy, opacity = (native.get(socket_name(kind, _PORTS[name])) for name in ("normal", "tangent", "anisotropy", "opacity"))
+    match kind, tangent, anisotropy:
+        case bpy.types.ShaderNodeBsdfOpenPBR, None, _:
+            anisotropy = None
+        case bpy.types.ShaderNodeBsdfOpenPBR, _, amount if amount not in {None, 0.0}:
+            roughness, anisotropy = aspect_fit(math("POWER", roughness, 4.0), math("SUBTRACT", 1.0, unit_factor(amount)))
+        case _:
+            pass
+    shader = conductor_bsdf(
+        ior,
+        extinction,
+        roughness=roughness,
+        anisotropy=anisotropy,
+        normal=normal,
+        tangent=tangent,
+        opacity=value_or(opacity, 1.0),
+        film_nm=(product(film.thickness_um, 1000.0), film.ior, film.weight) if film is not None else (None, None, None),
+    )
+    return shader if weight == 1.0 else mix_shader(weight, bsdf(native, kind=kind), shader)
+
+
 def _add(first: Term, second: Term, /) -> Term:
     if first == 0.0 or second == 0.0:
         return first if second == 0.0 else second
@@ -357,5 +359,7 @@ def _dielectric_ior(f0: Scalar, /) -> Scalar:
     root = min(reflectance, limit) ** 0.5 if isinstance(reflectance, float) else math("SQRT", math("MINIMUM", reflectance, limit))
     return (1.0 + root) / (1.0 - root)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Coat", "SurfaceFields", "relief"]

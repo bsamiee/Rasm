@@ -15,6 +15,8 @@ from rasm.render_sessions.capture.frames import combined
 from rasm.render_sessions.execution.engine import Tile
 from rasm.testing.outcomes import settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_rgb_combined_capture_and_replay_preserve_hdr_channels(scene: bpy.types.Scene, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
     """Decode peer-written RGB channels and supply opaque alpha in both read paths."""

@@ -20,6 +20,8 @@ from rasm.editors.screens.areas import AreaQuery
 from rasm.records.faults import Outcome
 from rasm.testing.outcomes import settled
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 def _active_scene() -> bpy.types.Scene:
     scene = bpy.context.scene
@@ -67,6 +69,9 @@ def _watching(addon: ModuleType, ui_pump: UiPump, /) -> Generator[tuple[Callable
     with Registration(addon.__name__, (overlay, binding, Timer(body=tick))).opened() as enabled:
         settled(enabled)
         yield observe, signal, lambda: (len(notified), len(drawn), len(ticks))
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 @pytest.mark.blender_ui

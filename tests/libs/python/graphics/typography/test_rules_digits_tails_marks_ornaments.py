@@ -25,7 +25,7 @@ from rasm.typography.rules.tails import Tails
 from rasm.typography.shaping.corpus import Corpus
 from rasm.typography.shaping.runs import Binary
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 NASKH = Face(family="Probe", style="Regular", genre=TextNaskh())
 
@@ -38,7 +38,7 @@ def _box(source: Source, name: str, /) -> tuple[float, float, float, float]:
     return bounds
 
 
-# --- [DIGITS]
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_digits_shares_persian_drawings_restrokes_outlier_scales_zero_and_emits_tnum_pnum(rebuilt: functools.partial[Source]) -> None:
@@ -96,9 +96,6 @@ def test_digits_proportional_mode_prunes_stale_digit_mappings_and_keeps_other_fe
     assert {target for lookup in after.lookups if isinstance(lookup, Single) and "tnum" in lookup.features and (target := lookup.mapping.get("uni06F1")) is not None} == {"uni06F1.tnum"}
 
 
-# --- [TAILS]
-
-
 def test_tails_compresses_long_final_tail_shifts_dots_and_anchors_and_skips_short_or_initial(corpus: Corpus) -> None:
     """`Tails` shortens only final/isolated tail-group letters past `length * stem.height`, shifting dots and anchors proportionally while leaving short, initial, and non-tail glyphs unchanged."""
     glyphs = {
@@ -125,9 +122,6 @@ def test_tails_compresses_long_final_tail_shifts_dots_and_anchors_and_skips_shor
     assert anchor_after.x < 600.0
     untouched = ("uni0628", "uni0628.init", "uni0627.fina")
     assert tuple(map(after.bounds, untouched)) == tuple(map(anchored.bounds, untouched))
-
-
-# --- [MARKS_QURANIC_AND_WORDSIGNS]
 
 
 def test_marks_synthesizes_all_eight_recipes_opens_narrow_ring(corpus: Corpus) -> None:
@@ -206,9 +200,6 @@ def test_word_signs_stacks_multi_row_signs_keeps_existing(corpus: Corpus) -> Non
     assert multi[2] - multi[0] <= 1052.0
     assert multi[3] - multi[1] <= 1122.0
     assert after.bounds("uniFDF2") == before.bounds("uniFDF2")
-
-
-# --- [JOINS_SCALE_AND_ORNAMENTS]
 
 
 def test_joins_aligns_band_to_baseline_bridges_edges_draws_kashida(corpus: Corpus) -> None:

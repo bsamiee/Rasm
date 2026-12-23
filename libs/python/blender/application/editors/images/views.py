@@ -36,8 +36,13 @@ from rasm.records.faults import Fault, joined, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [VALUES] ---------------------------------------------------------------------------
 
 HANDLE: Final = 0.2
+IMAGE_SURFACE: Final = Setting(descriptor=Descriptor.of(bpy.types.Area, ("ui_type",), bpy.types.EnumProperty), accepted=("IMAGE_EDITOR", "RENDER_VIEWER"))
+RENDER_VIEWER: Final[Setting] = Setting(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=rna_definition(bpy.types.SpaceImageEditor).properties["is_render_viewer"]), accepted=(True,))
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class RenderView(msgspec.Struct, frozen=True, kw_only=True):
@@ -70,29 +75,7 @@ class RenderView(msgspec.Struct, frozen=True, kw_only=True):
         return (self.command,)
 
 
-# --- [OVERLAYS]
-
-
-def draw_masks(state: tuple[Texture[Color], ...], canvas: Canvas, /) -> None:
-    """Draws each coverage over the unit frame with its associated tint."""
-    match canvas.space:
-        case bpy.types.SpaceImageEditor(zoom=zoom):
-            filtered = min(zoom) < 1.0
-            frame = Rect(x=0.0, y=0.0, width=1.0, height=1.0)
-            for texture, (red, green, blue, alpha) in state:
-                texture.filter_mode(filtered)
-                canvas.picture(texture, frame, blend="ALPHA_PREMULT", color=(red * alpha, green * alpha, blue * alpha, alpha))
-        case _:
-            return
-
-
-# --- [UPLOADS]
-
-
-def coverage(plane: NDArray[numpy.float32]) -> Outcome[gpu.types.GPUTexture]:
-    """Uploads top-first scalar coverage as an associated white `RGBA16F` texture."""
-    return uploaded(numpy.broadcast_to(plane[..., None], (*plane.shape, 4)))
-
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [EDITORS]
 
@@ -105,23 +88,6 @@ def image_type(kinds: tuple[str, ...]) -> Setting:
 def image_editor(shown: Condition | None = None, /) -> AreaQuery:
     """Queries the native Image Editor and Render Viewer subtypes under an optional display condition."""
     return AreaQuery(space=bpy.types.SpaceImageEditor, shows=Some(IMAGE_SURFACE if shown is None else IMAGE_SURFACE & shown))
-
-
-def framed(region: bpy.types.Region) -> Rect:
-    """Returns the unit image frame in region pixels."""
-    return from_view(region, Rect(x=0.0, y=0.0, width=1.0, height=1.0)).default_value(Rect(x=0.0, y=0.0, width=0.0, height=0.0))
-
-
-def displayed_aspect(context: bpy.types.Context) -> Outcome[float]:
-    """Returns the shown image's aspect from its editor's main-region frame."""
-    return (
-        editor_image(context)
-        .to_result_with(partial(Fault.of, Reason.ABSENT, context.area, member="image"))
-        .bind(lambda _: rooted(bpy.types.Area, context).bind(region_in))
-        .map(framed)
-        .filter_with(lambda frame: frame.height > 0.0, lambda frame: Fault.of(Reason.ABSENT, frame, member="displayed image frame"))
-        .map(lambda frame: frame.width / frame.height)
-    )
 
 
 def viewing(context: bpy.types.Context) -> Outcome[Located]:
@@ -150,6 +116,29 @@ def revealed(context: bpy.types.Context) -> Outcome[Located]:
     )
 
 
+# --- [FRAMES]
+
+
+def framed(region: bpy.types.Region) -> Rect:
+    """Returns the unit image frame in region pixels."""
+    return from_view(region, Rect(x=0.0, y=0.0, width=1.0, height=1.0)).default_value(Rect(x=0.0, y=0.0, width=0.0, height=0.0))
+
+
+def displayed_aspect(context: bpy.types.Context) -> Outcome[float]:
+    """Returns the shown image's aspect from its editor's main-region frame."""
+    return (
+        editor_image(context)
+        .to_result_with(partial(Fault.of, Reason.ABSENT, context.area, member="image"))
+        .bind(lambda _: rooted(bpy.types.Area, context).bind(region_in))
+        .map(framed)
+        .filter_with(lambda frame: frame.height > 0.0, lambda frame: Fault.of(Reason.ABSENT, frame, member="displayed image frame"))
+        .map(lambda frame: frame.width / frame.height)
+    )
+
+
+# --- [OVERLAYS]
+
+
 def overlaid[S](
     read: Callable[[Metrics], Outcome[Option[S]]], drawn: Callable[[S, Canvas], object], shown: Condition, refreshes: tuple[Refresh, ...], *, draw_type: DrawType = "POST_PIXEL"
 ) -> Overlay[S]:
@@ -157,9 +146,29 @@ def overlaid[S](
     return Overlay(area=image_editor(shown), read=read, drawn=drawn, refreshes=refreshes, draw_type=draw_type)
 
 
-IMAGE_SURFACE: Final = Setting(descriptor=Descriptor.of(bpy.types.Area, ("ui_type",), bpy.types.EnumProperty), accepted=("IMAGE_EDITOR", "RENDER_VIEWER"))
-RENDER_VIEWER: Final[Setting] = Setting(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=rna_definition(bpy.types.SpaceImageEditor).properties["is_render_viewer"]), accepted=(True,))
+def draw_masks(state: tuple[Texture[Color], ...], canvas: Canvas, /) -> None:
+    """Draws each coverage over the unit frame with its associated tint."""
+    match canvas.space:
+        case bpy.types.SpaceImageEditor(zoom=zoom):
+            filtered = min(zoom) < 1.0
+            frame = Rect(x=0.0, y=0.0, width=1.0, height=1.0)
+            for texture, (red, green, blue, alpha) in state:
+                texture.filter_mode(filtered)
+                canvas.picture(texture, frame, blend="ALPHA_PREMULT", color=(red * alpha, green * alpha, blue * alpha, alpha))
+        case _:
+            return
+
+
+def coverage(plane: NDArray[numpy.float32]) -> Outcome[gpu.types.GPUTexture]:
+    """Uploads top-first scalar coverage as an associated white `RGBA16F` texture."""
+    return uploaded(numpy.broadcast_to(plane[..., None], (*plane.shape, 4)))
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 RESULT: Final[Condition] = RENDER_VIEWER | image_type(("RENDER_RESULT",))
 RENDERED: Final = image_editor(RESULT)
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["HANDLE", "RENDER_VIEWER", "RESULT", "RenderView", "coverage", "displayed_aspect", "draw_masks", "framed", "image_editor", "image_type", "overlaid", "revealed"]

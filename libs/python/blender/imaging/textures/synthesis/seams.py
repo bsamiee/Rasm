@@ -16,6 +16,8 @@ from rasm.textures.synthesis.exemplars import Captured, FloatPlane, Indices, Mas
 from rasm.textures.synthesis.plans import PatchPlan
 from rasm.textures.synthesis.sampling import FieldSampler, footprint_kernel, owner_groups, periodic_repeats, pixel_batches, pixel_grid, unravel_2d
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def cut(
     fixed: NDArray[numpy.int8],
@@ -162,5 +164,7 @@ def feathered_plan(plan: PatchPlan, captures: tuple[Captured, ...], sample: Fiel
     phases.setflags(write=False)
     return msgspec.structs.replace(plan, _contributions=tuple((index, indices, weight / mass[indices]) for index, indices, weight in contributions))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["cut", "feathered_plan", "level_heights"]

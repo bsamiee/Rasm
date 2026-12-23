@@ -14,7 +14,7 @@ from refurb.settings import Settings
 from .edits import Edit, rendered
 from .modules import Module
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Form(msgspec.Struct, frozen=True):
@@ -36,14 +36,6 @@ class Form(msgspec.Struct, frozen=True):
             for found, held in (file.matches(self.before) if file.version >= self.since else ())
             if self.holds(file, found, held)
         )
-
-
-# --- [ERRORS] ---------------------------------------------------------------------------
-
-
-@lru_cache(maxsize=1)
-def _opened(tree: MypyFile, version: tuple[int, int], roots: tuple[str, ...], options: tuple[str, ...], /) -> Module:
-    return Module(tree, version, roots, options)
 
 
 @dataclass
@@ -77,6 +69,14 @@ class Rule(Error):
     def check(cls, node: MypyFile, errors: list[Error], settings: Settings) -> None:
         """Reports the findings of a file to Refurb."""
         errors.extend(cls.found(_opened(node, settings.get_python_version(), tuple(settings.files), tuple(settings.mypy_args))))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+@lru_cache(maxsize=1)
+def _opened(tree: MypyFile, version: tuple[int, int], roots: tuple[str, ...], options: tuple[str, ...], /) -> Module:
+    return Module(tree, version, roots, options)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

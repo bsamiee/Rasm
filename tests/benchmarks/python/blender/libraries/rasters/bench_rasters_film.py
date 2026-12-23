@@ -12,6 +12,8 @@ from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted
 from rasm.testing.outcomes import settled
 
+# --- [BENCHMARKS] -----------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("edge", [33, 65, Film().lattice.size], ids="edge={}".format)
 def test_film_transform(benchmark: BenchmarkFixture, edge: int) -> None:

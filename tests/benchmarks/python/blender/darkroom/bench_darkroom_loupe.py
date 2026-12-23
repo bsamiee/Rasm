@@ -25,6 +25,8 @@ from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
 from rasm.testing.outcomes import settled
 
+# --- [BENCHMARKS] -----------------------------------------------------------------------
+
 
 @pytest.mark.blender_ui
 def test_image_loupe_moved(benchmark: BenchmarkFixture, identity: Identity, installed: Installed, ui_pump: UiPump, monkeypatch: pytest.MonkeyPatch) -> Generator[float]:

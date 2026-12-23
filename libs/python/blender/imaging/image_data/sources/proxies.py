@@ -24,6 +24,8 @@ from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import Outcome
 from rasm.records.fields import Case
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class LongestSide(Case, frozen=True, kw_only=True):
     """Longest-side proxy bound."""
@@ -44,6 +46,9 @@ class Scaled(Case, frozen=True, kw_only=True):
     def fitted(self, width: int, height: int) -> Option[tuple[int, int]]:
         """Returns each scaled side rounded up to whole pixel."""
         return Some((ceil(width * self.factor), ceil(height * self.factor)))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def proxied(image: bpy.types.Image, namespace: str, downscale: Scaled | LongestSide, config: PyOpenColorIO.Config) -> Outcome[Option[str]]:
@@ -87,5 +92,7 @@ def restored(image: bpy.types.Image, namespace: str) -> Outcome[None]:
         .default_value(Ok(None))
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["LongestSide", "Scaled", "proxied", "restored"]

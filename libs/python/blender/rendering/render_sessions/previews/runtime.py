@@ -43,11 +43,11 @@ from rasm.render_sessions.staging.render import StagedRender
 from rasm.scene_editing.cameras.framing import framed
 from rasm.scene_editing.objects.geometry import bound_corners
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
     """Owned preview scene and final compositor readback."""
-
-    # --- [STATE]
 
     render: Render | StagedRender = native
     scene: ClassVar[Ownership[bpy.types.Scene]] = Ownership(kind=bpy.types.Scene, key="preview_scene", saved=Saved.NEVER)
@@ -277,5 +277,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         renderer = self.render if isinstance(self.render, StagedRender) else RENDER_ORIGINS
         return (renderer, *self.ownerships)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["PreviewScene"]

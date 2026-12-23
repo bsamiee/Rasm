@@ -12,6 +12,8 @@ import msgspec
 from rasm.datablocks.ids.references import Handle
 from rasm.records.faults import Outcome
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Change(Flag):
     """Change kinds depsgraph update reports, in the order of the update flags reading them."""
@@ -39,6 +41,9 @@ class Update(msgspec.Struct, frozen=True, kw_only=True):
         return option.of_optional(item.id).map(lambda block: cls(handle=Handle.of(block), changes=Change.of(item)))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def updated(
     ids: tuple[type[bpy.types.ID], ...],
     body: Callable[[bpy.types.Scene, tuple[bpy.types.DepsgraphUpdate, ...]], Outcome[None]],
@@ -52,5 +57,7 @@ def updated(
     updates = tuple(item for item in depsgraph.updates if isinstance(item.id, ids) and changes.map(lambda kinds: bool(Change.of(item) & kinds)).default_value(value=True))
     return body(scene, updates) if updates else Ok(None)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Change", "Update", "updated"]

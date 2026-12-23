@@ -43,44 +43,15 @@ from rasm.records.faults import accumulated, combined, Outcome, paired
 from rasm.render_outputs.view_layers.passes import PassRequest
 from rasm.scene_editing.cameras.settings import camera_type
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class Grading(Enum):
-    """Ghost color sampled per aperture image or continuously along axis."""
-
-    INSTANCE = auto()
-    AXIS = auto()
-
-
-class Kind(Enum):
-    """Source at a frame position, needing no camera or depth, or at a bound scene object."""
-
-    FRAME_POSITION = auto()
-    OBJECT = auto()
-
-
-class Reading(Enum):
-    """Bound object read as a location, or as the direction toward a light at infinity."""
-
-    POSITION = auto()
-    DIRECTION = auto()
-
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 # --- [SOURCES]
 
 LIGHT: Final[Key] = "emission"
 STREAKS: Final[Key] = "basis"
-KIND: Final = Socket(key="kind", kind=bpy.types.NodeSocketMenu, description="Frame position or bound scene object", default_value=MenuItem.of(Kind.FRAME_POSITION).name, items=MenuItems.of(Kind).items)
 POSITION: Final = Socket(key="position", kind=bpy.types.NodeSocketVector2D, description="Source in frame fractions", default_value=(0.3, 0.6))
 BOUND: Final = Socket(key="object", kind=bpy.types.NodeSocketObject, description="Bound scene object")
-READING: Final = Socket(
-    key="reading", kind=bpy.types.NodeSocketMenu, description="Location or local +Z toward distant light", default_value=MenuItem.of(Reading.POSITION).name, items=MenuItems.of(Reading).items
-)
 OCCLUSION: Final = Socket(key="occlusion", kind=bpy.types.NodeSocketBool, description="Nearer surfaces hide source", default_value=True)
-SOURCE: Final = InterfacePanel.of("source", Interface(inputs=(KIND, POSITION, BOUND, READING, OCCLUSION)), description="Frame position or bound scene object the light comes from")
 
 # --- [RAYS]
 
@@ -111,7 +82,36 @@ GHOST_RADIUS: Final = Socket(key="radius", kind=bpy.types.NodeSocketFloat, descr
 VARIATION: Final = Socket(key="variation", kind=bpy.types.NodeSocketFloatFactor, description="Size and position jitter within slots", default_value=0.5)
 GHOST_EDGE: Final = Socket(key="softness", kind=bpy.types.NodeSocketFloatFactor, description="Edge ramp over ghost radius", default_value=0.3)
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class Grading(Enum):
+    """Ghost color sampled per aperture image or continuously along axis."""
+
+    INSTANCE = auto()
+    AXIS = auto()
+
+
+class Kind(Enum):
+    """Source at a frame position, needing no camera or depth, or at a bound scene object."""
+
+    FRAME_POSITION = auto()
+    OBJECT = auto()
+
+
+KIND: Final = Socket(key="kind", kind=bpy.types.NodeSocketMenu, description="Frame position or bound scene object", default_value=MenuItem.of(Kind.FRAME_POSITION).name, items=MenuItems.of(Kind).items)
+
+
+class Reading(Enum):
+    """Bound object read as a location, or as the direction toward a light at infinity."""
+
+    POSITION = auto()
+    DIRECTION = auto()
+
+
+READING: Final = Socket(
+    key="reading", kind=bpy.types.NodeSocketMenu, description="Location or local +Z toward distant light", default_value=MenuItem.of(Reading.POSITION).name, items=MenuItems.of(Reading).items
+)
 
 
 class LightRays(CompositorRecord, frozen=True, kw_only=True):
@@ -228,8 +228,41 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
     requested = staticmethod(depth_precise)
 
 
-# --- [INTERFACES] -----------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
+
+def located(shell: GraphInputs) -> tuple[Expr, Expr, Expr]:
+    """Returns the source's frame fractions, its ahead gate, and its depth-pass occlusion, zero unless a bound object occludes."""
+    direction = shell.menu(SOURCE, READING, cases={MenuItem.of(Reading.POSITION): False, MenuItem.of(Reading.DIRECTION): True})
+    bound = shell.menu(SOURCE, KIND, cases={MenuItem.of(Kind.FRAME_POSITION): False, MenuItem.of(Kind.OBJECT): True})
+    sighted = Sighted.of(shell.input(SOURCE, BOUND), direction)
+    return (switched(bound, shell.input(SOURCE, POSITION), sighted.position), switched(bound, 1.0, sighted.ahead), (shell.layer("Depth") < sighted.depth) * shell.input(SOURCE, OCCLUSION) * bound)
+
+
+def source_checked(identity: Identity, scene: bpy.types.Scene, entry: Option[bpy.types.SceneCompositorEffect]) -> Outcome[None]:
+    """Refuses a bound object source without an object or under a camera that cannot project it."""
+
+    def bound(held: bpy.types.SceneCompositorEffect, kind: Kind, reading: Reading) -> Outcome[None]:
+        match kind:
+            case Kind.FRAME_POSITION:
+                return Ok(None)
+            case Kind.OBJECT:
+                return paired(
+                    entry_input(identity, held, SOURCE, BOUND).bind(
+                        lambda socket: Descriptor.resolve(socket, ("value",), bpy.types.PointerProperty).bind(lambda descriptor: Present(descriptor=descriptor).check(bpy.context, Some(socket)))
+                    ),
+                    camera_type(*(("PERSP",) if reading is Reading.DIRECTION else ("PERSP", "ORTHO"))).check(bpy.context, Some(scene)),
+                ).map(lambda _: None)
+
+    def read(held: bpy.types.SceneCompositorEffect) -> Outcome[None]:
+        return captured(identity, held).map(valued).bind(lambda values: paired(chosen(values, Kind, SOURCE, KIND), chosen(values, Reading, SOURCE, READING))).bind(lambda pair: bound(held, *pair))
+
+    return entry.map(read).default_value(Ok(None))
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+SOURCE: Final = InterfacePanel.of("source", Interface(inputs=(KIND, POSITION, BOUND, READING, OCCLUSION)), description="Frame position or bound scene object the light comes from")
 DEFAULTS: Final = LensFlare()
 HOTSPOT: Final = InterfacePanel.of(
     "hotspot", Interface(inputs=(EDGE,), panels=(emission(LIGHT, DEFAULTS.hotspot_emission, "Light from disc center to rim"),)), description="Source disc", toggle=Some(True)
@@ -266,41 +299,6 @@ GHOSTS: Final = InterfacePanel.of(
     description="Aperture images along source axis",
     toggle=Some(True),
 )
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def located(shell: GraphInputs) -> tuple[Expr, Expr, Expr]:
-    """Returns the source's frame fractions, its ahead gate, and its depth-pass occlusion, zero unless a bound object occludes."""
-    direction = shell.menu(SOURCE, READING, cases={MenuItem.of(Reading.POSITION): False, MenuItem.of(Reading.DIRECTION): True})
-    bound = shell.menu(SOURCE, KIND, cases={MenuItem.of(Kind.FRAME_POSITION): False, MenuItem.of(Kind.OBJECT): True})
-    sighted = Sighted.of(shell.input(SOURCE, BOUND), direction)
-    return (switched(bound, shell.input(SOURCE, POSITION), sighted.position), switched(bound, 1.0, sighted.ahead), (shell.layer("Depth") < sighted.depth) * shell.input(SOURCE, OCCLUSION) * bound)
-
-
-def source_checked(identity: Identity, scene: bpy.types.Scene, entry: Option[bpy.types.SceneCompositorEffect]) -> Outcome[None]:
-    """Refuses a bound object source without an object or under a camera that cannot project it."""
-
-    def bound(held: bpy.types.SceneCompositorEffect, kind: Kind, reading: Reading) -> Outcome[None]:
-        match kind:
-            case Kind.FRAME_POSITION:
-                return Ok(None)
-            case Kind.OBJECT:
-                return paired(
-                    entry_input(identity, held, SOURCE, BOUND).bind(
-                        lambda socket: Descriptor.resolve(socket, ("value",), bpy.types.PointerProperty).bind(lambda descriptor: Present(descriptor=descriptor).check(bpy.context, Some(socket)))
-                    ),
-                    camera_type(*(("PERSP",) if reading is Reading.DIRECTION else ("PERSP", "ORTHO"))).check(bpy.context, Some(scene)),
-                ).map(lambda _: None)
-
-    def read(held: bpy.types.SceneCompositorEffect) -> Outcome[None]:
-        return captured(identity, held).map(valued).bind(lambda values: paired(chosen(values, Kind, SOURCE, KIND), chosen(values, Reading, SOURCE, READING))).bind(lambda pair: bound(held, *pair))
-
-    return entry.map(read).default_value(Ok(None))
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
 light_rays: Final = CompositorEffect(
     LightRays,
     interface=Interface(inputs=(THRESHOLD, SMOOTHNESS, LENGTH, JITTER, COLOR), panels=(SOURCE,)),

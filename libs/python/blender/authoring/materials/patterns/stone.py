@@ -14,32 +14,13 @@ from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector
 from rasm.nodes.expressions.textures import Voronoi, WhiteNoise
 from rasm.nodes.graphs.groups import grouped
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Length = Annotated[Scalar, bpy.types.NodeSocketFloatDistance, msgspec.Meta(ge=0.0)]
 type Direction = Annotated[Term, bpy.types.NodeSocketVectorDirection]
 type Translation = Annotated[Term, bpy.types.NodeSocketVectorTranslation]
 
-
-def _frame(point: Expr, axis: Term, strike: Term, /) -> Expr:
-    normal = vector("NORMALIZE", axis)
-    side = vector("CROSS_PRODUCT", normal, strike)
-    fallback = mixed(abs(normal["Z"]) > 0.8, (0.0, 0.0, 1.0), (0.0, 1.0, 0.0))
-    across = vector("NORMALIZE", mixed(vector("LENGTH", side) > 0.0, vector("CROSS_PRODUCT", normal, fallback), side))
-    along = vector("CROSS_PRODUCT", across, normal)
-    return xyz(*(vector("DOT_PRODUCT", point, direction) for direction in (along, across, normal)))
-
-
-def _marks(address: Expr, stream: Scalar, /) -> Expr:
-    return WhiteNoise(noise_dimensions="4D").node(address, stream, socket="Color", socket_type=bpy.types.NodeSocketColor)
-
-
-def _strata(phase: Expr, seed: Scalar, /) -> tuple[Expr, Expr, Expr]:
-    def boundary(index: Expr, /) -> Expr:
-        return index + (WhiteNoise().node(xyz(index, seed)) - 0.5) * 0.60
-
-    candidate = math("FLOOR", phase + 0.30)
-    index = candidate - (phase < boundary(candidate))
-    base, roof = boundary(index), boundary(index + 1.0)
-    return (phase - base) / (roof - base), roof - base, _marks(xyz(index), seed)
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @grouped(
@@ -176,35 +157,27 @@ def limestone(
     }
 
 
-def _fractures(at: Expr, spacing: Scalar, width: Scalar, reach: Scalar, seed: Scalar, /) -> tuple[Expr, Expr, Expr, Expr]:
-    """Cut a sheared volume by mineralized sheets with branching crack seals."""
-    host = metric_noise(at, spacing, seed=seed, detail=5.0)
-    damage = metric_noise(at, width, seed=math("ADD", seed, 1.0), detail=3.0)
-    trace = at["Z"] + (host - 0.5) * spacing + (damage - 0.5) * width
-    phase = trace / spacing + seed
-    nearest = Voronoi(voronoi_dimensions="1D", scale=1.0, randomness=0.72).node((0.0, 0.0, 0.0), phase, socket="W")
-    event = _marks(xyz(math("FLOOR", nearest)), seed)
-    gap = (phase - nearest) * spacing
-    plane = xyz(at["X"], at["Y"], nearest * spacing)
-    continuity = metric_noise(plane, reach, seed=seed, detail=3.0)
-    shear = metric_noise(plane, spacing, seed=math("ADD", seed, 2.0), detail=4.0)
-    active = profile(continuity + (shear - 0.5) * 0.5, (0.30, 0.54))
-    support = math("MULTIPLY", spacing, 0.14)
-    potential = math("MINIMUM", width, support) * mixed(event["Green"], 0.13, 1.0) * active
-    aperture = potential * profile(shear + (damage - 0.5) * 0.5, (0.16, 0.79))
-    branch = (shear - 0.5) * support * 2.0
-    offset = abs(gap - branch)
-    distance = abs(gap)
-    fill = profile(aperture - distance, (0.0, aperture * 0.18))
-    split = profile(potential * 0.17 - offset, (0.0, potential * 0.12))
-    seam = fill + (1.0 - fill) * split * profile(distance, (0.0, aperture))
-    border = math("MINIMUM", support, aperture * mixed(event["Red"], 1.0, 4.0))
-    wall = profile(border - distance, (0.0, border)) * active
-    growth = metric_noise(xyz(plane["X"], plane["Y"], gap * 3.0), width, seed=seed, detail=2.0)
-    ribbons = profile(distance / aperture + growth - 0.5, (0.47, 1.0))
-    pigment = mixed(ribbons, event["Blue"] * growth, mixed(damage, 0.42, 1.0))
-    slip = (gap > 0.0) * active * (1.0 - profile(distance, (0.0, support)))
-    return seam, wall, pigment, slip
+def _frame(point: Expr, axis: Term, strike: Term, /) -> Expr:
+    normal = vector("NORMALIZE", axis)
+    side = vector("CROSS_PRODUCT", normal, strike)
+    fallback = mixed(abs(normal["Z"]) > 0.8, (0.0, 0.0, 1.0), (0.0, 1.0, 0.0))
+    across = vector("NORMALIZE", mixed(vector("LENGTH", side) > 0.0, vector("CROSS_PRODUCT", normal, fallback), side))
+    along = vector("CROSS_PRODUCT", across, normal)
+    return xyz(*(vector("DOT_PRODUCT", point, direction) for direction in (along, across, normal)))
+
+
+def _marks(address: Expr, stream: Scalar, /) -> Expr:
+    return WhiteNoise(noise_dimensions="4D").node(address, stream, socket="Color", socket_type=bpy.types.NodeSocketColor)
+
+
+def _strata(phase: Expr, seed: Scalar, /) -> tuple[Expr, Expr, Expr]:
+    def boundary(index: Expr, /) -> Expr:
+        return index + (WhiteNoise().node(xyz(index, seed)) - 0.5) * 0.60
+
+    candidate = math("FLOOR", phase + 0.30)
+    index = candidate - (phase < boundary(candidate))
+    base, roof = boundary(index), boundary(index + 1.0)
+    return (phase - base) / (roof - base), roof - base, _marks(xyz(index), seed)
 
 
 @grouped(
@@ -331,5 +304,38 @@ def marble(
         "susceptibility": susceptibility,
     }
 
+
+def _fractures(at: Expr, spacing: Scalar, width: Scalar, reach: Scalar, seed: Scalar, /) -> tuple[Expr, Expr, Expr, Expr]:
+    """Cut a sheared volume by mineralized sheets with branching crack seals."""
+    host = metric_noise(at, spacing, seed=seed, detail=5.0)
+    damage = metric_noise(at, width, seed=math("ADD", seed, 1.0), detail=3.0)
+    trace = at["Z"] + (host - 0.5) * spacing + (damage - 0.5) * width
+    phase = trace / spacing + seed
+    nearest = Voronoi(voronoi_dimensions="1D", scale=1.0, randomness=0.72).node((0.0, 0.0, 0.0), phase, socket="W")
+    event = _marks(xyz(math("FLOOR", nearest)), seed)
+    gap = (phase - nearest) * spacing
+    plane = xyz(at["X"], at["Y"], nearest * spacing)
+    continuity = metric_noise(plane, reach, seed=seed, detail=3.0)
+    shear = metric_noise(plane, spacing, seed=math("ADD", seed, 2.0), detail=4.0)
+    active = profile(continuity + (shear - 0.5) * 0.5, (0.30, 0.54))
+    support = math("MULTIPLY", spacing, 0.14)
+    potential = math("MINIMUM", width, support) * mixed(event["Green"], 0.13, 1.0) * active
+    aperture = potential * profile(shear + (damage - 0.5) * 0.5, (0.16, 0.79))
+    branch = (shear - 0.5) * support * 2.0
+    offset = abs(gap - branch)
+    distance = abs(gap)
+    fill = profile(aperture - distance, (0.0, aperture * 0.18))
+    split = profile(potential * 0.17 - offset, (0.0, potential * 0.12))
+    seam = fill + (1.0 - fill) * split * profile(distance, (0.0, aperture))
+    border = math("MINIMUM", support, aperture * mixed(event["Red"], 1.0, 4.0))
+    wall = profile(border - distance, (0.0, border)) * active
+    growth = metric_noise(xyz(plane["X"], plane["Y"], gap * 3.0), width, seed=seed, detail=2.0)
+    ribbons = profile(distance / aperture + growth - 0.5, (0.47, 1.0))
+    pigment = mixed(ribbons, event["Blue"] * growth, mixed(damage, 0.42, 1.0))
+    slip = (gap > 0.0) * active * (1.0 - profile(distance, (0.0, support)))
+    return seam, wall, pigment, slip
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["limestone", "marble"]

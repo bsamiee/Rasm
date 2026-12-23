@@ -18,6 +18,8 @@ from rasm.textures.errors import MaterialXError
 
 tf, vt = map(import_module, ("pxr.Tf", "pxr.Vt"))
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class MeshCharts(Struct, frozen=True):
     """Named UV primvars and active render chart candidates on one USD mesh."""
@@ -101,6 +103,8 @@ class BoundMeshes(Struct, frozen=True):
                     placed.Set(vt.Vec2fArray.FromNumpy((numpy.asarray(uv) @ matrix.T + coordinates.offset).astype(numpy.float32)), time)
         return name
 
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [CHARTS]
 
@@ -223,5 +227,7 @@ def author_tangents(prim: object, chart: str, /) -> tuple[str, str]:
         author(time)
     return names
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

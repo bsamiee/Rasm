@@ -14,6 +14,8 @@ from rasm.datablocks.ids.marks import Mark
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.stores import content_hash, ContentHash
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Content(msgspec.Struct, frozen=True, kw_only=True):
     """Native node content whose state extends beyond member assignments."""
@@ -66,14 +68,14 @@ class ItemContent(NodeSettings, frozen=True, kw_only=True):
 class Edited(NodeSettings, frozen=True, kw_only=True):
     """Content that preserves subsequent editor changes until its declaration changes."""
 
-    @abstractmethod
-    def applied_to(self, live: bpy.types.Node, /) -> Outcome[None]:
-        """Applies the declaration to the native editor."""
-
     @classmethod
     @abstractmethod
     def read(cls, live: bpy.types.Node, /) -> Outcome[Self]:
         """Captures the editor's native content."""
+
+    @abstractmethod
+    def applied_to(self, live: bpy.types.Node, /) -> Outcome[None]:
+        """Applies the declaration to the native editor."""
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
@@ -92,9 +94,14 @@ class Edited(NodeSettings, frozen=True, kw_only=True):
         return self.read(live).bind(restore)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def stamped_mark(namespace: str, live: bpy.types.Node, content: Option[ContentHash]) -> Outcome[None]:
     """Updates the declaration stamp on an owned node."""
     return Mark.read(namespace, live).to_result_with(partial(Fault.of, Reason.ABSENT, live, member=namespace)).bind(lambda mark: msgspec.structs.replace(mark, content=content).write(namespace, live))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Content", "Edited", "ItemContent", "NodeSettings"]

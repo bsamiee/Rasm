@@ -14,7 +14,11 @@ from numpy.typing import NDArray
 from rasm.datablocks.errors import HostReason
 from rasm.records.faults import Fault, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Region = tuple[tuple[int, int], tuple[int, int]]
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def with_imbuf[T](source: Path | Buffer, use: Callable[[imbuf.types.ImBuf], Outcome[T]], /) -> Outcome[T]:
@@ -47,5 +51,7 @@ def load_imbuf(source: Path | Buffer, region: Region | None = None) -> Outcome[N
 
     return with_imbuf(source, copied)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Region", "load_imbuf", "with_imbuf"]

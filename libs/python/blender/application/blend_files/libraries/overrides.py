@@ -15,6 +15,8 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import parsed_path
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class OverrideResync(msgspec.Struct, frozen=True, kw_only=True):
     """Libraries needing resave after resync, paired with resync leftover object handles."""
@@ -30,6 +32,9 @@ class OverrideResync(msgspec.Struct, frozen=True, kw_only=True):
             libraries=tuple(Handle.of(library) for library in bpy.data.libraries if library.needs_liboverride_resync),
             leftovers=tuple(Handle.of(block) for held in leftovers.to_list() for block in held.all_objects),
         )
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def override_made[T: bpy.types.ID](block: T, make: Callable[[T], T | None], /) -> Outcome[T]:
@@ -74,5 +79,7 @@ def edits(block: bpy.types.ID) -> Outcome[tuple[Descriptor[bpy.types.Property], 
         lambda items: accumulated(parsed_path(item.rna_path).bind(lambda path: Descriptor.resolve(block, path, bpy.types.Property)) for item in items)
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["OverrideResync", "edits", "overridden", "override_made", "override_resynced"]

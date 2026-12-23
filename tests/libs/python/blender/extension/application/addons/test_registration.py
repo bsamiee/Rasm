@@ -30,6 +30,8 @@ from rasm.testing.outcomes import refused, settled
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 class ProbeSettings(bpy.types.PropertyGroup):
     """Scene state scoped to extension registration."""
@@ -102,6 +104,9 @@ class _Work(WorkStep):
         except StopIteration:
             return Ok(NOTHING)
         return Ok(Some(self))
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_late_refusal_rolls_back_attachment_and_preserves_property_group_name(addon: ModuleType, identity: Identity, scene: bpy.types.Scene) -> None:

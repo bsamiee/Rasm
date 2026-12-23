@@ -7,6 +7,8 @@ from bpy_extras import anim_utils
 
 from rasm.datablocks.rna.paths import struct_at
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def animation_data(owner: bpy.types.ID, rollback: ExitStack, /) -> bpy.types.AnimData:
     """Get or create animation data and arrange to remove new data on rollback."""
@@ -97,5 +99,7 @@ def _assigned_action(owner: bpy.types.ID, data: bpy.types.AnimData, rollback: Ex
             data.action = action
             return action
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["animation_data", "key_curves", "slot_action"]

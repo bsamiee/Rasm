@@ -27,6 +27,8 @@ import OpenEXR
 from PIL import Image, ImageCms, JpegImagePlugin, PngImagePlugin
 lazy import OpenImageIO
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class _Sample(msgspec.Struct, frozen=True, rename="camel"):
     name: str
@@ -213,6 +215,11 @@ class _WriteSamples(msgspec.Struct, frozen=True, tag="write-samples", tag_field=
         }
 
 
+_REQUESTS: Final = msgspec.json.Decoder(_ReadExr | _WriteExr | _ReadImage | _ReadIcc | _ReadJpegHeader | _WriteSamples)
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def _required[T](value: T | None, error: Callable[[], str], /) -> T:
     match value:
         case None | False:
@@ -263,9 +270,6 @@ def _coded(pixels: NDArray[numpy.uint8 | numpy.float32], levels: int, /) -> tupl
     return tuple(map(tuple, numpy.pad(wide, ((0, 0), (0, 4 - wide.shape[1])), constant_values=1).tolist()))
 
 
-_REQUESTS: Final = msgspec.json.Decoder(_ReadExr | _WriteExr | _ReadImage | _ReadIcc | _ReadJpegHeader | _WriteSamples)
-
-
 def _replied(line: str, /) -> str:
     try:
         reply = {"ok": True, "result": _REQUESTS.decode(line).answered()}
@@ -273,6 +277,8 @@ def _replied(line: str, /) -> str:
         reply = {"ok": False, "error": f"{type(error).__name__}: {error}"}
     return f"{msgspec.json.encode(reply).decode()}\n"
 
+
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 if __name__ == "__main__":
     with open(sys.stdout.fileno(), "w", encoding="utf-8", buffering=1, closefd=False) as replies:

@@ -13,6 +13,8 @@ from rasm.rasters.errors import RasterReason
 from rasm.testing.arrays import uniform_rgba
 from rasm.testing.outcomes import refused, settled
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 def _zero_motion(shape: tuple[int, int] = (4, 4)) -> NDArray[numpy.float32]:
     return numpy.zeros((*shape, 4), dtype=numpy.float32)
@@ -22,7 +24,7 @@ def _finite_float(low: float, high: float) -> strategies.SearchStrategy[float]:
     return strategies.floats(low, high, allow_nan=False, allow_infinity=False, allow_subnormal=False)
 
 
-# --- [TEMPORAL_MATH]
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_temporal_denoise_matches_analytic_subpixel_edge_and_disocclusion_references() -> None:

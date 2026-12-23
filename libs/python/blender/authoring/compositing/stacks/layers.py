@@ -21,8 +21,18 @@ from rasm.nodes.interfaces.records import item_key
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import amended, Case, focused, Lens
 
-type Source = Adjustment | RenderPass | NodeSource | Recombined
+# --- [VALUES] ---------------------------------------------------------------------------
+
+IMAGE_OUTPUT: Final = "Image"
+COMPOSITE_PART: Final = "Composite"
+OWNERSHIP: Final = Ownership(kind=bpy.types.CompositorNodeTree, key="layer_stack", saved=Saved.ALWAYS, single=False)
+TITLE: Final = bpy.path.display_name(OWNERSHIP.key)
+PINNED: Final = Pinned(ownership=OWNERSHIP, edge=StackEnd.HEAD)
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Order = tuple[Option[int], ...]
+type Source = Adjustment | RenderPass | NodeSource | Recombined
 
 
 class Edit(Enum):
@@ -47,13 +57,6 @@ class Edit(Enum):
                 step = Toward.UP if self is Edit.UP else Toward.DOWN
                 other = count - 1 - step.stepped(count - 1 - index, count) if drawn_reversed else step.stepped(index, count)
                 return tuple(Some(other if position == index else index if position == other else position) for position in range(count))
-
-
-IMAGE_OUTPUT: Final = "Image"
-COMPOSITE_PART: Final = "Composite"
-OWNERSHIP: Final = Ownership(kind=bpy.types.CompositorNodeTree, key="layer_stack", saved=Saved.ALWAYS, single=False)
-TITLE: Final = bpy.path.display_name(OWNERSHIP.key)
-PINNED: Final = Pinned(ownership=OWNERSHIP, edge=StackEnd.HEAD)
 
 
 class Adjustment(Case, frozen=True):
@@ -232,11 +235,15 @@ class StoredLayer[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen
 LAYERS: Final[MemberDescriptorType] = LayerStack.__dict__["_layers"]
 EFFECTS: Final[Key] = StackLayer.effects.__name__
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def effects_lens(layer: int, /) -> Lens:
     """Lens reaching a layer's effect entries."""
     return (LAYERS, layer, StackLayer.__dict__["_effects"])
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
     "COMPOSITE_PART",

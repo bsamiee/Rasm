@@ -26,6 +26,8 @@ from rasm.records.faults import Fault, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Shelf(msgspec.Struct, frozen=True, kw_only=True):
     """Asset shelf with editor placement, native catalog state, and click and drag actions."""
@@ -98,6 +100,9 @@ class Shelf(msgspec.Struct, frozen=True, kw_only=True):
         return (*acquired_rows((*actions.values(), *self.menu)), (Tier.INTERFACE, Classes(build=lambda: realized(self.menu, identity).map(classed) if self.menu else Ok(classed(None)))))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def asset_action(use: Callable[[Call[Empty], bpy.types.AssetRepresentation], Outcome[Answer]], /) -> Operator[Empty]:
     """Make an undoable click or drag action over Blender's current asset."""
 
@@ -108,5 +113,7 @@ def asset_action(use: Callable[[Call[Empty], bpy.types.AssetRepresentation], Out
 
     return acted
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Shelf", "asset_action"]

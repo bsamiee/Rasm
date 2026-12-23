@@ -16,7 +16,11 @@ from rasm.nodes.trees.editing import created, new_group
 from rasm.records.faults import accumulated, Outcome
 from rasm.render_outputs.view_layers.selection import layer_of
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type OutputPorts = Mapping[str, tuple[str, type[bpy.types.NodeSocket]]]
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def output_ports(node: bpy.types.Node, /) -> OutputPorts:
@@ -60,5 +64,7 @@ def render_layers[T](
     requested = tuple(dict.fromkeys(layers))
     return accumulated(layer_of(scene, name) for name in requested).bind(observed) if requested else Ok({})
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["OutputPorts", "output_ports", "render_layer", "render_layers"]

@@ -16,6 +16,8 @@ from rasm.rasters.files.buffers import checked, pixels
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Count, Finite, Frozen
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Region(msgspec.Struct, frozen=True, kw_only=True):
     """Rectangle sides from the bottom left, in frame shares or in a field's own coordinates, left at most right and bottom at most top, the unit frame by default."""
@@ -207,6 +209,9 @@ class StMap(Frozen, frozen=True, kw_only=True, eq=False):
         )
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def _size(bounds: Region) -> tuple[float, float]:
     return bounds.right - bounds.left, bounds.top - bounds.bottom
 
@@ -266,5 +271,7 @@ def displaced(
     mapped = numpy.concatenate(((positions - (bounds.left, bounds.bottom)) / _size(bounds), coverage[..., None]), axis=-1)
     return StMap.of(mapped, extension, source_size=(width, height)).warp(plane, filtername=filtername, filterwidth=filterwidth)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Homography", "Quad", "Raster", "Region", "StMap", "displaced", "slope", "softened", "tapped"]

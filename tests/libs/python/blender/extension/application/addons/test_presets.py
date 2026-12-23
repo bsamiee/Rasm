@@ -10,12 +10,17 @@ from rasm.addons.settings.presets import Preset
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 class Exposure(msgspec.Struct, frozen=True, kw_only=True):
     """Gain and offset stored together in an exposure preset."""
 
     gain: float
     offset: float
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_user_preset_shadows_stock_and_rename_reveals_stock(identity: Identity) -> None:

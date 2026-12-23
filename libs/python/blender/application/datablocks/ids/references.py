@@ -15,19 +15,14 @@ import msgspec
 from rasm.datablocks.errors import HostReason
 from rasm.records.faults import Fault, Outcome, Reason
 
-type RenameMode = Literal["NEVER", "ALWAYS", "SAME_ROOT"]
-type RenameResult = Literal["UNCHANGED", "UNCHANGED_COLLISION", "RENAMED_NO_COLLISION", "RENAMED_COLLISION_ADJUSTED", "RENAMED_COLLISION_FORCED"]
+# --- [VALUES] ---------------------------------------------------------------------------
 
 STORES: Final[Mapping[type, str]] = MappingProxyType({type(prop.fixed_type): prop.identifier for prop in bpy.types.BlendData.bl_rna.properties if isinstance(prop, bpy.types.CollectionProperty)})
 
+# --- [TYPES] ----------------------------------------------------------------------------
 
-@cache
-def _embedded_properties(kind: type[bpy.types.ID], /) -> tuple[bpy.types.PointerProperty, ...]:
-    return tuple(
-        prop
-        for prop in kind.bl_rna.properties
-        if isinstance(prop, bpy.types.PointerProperty) and prop.is_readonly and prop.identifier not in bpy.types.ID.bl_rna.properties and issubclass(type(prop.fixed_type), bpy.types.ID)
-    )
+type RenameMode = Literal["NEVER", "ALWAYS", "SAME_ROOT"]
+type RenameResult = Literal["UNCHANGED", "UNCHANGED_COLLISION", "RENAMED_NO_COLLISION", "RENAMED_COLLISION_ADJUSTED", "RENAMED_COLLISION_FORCED"]
 
 
 class IdName(msgspec.Struct, frozen=True, kw_only=True):
@@ -72,15 +67,18 @@ class Handle[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-def projected[T: bpy.types.ID](handle: Handle[T], root: bpy.types.ID, /) -> T | None:
-    value = getattr(root, handle.owner[1].identifier) if handle.owner is not None else root
-    return value if isinstance(value, handle.kind) else None
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @cache
 def collection_name(kind: type[bpy.types.ID]) -> str:
     """Returns BlendData collection name for kind's nearest MRO type."""
     return next(STORES[parent] for parent in kind.__mro__ if parent in STORES)
+
+
+def projected[T: bpy.types.ID](handle: Handle[T], root: bpy.types.ID, /) -> T | None:
+    value = getattr(root, handle.owner[1].identifier) if handle.owner is not None else root
+    return value if isinstance(value, handle.kind) else None
 
 
 def retained[T: bpy.types.ID, V](values: MutableMapping[Handle[T], V], originals: Iterable[bpy.types.ID], /) -> dict[Handle[T], T]:
@@ -101,6 +99,20 @@ def embedded[T: bpy.types.ID](block: bpy.types.ID, kind: type[T], /) -> Iterator
     return (child for prop in _embedded_properties(type(block)) if isinstance(child := getattr(block, prop.identifier), kind) and child.is_embedded_data)
 
 
+@cache
+def _embedded_properties(kind: type[bpy.types.ID], /) -> tuple[bpy.types.PointerProperty, ...]:
+    return tuple(
+        prop
+        for prop in kind.bl_rna.properties
+        if isinstance(prop, bpy.types.PointerProperty) and prop.is_readonly and prop.identifier not in bpy.types.ID.bl_rna.properties and issubclass(type(prop.fixed_type), bpy.types.ID)
+    )
+
+
+def holder(block: bpy.types.ID, /, *, data: bpy.types.BlendData | None = None) -> Option[bpy.types.ID]:
+    """Returns the owning block of an embedded ID, or the original block for ordinary IDs."""
+    return option.of_optional(location(block.original or block, bpy.data if data is None else data)).map(lambda address: address[0])
+
+
 def location(block: bpy.types.ID, data: bpy.types.BlendData, /) -> tuple[bpy.types.ID, bpy.types.PointerProperty | None] | None:
     if block.is_embedded_data:
         return next(
@@ -118,9 +130,9 @@ def location(block: bpy.types.ID, data: bpy.types.BlendData, /) -> tuple[bpy.typ
     return block, None
 
 
-def holder(block: bpy.types.ID, /, *, data: bpy.types.BlendData | None = None) -> Option[bpy.types.ID]:
-    """Returns the owning block of an embedded ID, or the original block for ordinary IDs."""
-    return option.of_optional(location(block.original or block, bpy.data if data is None else data)).map(lambda address: address[0])
+def node_trees(data: bpy.types.BlendData, /) -> tuple[bpy.types.NodeTree, ...]:
+    """Returns standalone and embedded node trees once."""
+    return tuple(dict.fromkeys(chain(data.node_groups, (tree for block in data.all_ids for tree in embedded(block, bpy.types.NodeTree)))))
 
 
 def renamed(block: bpy.types.ID, name: str, /, *, mode: RenameMode = "NEVER") -> Outcome[RenameResult]:
@@ -137,9 +149,6 @@ def pack_linked_hierarchy(root: bpy.types.ID, /) -> Outcome[bpy.types.ID]:
     )
 
 
-def node_trees(data: bpy.types.BlendData, /) -> tuple[bpy.types.NodeTree, ...]:
-    """Returns standalone and embedded node trees once."""
-    return tuple(dict.fromkeys(chain(data.node_groups, (tree for block in data.all_ids for tree in embedded(block, bpy.types.NodeTree)))))
-
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["STORES", "Handle", "IdName", "RenameResult", "collection_name", "embedded", "embedded_tree", "holder", "node_trees", "pack_linked_hierarchy", "renamed", "retained"]

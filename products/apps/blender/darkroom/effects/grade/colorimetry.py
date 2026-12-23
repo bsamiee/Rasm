@@ -29,7 +29,7 @@ from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import Fault, Faults, Outcome, Reason
 from rasm.render_sessions.editors.viewers import READ
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 ACES_RGC_LOOK: Final = "ACES 2.0 - Reference Gamut Compression"
 ACES_RGC_BUILTIN: Final = "ACES-LMT - ACES 1.3 Reference Gamut Compression"
@@ -84,7 +84,7 @@ CHANNELS: Final = tuple(
     for channel, source, limit, threshold in zip(("cyan", "magenta", "yellow"), ("Red", "Green", "Blue"), REFERENCE_CHANNELS[:3], REFERENCE_CHANNELS[3:], strict=True)
 )
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class WhiteBalance(CompositorRecord, frozen=True, kw_only=True):

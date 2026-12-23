@@ -50,7 +50,11 @@ from .effects.optics.particles import particles
 from .effects.optics.shapes import shapes
 from .effects.optics.warps import projection, transform
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
+
+CATEGORY: Final = "Darkroom"
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class EffectChain(msgspec.Struct, frozen=True, kw_only=True):
@@ -63,6 +67,9 @@ class EffectChain(msgspec.Struct, frozen=True, kw_only=True):
     stack_editor: LayerStackEditor
     editor: EntryEditor
     declarations: tuple[Declaration, ...]
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
 
 
 def composed(leading: tuple[Phase, ...], trailing: tuple[Phase, ...], closing: CompositorEffect, /) -> EffectChain:
@@ -103,9 +110,6 @@ def composed(leading: tuple[Phase, ...], trailing: tuple[Phase, ...], closing: C
     )
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-CATEGORY: Final = "Darkroom"
 tones: Final = (tone_curve, hable, tony, neutral, photoreceptor, film)
 effect_chain: Final = composed(
     (
@@ -144,6 +148,7 @@ effect_chain: Final = composed(
     ),
     formation,
 )
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["CATEGORY", "effect_chain", "tones"]

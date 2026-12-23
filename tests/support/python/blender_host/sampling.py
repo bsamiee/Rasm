@@ -35,6 +35,8 @@ if TYPE_CHECKING:
     from rasm.blender_host.plugin import Installed
     from rasm.compositing.effects.registration import SceneEffects
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class EffectPlacement(Protocol):
     """Places an installed effect on a supplied scene."""
@@ -42,17 +44,6 @@ class EffectPlacement(Protocol):
     def __call__(self, scene: bpy.types.Scene, effect: CompositorEffect, /, *, record: CompositorRecord | None = None, values: Mapping[Key, Value] | None = None) -> bpy.types.SceneCompositorEffect:
         """Places an entry initialized from a record or from the current scene."""
         ...
-
-
-def effect_placement(installed: "Installed", identity: Identity, offered: "SceneEffects", /) -> EffectPlacement:
-    """Binds the catalog and the installed entry and input operations once."""
-    entry, write = installed.symbol(Entry), installed.symbol(entered)
-
-    def placed(scene: bpy.types.Scene, effect: CompositorEffect, /, *, record: CompositorRecord | None = None, values: Mapping[Key, Value] | None = None) -> bpy.types.SceneCompositorEffect:
-        active = settled(offered.placed(identity, scene, effect, entry(settled(effect.seeded(scene)) if record is None else record)))
-        return active if values is None else settled(write(identity, active, values).map(lambda _: active))
-
-    return placed
 
 
 @dataclass(frozen=True, slots=True, eq=False, repr=False)
@@ -63,8 +54,6 @@ class PreviewSampler:
     scene: bpy.types.Scene
     preview: PreviewScene
 
-    # --- [DEVICE]
-
     @property
     def runtime(self) -> bpy.types.Scene:
         """Reused runtime scene allocated by the preview service."""
@@ -74,8 +63,6 @@ class PreviewSampler:
         """Sets compositor device on the source and reused runtime scene."""
         self.scene.render.compositor_device = device
         self.runtime.render.compositor_device = device
-
-    # --- [SAMPLE]
 
     def __call__(
         self, entries: tuple[bpy.types.SceneCompositorEffect, ...], plane: NDArray[numpy.float32], /, *, alpha: bool = False, viewpoint: CameraPose | bpy.types.Object | None = None
@@ -97,6 +84,20 @@ class PreviewSampler:
                 return rendered(entries)
             case _:
                 raise ValueError(f"Preview plane needs a positive height and width and up to four channels, received {contiguous.shape}")
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def effect_placement(installed: "Installed", identity: Identity, offered: "SceneEffects", /) -> EffectPlacement:
+    """Binds the catalog and the installed entry and input operations once."""
+    entry, write = installed.symbol(Entry), installed.symbol(entered)
+
+    def placed(scene: bpy.types.Scene, effect: CompositorEffect, /, *, record: CompositorRecord | None = None, values: Mapping[Key, Value] | None = None) -> bpy.types.SceneCompositorEffect:
+        active = settled(offered.placed(identity, scene, effect, entry(settled(effect.seeded(scene)) if record is None else record)))
+        return active if values is None else settled(write(identity, active, values).map(lambda _: active))
+
+    return placed
 
 
 def _alpha_probe(scope: ExitStack, scene: bpy.types.Scene, /) -> bpy.types.SceneCompositorEffect:
@@ -149,5 +150,7 @@ def effect_evaluator(addon: ModuleType, scene: bpy.types.Scene, /) -> Callable[[
 
     return run
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["EffectPlacement", "PreviewSampler", "effect_evaluator", "effect_placement", "preview_sampler"]

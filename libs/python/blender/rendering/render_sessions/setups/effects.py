@@ -29,6 +29,8 @@ from rasm.render_outputs.view_layers.selection import layer_of
 from rasm.render_sessions.setups.locks import ENTRY_LOCKS, Locks, SETTING_LOCKS
 from rasm.render_sessions.setups.members import KEY, Members
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Capture[C: msgspec.Struct](Protocol):
     """What a render set captures from a member scene, writes back as a setup, and draws above its member lists."""
@@ -185,5 +187,7 @@ class SetupScope[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True):
 
         return self.members.member_scenes(context).bind(lambda scenes: accumulated(map(planned, self.members.unlocked(scenes)))).bind(wrote)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Capture", "CategorySettings", "EffectSetup", "EffectSetups", "SetupScope"]

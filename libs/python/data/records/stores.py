@@ -27,7 +27,13 @@ from .faults import accumulated, Fault, Outcome, Reason
 if sys.platform == "darwin":
     import fcntl
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_DIGEST_SIZE: Final = 16
+
 # --- [TYPES] ----------------------------------------------------------------------------
+
+type ContentHash = Annotated[bytes, msgspec.Meta(min_length=_DIGEST_SIZE, max_length=_DIGEST_SIZE)]
 
 
 class Provider(Protocol):
@@ -40,15 +46,6 @@ class Provider(Protocol):
     @property
     def __version__(self) -> str:
         """Release version of the package."""
-
-
-type ContentHash = Annotated[bytes, msgspec.Meta(min_length=_DIGEST_SIZE, max_length=_DIGEST_SIZE)]
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_DIGEST_SIZE: Final = 16
-
-# --- [SERVICES] -------------------------------------------------------------------------
 
 
 class RecordFile[T](msgspec.Struct, frozen=True, kw_only=True):
@@ -121,15 +118,10 @@ class RecordFile[T](msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [READS]
-
 
 def read(path: Path, /) -> Outcome[bytes]:
     """Reads one file's bytes, `UNREADABLE` fault for a failed read."""
     return catch(Path.read_bytes, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNREADABLE, path))
-
-
-# --- [WRITES]
 
 
 def _written(act: Callable[[Path], object], path: Path, /) -> Outcome[Path]:
@@ -272,9 +264,6 @@ def files_copied(pairs: Iterable[tuple[Path, Path]]) -> Outcome[tuple[Path, ...]
     return accumulated(starmap(one, sorted(frozenset(pairs))))
 
 
-# --- [HASHES]
-
-
 def content_hash(
     scope: type[object],
     *records: object,
@@ -319,9 +308,6 @@ def content_hash(
     )
     seq.iter(hasher.update)(data)
     return hasher.digest()
-
-
-# --- [PATHS]
 
 
 def mirrored(root: Path, path: Path) -> Path:

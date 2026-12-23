@@ -13,13 +13,13 @@ from .patterns import captured, MATERIALIZED
 from .rules import Rule
 from .symbols import classed, fullname, typed
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _CONSUMED = (*MATERIALIZED, "set(source)", "{*source}", "frozenset(source)", "collections.deque(source)", "collections.deque(source, maxlen=size)")
 _OUTCOMES = frozenset(map(fullname, (expression.Some, expression.Nothing, expression.Ok, expression.Error)))
 _ABSENT = fullname(expression.Nothing)
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorDiscardedIteration(Rule):

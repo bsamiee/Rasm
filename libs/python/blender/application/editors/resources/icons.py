@@ -27,6 +27,8 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Icon = rna_enums.IconItems | Path | bpy.types.ID
 type IconValue = Callable[[Color], int]
 type Widget = Callable[[bpy.types.ThemeUserInterface], bpy.types.ThemeWidgetColors]
@@ -71,30 +73,6 @@ class _IconSet:
                 del self.collection[name]
                 raise
         return preview.icon_id
-
-
-def _rasterized(collection: bpy.utils.previews.ImagePreviewCollection, source: Path, /) -> NDArray[numpy.float32]:
-    """Returns bottom-first alpha from the native rasterizer."""
-    name = source.as_posix()
-    preview = collection.load(name, str(source), "IMAGE")
-    try:
-        dimensions = [0, 0]
-        preview.image_size.foreach_get(dimensions)
-        width, height = dimensions
-        pixels = numpy.empty((height, width, 4), dtype=numpy.float32)
-        preview.image_pixels_float.foreach_get(pixels.ravel())
-        return numpy.ascontiguousarray(pixels[..., 3])
-    finally:
-        del collection[name]
-
-
-@contextmanager
-def _opened(identity: Identity, /) -> Generator[_IconSet]:
-    with closing(bpy.utils.previews.new()) as collection:
-        yield _IconSet(collection, Icons.folder(identity))
-
-
-_ICONS: Final = Resource[_IconSet](made=_opened)
 
 
 class Icons(msgspec.Struct, frozen=True, kw_only=True):
@@ -162,9 +140,39 @@ class Icons(msgspec.Struct, frozen=True, kw_only=True):
         return display_color(colors.text_sel if selected else colors.text)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _rasterized(collection: bpy.utils.previews.ImagePreviewCollection, source: Path, /) -> NDArray[numpy.float32]:
+    """Returns bottom-first alpha from the native rasterizer."""
+    name = source.as_posix()
+    preview = collection.load(name, str(source), "IMAGE")
+    try:
+        dimensions = [0, 0]
+        preview.image_size.foreach_get(dimensions)
+        width, height = dimensions
+        pixels = numpy.empty((height, width, 4), dtype=numpy.float32)
+        preview.image_pixels_float.foreach_get(pixels.ravel())
+        return numpy.ascontiguousarray(pixels[..., 3])
+    finally:
+        del collection[name]
+
+
+@contextmanager
+def _opened(identity: Identity, /) -> Generator[_IconSet]:
+    with closing(bpy.utils.previews.new()) as collection:
+        yield _IconSet(collection, Icons.folder(identity))
+
+
 def _builtin_icon(name: str, /) -> bpy.types.EnumPropertyItem | None:
     prop = rna_definition(bpy.types.UILayout).functions["prop"].parameters["icon"]
     return prop.enum_items_static.get(name) if isinstance(prop, bpy.types.EnumProperty) else None
 
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+_ICONS: Final = Resource[_IconSet](made=_opened)
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Icon", "IconValue", "Icons", "Widget"]

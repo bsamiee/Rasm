@@ -6,6 +6,8 @@ import bpy
 
 from rasm.editors.layout.rows import LayoutContainer
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def nested(*containers: LayoutContainer) -> LayoutContainer:
     """Composes native sub-layouts from outermost to innermost."""
@@ -49,5 +51,7 @@ def even(layout: bpy.types.UILayout) -> bpy.types.UILayout:
     grid.use_property_split = False
     return grid
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["aligned", "even", "gridded", "grouped", "nested", "split"]

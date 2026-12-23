@@ -16,9 +16,7 @@ from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.paths import rna_definition, Struct
 from rasm.records.faults import Fault, Outcome, Reason
 
-type Scalar = bool | int | float | str
-type Value = Scalar | tuple[Scalar, ...] | IdName | None
-
+# --- [VALUES] ---------------------------------------------------------------------------
 
 DTYPES: Final[Mapping[type[bpy.types.Property], type[numpy.bool | numpy.int32 | numpy.float32]]] = MappingProxyType({
     bpy.types.BoolProperty: numpy.bool,
@@ -26,6 +24,13 @@ DTYPES: Final[Mapping[type[bpy.types.Property], type[numpy.bool | numpy.int32 | 
     bpy.types.FloatProperty: numpy.float32,
     bpy.types.EnumProperty: numpy.int32,
 })
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Scalar = bool | int | float | str
+type Value = Scalar | tuple[Scalar, ...] | IdName | None
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def custom_read(struct: Struct, name: str) -> Result[object, TypeError | ReferenceError]:
@@ -83,5 +88,7 @@ def converted_value[T](value: object, kind: TypeForm[T], subject: object) -> Out
 
     return decoded().map_error(lambda error: Fault.of(Reason.OUTSIDE, subject, error, member=kind))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["DTYPES", "Scalar", "Value", "assign", "converted_value", "custom_read", "stored"]

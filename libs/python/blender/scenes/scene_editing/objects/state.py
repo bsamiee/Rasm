@@ -25,6 +25,7 @@ from rasm.records.faults import accumulated, completed, Fault, Outcome, paired, 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
 
 type Step = Callable[[], Outcome[None]]
 
@@ -192,6 +193,9 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
         return self.prepared().bind(lambda write: write(item, layers))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def vertex_group_moved(item: bpy.types.Object, name: str, index: int) -> Outcome[None]:
     """Moves a vertex group through the stock operator, preserving weights and active group."""
     groups = item.vertex_groups
@@ -269,5 +273,7 @@ def restacked[T: bpy.types.VertexGroup | bpy.types.Modifier | bpy.types.Constrai
 
     return paired(kinds, move.map(reordered) if moves else Ok(planned)).map(snd)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ObjectState", "StackEntry"]

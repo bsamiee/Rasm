@@ -15,8 +15,12 @@ from rasm.nodes.expressions.textures import Noise, Voronoi, WhiteNoise
 from rasm.nodes.geometry.fields import POSITION, stored
 from rasm.nodes.graphs.groups import grouped
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Distance = Annotated[Scalar, bpy.types.NodeSocketFloatDistance]
 type Direction = Annotated[Term, bpy.types.NodeSocketVector]
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @grouped(kind=bpy.types.GeometryNodeTree, members={"is_modifier": True})
@@ -55,45 +59,6 @@ def glaze_traces(
         return switched(nearest.at("Is Valid", bpy.types.NodeSocketBool), reach, math("MINIMUM", reach, nearest * meters_per_unit))
 
     return stored(geometry, attribute, xyz(*map(distance, (primary, secondary, tertiary))))
-
-
-def _cracks(position_m: Expr, normal: Expr, pitch_m: Scalar, width_m: Scalar, drive: Expr, age: Scalar, seed: Scalar, guide: Term, /) -> tuple[Expr, Expr, Expr, Expr]:
-    point = position_m / pitch_m + vector("SCALE", (1.0, sqrt(2.0), sqrt(3.0)), seed)
-    warp = Noise(scale=1.15, detail=1.0).node(point, socket="Color", socket_type=bpy.types.NodeSocketColor)
-    domain = point + (xyz(warp["Red"], warp["Green"], warp["Blue"]) - 0.5) * 0.23
-    site = Voronoi(scale=1.0).node(domain, socket="Position", socket_type=bpy.types.NodeSocketVector)
-    marks = WhiteNoise().node(vector("FLOOR", site), socket="Color", socket_type=bpy.types.NodeSocketColor)
-    red, green, blue = marks["Red"], marks["Green"], marks["Blue"]
-    axis = vector("NORMALIZE", vector("CROSS_PRODUCT", normal, xyz(red, green, blue) - 0.5))
-    local = domain - site
-    division = vector("DOT_PRODUCT", local, axis) - (green - 0.5) * 0.36
-    along = vector("DOT_PRODUCT", local, vector("CROSS_PRODUCT", normal, axis)) - (blue - 0.5) * 0.67
-    side = math("SIGN", red - 0.5)
-    ray = vector("NORMALIZE", xyz(side, (green - 0.5) * 0.8))
-    at = xyz(division, along)
-    daughter = vector("LENGTH", at - ray * math("MAXIMUM", vector("DOT_PRODUCT", at, ray), 0.0))
-    parent = Voronoi(scale=1.0, feature="DISTANCE_TO_EDGE").node(domain, socket="Distance")
-    stress = profile(drive, (0.13, 0.78))
-    fitted = profile(drive, (0.0, 0.25))
-    middle = profile(drive - 0.32 * red, (0.37, 0.65))
-    late = middle * profile(drive - 0.18 * blue, (0.58, 0.82))
-    radius = math("MULTIPLY", width_m, 0.5)
-    halo = radius * (1.0 + math("MULTIPLY", 2.6, age))
-    traces = Expr.of(bpy.types.ShaderNodeSeparateXYZ, guide)
-
-    def fracture(channel: Expr, distance: Expr, growth: Scalar, taper: float, /) -> tuple[Expr, Expr]:
-        procedural = channel < 0.0
-        gap = mixed(procedural, channel, distance * pitch_m) / taper
-        active = mixed(procedural, fitted, stress * growth)
-        opening = radius * mixed(active, 0.42, 1.0)
-        return active * math("MAXIMUM", opening - gap, 0.0) / opening, active * profile(halo - gap, (0.0, halo)) * taper
-
-    early, child, tip = (
-        fracture(traces.at(channel), distance, growth, taper)
-        for channel, distance, growth, taper in zip(("X", "Y", "Z"), (parent, abs(division), daughter), (1.0, middle, late), (1.0, 0.64, 0.38), strict=True)
-    )
-    branches = math("MAXIMUM", child[0], tip[0])
-    return math("MAXIMUM", early[0], branches), branches, strongest((early[0], child[0] * 0.64, tip[0] * 0.38)), strongest((early[1], child[1], tip[1]))
 
 
 @grouped(
@@ -295,5 +260,46 @@ def fired_glaze(
         "scratches": glaze * scratch,
     }
 
+
+def _cracks(position_m: Expr, normal: Expr, pitch_m: Scalar, width_m: Scalar, drive: Expr, age: Scalar, seed: Scalar, guide: Term, /) -> tuple[Expr, Expr, Expr, Expr]:
+    point = position_m / pitch_m + vector("SCALE", (1.0, sqrt(2.0), sqrt(3.0)), seed)
+    warp = Noise(scale=1.15, detail=1.0).node(point, socket="Color", socket_type=bpy.types.NodeSocketColor)
+    domain = point + (xyz(warp["Red"], warp["Green"], warp["Blue"]) - 0.5) * 0.23
+    site = Voronoi(scale=1.0).node(domain, socket="Position", socket_type=bpy.types.NodeSocketVector)
+    marks = WhiteNoise().node(vector("FLOOR", site), socket="Color", socket_type=bpy.types.NodeSocketColor)
+    red, green, blue = marks["Red"], marks["Green"], marks["Blue"]
+    axis = vector("NORMALIZE", vector("CROSS_PRODUCT", normal, xyz(red, green, blue) - 0.5))
+    local = domain - site
+    division = vector("DOT_PRODUCT", local, axis) - (green - 0.5) * 0.36
+    along = vector("DOT_PRODUCT", local, vector("CROSS_PRODUCT", normal, axis)) - (blue - 0.5) * 0.67
+    side = math("SIGN", red - 0.5)
+    ray = vector("NORMALIZE", xyz(side, (green - 0.5) * 0.8))
+    at = xyz(division, along)
+    daughter = vector("LENGTH", at - ray * math("MAXIMUM", vector("DOT_PRODUCT", at, ray), 0.0))
+    parent = Voronoi(scale=1.0, feature="DISTANCE_TO_EDGE").node(domain, socket="Distance")
+    stress = profile(drive, (0.13, 0.78))
+    fitted = profile(drive, (0.0, 0.25))
+    middle = profile(drive - 0.32 * red, (0.37, 0.65))
+    late = middle * profile(drive - 0.18 * blue, (0.58, 0.82))
+    radius = math("MULTIPLY", width_m, 0.5)
+    halo = radius * (1.0 + math("MULTIPLY", 2.6, age))
+    traces = Expr.of(bpy.types.ShaderNodeSeparateXYZ, guide)
+
+    def fracture(channel: Expr, distance: Expr, growth: Scalar, taper: float, /) -> tuple[Expr, Expr]:
+        procedural = channel < 0.0
+        gap = mixed(procedural, channel, distance * pitch_m) / taper
+        active = mixed(procedural, fitted, stress * growth)
+        opening = radius * mixed(active, 0.42, 1.0)
+        return active * math("MAXIMUM", opening - gap, 0.0) / opening, active * profile(halo - gap, (0.0, halo)) * taper
+
+    early, child, tip = (
+        fracture(traces.at(channel), distance, growth, taper)
+        for channel, distance, growth, taper in zip(("X", "Y", "Z"), (parent, abs(division), daughter), (1.0, middle, late), (1.0, 0.64, 0.38), strict=True)
+    )
+    branches = math("MAXIMUM", child[0], tip[0])
+    return math("MAXIMUM", early[0], branches), branches, strongest((early[0], child[0] * 0.64, tip[0] * 0.38)), strongest((early[1], child[1], tip[1]))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["fired_glaze", "glaze_traces"]

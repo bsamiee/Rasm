@@ -9,6 +9,8 @@ from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.plugin import Registered
 from rasm.testing.outcomes import settled
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 class Exposure(bpy.types.PropertyGroup):
     """Scalar and vector values in the same exposure group."""
@@ -22,6 +24,9 @@ class ImageSettings(bpy.types.PropertyGroup):
     """Image properties with a nested exposure group."""
 
     exposure: Annotated[Exposure, bpy.props.PointerProperty(type=Exposure)]
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_preset_preserves_locked_nested_value(registered: Registered, scene: bpy.types.Scene) -> None:

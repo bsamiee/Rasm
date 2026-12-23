@@ -26,7 +26,7 @@ lazy from ..faces.layout import Ligatures, Lookups, Single
 lazy from ..faces.names import Form, GlyphName
 lazy from ..outlines import measure, paths
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Locale(measures.Rule, frozen=True, kw_only=True):

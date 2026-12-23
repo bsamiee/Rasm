@@ -14,6 +14,12 @@ import PyOpenColorIO
 from rasm.image_data.sources.tags import Tag
 from rasm.records.fields import words
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+DATA_TAG: Final = Tag(space=Some(PyOpenColorIO.ROLE_DATA), alpha=Some("CHANNEL_PACKED"), view_as_render=Some(False))
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class MapKind(IntEnum):
     """A texture channel with filename aliases and its direct shader input, if any."""
@@ -47,12 +53,7 @@ class MapKind(IntEnum):
         return Tag() if self in {MapKind.BASE_COLOR, MapKind.EMISSION} else DATA_TAG
 
 
-DATA_TAG: Final = Tag(space=Some(PyOpenColorIO.ROLE_DATA), alpha=Some("CHANNEL_PACKED"), view_as_render=Some(False))
-
-
-@cache
-def _map_pattern(alias: str, /) -> re.Pattern[str]:
-    return re.compile(rf"(?<![a-z]){'_'.join(words(alias))}(?![a-z])", re.IGNORECASE)
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def map_kind(path: Path, /, *, aliases: Mapping[MapKind, tuple[str, ...]] = MappingProxyType({})) -> Option[MapKind]:
@@ -66,5 +67,12 @@ def map_kind(path: Path, /, *, aliases: Mapping[MapKind, tuple[str, ...]] = Mapp
         case _:
             return NOTHING
 
+
+@cache
+def _map_pattern(alias: str, /) -> re.Pattern[str]:
+    return re.compile(rf"(?<![a-z]){'_'.join(words(alias))}(?![a-z])", re.IGNORECASE)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["MapKind", "map_kind"]

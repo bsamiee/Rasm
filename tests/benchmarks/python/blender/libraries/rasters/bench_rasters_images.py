@@ -18,6 +18,8 @@ from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, written
 from rasm.testing.outcomes import settled
 
+# --- [BENCHMARKS] -----------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("depth", [Depth.HALF, Depth.FLOAT], ids=lambda depth: f"depth={depth.name.lower()}")
 def test_deliver_zip_exr(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, render_plate: NDArray[numpy.float32], tmp_path: Path, depth: Depth) -> None:

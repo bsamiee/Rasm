@@ -26,8 +26,7 @@ if TYPE_CHECKING:
 
     from rasm.blender_host.archive import InstalledOrigins
 
-
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -325,7 +324,7 @@ def ui_pytest(args: list[str], /, *, measured: bool) -> Generator[float, None, i
             return pytest.ExitCode.INTERNAL_ERROR
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 def main() -> None:
@@ -523,3 +522,8 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Bootstrap", "collect_ui_cases", "ui_pytest"]

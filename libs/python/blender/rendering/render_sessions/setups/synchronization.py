@@ -13,6 +13,8 @@ from rasm.datablocks.snapshots.restoration import BeforeAfter
 from rasm.records.faults import accumulated, joined, Outcome
 from rasm.render_sessions.setups.members import Category, Form, Members, MemberScope, Owner
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def propagated(members: Members, edited: Owner) -> Outcome[Option[str]]:
     """Copies category edits to other unlocked members in one undo step."""
@@ -25,9 +27,6 @@ def propagated(members: Members, edited: Owner) -> Outcome[Option[str]]:
         ).map(lambda outcomes: Some("Edit Across Render Sets") if any(applied_edit.written for group in outcomes for applied_edit in group) else NOTHING)
 
     return MemberScope(members=members, owner_type=bpy.types.Scene if isinstance(edited, bpy.types.Scene) else bpy.types.ViewLayer, unlocked=True).owners(bpy.context).bind(wrote)
-
-
-# --- [COMMANDS] ------------------------------------------------------------------------
 
 
 def render_set_sync(category: Category, members: Members, call: Call[Empty]) -> Outcome[Answer]:
@@ -95,5 +94,7 @@ def render_set_lock(members: Members, call: Call[Empty]) -> Outcome[Answer]:
 
     return members.form(context).bind(selected)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["render_set_lock", "render_set_sync", "render_set_unsync"]

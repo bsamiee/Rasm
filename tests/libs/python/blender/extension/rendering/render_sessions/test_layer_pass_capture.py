@@ -15,6 +15,8 @@ from rasm.render_sessions.capture.passes import capture_passes
 from rasm.render_sessions.capture.results import RENDER_ORIGINS
 from rasm.testing.outcomes import settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_capture_passes_reads_disabled_layers_depth_and_restores_the_scene(registered: Registered, camera_scene: bpy.types.Scene, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
     """Read depth from a temporarily enabled view layer and restore scene settings."""

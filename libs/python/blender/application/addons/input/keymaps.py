@@ -29,12 +29,21 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Location = tuple[str, rna_enums.SpaceTypeItems, rna_enums.RegionTypeItems]
 type _HierarchyNode = tuple[str, rna_enums.SpaceTypeItems, rna_enums.RegionTypeItems, list[_HierarchyNode]]
-type Bindings = tuple[tuple[Chord, Placement], ...]
 type _ModifierState = Literal[-1, 0, 1]
-type Row = tuple[str, _EventSpec, dict[str, list[tuple[str, Setting]]]]
-type _Keyconfig = list[tuple[str, dict[str, object], dict[str, list[Row]]]]
+
+
+@runtime_checkable
+class _Parameters(Protocol):
+    """Members of the default keymap's `Params` read lazily for mouse roles and unset pie values."""
+
+    select_mouse: "rna_enums.EventTypeItems"
+    select_mouse_value: "rna_enums.EventValueItems"
+    action_mouse: "rna_enums.EventTypeItems"
+    tool_mouse: "rna_enums.EventTypeItems"
 
 
 class _Modifiers(TypedDict, total=False):
@@ -59,14 +68,8 @@ class _EventSpec(_Modifiers):
     value: "rna_enums.EventValueItems"
 
 
-@runtime_checkable
-class _Parameters(Protocol):
-    """Members of the default keymap's `Params` read lazily for mouse roles and unset pie values."""
-
-    select_mouse: "rna_enums.EventTypeItems"
-    select_mouse_value: "rna_enums.EventValueItems"
-    action_mouse: "rna_enums.EventTypeItems"
-    tool_mouse: "rna_enums.EventTypeItems"
+type Row = tuple[str, _EventSpec, dict[str, list[tuple[str, Setting]]]]
+type _Keyconfig = list[tuple[str, dict[str, object], dict[str, list[Row]]]]
 
 
 class Button(Enum):
@@ -99,10 +102,11 @@ class Chord(_Modifiers, total=False):
     value: "rna_enums.EventValueItems"
 
 
+type Bindings = tuple[tuple[Chord, Placement], ...]
+
+
 class Keymap:
     """Add-on keymap items held during registration, supporting native `find_match`, `match_event`, and shortcut editors."""
-
-    # --- [LIFECYCLE]
 
     def __init__(self, *, keymap: str | Location, bindings: Bindings) -> None:
         """Declares bindings by a known keymap name or an explicit name, space and region."""
@@ -160,8 +164,6 @@ class Keymap:
             next((found for held in dict.fromkeys(keymap for keymap, _ in pairs) if (found := held.keymap_items.match_event(event)) is not None and (held, found.id) in owned), None)
         )
 
-    # --- [DRAWING]
-
     def drawn(self, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
         """Draws user shortcut editors, each under its user keymap."""
 
@@ -174,16 +176,11 @@ class Keymap:
         seq.iter(editor)((user, keymap, item) for user in _configuration(context, lambda configs: configs.user).to_list() for keymap, item in self.counterparts(context))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def _configuration(context: bpy.types.Context, select: Callable[[bpy.types.KeyConfigurations], bpy.types.KeyConfig | None], /) -> Option[bpy.types.KeyConfig]:
     return root_in(bpy.types.WindowManager, context).bind(lambda manager: option.of_optional(select(manager.keyconfigs)))
-
-
-def _added(keymap: bpy.types.KeyMap, row: Row, /, owned: ExitStack | None = None) -> Outcome[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem]]:
-    operator, event, properties = row
-    item = keymap.keymap_items.new(operator, **event)
-    if owned is not None:
-        owned.callback(keymap.keymap_items.remove, item)
-    return filled((operator, tuple(properties["properties"])), item.properties).map(lambda _: (keymap, item))
 
 
 @contextmanager
@@ -219,6 +216,14 @@ def tool_keymap(name: str, space: "rna_enums.SpaceTypeItems", rows: tuple[Row, .
         yield result
 
 
+def _added(keymap: bpy.types.KeyMap, row: Row, /, owned: ExitStack | None = None) -> Outcome[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem]]:
+    operator, event, properties = row
+    item = keymap.keymap_items.new(operator, **event)
+    if owned is not None:
+        owned.callback(keymap.keymap_items.remove, item)
+    return filled((operator, tuple(properties["properties"])), item.properties).map(lambda _: (keymap, item))
+
+
 def nesting(name: str, /) -> Outcome[tuple[Location, ...]]:
     """Returns distinct spaces and regions of keymap name."""
 
@@ -227,53 +232,6 @@ def nesting(name: str, /) -> Outcome[tuple[Location, ...]]:
 
     found = tuple(dict.fromkeys(walked(keymap_hierarchy.generate())))  # type: ignore[func-returns-value]  # ty: ignore[invalid-argument-type]
     return Ok(found).filter_with(bool, lambda _: Fault.of(Reason.ABSENT, "bl_keymap_utils.keymap_hierarchy", member=name))
-
-
-@cache
-def _load_parameters(preset_path: str, filename: str, /) -> type:
-    """Loads a bundled preset's parameter class once per session."""
-    loaded = runpy.run_path(str(Path(preset_path).parent / "keymap_data" / filename))["Params"]
-    match loaded:
-        case type():
-            return loaded
-        case _:
-            raise TypeError(loaded)
-
-
-def _parameters_for(manager: bpy.types.WindowManager, inputs: bpy.types.PreferencesInput, /) -> Outcome[_Parameters]:
-    """Reads bundled mouse roles from the active preset or the Blender defaults for custom presets."""
-
-    def built(preset: str, config: bpy.types.KeyConfig) -> _Parameters:
-        industry = config.name == "Industry_Compatible"
-        defined = _load_parameters(preset, "industry_compatible_data.py" if industry else "blender_default.py")
-        stated: dict[str, object] = {prop.identifier: getattr(held, prop.identifier) for held in option.of_optional(config.preferences).to_list() for prop in rna_definition(held).properties}
-        emulated = inputs.use_mouse_emulate_3_button and inputs.mouse_emulate_3_button_modifier == "ALT"
-        alternate = bool(stated.get("use_alt_tool" if stated.get("select_mouse") == "LEFT" else "use_alt_cursor"))
-        settings = (
-            {"use_mouse_emulate_3_button": inputs.use_mouse_emulate_3_button}
-            if industry
-            else {
-                **{name: stated[name] for name in inspect.signature(defined).parameters if name in stated},
-                "use_mouse_emulate_3_button": emulated,
-                "use_alt_tool_or_cursor": not emulated and alternate,
-            }
-        )
-        match defined(**settings):
-            case _Parameters() as params:
-                return params
-            case other:
-                raise TypeError(other)
-
-    def loaded(default: bpy.types.KeyConfig) -> Outcome[_Parameters]:
-        active = option.of_optional(manager.keyconfigs.active).filter(lambda config: config.name == "Industry_Compatible").default_value(default)
-        return (
-            option
-            .of_optional(bpy.utils.preset_find(active.name, "keyconfig"))
-            .to_result_with(partial(Fault.of, Reason.ABSENT, active.name, member="keyconfig preset"))
-            .bind(lambda preset: catch(built, exception=Exception)(preset, active).map_error(partial(Fault.of, Reason.FAILED, active.name)))
-        )
-
-    return option.of_optional(manager.keyconfigs.default).to_result_with(partial(Fault.of, Reason.ABSENT, manager.keyconfigs, member="default")).bind(loaded)
 
 
 def resolved(identity: Identity, bindings: Bindings, /) -> Outcome[tuple[Row, ...]]:
@@ -313,5 +271,54 @@ def resolved(identity: Identity, bindings: Bindings, /) -> Outcome[tuple[Row, ..
         case _:
             return Error(Fault.of(Reason.ABSENT, "bpy.context", member="window_manager"))
 
+
+def _parameters_for(manager: bpy.types.WindowManager, inputs: bpy.types.PreferencesInput, /) -> Outcome[_Parameters]:
+    """Reads bundled mouse roles from the active preset or the Blender defaults for custom presets."""
+
+    def built(preset: str, config: bpy.types.KeyConfig) -> _Parameters:
+        industry = config.name == "Industry_Compatible"
+        defined = _load_parameters(preset, "industry_compatible_data.py" if industry else "blender_default.py")
+        stated: dict[str, object] = {prop.identifier: getattr(held, prop.identifier) for held in option.of_optional(config.preferences).to_list() for prop in rna_definition(held).properties}
+        emulated = inputs.use_mouse_emulate_3_button and inputs.mouse_emulate_3_button_modifier == "ALT"
+        alternate = bool(stated.get("use_alt_tool" if stated.get("select_mouse") == "LEFT" else "use_alt_cursor"))
+        settings = (
+            {"use_mouse_emulate_3_button": inputs.use_mouse_emulate_3_button}
+            if industry
+            else {
+                **{name: stated[name] for name in inspect.signature(defined).parameters if name in stated},
+                "use_mouse_emulate_3_button": emulated,
+                "use_alt_tool_or_cursor": not emulated and alternate,
+            }
+        )
+        match defined(**settings):
+            case _Parameters() as params:
+                return params
+            case other:
+                raise TypeError(other)
+
+    def loaded(default: bpy.types.KeyConfig) -> Outcome[_Parameters]:
+        active = option.of_optional(manager.keyconfigs.active).filter(lambda config: config.name == "Industry_Compatible").default_value(default)
+        return (
+            option
+            .of_optional(bpy.utils.preset_find(active.name, "keyconfig"))
+            .to_result_with(partial(Fault.of, Reason.ABSENT, active.name, member="keyconfig preset"))
+            .bind(lambda preset: catch(built, exception=Exception)(preset, active).map_error(partial(Fault.of, Reason.FAILED, active.name)))
+        )
+
+    return option.of_optional(manager.keyconfigs.default).to_result_with(partial(Fault.of, Reason.ABSENT, manager.keyconfigs, member="default")).bind(loaded)
+
+
+@cache
+def _load_parameters(preset_path: str, filename: str, /) -> type:
+    """Loads a bundled preset's parameter class once per session."""
+    loaded = runpy.run_path(str(Path(preset_path).parent / "keymap_data" / filename))["Params"]
+    match loaded:
+        case type():
+            return loaded
+        case _:
+            raise TypeError(loaded)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Bindings", "Button", "Chord", "Keymap", "Location", "Row", "nesting", "resolved", "tool_keymap"]

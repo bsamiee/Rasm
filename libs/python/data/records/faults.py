@@ -36,9 +36,6 @@ class Reason(StrEnum):
     UNWRITABLE = "{subject} is unwritable"
 
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
-
 class _Bounded(reprlib.Repr):
     """Bounded containers with complete strings and NumPy's array display."""
 
@@ -49,6 +46,9 @@ class _Bounded(reprlib.Repr):
         return str(x) if isinstance(x, array_type) else super().repr_instance(x, level)
 
 
+_BOUNDED: Final = _Bounded(maxstring=sys.maxsize, maxother=sys.maxsize)
+
+
 class Fault(msgspec.Struct, frozen=True, kw_only=True):
     """Refused or unmet operation, its subject and member held as the text they showed when it was built."""
 
@@ -56,6 +56,11 @@ class Fault(msgspec.Struct, frozen=True, kw_only=True):
     subject: str
     member: str | None = None
     cause: object | None = None
+
+    @classmethod
+    def of(cls, reason: StrEnum, subject: object, cause: object | None = None, /, *, member: object | None = None) -> Faults:
+        """Returns a one-fault tuple over the text subject and member show now, the refused value or caught error as cause."""
+        return (cls(reason=reason, subject=shown(subject), member=None if member is None else shown(member), cause=cause),)
 
     @property
     def message(self) -> str:
@@ -68,17 +73,10 @@ class Fault(msgspec.Struct, frozen=True, kw_only=True):
         text = template.format(subject=self.subject, member=self.member, cause=cause)
         return text if cause is None or _references(template, "cause") else f"{text}. {cause}"
 
-    @classmethod
-    def of(cls, reason: StrEnum, subject: object, cause: object | None = None, /, *, member: object | None = None) -> Faults:
-        """Returns a one-fault tuple over the text subject and member show now, the refused value or caught error as cause."""
-        return (cls(reason=reason, subject=shown(subject), member=None if member is None else shown(member), cause=cause),)
-
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_BOUNDED: Final = _Bounded(maxstring=sys.maxsize, maxother=sys.maxsize)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [TEXT]
 
 
 @singledispatch
@@ -99,6 +97,9 @@ def _references(template: str, name: str, /) -> bool:
         for _, field, spec, _ in Formatter().parse(template)
         if field is not None and spec is not None
     )
+
+
+# --- [RESULTS]
 
 
 def completed[T](results: Iterable[Outcome[T]], /) -> Outcome[tuple[T, ...]]:

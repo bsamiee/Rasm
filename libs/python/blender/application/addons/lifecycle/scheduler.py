@@ -19,7 +19,7 @@ from rasm.records.faults import Fault, Faults, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [WORK]
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class WorkStep(Protocol):
@@ -103,25 +103,6 @@ def host_blocked(jobs: "Iterable[rna_enums.WmJobTypeItems]" = ("RENDER", "RENDER
     """Whether Blender locks its interface or is running any of the given jobs."""
     manager = bpy.context.window_manager
     return bool(manager and manager.is_interface_locked) or any(map(bpy.app.is_job_running, jobs))
-
-
-def _discarded(requests: Iterable[WorkStep], /) -> tuple[Fault, ...]:
-    return tuple(
-        fault
-        for work in reversed({id(request): request for request in requests if isinstance(request, _Closable)}.values())
-        for fault in attempt(type(work).__name__, work.close).swap().default_value(())
-    )
-
-
-def _advanced(request: WorkStep, /) -> Outcome[Option[WorkStep]]:
-    return attempt(type(request).__name__, request.advanced).bind(identity).map_error(lambda faults: (*faults, *_discarded((request,))))
-
-
-def _refused(request: WorkStep, cause: HostReason, member: str, /) -> Error[Faults]:
-    return Error((*Fault.of(cause, type(request).__name__, member=member), *_discarded((request,))))
-
-
-# --- [LIFECYCLE]
 
 
 class Scheduler(AbstractContextManager["Scheduler"]):
@@ -271,5 +252,26 @@ class Scheduler(AbstractContextManager["Scheduler"]):
         finally:
             scope.clear()
 
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _discarded(requests: Iterable[WorkStep], /) -> tuple[Fault, ...]:
+    return tuple(
+        fault
+        for work in reversed({id(request): request for request in requests if isinstance(request, _Closable)}.values())
+        for fault in attempt(type(work).__name__, work.close).swap().default_value(())
+    )
+
+
+def _advanced(request: WorkStep, /) -> Outcome[Option[WorkStep]]:
+    return attempt(type(request).__name__, request.advanced).bind(identity).map_error(lambda faults: (*faults, *_discarded((request,))))
+
+
+def _refused(request: WorkStep, cause: HostReason, member: str, /) -> Error[Faults]:
+    return Error((*Fault.of(cause, type(request).__name__, member=member), *_discarded((request,))))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Origin", "Scheduler", "WorkStep", "host_blocked"]

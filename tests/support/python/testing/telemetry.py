@@ -14,7 +14,7 @@ import pytest
 import structlog
 from structlog.contextvars import bind_contextvars, clear_contextvars, get_contextvars
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 QUIET_OTEL_ENV = {"OTEL_TRACES_EXPORTER": "none", "OTEL_METRICS_EXPORTER": "none", "OTEL_LOGS_EXPORTER": "none", "OTEL_PYTHON_DISABLED_INSTRUMENTATIONS": "system_metrics"}
 
@@ -34,7 +34,7 @@ def _isolate_providers(restore: ExitStack, /) -> None:
         reset()
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 @pytest.fixture(autouse=True)
@@ -65,3 +65,8 @@ def quiet_telemetry(isolated_telemetry: Callable[[], list[logging.Handler]]) -> 
         for name, value in QUIET_OTEL_ENV.items():
             environment.setenv(name, value)
         yield isolated_telemetry
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["QUIET_OTEL_ENV"]

@@ -40,7 +40,7 @@ def _rebuild(face: Faces, data: bytes, kind: type[Rules], /, *, corpus: Corpus, 
         return settled(rule.applied(settled(imported(original, face, joinings)), original=original, corpus=corpus, joinings=joinings))
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="session")

@@ -26,6 +26,8 @@ from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.trees import transfer
 from rasm.render_jobs.outputs import Output
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 _LINEAR_SPACE: Final = bpy.types.ImageFormatSettings.bl_rna.properties["linear_colorspace_settings"]
 EXR: Final = frozenset({"OPEN_EXR", "OPEN_EXR_MULTILAYER"})
 EXTENSIONS: Final = MappingProxyType({
@@ -35,14 +37,7 @@ EXTENSIONS: Final = MappingProxyType({
     if suffix
 })
 
-
-def _colorspace_initialized(settings: bpy.types.ImageFormatSettings) -> bool:
-    return settings.has_linear_colorspace or settings.color_management == "OVERRIDE" or not isinstance(settings.id_data, bpy.types.Scene) or settings.linear_colorspace_settings.interop_id != "NONE"
-
-
-def _image_snapshot(settings: bpy.types.ImageFormatSettings) -> Outcome[Snapshot]:
-    selection = NOTHING if _colorspace_initialized(settings) else Some(Descriptor.saved(settings, lambda prop: prop != _LINEAR_SPACE, inactive=True))
-    return Snapshot.capture(settings, selection, inactive=True)
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Settings(msgspec.Struct, frozen=True, kw_only=True):
@@ -51,16 +46,6 @@ class Settings(msgspec.Struct, frozen=True, kw_only=True):
     def members(self, owner: RnaPath = ()) -> Mapping[RnaPath, Value]:
         """Flattens supplied native values to member paths under the owner."""
         return dict(chain.from_iterable(_format_values((*owner, name), value) for name, value in msgspec.structs.asdict(self).items()))
-
-
-def _format_values(path: RnaPath, value: object) -> Iterator[tuple[RnaPath, Value]]:
-    match value:
-        case Settings():
-            yield from value.members(path).items()
-        case bool() | int() | float() | str():
-            yield path, value
-        case _:
-            return
 
 
 class DisplaySettings(Settings, frozen=True, kw_only=True):
@@ -196,6 +181,28 @@ class OutputFormat(Settings, frozen=True, kw_only=True):
             yield outcome
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _colorspace_initialized(settings: bpy.types.ImageFormatSettings) -> bool:
+    return settings.has_linear_colorspace or settings.color_management == "OVERRIDE" or not isinstance(settings.id_data, bpy.types.Scene) or settings.linear_colorspace_settings.interop_id != "NONE"
+
+
+def _image_snapshot(settings: bpy.types.ImageFormatSettings) -> Outcome[Snapshot]:
+    selection = NOTHING if _colorspace_initialized(settings) else Some(Descriptor.saved(settings, lambda prop: prop != _LINEAR_SPACE, inactive=True))
+    return Snapshot.capture(settings, selection, inactive=True)
+
+
+def _format_values(path: RnaPath, value: object) -> Iterator[tuple[RnaPath, Value]]:
+    match value:
+        case Settings():
+            yield from value.members(path).items()
+        case bool() | int() | float() | str():
+            yield path, value
+        case _:
+            return
+
+
 def storage_depth(settings: bpy.types.ImageFormatSettings) -> Option[Depth]:
     """Return the matching native raster storage depth."""
     bits = int(settings.color_depth)
@@ -240,6 +247,8 @@ def captured_format(context: bpy.types.Context) -> Outcome[Snapshot]:
     return rooted(bpy.types.Scene, context).bind(lambda scene: Snapshot.capture(scene.render.image_settings))
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 format_listing: Final = Listing(
     preset=Preset(key="image_formats", decoder=SNAPSHOT_DECODER),
     current=captured_format,
@@ -247,6 +256,7 @@ format_listing: Final = Listing(
     applied=lambda context, value: rooted(bpy.types.Scene, context).bind(lambda scene: answered(value.apply(scene.render.image_settings), "Output format holds preset")),
 )
 
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
     "EXR",

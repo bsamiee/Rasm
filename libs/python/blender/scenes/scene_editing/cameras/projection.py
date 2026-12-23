@@ -16,6 +16,8 @@ from rasm.datablocks.evaluation.transforms import matrix_rows
 from rasm.rasters.geometry.frames import Region
 from rasm.records.faults import Fault, joined, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
     """Linear projection and pose that outlive the evaluated camera."""
@@ -79,6 +81,15 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
             option.of_optional(depsgraph.scene_eval).to_result_with(partial(Fault.of, Reason.ABSENT, depsgraph, member="scene_eval")),
         )
 
+    @classmethod
+    def for_view(cls, view: bpy.types.RegionView3D, /) -> Outcome[Self]:
+        """Copies the active projection of a Blender viewport region."""
+        return (
+            catch(view.view_matrix.inverted, exception=ValueError)()
+            .map_error(partial(Fault.of, HostReason.REFUSED, view, member="view_matrix"))
+            .map(lambda pose: cls.from_matrices(pose, view.window_matrix, perspective=view.is_perspective))
+        )
+
     @property
     def pose(self) -> Matrix:
         """Camera-to-world transform."""
@@ -93,15 +104,6 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
     def view(self) -> Outcome[Matrix]:
         """World-to-camera transform."""
         return catch(self.pose.inverted, exception=ValueError)().map_error(lambda error: Fault.of(HostReason.REFUSED, "camera pose", error))
-
-    @classmethod
-    def for_view(cls, view: bpy.types.RegionView3D, /) -> Outcome[Self]:
-        """Copies the active projection of a Blender viewport region."""
-        return (
-            catch(view.view_matrix.inverted, exception=ValueError)()
-            .map_error(partial(Fault.of, HostReason.REFUSED, view, member="view_matrix"))
-            .map(lambda pose: cls.from_matrices(pose, view.window_matrix, perspective=view.is_perspective))
-        )
 
     def cropped(self, bounds: Region, /) -> Self:
         """Fills the raster with the given normalized left, bottom, right, and top bounds."""
@@ -145,5 +147,7 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the world-space raster rectangle at axial depth, counterclockwise from the lower-left corner."""
         return self._unprojected(((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)), depth)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["CameraProjection"]

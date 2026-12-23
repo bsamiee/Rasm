@@ -18,6 +18,10 @@ from rasm.datablocks.rna.edits import assigned
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.render_sessions.setups.members import Members, OWNERSHIP
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [MEMBERSHIP]
+
 
 def shown(source: bpy.types.Scene, replaced: Iterable[bpy.types.Scene]) -> None:
     """Shows source in every window showing a replaced scene."""
@@ -55,7 +59,7 @@ def dropped(source: bpy.types.Scene, scenes: tuple[bpy.types.Scene, ...]) -> Out
     return tallied(edits, tuple(("INFO", f"Removed {name}") for edit in edits for name in edit.to_option().to_list()))
 
 
-# --- [COMMANDS] ------------------------------------------------------------------------
+# --- [COMMANDS]
 
 
 def render_set_add(members: Members, call: Call[Empty]) -> Outcome[Answer]:
@@ -99,5 +103,7 @@ def render_set_remove(members: Members, call: Call[Empty]) -> Outcome[Answer]:
 
     return members.source(call.context).bind(remove_active)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["render_set_add", "render_set_adopt", "render_set_remove", "render_set_restore"]

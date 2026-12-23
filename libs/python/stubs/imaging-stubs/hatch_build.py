@@ -27,8 +27,7 @@ from pybind11_stubgen.printer import Printer
 from pybind11_stubgen.structs import Argument, Function, InvalidExpression, Module, QualifiedName, ResolvedType, Value
 from pybind11_stubgen.writer import Writer
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _SIGNATURE_TOKENS = re.compile(
     r"""
@@ -44,33 +43,7 @@ _NULLABLE_RETURN = re.compile(
     r"^Return [^\n]+\b(?:if any|element referenced by)\b|\bempty (?:shared pointer|\w+Ptr)\b|^Return the first [^\n]+ with the given name that belongs to this interface\b", re.MULTILINE
 )
 
-
-def scrub_opaque_defaults(enum: re.Pattern[str], args: str, /) -> str:
-    """Replace opaque pybind11 default values with ellipses before splitting arguments."""
-
-    def chunks() -> Iterator[str]:
-        cursor = copied = depth = 0
-        while token := _SIGNATURE_TOKENS.search(args, cursor):
-            cursor = token.end()
-            depth = max(0, depth + (token.lastgroup == "opening") - (token.lastgroup == "closing"))
-            if depth or token.lastgroup != "default":
-                continue
-            brackets = _ANGLE_BRACKETS.finditer(args, cursor + 1)
-            balances = accumulate(brackets, lambda state, bracket: (state[0] + (1 if bracket[0] == "<" else -1), bracket.end()), initial=(1, cursor))
-            end = next((offset for balance, offset in balances if balance == 0), None)
-            if end is None:
-                break
-            if not enum.fullmatch(args[cursor:end]):
-                yield args[copied:cursor]
-                yield "..."
-                copied = end
-            cursor = end
-        yield args[copied:]
-
-    return "".join(chunks())
-
-
-# --- [PARSERS] --------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class BindingSignatures(FixMissingImports, RewritePybind11EnumValueRepr, ExtractSignaturesFromPybind11Docstrings):
@@ -149,7 +122,32 @@ class StubPrinter(Printer):
         return super().print_function(replace(func, args=args))
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def scrub_opaque_defaults(enum: re.Pattern[str], args: str, /) -> str:
+    """Replace opaque pybind11 default values with ellipses before splitting arguments."""
+
+    def chunks() -> Iterator[str]:
+        cursor = copied = depth = 0
+        while token := _SIGNATURE_TOKENS.search(args, cursor):
+            cursor = token.end()
+            depth = max(0, depth + (token.lastgroup == "opening") - (token.lastgroup == "closing"))
+            if depth or token.lastgroup != "default":
+                continue
+            brackets = _ANGLE_BRACKETS.finditer(args, cursor + 1)
+            balances = accumulate(brackets, lambda state, bracket: (state[0] + (1 if bracket[0] == "<" else -1), bracket.end()), initial=(1, cursor))
+            end = next((offset for balance, offset in balances if balance == 0), None)
+            if end is None:
+                break
+            if not enum.fullmatch(args[cursor:end]):
+                yield args[copied:cursor]
+                yield "..."
+                copied = end
+            cursor = end
+        yield args[copied:]
+
+    return "".join(chunks())
 
 
 def bound_parser(args: CLIArgs, bindings: tuple[ModuleType, ...] = (), namespace: str | None = None) -> IParser:
@@ -169,6 +167,9 @@ def denoising(destination: Path) -> None:
     signature = re.compile(r"^( +)(def view\(self, dtype: str)( = [^,]+), (shape: .+?:)$", re.MULTILINE)
     body = signature.sub(r"\1@overload\n\1\2, \4 ...\n\n\1@overload\n\1\2\3, *, \4", source.read_text(encoding="utf-8"))
     (target / source.name).write_text("from typing import overload\n" + body, encoding="utf-8")
+
+
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class StubsHook(BuildHookInterface[BuilderConfig]):

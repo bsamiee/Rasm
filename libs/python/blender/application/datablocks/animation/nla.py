@@ -18,6 +18,8 @@ from rasm.records.faults import Fault, Outcome
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def placed(bindings: Mapping[bpy.types.ID, bpy.types.ActionSlot], /, *, frame: float, action_range: tuple[float, float] | None = None) -> Outcome[tuple[bpy.types.NlaStrip, ...]]:
     """Places synchronized NLA strips, specializing editable untyped slots on owned Actions."""
@@ -76,5 +78,7 @@ def _placed(rollback: ExitStack, owner: bpy.types.ID, slot: bpy.types.ActionSlot
     strip.frame_start_ui = frame
     return strip
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["placed"]

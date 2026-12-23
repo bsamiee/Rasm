@@ -22,7 +22,8 @@ from rasm.rasters.geometry.apertures import Aperture
 from rasm.rasters.geometry.arithmetic import Namespace
 from rasm.rasters.geometry.panoramas import ImagePoint
 
-type PointMap = Callable[[ImagePoint[Expr], Namespace[Expr, Expr]], ImagePoint[Expr]]
+# --- [VALUES] ---------------------------------------------------------------------------
+
 IRIS: Final = InterfacePanel.of(
     "iris",
     Interface(
@@ -40,6 +41,10 @@ IRIS: Final = InterfacePanel.of(
     description="Bokeh iris outline",
 )
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type PointMap = Callable[[ImagePoint[Expr], Namespace[Expr, Expr]], ImagePoint[Expr]]
+
 
 class Sighted(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Frame fractions of a point or direction seen through the scene camera, whether it lies ahead of the camera, and its camera-space depth."""
@@ -56,6 +61,11 @@ class Sighted(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         local = to_camera_space(switched(direction, located - camera_object("Location", bpy.types.NodeSocketVector), axis))
         position = seen(local, camera_info("Projection Matrix"))
         return cls(position=position, ahead=position["Z"], depth=switched(direction, -local["Z"], camera_info("Clip End")))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [CAMERA]
 
 
 def active_camera() -> Expr:
@@ -102,6 +112,9 @@ def reaimed(fraction: Expr, lens: Expr, heading: Expr, elevation: Expr, share: S
     return switched((abs(heading) + abs(elevation)) > 0.0, fraction, vector("MULTIPLY_ADD", (0.0, 0.0, 1.0), fraction["Z"] * turned["Z"], position))
 
 
+# --- [LENS]
+
+
 def confusion(depth: Expr, f_number: Expr, meters: Expr, limit: Scalar) -> Expr:
     """Thin-lens circle of confusion radius over the sensor's greater side at scene depths through the scene camera."""
     focal_length, sensor, distance = (camera_info(socket) for socket in ("Focal Length", "Sensor", "Focus Distance"))
@@ -138,5 +151,7 @@ def iris(read: Callable[[Socket], Scalar], shift: Scalar = 0.0) -> Expr:
     inputs = tuple((stock.input, read(socket)) for socket in IRIS.inputs for stock in socket.stock.to_list())
     return Expr(kind=bpy.types.CompositorNodeBokehImage, inputs=(*inputs, ("Color Shift", shift)), socket="Image", socket_type=bpy.types.NodeSocketColor)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["IRIS", "PointMap", "Sighted", "camera_info", "chief_ray", "confusion", "iris", "radial", "reaimed", "seen", "to_camera_space"]

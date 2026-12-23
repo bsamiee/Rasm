@@ -30,6 +30,8 @@ from rasm.render_sessions.review.tone_response import compositing_log_window, DE
 from rasm.testing.arrays import uniform_rgba
 from rasm.testing.outcomes import refused, settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_fingerprinted_determinism_invalidation_and_transient_or_filepath_nothing(scene: bpy.types.Scene, tmp_path: Path) -> None:
     """Hash render inputs through the selected modifier and exclude uncached sources."""

@@ -23,9 +23,9 @@ from rasm.rasters.files.formats import Format, Storage
 from rasm.records.faults import Fault, joined, Outcome, paired, Reason
 from rasm.records.stores import committed
 
-type CicpCode = tuple[int, int, int, int]
+# --- [TYPES] ----------------------------------------------------------------------------
 
-# --- [TABLES] ---------------------------------------------------------------------------
+type CicpCode = tuple[int, int, int, int]
 
 INTEROP_TO_CICP: Final[Mapping[str, CicpCode]] = MappingProxyType({
     "g22_rec709_display": (1, 4, 0, 1),
@@ -158,6 +158,11 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return display_pixels(self.header, self.pixels) if self._positioned else Ok(self.pixels)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [DISPLAY]
+
+
 def aspect(width: int, height: int, header: OpenImageIO.ImageSpec) -> float:
     """Returns displayed width over height under the header's pixel aspect, square pixels when absent."""
     return width * header.get_float_attribute("PixelAspectRatio", 1.0) / height
@@ -174,7 +179,7 @@ def display_pixels(spec: OpenImageIO.ImageSpec, plane: NDArray[numpy.float32], /
     return checked(OpenImageIO.ImageBufAlgo.cut(image, roi=canvas)).bind(pixels)
 
 
-# --- [IO]
+# --- [READING]
 
 
 def headers(image: OpenImageIO.ImageInput, /, *, subimage: int | None = None) -> Iterator[tuple[int, OpenImageIO.ImageSpec]]:
@@ -300,6 +305,9 @@ def opened[T](path: pathlib.Path, use: Callable[[OpenImageIO.ImageInput], Outcom
     return source.map(held).default_with(lambda: Error(Fault.of(Reason.UNREADABLE, path, OpenImageIO.geterror())))
 
 
+# --- [WRITING]
+
+
 def written(path: pathlib.Path, write: Callable[[pathlib.Path], object]) -> Outcome[pathlib.Path]:
     """Runs one encoder opening, writing, and closing the stage path of `path` through one atomic commit, creating its folder.
 
@@ -398,5 +406,7 @@ def profile(config: PyOpenColorIO.Config, colorspace: str) -> Outcome[Option[byt
 
     return named_space(config, colorspace).map(lambda space: space.getInterchangeAttribute("icc_profile_name")).filter(bool).map(loaded).default_value(Ok(NOTHING))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ImageFile", "Subimage", "aspect", "display_pixels", "emitted", "encode_subimages", "headers", "opened", "profile", "read_codes", "read_file", "read_pixels", "written"]

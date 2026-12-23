@@ -14,6 +14,8 @@ from rasm.records.faults import accumulated, Outcome
 from rasm.render_sessions.previews.cache import PreviewCache
 from rasm.render_sessions.previews.pending import PreviewJob, PreviewPriority
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def visible_editors(context: bpy.types.Context, editors: AreaQuery, enabled: Callable[[bpy.types.Screen], Outcome[bool]], /) -> Outcome[tuple[Located, ...]]:
     """Locates matching editors on screens with the scope enabled."""
@@ -35,5 +37,7 @@ def scheduled[K: int | AreaRef, R](
     changed, token, value = latest.wanting(slot, request, same=same)
     return signal.fired(changed=changed).map(lambda _: () if value.is_some() else (PreviewJob(place=slot, key=token, rank=PreviewPriority.SHOWN, run=partial(run, token)),))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

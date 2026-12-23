@@ -12,7 +12,11 @@ from rasm.datablocks.errors import attempt
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.records.faults import Outcome
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 VERTEX: Final = Descriptor.of(bpy.types.MeshVertex, ("co",), bpy.types.FloatProperty).prop
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def bound_corners(items: Iterable[bpy.types.Object], depsgraph: bpy.types.Depsgraph, /, *, include_instances: bool = True) -> NDArray[numpy.float64]:
@@ -93,5 +97,7 @@ def shaped(mesh: bpy.types.Mesh, vertices: NDArray[numpy.float32], faces: Iterab
 
     return attempt(mesh, applied)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["bound_corners", "shaped"]

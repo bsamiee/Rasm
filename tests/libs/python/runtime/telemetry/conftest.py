@@ -14,7 +14,7 @@ from structlog.stdlib import BoundLogger
 from rasm.telemetry.entries import logger
 from rasm.telemetry.settings import LogSettings
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 @pytest.fixture

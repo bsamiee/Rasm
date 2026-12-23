@@ -40,6 +40,8 @@ from rasm.render_sessions.setups.synchronization import render_set_lock, render_
 from rasm.render_sessions.staging.render import StagedRender
 from rasm.testing.outcomes import refused, settled
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 class _CpuBoostRecord(StagedEffect, frozen=True, kw_only=True):
     """Scale a captured image before replaying the compositor."""
@@ -55,6 +57,9 @@ class _CpuBoostRecord(StagedEffect, frozen=True, kw_only=True):
         buf = OpenImageIO.ImageBuf(stage.image.spec())
         buf.set_pixels(buf.roi, arr)
         return Ok(Some(buf))
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_staged_render_writes_prepared_pixels_and_restores_authored_scene(registered: Registered, camera_scene: bpy.types.Scene, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

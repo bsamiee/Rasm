@@ -13,6 +13,8 @@ from rasm.render_jobs.queues.progress import Forecast, FrameTime, observed, Prog
 from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced
 from rasm.testing.outcomes import settled
 
+# --- [BENCHMARKS] -----------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("shots,count", [(12, 48), (48, 120)], ids=("shots=12-frames=48", "shots=48-frames=120"))
 def test_render_progress_poll(benchmark: BenchmarkFixture, tmp_path: Path, shots: int, count: int) -> None:

@@ -17,6 +17,8 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.stores import content_hash
 from rasm.records.trees import reached
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def lower_expressions(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
     """Lowers expressions into one graph, sharing value nodes and preserving private occurrences."""
@@ -108,5 +110,7 @@ def lower_expressions(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
         else ordered().map_error(partial(Fault.of, Reason.INVALID, tree, member="acyclic expression graph")).bind(collected)
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["lower_expressions"]

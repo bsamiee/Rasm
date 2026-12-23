@@ -14,6 +14,8 @@ from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted
 from rasm.testing.outcomes import settled
 
+# --- [BENCHMARKS] -----------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("edge", [33, 65], ids="edge={}".format)
 def test_cube_split(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, edge: int) -> None:

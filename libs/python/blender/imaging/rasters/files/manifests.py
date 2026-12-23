@@ -18,6 +18,12 @@ import OpenImageIO
 from rasm.rasters.errors import RasterReason
 from rasm.records.faults import Fault, Outcome
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+ID_MANIFEST_ATTRIBUTES: Final = frozenset({"openexr:compressedidmanifest", "idmanifest"})
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class IdLifetime(IntEnum):
     """OpenEXR IDManifest mapping validity horizon."""
@@ -25,9 +31,6 @@ class IdLifetime(IntEnum):
     FRAME = 0
     SHOT = 1
     STABLE = 2
-
-
-ID_MANIFEST_ATTRIBUTES: Final = frozenset({"openexr:compressedidmanifest", "idmanifest"})
 
 
 class ChannelGroupManifest(msgspec.Struct, frozen=True, kw_only=True):
@@ -86,45 +89,7 @@ class IdManifest(msgspec.Struct, frozen=True, kw_only=True):
         return cls.from_bytes(blob, subject=subject).map(Some)
 
 
-def read_exact(stream: io.BytesIO, size: int, label: str) -> bytes:
-    """Reads `size` exact bytes from `stream`, raising `ValueError` on premature EOF."""
-    chunk = stream.read(size)
-    if len(chunk) != size:
-        message = f"IDManifest truncated while reading {label}"
-        raise ValueError(message)
-    return chunk
-
-
-def read_varint(stream: io.BytesIO, shift: int = 0, value: int = 0) -> int:
-    """Reads an unsigned 64-bit OpenEXR variable-length integer from `stream`."""
-    if shift >= 64:
-        message = "IDManifest variable-length integer exceeds 64 bits"
-        raise ValueError(message)
-    byte = read_exact(stream, 1, "variable-length integer")[0]
-    combined_value = value | ((byte & 0x7F) << shift)
-    return read_varint(stream, shift + 7, combined_value) if byte & 0x80 else combined_value
-
-
-def read_count(stream: io.BytesIO, label: str, width: int = 1) -> int:
-    """Reads a count bounded by the minimum encoded width of each following element."""
-    (count,) = struct.unpack("<i", read_exact(stream, 4, label))
-    if count < 0 or count * width > len(stream.getbuffer()) - stream.tell():
-        message = f"invalid IDManifest {label} {count}"
-        raise ValueError(message)
-    return int(count)
-
-
-def read_string_list(stream: io.BytesIO) -> tuple[bytes, ...]:
-    """Reads a length table followed by the packed strings."""
-    count = read_count(stream, "string list count")
-    lengths = tuple(read_varint(stream) for _ in range(count))
-    return tuple(read_exact(stream, length, "string table") for length in lengths)
-
-
-def read_pascal_string(stream: io.BytesIO) -> str:
-    """Reads a 32-bit length-prefixed UTF-8 string from `stream`."""
-    (length,) = struct.unpack("<I", read_exact(stream, 4, "string length"))
-    return read_exact(stream, length, "string").decode("utf-8")
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def parse_id_manifest(data: bytes) -> tuple[ChannelGroupManifest, ...]:
@@ -182,5 +147,48 @@ def parse_id_manifest(data: bytes) -> tuple[ChannelGroupManifest, ...]:
         group_count = read_count(stream, "group count")
         return tuple(read_group(stream, mapping, strings) for _ in range(group_count))
 
+
+def read_string_list(stream: io.BytesIO) -> tuple[bytes, ...]:
+    """Reads a length table followed by the packed strings."""
+    count = read_count(stream, "string list count")
+    lengths = tuple(read_varint(stream) for _ in range(count))
+    return tuple(read_exact(stream, length, "string table") for length in lengths)
+
+
+def read_pascal_string(stream: io.BytesIO) -> str:
+    """Reads a 32-bit length-prefixed UTF-8 string from `stream`."""
+    (length,) = struct.unpack("<I", read_exact(stream, 4, "string length"))
+    return read_exact(stream, length, "string").decode("utf-8")
+
+
+def read_count(stream: io.BytesIO, label: str, width: int = 1) -> int:
+    """Reads a count bounded by the minimum encoded width of each following element."""
+    (count,) = struct.unpack("<i", read_exact(stream, 4, label))
+    if count < 0 or count * width > len(stream.getbuffer()) - stream.tell():
+        message = f"invalid IDManifest {label} {count}"
+        raise ValueError(message)
+    return int(count)
+
+
+def read_varint(stream: io.BytesIO, shift: int = 0, value: int = 0) -> int:
+    """Reads an unsigned 64-bit OpenEXR variable-length integer from `stream`."""
+    if shift >= 64:
+        message = "IDManifest variable-length integer exceeds 64 bits"
+        raise ValueError(message)
+    byte = read_exact(stream, 1, "variable-length integer")[0]
+    combined_value = value | ((byte & 0x7F) << shift)
+    return read_varint(stream, shift + 7, combined_value) if byte & 0x80 else combined_value
+
+
+def read_exact(stream: io.BytesIO, size: int, label: str) -> bytes:
+    """Reads `size` exact bytes from `stream`, raising `ValueError` on premature EOF."""
+    chunk = stream.read(size)
+    if len(chunk) != size:
+        message = f"IDManifest truncated while reading {label}"
+        raise ValueError(message)
+    return chunk
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ChannelGroupManifest", "IdLifetime", "IdManifest"]

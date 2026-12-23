@@ -45,6 +45,8 @@ from rasm.render_outputs.paths.edits import output_replace, output_version
 from rasm.render_outputs.paths.images import frame_file, frame_views, NATIVE, project_path_variable
 from rasm.scene_editing.cameras.views import render_views
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Outputs(bpy.types.PropertyGroup):
     """Scene output template, source-file grammar, take, and project-variable root."""
@@ -223,6 +225,9 @@ class Pathed(msgspec.Struct, frozen=True, kw_only=True):
         return self.path(scene, day).bind(wrote)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def _root(outputs: Outputs, blend: Option[Path]) -> Outcome[tuple[str, Path]]:
     def resolved(paths: tuple[str, str]) -> Outcome[tuple[str, Path]]:
         native, folder = paths
@@ -268,6 +273,9 @@ def output_folder(call: Call[Empty]) -> Outcome[Answer]:
         .bind(lambda file: called(bpy.ops.wm.path_open, {"filepath": str(existing(file.parent))}))
         .map(lambda _: Done())
     )
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
 
 
 class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
@@ -332,5 +340,7 @@ class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
                 ),
             )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["NodePaths", "OutputPath", "Outputs", "Pathed", "ScenePaths", "output_folder", "output_take", "today"]

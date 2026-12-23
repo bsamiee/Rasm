@@ -16,6 +16,8 @@ from rasm.nodes.trees.ownership import owned
 from rasm.testing.bench import BenchmarkFixture
 from rasm.testing.outcomes import settled
 
+# --- [BENCHMARKS] -----------------------------------------------------------------------
+
 
 def test_remove_middle_grade(benchmark: BenchmarkFixture, installed: Installed, identity: Identity, call_op: CallOp, camera_scene: bpy.types.Scene) -> None:
     """Time the editor command that removes a grade and reindexes later controls."""

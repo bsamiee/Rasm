@@ -12,7 +12,7 @@ from .modules import Module
 from .rules import Rule
 from .symbols import EMPTY, fullname
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _REJECTED = frozenset(map(fullname, (str, Exception, BaseException)))
 
@@ -47,7 +47,7 @@ def _faults(declared: TypeAlias | FuncDef | Type, /, *within: Type) -> tuple[Typ
             return ()
 
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorUntypedFault(Rule):

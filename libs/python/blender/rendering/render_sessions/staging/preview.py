@@ -27,6 +27,8 @@ from rasm.render_outputs.files.nodes import FileItem, FileItems
 from rasm.render_sessions.capture.files import exr_format, file_output
 from rasm.render_sessions.staging.graph import StagedScene
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def captured_input(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, space: str) -> Outcome[ImageFile]:
     """Renders the entry input of the original group through isolated groups into an owned EXR in its captured encoding."""
@@ -69,5 +71,7 @@ def captured_input(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.
             .bind(read)
         )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

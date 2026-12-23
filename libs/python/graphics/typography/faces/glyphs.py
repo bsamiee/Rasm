@@ -27,21 +27,6 @@ from .names import Form, GlyphName
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-
-class Side(StrEnum):
-    """Side of its base a mark attaches to, each value its base anchor name, its mark anchor prefixed by `_`."""
-
-    ABOVE = "top"
-    BELOW = "bottom"
-
-    @classmethod
-    def of(cls, code: int, /) -> Side:
-        """Returns the side a mark's canonical combining class states, below for class 220 and the kasra and kasratan classes."""
-        return cls.BELOW if unicodedata.combining(chr(code)) in {220, *map(unicodedata.combining, "ٍِ")} else cls.ABOVE
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
-
 # --- [GEOMETRY]
 
 
@@ -69,6 +54,18 @@ class Component(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [ROLES]
+
+
+class Side(StrEnum):
+    """Side of its base a mark attaches to, each value its base anchor name, its mark anchor prefixed by `_`."""
+
+    ABOVE = "top"
+    BELOW = "bottom"
+
+    @classmethod
+    def of(cls, code: int, /) -> Side:
+        """Returns the side a mark's canonical combining class states, below for class 220 and the kasra and kasratan classes."""
+        return cls.BELOW if unicodedata.combining(chr(code)) in {220, *map(unicodedata.combining, "ٍِ")} else cls.ABOVE
 
 
 class _Role(msgspec.Struct, frozen=True, kw_only=True, tag_field="kind", tag=str.lower):
@@ -123,7 +120,7 @@ class Control(_Role, frozen=True, kw_only=True):
 
 type _Roles = Letter | Mark | Ligature | Digit | Sign | Ornament | Space | Control
 
-# --- [GLYPHS]
+# --- [SOURCES]
 
 
 class Glyph(msgspec.Struct, frozen=True, kw_only=True):
@@ -149,9 +146,6 @@ class Glyph(msgspec.Struct, frozen=True, kw_only=True):
     def anchor(self, name: str, /) -> Option[Anchor]:
         """Returns the anchor with a name."""
         return option.of_optional(next((anchor for anchor in self.anchors if anchor.name == name), None))
-
-
-# --- [FACES]
 
 
 class Info(msgspec.Struct, frozen=True, kw_only=True):
@@ -181,16 +175,12 @@ class VerticalMetrics(msgspec.Struct, frozen=True, kw_only=True):
 class Source(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Face source: its design record, units per em, glyphs in glyph order, records, metrics, and lookups."""
 
-    # --- [STATE]
-
     face: Faces
     upm: int
     glyphs: tuple[Glyph, ...]
     info: Info
     metrics: VerticalMetrics
     lookups: tuple[Lookups, ...] = ()
-
-    # --- [QUERIES]
 
     @cached_property
     def named(self) -> frozendict[str, Glyph]:
@@ -245,8 +235,6 @@ class Source(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the glyphs of one role case in glyph order."""
         return tuple(glyph for glyph in self.glyphs if isinstance(glyph.role, kind))
 
-    # --- [CHANGES]
-
     def replaced(self, *glyphs: Glyph) -> Self:
         """Returns a copy with each glyph replacing the one of its key, or appended where no glyph holds it."""
         return msgspec.structs.replace(self, glyphs=tuple((self.named | {glyph.name.text: glyph for glyph in glyphs}).values()))
@@ -258,8 +246,6 @@ class Source(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [PENS]
 
 
 def draw_points(points: AbstractPointPen, outline: tuple[tuple[Point, ...], ...], /, *, closed: bool) -> None:
@@ -290,9 +276,6 @@ def traced(drawing: Callable[[AbstractPen], object], /) -> tuple[tuple[Point, ..
     recording = RecordingPointPen()
     drawing(Cu2QuPen(SegmentToPointPen(recording), max_err=1.0, all_quadratic=True))
     return recorded(recording)
-
-
-# --- [ROLES]
 
 
 def role(joinings: Joinings, name: GlyphName, /, *, components: tuple[str, ...] = ()) -> _Roles:

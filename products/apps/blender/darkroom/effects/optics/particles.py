@@ -45,13 +45,11 @@ from rasm.records.stores import content_hash
 
 from .._cache import PLANES, sampled_plane
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Particles(StagedEffect, frozen=True, kw_only=True):
     """Rain, snow, sparks, dust, and stars laid out in depth order."""
-
-    # --- [SETTINGS]
 
     incandescence: Annotated[Unit, msgspec.Meta(description="Blackbody share of emitted color")] = 0.0
     direction: Annotated[Finite, bpy.types.NodeSocketFloatAngle, msgspec.Meta(description="Particle travel direction")] = -pi / 2.0
@@ -396,15 +394,13 @@ def swing(values: ArrayLike) -> float:
     return float(numpy.abs(2.0 * numpy.asarray(values, dtype=numpy.float64) - 1.0).max())
 
 
-# --- [INTERFACES] -----------------------------------------------------------------------
+# --- [COMPOSITION] ----------------------------------------------------------------------
 
 DEFAULTS: Final = Particles()
 POPULATION: Final = InterfacePanel.of(item_key(Particles.population), DEFAULTS.population, description="Particle layout, size, and edge")
 COVERAGE: Final = spectra(item_key(Particles.coverage), Tint(), "Scene-linear cover color by particle tone", Some(True))
 EMISSION: Final = emission(item_key(Particles.emission), Emission(), "Light a particle adds", Some(False))
 WIND: Final = bases(item_key(Particles.wind), DEFAULTS.wind, "Texture displacing each axis independently")
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
 
 particles: Final = CompositorEffect(
     Particles,

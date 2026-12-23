@@ -12,6 +12,28 @@ import pytest
 
 from rasm.blender_host.runner import collect_profile_faults, run_blender_pytest
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
+
+@pytest.fixture
+def child_program(tmp_path: Path) -> Callable[[str], str]:
+    """Supplies an executable that exercises the runner's child process contract without Blender."""
+    if sys.platform == "win32":
+        pytest.skip("The process launcher needs a POSIX executable shim")
+
+    def program(source: str, /) -> str:
+        script = tmp_path / "launcher.py"
+        script.write_text(source, encoding="utf-8")
+        launcher = tmp_path / "launcher"
+        launcher.write_text(f'#!/bin/sh\nexec {quote(sys.executable)} {quote(str(script))} "$@"\n', encoding="utf-8")
+        launcher.chmod(0o700)
+        return str(launcher)
+
+    return program
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_collect_profile_faults_catches_crashes_and_severe_logs_only(tmp_path: Path) -> None:
     """`collect_profile_faults` reports `.crash.txt` files and `severity_number` 17..24 records while ignoring INFO/WARN."""
@@ -60,23 +82,6 @@ def test_collect_profile_faults_leaves_symbolic_link_targets_alone(tmp_path: Pat
     assert not collect_profile_faults(profile, artifacts)
     assert (artifacts / "profile-logs" / "real.log").is_file()
     assert tuple(unrelated.iterdir()) == (external_log,)
-
-
-@pytest.fixture
-def child_program(tmp_path: Path) -> Callable[[str], str]:
-    """Supplies an executable that exercises the runner's child process contract without Blender."""
-    if sys.platform == "win32":
-        pytest.skip("The process launcher needs a POSIX executable shim")
-
-    def program(source: str, /) -> str:
-        script = tmp_path / "launcher.py"
-        script.write_text(source, encoding="utf-8")
-        launcher = tmp_path / "launcher"
-        launcher.write_text(f'#!/bin/sh\nexec {quote(sys.executable)} {quote(str(script))} "$@"\n', encoding="utf-8")
-        launcher.chmod(0o700)
-        return str(launcher)
-
-    return program
 
 
 def test_runner_preserves_process_status_and_diagnoses_invalid_verdict(tmp_path: Path, child_program: Callable[[str], str]) -> None:

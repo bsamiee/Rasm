@@ -32,6 +32,8 @@ from rasm.render_sessions.thumbnails.nodes import lighting_for
 from rasm.render_sessions.thumbnails.settings import NODE_EDITOR, NODE_PREVIEWS, NodePreviews
 from rasm.render_sessions.thumbnails.targets import Editor, PreviewTarget, RenderKind, targets
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def schedule_thumbnails(identity: Identity, context: bpy.types.Context, preview: PreviewScene, signal: Signal) -> Outcome[tuple[PreviewJob, ...]]:
     """Updates editor cells and returns render jobs for missing thumbnail textures."""
@@ -191,5 +193,7 @@ def schedule_thumbnails(identity: Identity, context: bpy.types.Context, preview:
         )
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

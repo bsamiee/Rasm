@@ -2,6 +2,8 @@
 
 import pytest
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("hosted", [False, True], ids=["standalone", "blender"])
 def test_ocio_config_selects_host_and_is_session_scoped(pytester: pytest.Pytester, *, hosted: bool) -> None:

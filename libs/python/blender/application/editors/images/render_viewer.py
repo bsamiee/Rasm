@@ -5,6 +5,8 @@ from expression import NOTHING, Option, option, try_downcast
 
 from rasm.datablocks.rna.paths import root_in
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def render_viewer(space: bpy.types.Space | None, /) -> Option[bpy.types.SpaceImageEditor]:
     """Returns the native image editor when Blender uses it as a Render Viewer."""
@@ -20,5 +22,7 @@ def editor_image(context: bpy.types.Context, /) -> Option[bpy.types.Image]:
     """Returns the image Blender displays for this editor and its selected render stage."""
     return root_in(bpy.types.SpaceImageEditor, context).bind(lambda space: option.of_optional(space.image))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["editor_image", "render_viewer", "render_viewer_image"]

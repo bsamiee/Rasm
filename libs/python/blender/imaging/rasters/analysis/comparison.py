@@ -23,6 +23,8 @@ from rasm.rasters.files.buffers import applied, checked, pixels
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Frozen, NonNegative
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Severity(IntEnum):
     """Comparison grade in severity order."""
@@ -160,6 +162,9 @@ class Comparison(Frozen, frozen=True, kw_only=True, eq=False):
         return max((bar.graded(self.measures) for bar in bars), default=Severity.PASS)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def nrmse(reference: NDArray[numpy.float32], test: NDArray[numpy.float32]) -> float:
     """Computes Euclidean-normalized root-mean-square error between equal-shape planes."""
     diff = test.astype(numpy.float64) - reference.astype(numpy.float64)
@@ -201,5 +206,7 @@ def flipped(reference: NDArray[numpy.float32], test: NDArray[numpy.float32], bui
     peak = max(float(numpy.nanmax(plane @ luminance, initial=GRAY)) for plane in (first, second)) if high_range else GRAY
     return checked(OpenImageIO.ImageBufAlgo.FLIP_diff(OpenImageIO.ImageBuf(first), OpenImageIO.ImageBuf(second), hdr=int(high_range), maxluminance=peak, medianluminance=GRAY)).bind(pixels)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Comparison", "DifferencePlate", "Metric", "Severity", "Threshold", "box_ssim", "nrmse"]

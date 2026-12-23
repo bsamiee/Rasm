@@ -32,6 +32,8 @@ from rasm.render_sessions.capture.frames import COMBINED, combined_channels
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class EnginePass(msgspec.Struct, frozen=True, kw_only=True):
     """Render pass with channel count from `chanid` length."""
@@ -102,8 +104,6 @@ class Tile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 class Engine(msgspec.Struct, frozen=True, kw_only=True):
     """Render engine with explicit native flag overrides and callbacks, labeled by its key."""
 
-    # --- [STATE]
-
     combined: ClassVar[EnginePass] = EnginePass(name=COMBINED, chanid="RGBA")
     vector: ClassVar[EnginePass] = EnginePass(name="Vector", chanid="XYZW")
     uv: ClassVar[EnginePass] = EnginePass(name="UV", chanid="UVA")
@@ -118,8 +118,6 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
     view_draw: Option[Callable[[bpy.types.RenderEngine, bpy.types.Context, bpy.types.Depsgraph], Outcome[None]]] = NOTHING
     bake: Option[Callable[[bpy.types.RenderEngine, bpy.types.Depsgraph, bpy.types.Object, "rna_enums.BakePassTypeItems", int, int, int], Outcome[None]]] = NOTHING
     compat_engines: frozenset[str] = frozenset()
-
-    # --- [CALLBACKS]
 
     def built(self, identity: Identity) -> type[bpy.types.RenderEngine]:
         """Builds `RenderEngine` subclass from callback bodies."""
@@ -179,8 +177,6 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
         }
         return type(name, (bpy.types.RenderEngine,), namespace)
 
-    # --- [REGISTRATION]
-
     @classmethod
     @contextmanager
     def replayed(cls, identity: Identity, key: Key, tiles: Callable[[bpy.types.Scene, bpy.types.ViewLayer], Outcome[tuple[Tile, ...]]]) -> Generator[Outcome[str]]:
@@ -224,6 +220,9 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
         """Acquires engine class, then `COMPAT_ENGINES` memberships."""
         engine = self.built(identity)
         return engine, (Tier.INTERFACE, self.joined(engine.bl_idname))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def write_tile(engine: bpy.types.RenderEngine, canvas: bpy.types.RenderResult, layer: str, tile: Tile, /) -> Outcome[int]:
@@ -294,5 +293,7 @@ def engined[T](sources: tuple[bpy.types.Scene, ...], engine: str, body: Callable
         restored = accumulated(assigned(render, {member: prior}) for render, prior in held)
     return paired(answer, restored).map(fst)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Engine", "EnginePass", "Tile", "engined"]

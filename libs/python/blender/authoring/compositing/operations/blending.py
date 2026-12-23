@@ -24,7 +24,7 @@ from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.records.faults import Outcome
 
-# --- [BLEND MODES] ---------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 BLEND: Final[Key] = "blend"
 MASKS_KEY: Final[Key] = "masks"
@@ -36,6 +36,8 @@ OPACITY: Final = Socket(key="opacity", kind=bpy.types.NodeSocketFloatFactor, des
 MIX_BASE: Final = Socket(key="base", kind=bpy.types.NodeSocketColor)
 MIX_RESULT: Final = Socket(key="result", kind=bpy.types.NodeSocketColor)
 MIX_WEIGHT: Final = msgspec.structs.replace(OPACITY, key="weight")
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Blend(msgspec.Struct, frozen=True, kw_only=True):
@@ -52,6 +54,9 @@ class Blend(msgspec.Struct, frozen=True, kw_only=True):
     def panel(self) -> InterfacePanel:
         """Blend panel of an entry group, its items keyed under `BLEND`."""
         return InterfacePanel.of(BLEND, self.interface)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def photoshop(name: str) -> psdtags.PsdBlendMode:
@@ -99,5 +104,7 @@ def blended(blend: Blend, base: Term, result: Expr, frame: tuple[Expr, Term, Ter
         .bind(lambda weighted: mixed_back(BLEND, base, result, group_input(item_key(BLEND, MODE.key)), weighted))
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["BLEND", "OPACITY", "Blend", "blended", "mixed_back", "photoshop"]

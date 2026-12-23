@@ -52,3 +52,8 @@ def refused(outcome: Outcome[object], reason: StrEnum, /, *, subject: str | None
             actual = f"got Ok({value!r})"
     expected = f"{_refusal_label(reason, subject)}{f' caused by {cause}' if cause is not None else ''}"
     pytest.fail(f"Expected refusal {expected}, {actual}", pytrace=False)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["raised", "refused", "settled"]

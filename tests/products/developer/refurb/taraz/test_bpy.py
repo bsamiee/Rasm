@@ -7,7 +7,7 @@ from refurb_taraz.bpy_collections import ErrorCollectionTypeTest
 from refurb_taraz.bpy_enum_items import ErrorEnumItemWithoutValue
 from refurb_taraz.bpy_listeners import ErrorUnreleasedListener
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 RULES = (ErrorCollectionTypeTest, ErrorEnumItemWithoutValue, ErrorUnreleasedListener)
 CASES = frozendict(
@@ -64,7 +64,7 @@ CASES = frozendict(
     """),
 )
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("version", ["3.13"], scope="module")

@@ -31,6 +31,8 @@ from rasm.render_jobs.queues.progress import Ending, observed, Progress
 from rasm.render_jobs.workers.commands import HostCommands, RunCommand
 from rasm.render_jobs.workers.processes import signal_group
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class PowerOff(msgspec.Struct, frozen=True, kw_only=True):
     """Action supplied by the caller for a successfully completed run."""
@@ -100,6 +102,9 @@ class Run(Case, frozen=True, kw_only=True):
     def progress(self, queue: RenderQueue, host: HostCommands, /) -> RecordFile[Progress]:
         """Returns the durable frame receipt where this run's supervisor writes it."""
         return host.beside(self.queue).files.progress(queue.stem)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def supervise(
@@ -226,5 +231,7 @@ def worked[T](run: Run, queue: RenderQueue, host: HostCommands, operation: Calla
                 lambda _: leased(host.files.lease(stem, worker=True), lambda: records.read().filter_with(lambda progress: progress.control == control, lambda _: unelected).bind(watched))
             )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["LocalMachine", "PowerOff", "Run", "supervise", "worked"]

@@ -7,13 +7,13 @@ import msgspec
 
 from rasm.nodes.expressions.terms import Expr, math, Scalar, Term
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Factor = Annotated[Scalar, bpy.types.NodeSocketFloatFactor]
-
-
 type Ior = Annotated[Scalar, msgspec.Meta(ge=1.0, le=3.0)]
-
-
 type Color = Annotated[Term, bpy.types.NodeSocketColor]
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def value_or[T](value: T | None, default: T, /) -> T:
@@ -44,5 +44,7 @@ def unit_factor(value: Term, /) -> Expr | float:
     """Restricts a factor to its physical interval."""
     return min(1.0, max(0.0, value)) if isinstance(value, int | float) else math("MULTIPLY", value, 1.0, clamp=True)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Color", "Factor", "Ior", "product", "unit_factor"]

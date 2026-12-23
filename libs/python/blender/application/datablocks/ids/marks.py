@@ -17,17 +17,9 @@ from rasm.datablocks.rna.values import converted_value, custom_read
 from rasm.records.faults import Fault, Outcome
 from rasm.records.stores import ContentHash
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Key = Annotated[str, msgspec.Meta(pattern=r"\A[a-z][a-z0-9]*(?:_[a-z0-9]+)*\Z")]
-
-
-def prefix(namespace: str, /) -> str:
-    """Returns the prefix of a namespace's declared property identifiers."""
-    return f"{namespace.lower()}_"
-
-
-def identifier(namespace: str, key: Key, /) -> str:
-    """Returns the stable property identifier within a namespace."""
-    return f"{prefix(namespace)}{key}"
 
 
 class Mark(msgspec.Struct, frozen=True, kw_only=True):
@@ -55,6 +47,19 @@ class Mark(msgspec.Struct, frozen=True, kw_only=True):
         return catch(holder.__setitem__, exception=TypeError)(namespace, fields).map_error(partial(Fault.of, HostReason.REFUSED, namespace))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def prefix(namespace: str, /) -> str:
+    """Returns the prefix of a namespace's declared property identifiers."""
+    return f"{namespace.lower()}_"
+
+
+def identifier(namespace: str, key: Key, /) -> str:
+    """Returns the stable property identifier within a namespace."""
+    return f"{prefix(namespace)}{key}"
+
+
 def mark_field[V](held: idprop.types.IDPropertyGroup, name: str, kind: TypeForm[V], /) -> Option[V]:
     """Returns a stored mark field as kind, Nothing for an absent or invalid field."""
     value: object = held.get(name)
@@ -65,5 +70,7 @@ def local_marks[T: bpy.types.ID](data: bpy.types.BlendData, namespace: str, kind
     """Yields marked local blocks of kind in collection order."""
     return ((block, mark) for block in getattr(data, collection_name(kind)) if isinstance(block, kind) and block.library is None for mark in Mark.read(namespace, block).to_list())
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Key", "Mark", "identifier", "local_marks", "prefix"]

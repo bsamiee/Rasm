@@ -23,7 +23,7 @@ lazy from ..faces.names import Form, GlyphName
 lazy from ..outlines import measure, paths
 lazy from ..shaping.runs import Binary
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Marks(measures.Rule, frozen=True, kw_only=True):
@@ -231,8 +231,6 @@ class WordSigns(measures.Rule, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [TARGETS]
-
 
 def _targets(source: Source, joinings: Joinings, codes: Collection[int], /) -> tuple[tuple[Glyph, int], ...]:
     """Drawn glyph of each requested code point once, blank where the face lacks it, with its canonical code over the lowest requested alias."""
@@ -242,9 +240,6 @@ def _targets(source: Source, joinings: Joinings, codes: Collection[int], /) -> t
         for key, code in sorted(lowest.items(), key=lambda row: row[1])
         for glyph in (source.drawn(key) if key in source.named else measures.made(joinings, GlyphName(stem=(code,)), 0.0),)
     )
-
-
-# --- [SHAPES]
 
 
 def _fit(contours: tuple[tuple[Point, ...], ...], scale: Callable[[paths.Box], float], /) -> tuple[tuple[Point, ...], ...]:

@@ -34,6 +34,8 @@ from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.render_outputs.files.nodes import FileItem, FileItems
 from rasm.render_sessions.capture.files import exr_format, file_output
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Readback(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Associated compositor output and value samples from covered pixels."""
@@ -50,6 +52,9 @@ class Readback(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def formed(self, view: DisplayView, config: PyOpenColorIO.Config) -> Outcome[Self]:
         """Applies a display view to the captured pixels."""
         return view.image(config, self.plane, self.colorspace).map(lambda image: msgspec.structs.replace(self, plane=image.pixels, colorspace=image.colorspace))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def capture(identity: Identity, render: Callable[[bpy.types.Scene], Outcome[object]], scene: bpy.types.Scene, /, *, size: tuple[int, int], value: Option[str]) -> Outcome[Readback]:
@@ -99,5 +104,7 @@ def _covered(samples: NDArray[numpy.float32], coverage: NDArray[numpy.float32], 
     mask = alpha > 0.5
     return Some(samples[..., 0][mask] / alpha[mask])
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Readback", "capture"]

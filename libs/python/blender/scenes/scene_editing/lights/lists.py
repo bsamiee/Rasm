@@ -35,6 +35,8 @@ from rasm.scene_editing.lights.emitters import emitters, emitting, objects_in, s
 from rasm.scene_editing.lights.photometry import TEMPERATURE
 from rasm.scene_editing.objects.selection import active_object
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Bulk(bpy.types.PropertyGroup):
     """Multiplier on power and emission of emitters in scope, with optional blackbody temperature and exposure offset."""
@@ -100,6 +102,9 @@ class LightList(msgspec.Struct, frozen=True, kw_only=True):
                 OperatorButton(target=emissives_select),
             ),
         )
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def picked(chosen_items: frozenset[bpy.types.Object], view_layer: bpy.types.ViewLayer) -> Outcome[None]:
@@ -169,5 +174,7 @@ def emissives_select(call: Call[Emissives]) -> Outcome[Answer]:
         chosen(call.properties),
     ).map(lambda _: Done())
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Bulk", "LightList", "light_bulk", "light_solo", "light_unsolo"]

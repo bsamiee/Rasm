@@ -27,6 +27,13 @@ from rasm.records.fields import label
 from rasm.records.trees import Reparametrized, transfer
 from rasm.render_outputs.view_layers.selection import layer_of
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+KEY: Final[Key] = "render_sets"
+OWNERSHIP: Final = Ownership(kind=bpy.types.Scene, key="render_set", saved=Saved.ALWAYS, single=False)
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Owner = bpy.types.Scene | bpy.types.ViewLayer
 
 
@@ -35,10 +42,6 @@ class Form(Enum):
 
     LAYERS = auto()
     COPIES = auto()
-
-
-KEY: Final[Key] = "render_sets"
-OWNERSHIP: Final = Ownership(kind=bpy.types.Scene, key="render_set", saved=Saved.ALWAYS, single=False)
 
 
 class Sets(bpy.types.PropertyGroup):
@@ -80,8 +83,6 @@ class Category(msgspec.Struct, frozen=True, kw_only=True):
 
 class Members(msgspec.Struct, frozen=True, kw_only=True):
     """Stores and resolved descriptors every set operation reads."""
-
-    # --- [STATE]
 
     identity: Identity
     sets: Attached[Sets]
@@ -206,5 +207,7 @@ class MemberScope(msgspec.Struct, frozen=True, kw_only=True):
             )
         )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["KEY", "Category", "Form", "Members", "Membership", "Owner", "SceneMembership", "Sets"]

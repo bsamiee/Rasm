@@ -14,7 +14,7 @@ from rasm.typography.outlines.measure import perimeter
 from rasm.typography.outlines.paths import area, groups, offset, union
 from rasm.typography.shaping.runs import Binary
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _ELL = ((Point(x=0.0, y=0.0), Point(x=240.0, y=0.0), Point(x=240.0, y=80.0), Point(x=90.0, y=80.0), Point(x=90.0, y=320.0), Point(x=0.0, y=320.0)),)
 _ELL_AREA = 240.0 * 80.0 + 90.0 * 240.0
@@ -23,9 +23,7 @@ _COORD = strategies.floats(min_value=-200.0, max_value=200.0, allow_nan=False)
 _EXTENT = strategies.floats(min_value=20.0, max_value=200.0, allow_nan=False)
 _RECTANGLE = strategies.tuples(_COORD, _COORD, _EXTENT, _EXTENT)
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [SHAPES]
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 def _rect(xmin: float, ymin: float, xmax: float, ymax: float, /) -> tuple[tuple[Point, ...], ...]:
@@ -36,7 +34,85 @@ def _mapped(outline: tuple[tuple[Point, ...], ...], matrix: Transform, /) -> tup
     return tuple(tuple(Point(x=x, y=y, on=point.on) for (x, y), point in zip(matrix.transformPoints(tuple((point.x, point.y) for point in contour)), contour, strict=True)) for contour in outline)
 
 
-# --- [REGRESSIONS]
+@pytest.fixture(scope="module")
+def glyphs() -> tuple[tuple[tuple[Point, ...], ...], ...]:
+    """Returns the outline of every probe glyph that fills any area, drawn outside the budgets that read it."""
+    binary = Binary(data=probe_font(22, with_features=True)[0])
+    return tuple(outline for name in binary.order if (outline := binary.outline(name)) and area(outline) > 0)
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [BOOLEANS]
+
+
+def test_union_of_near_coincident_seam_parts_keeps_both() -> None:
+    """Two Mohreh Italic seam strips sharing an edge within a hundredth of a unit, whose unsnapped union kept 1628 of their 5797 square units."""
+    first = (
+        (
+            Point(x=9066.6669921875, y=258.0),
+            Point(x=9066.6669921875, y=-0.0036072274670004845),
+            Point(x=9067.3310546875, y=0.0, on=False),
+            Point(x=9068.0, y=0.0),
+            Point(x=9088.0, y=0.0),
+            Point(x=9088.0, y=258.0),
+        ),
+    )
+    second = (
+        (
+            Point(x=9066.6669921875, y=313.0),
+            Point(x=9066.6669921875, y=-1.1368683772161603e-13),
+            Point(x=9072.0, y=0.0),
+            Point(x=9072.0, y=197.0),
+            Point(x=9088.0, y=152.6056365966797),
+            Point(x=9088.0, y=258.0),
+            Point(x=9072.0, y=258.0),
+            Point(x=9072.0, y=313.0),
+        ),
+    )
+    assert area(union(first, second)) == pytest.approx(5797.0, abs=2.0)
+
+
+@given(
+    sx=strategies.floats(min_value=0.35, max_value=2.5, allow_nan=False),
+    sy=strategies.floats(min_value=0.35, max_value=2.5, allow_nan=False),
+    shear=strategies.floats(min_value=-1.0, max_value=1.0, allow_nan=False),
+    angle=strategies.floats(min_value=-math.pi, max_value=math.pi, allow_nan=False),
+    reflect=strategies.sampled_from((-1.0, 1.0)),
+    dx=strategies.floats(min_value=-500.0, max_value=500.0, allow_nan=False),
+    dy=strategies.floats(min_value=-500.0, max_value=500.0, allow_nan=False),
+)
+def test_area_scales_by_affine_determinant_and_union_normalizes_winding(sx: float, sy: float, shear: float, angle: float, reflect: float, dx: float, dy: float) -> None:
+    """Affine maps scale filled area by `|det(M)|` regardless of reflection, and `union` normalizes reflected contours to counter-clockwise winding."""
+    cos_a, sin_a = math.cos(angle), math.sin(angle)
+    matrix = Transform(reflect * sx * cos_a, reflect * sx * sin_a, -sy * sin_a + shear * cos_a, sy * cos_a + shear * sin_a, dx, dy)
+    det = matrix.xx * matrix.yy - matrix.xy * matrix.yx
+    mapped = _mapped(_ELL, matrix)
+    assert area(mapped) == pytest.approx(abs(det) * _ELL_AREA, rel=1e-3, abs=2.0)
+    normalized = union(mapped)
+    assert area(normalized) == pytest.approx(abs(det) * _ELL_AREA, rel=1e-3, abs=2.0)
+    assert all(math.fsum(a.x * b.y - a.y * b.x for a, b in pairwise((*contour, contour[0]))) > 0 for contour in normalized)
+
+
+@given(a=_RECTANGLE, b=_RECTANGLE)
+def test_union_satisfies_inclusion_exclusion_and_commutativity_for_rectangles(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> None:
+    """`union` is commutative, idempotent, and satisfies `A(a U b) + A(a & b) == A(a) + A(b)` against analytic rectangular overlap."""
+    (ax, ay, aw, ah), (bx, by, bw, bh) = a, b
+    first, second = _rect(ax, ay, ax + aw, ay + ah), _rect(bx, by, bx + bw, by + bh)
+    overlap = max(0.0, min(ax + aw, bx + bw) - max(ax, bx)) * max(0.0, min(ay + ah, by + bh) - max(ay, by))
+    joined = union(first, second)
+    assert area(joined) == pytest.approx(area(union(second, first)), abs=1.0)
+    assert area(union(joined, joined)) == pytest.approx(area(joined), abs=1.0)
+    assert area(joined) + overlap == pytest.approx(aw * ah + bw * bh, rel=1e-3, abs=2.0)
+
+
+@pytest.mark.limit_memory("8 MB")
+def test_repeated_glyph_grouping_stays_within_memory_budget(glyphs: tuple[tuple[tuple[Point, ...], ...], ...]) -> None:
+    """Repeated grouping fills every probe glyph within the peak memory budget."""
+    assert all(map(groups, chain.from_iterable(repeat(glyphs, 20))))
+
+
+# --- [OFFSETS]
 
 
 def test_offset_grows_an_outline_whose_raw_rim_refuses_the_boolean() -> None:
@@ -82,69 +158,6 @@ def test_offset_grows_an_outline_whose_raw_rim_refuses_the_boolean() -> None:
     assert area(grown) > area(outline)
 
 
-def test_union_of_near_coincident_seam_parts_keeps_both() -> None:
-    """Two Mohreh Italic seam strips sharing an edge within a hundredth of a unit, whose unsnapped union kept 1628 of their 5797 square units."""
-    first = (
-        (
-            Point(x=9066.6669921875, y=258.0),
-            Point(x=9066.6669921875, y=-0.0036072274670004845),
-            Point(x=9067.3310546875, y=0.0, on=False),
-            Point(x=9068.0, y=0.0),
-            Point(x=9088.0, y=0.0),
-            Point(x=9088.0, y=258.0),
-        ),
-    )
-    second = (
-        (
-            Point(x=9066.6669921875, y=313.0),
-            Point(x=9066.6669921875, y=-1.1368683772161603e-13),
-            Point(x=9072.0, y=0.0),
-            Point(x=9072.0, y=197.0),
-            Point(x=9088.0, y=152.6056365966797),
-            Point(x=9088.0, y=258.0),
-            Point(x=9072.0, y=258.0),
-            Point(x=9072.0, y=313.0),
-        ),
-    )
-    assert area(union(first, second)) == pytest.approx(5797.0, abs=2.0)
-
-
-# --- [INVARIANTS]
-
-
-@given(
-    sx=strategies.floats(min_value=0.35, max_value=2.5, allow_nan=False),
-    sy=strategies.floats(min_value=0.35, max_value=2.5, allow_nan=False),
-    shear=strategies.floats(min_value=-1.0, max_value=1.0, allow_nan=False),
-    angle=strategies.floats(min_value=-math.pi, max_value=math.pi, allow_nan=False),
-    reflect=strategies.sampled_from((-1.0, 1.0)),
-    dx=strategies.floats(min_value=-500.0, max_value=500.0, allow_nan=False),
-    dy=strategies.floats(min_value=-500.0, max_value=500.0, allow_nan=False),
-)
-def test_area_scales_by_affine_determinant_and_union_normalizes_winding(sx: float, sy: float, shear: float, angle: float, reflect: float, dx: float, dy: float) -> None:
-    """Affine maps scale filled area by `|det(M)|` regardless of reflection, and `union` normalizes reflected contours to counter-clockwise winding."""
-    cos_a, sin_a = math.cos(angle), math.sin(angle)
-    matrix = Transform(reflect * sx * cos_a, reflect * sx * sin_a, -sy * sin_a + shear * cos_a, sy * cos_a + shear * sin_a, dx, dy)
-    det = matrix.xx * matrix.yy - matrix.xy * matrix.yx
-    mapped = _mapped(_ELL, matrix)
-    assert area(mapped) == pytest.approx(abs(det) * _ELL_AREA, rel=1e-3, abs=2.0)
-    normalized = union(mapped)
-    assert area(normalized) == pytest.approx(abs(det) * _ELL_AREA, rel=1e-3, abs=2.0)
-    assert all(math.fsum(a.x * b.y - a.y * b.x for a, b in pairwise((*contour, contour[0]))) > 0 for contour in normalized)
-
-
-@given(a=_RECTANGLE, b=_RECTANGLE)
-def test_union_satisfies_inclusion_exclusion_and_commutativity_for_rectangles(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> None:
-    """`union` is commutative, idempotent, and satisfies `A(a U b) + A(a & b) == A(a) + A(b)` against analytic rectangular overlap."""
-    (ax, ay, aw, ah), (bx, by, bw, bh) = a, b
-    first, second = _rect(ax, ay, ax + aw, ay + ah), _rect(bx, by, bx + bw, by + bh)
-    overlap = max(0.0, min(ax + aw, bx + bw) - max(ax, bx)) * max(0.0, min(ay + ah, by + bh) - max(ay, by))
-    joined = union(first, second)
-    assert area(joined) == pytest.approx(area(union(second, first)), abs=1.0)
-    assert area(union(joined, joined)) == pytest.approx(area(joined), abs=1.0)
-    assert area(joined) + overlap == pytest.approx(aw * ah + bw * bh, rel=1e-3, abs=2.0)
-
-
 @given(
     width=strategies.floats(min_value=60.0, max_value=300.0, allow_nan=False),
     height=strategies.floats(min_value=60.0, max_value=300.0, allow_nan=False),
@@ -176,19 +189,3 @@ def test_offset_zero_and_float32_underflow_preserve_shape(distance: float) -> No
 def test_offset_full_erosion_empties_outline() -> None:
     """Eroding past half the shorter side empties the rectangle."""
     assert not offset(_rect(10.0, 20.0, 90.0, 180.0), -45.0)
-
-
-# --- [MEMORY]
-
-
-@pytest.fixture(scope="module")
-def glyphs() -> tuple[tuple[tuple[Point, ...], ...], ...]:
-    """Returns the outline of every probe glyph that fills any area, drawn outside the budgets that read it."""
-    binary = Binary(data=probe_font(22, with_features=True)[0])
-    return tuple(outline for name in binary.order if (outline := binary.outline(name)) and area(outline) > 0)
-
-
-@pytest.mark.limit_memory("8 MB")
-def test_repeated_glyph_grouping_stays_within_memory_budget(glyphs: tuple[tuple[tuple[Point, ...], ...], ...]) -> None:
-    """Repeated grouping fills every probe glyph within the peak memory budget."""
-    assert all(map(groups, chain.from_iterable(repeat(glyphs, 20))))

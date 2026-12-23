@@ -17,6 +17,8 @@ from rasm.nodes.geometry.zones import simulation_zone
 from rasm.nodes.graphs.groups import grouped
 from rasm.nodes.interfaces.zones import SocketItem
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def simulate(geometry: Expr, advance: Callable[[Expr, Expr, Expr], Expr], /, *, start_time: Scalar = 0.0) -> Expr:
     """Cache a transport advance over Blender's frame intervals.
@@ -350,5 +352,7 @@ def transport(
     )
     return together(discharged, result["Events"])
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["simulate", "transport"]

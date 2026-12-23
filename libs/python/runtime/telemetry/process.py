@@ -35,6 +35,8 @@ from .entries import logger, PROCESSORS, unhandled
 from .export import detected
 from .settings import LogSettings
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 _SDK_NAMESPACE = trace.__name__.partition(".")[0]
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

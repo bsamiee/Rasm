@@ -28,9 +28,10 @@ from rasm.records.faults import accumulated, Outcome
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
 
-type Refresh = tuple[type[Struct] | Attachment[bpy.types.PropertyGroup], str] | HandlerRefresh | Signal
 type DrawCallback = Callable[[Option[tuple[int, int]]], None]
+type Refresh = tuple[type[Struct] | Attachment[bpy.types.PropertyGroup], str] | HandlerRefresh | Signal
 
 
 class HandlerRefresh(msgspec.Struct, frozen=True, kw_only=True):
@@ -39,6 +40,34 @@ class HandlerRefresh(msgspec.Struct, frozen=True, kw_only=True):
     handlers: Handlers
     ids: tuple[type[bpy.types.ID], ...] = ()
     changes: Option[Change] = NOTHING
+
+
+class Signal:
+    """Main-thread refresh source tagging only regions matching subscribed drawings or an optional `AreaQuery`."""
+
+    __slots__ = ("area", "refreshes", "region")
+
+    def __init__(self, *, area: Option[AreaQuery] = NOTHING, region: "Option[rna_enums.RegionTypeItems]" = NOTHING) -> None:
+        """Follows no drawing yet, with optional direct `AreaQuery` and `region` targeting."""
+        self.area = area
+        self.region = region
+        self.refreshes: list[Callable[[], Outcome[None]]] = []
+
+    @contextmanager
+    def followed(self, refresh: Callable[[], Outcome[None]]) -> Generator[Outcome[None]]:
+        """Holds drawing refresh until release."""
+        self.refreshes.append(refresh)
+        try:
+            yield Ok(None)
+        finally:
+            self.refreshes.remove(refresh)
+
+    def fired(self, *, changed: bool = True, refresh_popup: bool = False) -> Outcome[None]:
+        """Tags only matching regions via `Region.tag_redraw()` (and active `region_popup.tag_refresh_ui()` when requested)."""
+        if not changed:
+            return Ok(None)
+        invalidate(self.area, self.region, refresh_popup=refresh_popup)
+        return accumulated(refresh() for refresh in tuple(self.refreshes)).map(lambda _: None)
 
 
 class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
@@ -100,32 +129,7 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
         return (*held, (Tier.DRAW_HANDLERS, native))
 
 
-class Signal:
-    """Main-thread refresh source tagging only regions matching subscribed drawings or an optional `AreaQuery`."""
-
-    __slots__ = ("area", "refreshes", "region")
-
-    def __init__(self, *, area: Option[AreaQuery] = NOTHING, region: "Option[rna_enums.RegionTypeItems]" = NOTHING) -> None:
-        """Follows no drawing yet, with optional direct `AreaQuery` and `region` targeting."""
-        self.area = area
-        self.region = region
-        self.refreshes: list[Callable[[], Outcome[None]]] = []
-
-    @contextmanager
-    def followed(self, refresh: Callable[[], Outcome[None]]) -> Generator[Outcome[None]]:
-        """Holds drawing refresh until release."""
-        self.refreshes.append(refresh)
-        try:
-            yield Ok(None)
-        finally:
-            self.refreshes.remove(refresh)
-
-    def fired(self, *, changed: bool = True, refresh_popup: bool = False) -> Outcome[None]:
-        """Tags only matching regions via `Region.tag_redraw()` (and active `region_popup.tag_refresh_ui()` when requested)."""
-        if not changed:
-            return Ok(None)
-        invalidate(self.area, self.region, refresh_popup=refresh_popup)
-        return accumulated(refresh() for refresh in tuple(self.refreshes)).map(lambda _: None)
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def invalidate(area: Option[AreaQuery], region: "Option[rna_enums.RegionTypeItems]", *, refresh_popup: bool = False) -> None:
@@ -177,5 +181,7 @@ def refreshing(identity: Identity, refreshes: tuple[Refresh, ...], refreshed: Ca
     attachments = tuple(source[0] for source in refreshes if isinstance(source, tuple) and isinstance(source[0], Attachment))
     return (*attachments, (Tier.DRAW_HANDLERS, opened()))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["DrawCallback", "HandlerRefresh", "Overlay", "Refresh", "Signal", "draw_handler", "refreshing", "scrub_playhead"]

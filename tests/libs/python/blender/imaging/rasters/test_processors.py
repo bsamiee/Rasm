@@ -17,7 +17,9 @@ from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
-# --- [DISPLAY_VIEW]
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [DISPLAY_VIEWS]
 
 
 def test_display_view_encoding_data_and_inverse_gamma_boundaries(ocio_config: PyOpenColorIO.Config, raw_display_config: PyOpenColorIO.Config) -> None:
@@ -53,28 +55,45 @@ def test_display_view_exposure_gamma_and_image_tagging(ocio_config: PyOpenColorI
     numpy.testing.assert_array_equal(img.pixels[..., 3], half[..., 3])
 
 
-# --- [LIN_TO_LOG]
+def test_working_space_interop_id_and_display_view_white_balance_and_curve_lut(ocio_config: PyOpenColorIO.Config) -> None:
+    """WorkingSpace resolves by OCIO 2.5 interop_id first; DisplayView applies curves and Bradford white balance before exposure."""
+    aces = WorkingSpace(name="NonExistentAlias", interop_id="lin_ap1_scene")
+    assert settled(aces.resolved(ocio_config)).getName() == "ACEScg"
+    numpy.testing.assert_allclose(settled(luma(ocio_config, aces)), [0.26767218, 0.67433999, 0.05798783], atol=5e-4)
+
+    rec2020 = WorkingSpace(name="NonExistentAlias", interop_id="lin_rec2020_scene")
+    numpy.testing.assert_allclose(settled(luma(ocio_config, rec2020)), [0.26270021, 0.67799807, 0.05930172], atol=5e-4)
+
+    plane = numpy.full((2, 2, 3), (0.18, 0.18, 0.18), dtype=numpy.float32)
+    display = "sRGB - Display"
+    view = partial(DisplayView, display=display, view="Un-tone-mapped")
+    base, warm = view(), view(white_balance=WhitePoint(temperature=3200.0))
+    lut = numpy.linspace(0.0, 0.5, 65, dtype=numpy.float32)
+    curved, copied = view(curve_lut=lut), view(curve_lut=lut.copy())
+    assert curved == copied
+    assert hash(curved) == hash(copied)
+
+    out_base = settled(base.form(ocio_config, plane, working=aces))
+    out_warm = settled(warm.form(ocio_config, plane, working=aces))
+    out_curved = settled(curved.form(ocio_config, plane, working=aces))
+    assert float(out_warm[0, 0, 2]) > float(out_warm[0, 0, 0])
+    assert float(out_curved.mean()) < float(out_base.mean())
+
+    identity_lut = numpy.linspace(0.0, 1.0, 65, dtype=numpy.float32)
+    hdr_ramp = numpy.array([[[0.18, 0.18, 0.18], [1.0, 1.0, 1.0], [4.0, 4.0, 4.0], [16.0, 16.0, 16.0]]], dtype=numpy.float32)
+    aces_view = partial(DisplayView, display=display, view="ACES 2.0 - SDR 100 nits (Rec.709)")
+    numpy.testing.assert_allclose(settled(aces_view(curve_lut=identity_lut).form(ocio_config, hdr_ramp, working=aces)), settled(aces_view().form(ocio_config, hdr_ramp, working=aces)), atol=1e-5)
+
+    quad_lut = numpy.linspace(0.0, 1.0, 257, dtype=numpy.float32) ** numpy.float32(2.0)
+    curved_then_exposed = view(exposure=1.0, curve_lut=quad_lut)
+    twice_curve = view(curve_lut=2.0 * quad_lut)
+    numpy.testing.assert_allclose(settled(curved_then_exposed.form(ocio_config, plane, working=aces)), settled(twice_curve.form(ocio_config, plane, working=aces)), atol=1e-4)
+
+    bad_lut = view(curve_lut=numpy.array([0.0], dtype=numpy.float32))
+    assert len(refused(bad_lut.processor(ocio_config, working=aces), RasterReason.SHAPE_MISMATCH)) == 1
 
 
-def test_lin_to_log_pins_scene_gray_to_zero_and_is_c1_continuous_at_break() -> None:
-    """GRADING_LIN log transform maps GRAY to 0 stops, tracks log2 above break, and is C1 across linSideBreak."""
-    config = PyOpenColorIO.Config.CreateRaw()
-    transform = lin_to_log()
-    probes = numpy.array([[GRAY, GRAY * 2.0, GRAY * 8.0]], dtype=numpy.float32)
-    out = settled(converted(config, transform, probes))
-    numpy.testing.assert_allclose(out[0], [0.0, 1.0, 3.0], atol=2e-3)
-
-    br = transform.getLinSideBreakValue()[0]
-    h = 1e-5
-    seam = numpy.array([[br - 2 * h, br - h, br], [br, br + h, br + 2 * h]], dtype=numpy.float32)
-    vals = settled(converted(config, transform, seam))
-    assert vals[0, 2] == pytest.approx(vals[1, 0], abs=1e-6)
-    left_slope = float((vals[0, 2] - vals[0, 1]) / h)
-    right_slope = float((vals[1, 1] - vals[1, 0]) / h)
-    assert left_slope == pytest.approx(right_slope, rel=2e-2)
-
-
-# --- [BASIS_AND_CONVERSIONS]
+# --- [COLOR_SPACES]
 
 
 def test_basis_and_luma_match_bt709_and_reject_nonlinear_offset_and_bad_primaries(ocio_config: PyOpenColorIO.Config, display_interchange_config: PyOpenColorIO.Config) -> None:
@@ -136,42 +155,25 @@ def test_captured_scene_source_converted_image_bracketed_and_hdr_pq_flags(ocio_c
     assert [(hdr(space), pq(space)) for space in spaces] == [(False, False), (True, True)]
 
 
-def test_working_space_interop_id_and_display_view_white_balance_and_curve_lut(ocio_config: PyOpenColorIO.Config) -> None:
-    """WorkingSpace resolves by OCIO 2.5 interop_id first; DisplayView applies curves and Bradford white balance before exposure."""
-    aces = WorkingSpace(name="NonExistentAlias", interop_id="lin_ap1_scene")
-    assert settled(aces.resolved(ocio_config)).getName() == "ACEScg"
-    numpy.testing.assert_allclose(settled(luma(ocio_config, aces)), [0.26767218, 0.67433999, 0.05798783], atol=5e-4)
+# --- [TRANSFORMS]
 
-    rec2020 = WorkingSpace(name="NonExistentAlias", interop_id="lin_rec2020_scene")
-    numpy.testing.assert_allclose(settled(luma(ocio_config, rec2020)), [0.26270021, 0.67799807, 0.05930172], atol=5e-4)
 
-    plane = numpy.full((2, 2, 3), (0.18, 0.18, 0.18), dtype=numpy.float32)
-    display = "sRGB - Display"
-    view = partial(DisplayView, display=display, view="Un-tone-mapped")
-    base, warm = view(), view(white_balance=WhitePoint(temperature=3200.0))
-    lut = numpy.linspace(0.0, 0.5, 65, dtype=numpy.float32)
-    curved, copied = view(curve_lut=lut), view(curve_lut=lut.copy())
-    assert curved == copied
-    assert hash(curved) == hash(copied)
+def test_lin_to_log_pins_scene_gray_to_zero_and_is_c1_continuous_at_break() -> None:
+    """GRADING_LIN log transform maps GRAY to 0 stops, tracks log2 above break, and is C1 across linSideBreak."""
+    config = PyOpenColorIO.Config.CreateRaw()
+    transform = lin_to_log()
+    probes = numpy.array([[GRAY, GRAY * 2.0, GRAY * 8.0]], dtype=numpy.float32)
+    out = settled(converted(config, transform, probes))
+    numpy.testing.assert_allclose(out[0], [0.0, 1.0, 3.0], atol=2e-3)
 
-    out_base = settled(base.form(ocio_config, plane, working=aces))
-    out_warm = settled(warm.form(ocio_config, plane, working=aces))
-    out_curved = settled(curved.form(ocio_config, plane, working=aces))
-    assert float(out_warm[0, 0, 2]) > float(out_warm[0, 0, 0])
-    assert float(out_curved.mean()) < float(out_base.mean())
-
-    identity_lut = numpy.linspace(0.0, 1.0, 65, dtype=numpy.float32)
-    hdr_ramp = numpy.array([[[0.18, 0.18, 0.18], [1.0, 1.0, 1.0], [4.0, 4.0, 4.0], [16.0, 16.0, 16.0]]], dtype=numpy.float32)
-    aces_view = partial(DisplayView, display=display, view="ACES 2.0 - SDR 100 nits (Rec.709)")
-    numpy.testing.assert_allclose(settled(aces_view(curve_lut=identity_lut).form(ocio_config, hdr_ramp, working=aces)), settled(aces_view().form(ocio_config, hdr_ramp, working=aces)), atol=1e-5)
-
-    quad_lut = numpy.linspace(0.0, 1.0, 257, dtype=numpy.float32) ** numpy.float32(2.0)
-    curved_then_exposed = view(exposure=1.0, curve_lut=quad_lut)
-    twice_curve = view(curve_lut=2.0 * quad_lut)
-    numpy.testing.assert_allclose(settled(curved_then_exposed.form(ocio_config, plane, working=aces)), settled(twice_curve.form(ocio_config, plane, working=aces)), atol=1e-4)
-
-    bad_lut = view(curve_lut=numpy.array([0.0], dtype=numpy.float32))
-    assert len(refused(bad_lut.processor(ocio_config, working=aces), RasterReason.SHAPE_MISMATCH)) == 1
+    br = transform.getLinSideBreakValue()[0]
+    h = 1e-5
+    seam = numpy.array([[br - 2 * h, br - h, br], [br, br + h, br + 2 * h]], dtype=numpy.float32)
+    vals = settled(converted(config, transform, seam))
+    assert vals[0, 2] == pytest.approx(vals[1, 0], abs=1e-6)
+    left_slope = float((vals[0, 2] - vals[0, 1]) / h)
+    right_slope = float((vals[1, 1] - vals[1, 0]) / h)
+    assert left_slope == pytest.approx(right_slope, rel=2e-2)
 
 
 def test_distinct_curve_interiors_on_one_config(ocio_config: PyOpenColorIO.Config) -> None:

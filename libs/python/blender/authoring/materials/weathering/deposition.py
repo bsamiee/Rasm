@@ -11,6 +11,8 @@ from rasm.nodes.geometry.fields import POSITION
 from rasm.nodes.geometry.matrices import composed, inverted, transform, transformed
 from rasm.nodes.graphs.groups import grouped
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 @grouped(kind=bpy.types.GeometryNodeTree, members={"is_tool": True, "is_modifier": True, "is_type_mesh": True, "is_mode_object": True, "node_tool_idname": "geometry.deposit"})
 def deposition(
@@ -39,5 +41,7 @@ def deposition(
     received = unit(amount) * unit(hit.at("Attribute")) * (1.0 - unit(falloff) * hit.at("Hit Distance") / vector("LENGTH", offset))
     return layered(geometry, attribute, switched(visible, 0.0, received * mixed(incidence, 1.0, facing)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["deposition"]

@@ -28,6 +28,8 @@ from rasm.render_outputs.view_layers.passes import CryptomatteKind
 from rasm.render_sessions.capture.results import Finish
 from rasm.render_sessions.delivery.exports import Layering
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def exported(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outcome[None]:
     """Writes one ID layer file per matte of a written multilayer file, one layer per matte name a scene block colors, refusing a path equal to source."""
@@ -114,9 +116,12 @@ def document(_identity: Identity, scene: bpy.types.Scene, frame: Multilayer, dep
     )
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 ids_export: Final = Finish(run=exported, formats=frozenset({"OPEN_EXR_MULTILAYER"}))
 
 matte_layering: Final = Layering(key=ROUTING.key, document=document)
 
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["document", "exported", "ids_export", "matte_layering"]

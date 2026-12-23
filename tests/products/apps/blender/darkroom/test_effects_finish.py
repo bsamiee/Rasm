@@ -30,10 +30,7 @@ from rasm.render_outputs.formats.images import OutputFormat
 from rasm.testing.arrays import uniform_rgba
 from rasm.testing.outcomes import refused, settled
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-# --- [PATTERNS]
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_pixelation_palette_and_pattern_satisfy_quantization_dither_hue_and_halftone_oracles(
@@ -94,9 +91,6 @@ def test_pixelation_palette_and_pattern_satisfy_quantization_dither_hue_and_half
     black_out = sampler((newsprint,), uniform_rgba((0.0, 0.0, 0.0), shape=(16, 16)))[..., :3]
     assert_pixels_close(white_out, numpy.broadcast_to(numpy.array(paper[:3], dtype=numpy.float32), (16, 16, 3)), atol=2e-3, label="newsprint-paper")
     assert_pixels_close(black_out, numpy.broadcast_to(numpy.array(paper[:3], dtype=numpy.float32) * lift, (16, 16, 3)), atol=2e-3, label="newsprint-ink-lift")
-
-
-# --- [EDGES]
 
 
 def test_edges_id_sources_request_passes_and_contrast_edge_draws_only_on_discontinuity(
@@ -172,9 +166,6 @@ def test_edges_id_sources_request_passes_and_contrast_edge_draws_only_on_discont
     assert_pixels_close(outline_px, numpy.broadcast_to(numpy.array(fill[:3], dtype=numpy.float32), (16, 16, 3)), atol=3e-3, label="geometry-outline-uniform")
 
 
-# --- [DAMAGE]
-
-
 def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(
     installed: Installed,
     identity: Identity,
@@ -227,9 +218,6 @@ def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(
     assert_pixels_close(alt_px[..., :3] * base[..., :3], gate_px[..., :3] * alt[..., :3], rtol=0.0, atol=1e-6, label="gate-transmission")
 
 
-# --- [EMULATION]
-
-
 def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(
     installed: Installed,
     identity: Identity,
@@ -262,9 +250,6 @@ def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(
     poor, fine = coded(15), coded(95)
     assert_pixels_close(poor[..., 3], grad[..., 3], atol=1e-6, label="emulation-jpeg-alpha")
     assert float(numpy.linalg.norm(poor[..., :3] - grad[..., :3])) > float(numpy.linalg.norm(fine[..., :3] - grad[..., :3]))
-
-
-# --- [DITHER]
 
 
 def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writes_png(
@@ -323,9 +308,6 @@ def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writ
 
     settled(offered.removed(identity, camera_scene, dither_entry.name))
     assert camera_scene.render.dither_intensity == pytest.approx(1.0, abs=1e-5)
-
-
-# --- [DIAGNOSTICS]
 
 
 def test_diagnostics_contours_isolation_and_difference_satisfy_stop_sdf_and_reach_oracles(

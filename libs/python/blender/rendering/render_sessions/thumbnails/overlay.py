@@ -18,6 +18,8 @@ from rasm.render_sessions.thumbnails.cache import Cell, NODE_STATES, NODE_TEXTUR
 from rasm.render_sessions.thumbnails.settings import NODE_PREVIEWS, NodePreviews, Position
 from rasm.render_sessions.thumbnails.targets import Editor
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class NodeThumbnails(msgspec.Struct, frozen=True, kw_only=True):
     """Drawn part placing cells beside nodes."""
@@ -101,5 +103,7 @@ class NodeThumbnails(msgspec.Struct, frozen=True, kw_only=True):
             node for node in (*tuple(node for node in tree.nodes if node not in active), *active) if node.name in cells and node.width * metrics.scale >= metrics.unit / 2
         )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

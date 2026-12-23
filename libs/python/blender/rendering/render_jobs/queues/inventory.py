@@ -15,7 +15,7 @@ from rasm.records.fields import Case, Count
 from rasm.records.stores import content_hash, ContentHash
 from rasm.render_jobs.outputs import Output
 
-type JobCamera = MarkedCamera | FixedCamera
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Frames(msgspec.Struct, frozen=True, kw_only=True):
@@ -58,6 +58,9 @@ class FixedCamera(Case, frozen=True, kw_only=True):
     """One camera for every job frame."""
 
     camera: str
+
+
+type JobCamera = MarkedCamera | FixedCamera
 
 
 class RenderFrames(Case, frozen=True, kw_only=True):
@@ -171,14 +174,16 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True):
         return sum(len(job.frames.numbers) for job in self.jobs)
 
 
-# --- [CODECS] --------------------------------------------------------------------------
-
 RENDER_QUEUE_DECODER: Final = msgspec.json.Decoder(RenderQueue)
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def saved_key(stem: str) -> Option[ContentHash]:
     """Parses a hex queue stem as a `ContentHash` when round-tripping losslessly."""
     return catch(lambda: msgspec.convert(bytes.fromhex(stem), type=ContentHash), exception=ValueError)().to_option().filter(lambda key: key.hex() == stem)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["RENDER_QUEUE_DECODER", "FixedCamera", "Frames", "Job", "JobCamera", "MarkedCamera", "Marker", "RenderFrames", "RenderQueue", "saved_key"]

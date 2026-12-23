@@ -16,6 +16,8 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.records.faults import accumulated, Fault, Outcome, Reason, typed
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 @contextmanager
 def overridden(layer: bpy.types.ViewLayer, values: Mapping[bpy.types.ID, Mapping[RnaPath, Value | Struct]], /) -> Generator[Outcome[bpy.types.Depsgraph]]:
@@ -75,5 +77,7 @@ def configured(variant: bpy.types.DynamicOverride, target: bpy.types.ID, members
     except RuntimeError as error:
         return Error(Fault.of(HostReason.REFUSED, target, error))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["overridden"]

@@ -12,6 +12,21 @@ from rasm.image_data.sources.tags import is_data
 from rasm.rasters.files.buffers import rgba
 from rasm.records.faults import Fault, Outcome, Reason
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def read_pixels_into(image: bpy.types.Image, buf: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
+    """Copies bottom-up pixels into a writable contiguous plane or flat buffer."""
+
+    def copied(shape: tuple[int, int, int], /) -> Outcome[NDArray[numpy.float32]]:
+        return (
+            _copied(image, buf)
+            if buf.dtype == numpy.float32 and buf.flags.c_contiguous and buf.flags.writeable and buf.shape in {shape, (prod(shape),)}
+            else Error(Fault.of(Reason.OUTSIDE, image, (buf.shape, buf.dtype), member=shape))
+        )
+
+    return _shape(image).bind(copied)
+
 
 def _shape(image: bpy.types.Image, /) -> Outcome[tuple[int, int, int]]:
     width, height = image.size[0], image.size[1]
@@ -26,19 +41,6 @@ def _shape(image: bpy.types.Image, /) -> Outcome[tuple[int, int, int]]:
 
 def _copied(image: bpy.types.Image, buffer: NDArray[numpy.float32], /) -> Outcome[NDArray[numpy.float32]]:
     return attempt(image, image.pixels.foreach_get, buffer.reshape(-1)).map(lambda _: buffer)
-
-
-def read_pixels_into(image: bpy.types.Image, buf: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
-    """Copies bottom-up pixels into a writable contiguous plane or flat buffer."""
-
-    def copied(shape: tuple[int, int, int], /) -> Outcome[NDArray[numpy.float32]]:
-        return (
-            _copied(image, buf)
-            if buf.dtype == numpy.float32 and buf.flags.c_contiguous and buf.flags.writeable and buf.shape in {shape, (prod(shape),)}
-            else Error(Fault.of(Reason.OUTSIDE, image, (buf.shape, buf.dtype), member=shape))
-        )
-
-    return _shape(image).bind(copied)
 
 
 def pixels(image: bpy.types.Image) -> Outcome[NDArray[numpy.float32]]:
@@ -81,5 +83,7 @@ def straight_alpha(image: bpy.types.Image) -> bool:
     """Whether the native byte buffer stores unassociated color and opacity."""
     return not image.is_float and image.channels == 4 and image.alpha_mode in {"STRAIGHT", "PREMUL"} and not is_data(image.colorspace_settings)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["aspect", "filled", "pixels", "read_pixels_into", "straight_alpha"]

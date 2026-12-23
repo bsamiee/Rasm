@@ -27,6 +27,8 @@ from rasm.nodes.trees.writes import written_member
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.trees import Owner, Tree
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Step = Key | int | Socket | InterfacePanel
 type CompositorOwner = bpy.types.SceneCompositorEffect | bpy.types.CompositorStrip | bpy.types.SequencerCompositorModifierData
 
@@ -37,6 +39,21 @@ class DerivedInputs(msgspec.Struct, frozen=True, kw_only=True):
     of: Callable[[Identity, bpy.types.Scene, CompositorOwner], Outcome[Mapping[Key, Value]]]
     sockets: tuple[Socket, ...] = ()
     reads: tuple[tuple[type[Struct], bpy.types.Property], ...] = ()
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [ADDRESSES]
+
+
+def path_key(*path: Step) -> Key:
+    """Joins a declaration path into the item key its group input sits at, sockets and panels by their keys."""
+    return item_key(*(part.key if isinstance(part, Socket | InterfacePanel) else part for part in path))
+
+
+def under(prefix: Key, key: Key) -> bool:
+    """Whether an item key sits under a prefix, every key under the empty prefix."""
+    return not prefix or key == prefix or key.startswith(f"{prefix}_")
 
 
 def grouped(entry: CompositorOwner) -> Outcome[bpy.types.NodeTree]:
@@ -59,14 +76,12 @@ def interface_input(entry: CompositorOwner, identifier: str) -> Outcome[Struct]:
     return runtime_socket(entry, identifier)
 
 
-def path_key(*path: Step) -> Key:
-    """Joins a declaration path into the item key its group input sits at, sockets and panels by their keys."""
-    return item_key(*(part.key if isinstance(part, Socket | InterfacePanel) else part for part in path))
-
-
 def entry_input(identity: Identity, entry: CompositorOwner, *path: Step) -> Outcome[Struct]:
     """Resolves the live entry input a declaration path ends at after interface rebuilds."""
     return InterfaceKeys.of_owner(entry, identity.manifest.id).bind(lambda keys: keys.bound(entry, path_key(*path)))
+
+
+# --- [READS]
 
 
 def entry_value(identity: Identity, entry: CompositorOwner, *path: Step) -> Outcome[Value]:
@@ -110,20 +125,12 @@ def chosen[C: Choice](values: Mapping[Key, Value], choices: Iterable[C], /, *pat
     )
 
 
+# --- [SNAPSHOTS]
+
+
 def valued(snapshot_value: Snapshot) -> Mapping[Key, Value]:
     """Returns the input values of a capture by item key."""
     return {rna(key): held for key, owner in snapshot_value.tree.rows if key for name, held in owner.rows if name == ("value",)}
-
-
-def under(prefix: Key, key: Key) -> bool:
-    """Whether an item key sits under a prefix, every key under the empty prefix."""
-    return not prefix or key == prefix or key.startswith(f"{prefix}_")
-
-
-def regrouped(snapshot_value: Snapshot, owners: Mapping[RnaPath, Owner[Value, RnaPath, RnaPath]]) -> Snapshot:
-    """Returns snapshot holding owners in order as the children of its root owner."""
-    nested = frozenset(child for owner in owners.values() for child in owner.children)
-    return msgspec.structs.replace(snapshot_value, tree=Tree(roots=((),), rows=(((), Owner[Value, RnaPath, RnaPath](children=tuple(key for key in owners if key not in nested))), *owners.items())))
 
 
 def snapshot(values: Mapping[Key, Value], /) -> Snapshot:
@@ -147,17 +154,6 @@ def projected(values: Snapshot, routes: Iterable[tuple[Key, Key]], /) -> Snapsho
     )
 
 
-def captured(identity: Identity, entry: CompositorOwner, prefix: Key = "") -> Outcome[Snapshot]:
-    """Captures the entry's input values at the item keys under a prefix, every key while empty."""
-    return InterfaceKeys.of_owner(entry, identity.manifest.id).bind(
-        lambda keys: (
-            inputs_of(entry)
-            .bind(lambda owner: Snapshot.capture(owner, inactive=True))
-            .map(lambda values: projected(values, ((socket.identifier, key) for key, socket in input_sockets(keys).items() if under(prefix, key))))
-        )
-    )
-
-
 def rebased(values: Snapshot, *routes: tuple[Key, Key]) -> Snapshot:
     """Projects selected input branches at their new prefixes, including multiple copies of one source branch."""
     return projected(
@@ -171,6 +167,23 @@ def rebased(values: Snapshot, *routes: tuple[Key, Key]) -> Snapshot:
     )
 
 
+def regrouped(snapshot_value: Snapshot, owners: Mapping[RnaPath, Owner[Value, RnaPath, RnaPath]]) -> Snapshot:
+    """Returns snapshot holding owners in order as the children of its root owner."""
+    nested = frozenset(child for owner in owners.values() for child in owner.children)
+    return msgspec.structs.replace(snapshot_value, tree=Tree(roots=((),), rows=(((), Owner[Value, RnaPath, RnaPath](children=tuple(key for key in owners if key not in nested))), *owners.items())))
+
+
+def captured(identity: Identity, entry: CompositorOwner, prefix: Key = "") -> Outcome[Snapshot]:
+    """Captures the entry's input values at the item keys under a prefix, every key while empty."""
+    return InterfaceKeys.of_owner(entry, identity.manifest.id).bind(
+        lambda keys: (
+            inputs_of(entry)
+            .bind(lambda owner: Snapshot.capture(owner, inactive=True))
+            .map(lambda values: projected(values, ((socket.identifier, key) for key, socket in input_sockets(keys).items() if under(prefix, key))))
+        )
+    )
+
+
 def restored(identity: Identity, entry: CompositorOwner, values: Snapshot) -> Outcome[bool]:
     """Writes captured input values at the entry's item keys they name, answering whether any changed."""
 
@@ -180,6 +193,14 @@ def restored(identity: Identity, entry: CompositorOwner, values: Snapshot) -> Ou
         return applied.outcome.map(lambda _: bool(applied.written))
 
     return InterfaceKeys.of_owner(entry, identity.manifest.id).bind(lambda keys: inputs_of(entry).bind(lambda inputs: placed(inputs, keys)))
+
+
+# --- [WRITES]
+
+
+def entered(identity: Identity, entry: CompositorOwner, values: Mapping[Key, Value]) -> Outcome[bool]:
+    """Writes entry input values by interface key over one addressing pass, answering whether any changed."""
+    return InterfaceKeys.of_owner(entry, identity.manifest.id).bind(lambda keys: assigned(entry, keys, values))
 
 
 def defaulted(identity: Identity, entry: CompositorOwner, prefix: Key = "", *, values: Mapping[Key, Value] | None = None, keep: frozenset[Key] = frozenset()) -> Outcome[bool]:
@@ -203,10 +224,7 @@ def assigned(entry: CompositorOwner, keys: InterfaceKeys, values: Mapping[Key, V
         return retained(accumulated(written_member(rollback, partial(keys.bound, entry, key), ("value",), value) for key, value in values.items()).map(any), rollback)
 
 
-def entered(identity: Identity, entry: CompositorOwner, values: Mapping[Key, Value]) -> Outcome[bool]:
-    """Writes entry input values by interface key over one addressing pass, answering whether any changed."""
-    return InterfaceKeys.of_owner(entry, identity.manifest.id).bind(lambda keys: assigned(entry, keys, values))
-
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
     "CompositorOwner",

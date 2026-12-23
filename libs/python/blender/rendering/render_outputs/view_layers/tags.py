@@ -17,6 +17,13 @@ from rasm.datablocks.rna.paths import rooted
 from rasm.datablocks.rna.writes import written
 from rasm.records.faults import Fault, Outcome
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+SATURATION: Final = 0.7
+VALUE: Final = 0.36
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Role(Enum):
     """View layer purpose."""
@@ -34,10 +41,6 @@ class Palette(Enum):
     TOL = "332288 117733 44AA99 88CCEE DDCC77 CC6677 AA4499 882255"
 
 
-SATURATION: Final = 0.7
-VALUE: Final = 0.36
-
-
 class LayerTag(bpy.types.PropertyGroup):
     """Purpose and tag of a view layer."""
 
@@ -48,6 +51,9 @@ class LayerTag(bpy.types.PropertyGroup):
             name="Tag", description="Layer color in lists and on its nodes", subtype="COLOR", min=0.0, max=1.0, default=mathutils.Color((VALUE,) * 3).from_srgb_to_scene_linear()[:]
         ),
     ]
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def moved_layer(context: bpy.types.Context, current: int, row: int) -> Outcome[None]:
@@ -73,7 +79,10 @@ def toggled_override(layer: bpy.types.ViewLayer, material: bpy.types.Material, /
     return written(layer, ("material_override",), requested).map(lambda _: requested is not None)
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 LAYER_TAG: Final = Attachment(key="layer", form=LayerTag, owner=bpy.types.ViewLayer)
 
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["LAYER_TAG", "SATURATION", "VALUE", "LayerTag", "Palette", "Role", "colors", "moved_layer", "toggled_override"]

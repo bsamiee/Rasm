@@ -17,6 +17,8 @@ from rasm.render_jobs.workers.commands import HostCommands, RunCommand
 from rasm.render_jobs.workers.supervision import LocalMachine, Run
 from rasm.render_jobs.workers.targets import Target
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Refused(msgspec.Struct, frozen=True, kw_only=True):
     """Fault messages `prepare` stopped on."""
@@ -28,6 +30,9 @@ class Refused(msgspec.Struct, frozen=True, kw_only=True):
         """Describes a preparation process that ended without a receipt."""
         message = "Preparation stopped" if code is None else Fault.of(Reason.FAILED, RunCommand.PREPARE, code, member="process exited before recording a result")[0].message
         return cls(messages=(message,))
+
+
+REFUSED_DECODER: Final = msgspec.json.Decoder(Refused)
 
 
 class PrepareArguments(msgspec.Struct, frozen=True, kw_only=True):
@@ -78,15 +83,16 @@ class Sent(msgspec.Struct, frozen=True, kw_only=True):
                 return NOTHING
 
 
-REFUSED_DECODER: Final = msgspec.json.Decoder(Refused)
-
-
 SENT_DECODER: Final = msgspec.json.Decoder(Sent)
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def no_trailing(command: str, trailing: tuple[str, ...]) -> Outcome[None]:
     """Refuses trailing arguments a command takes none of."""
     return Error(Fault.of(Reason.OUTSIDE, command, trailing, member="no trailing arguments")) if trailing else Ok(None)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["PrepareArguments", "Refused", "Sent"]

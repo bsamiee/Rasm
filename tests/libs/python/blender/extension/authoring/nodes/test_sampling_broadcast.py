@@ -9,6 +9,8 @@ from rasm.nodes.geometry.fields import column
 from rasm.nodes.geometry.sampling import sampled
 from rasm.testing.outcomes import settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_sampled_broadcasts_scalars_and_vectors_without_losing_native_integers(identity: Identity) -> None:
     """Broadcast singleton inputs across an explicit point domain without truncating integers."""

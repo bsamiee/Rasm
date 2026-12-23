@@ -22,6 +22,8 @@ from rasm.datablocks.snapshots.capture import MAX_DEPTH
 from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
 from rasm.records.trees import Tree
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Elements(Protocol):
     """Struct collection the host grows and shrinks through its own calls."""
@@ -73,9 +75,7 @@ class Applied(msgspec.Struct, frozen=True, kw_only=True):
         return type(self).join((self, step())) if self.outcome.is_ok() else self
 
 
-def is_compound[W](value: Value | Struct | Tree[W, RnaPath, RnaPath], /) -> TypeIs[Tree[W, RnaPath, RnaPath]]:
-    """Distinguishes a captured subtree from the scalar or struct held at a leaf."""
-    return isinstance(value, Tree)
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: Callable[[W], Value | Struct | Tree[W, RnaPath, RnaPath]]) -> Applied:
@@ -199,20 +199,9 @@ def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: C
     return application(owner, tree, 0)
 
 
-def at_path(path: RnaPath, faults: Faults, /) -> Faults:
-    """Identify the RNA path that produced each fault."""
-    subject = rna(path)
-    first, *rest = faults
-    return (copy.replace(first, subject=subject), *(copy.replace(fault, subject=subject) for fault in rest))
-
-
-def updated_curve(holder: Native, /) -> None:
-    """Refresh the lookup table after editing a curve mapping or profile."""
-    match holder:
-        case bpy.types.CurveMapping() | bpy.types.CurveProfile():
-            holder.update()
-        case _:
-            pass
+def is_compound[W](value: Value | Struct | Tree[W, RnaPath, RnaPath], /) -> TypeIs[Tree[W, RnaPath, RnaPath]]:
+    """Distinguishes a captured subtree from the scalar or struct held at a leaf."""
+    return isinstance(value, Tree)
 
 
 def written_members[W](struct: Native, key: RnaPath, rows: tuple[tuple[RnaPath, W], ...], apply: Callable[[Native, RnaPath, Descriptor, W], Applied], depth: int = 0, /) -> Applied:
@@ -238,5 +227,23 @@ def written_members[W](struct: Native, key: RnaPath, rows: tuple[tuple[RnaPath, 
         case _:
             return copy.replace(written, skipped=(*written.skipped, *((*key, *path) for path, _ in remaining)))
 
+
+def updated_curve(holder: Native, /) -> None:
+    """Refresh the lookup table after editing a curve mapping or profile."""
+    match holder:
+        case bpy.types.CurveMapping() | bpy.types.CurveProfile():
+            holder.update()
+        case _:
+            pass
+
+
+def at_path(path: RnaPath, faults: Faults, /) -> Faults:
+    """Identify the RNA path that produced each fault."""
+    subject = rna(path)
+    first, *rest = faults
+    return (copy.replace(first, subject=subject), *(copy.replace(fault, subject=subject) for fault in rest))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Applied", "at_path"]

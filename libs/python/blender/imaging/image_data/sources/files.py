@@ -24,6 +24,8 @@ from rasm.rasters.files.buffers import premultiplied
 from rasm.rasters.files.images import ImageFile, opened, read_pixels
 from rasm.records.faults import Fault, Outcome, Reason
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 @overload
 def loaded(path: str, tag: Tag, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.Image]: ...
@@ -60,16 +62,6 @@ def loaded[T](path: str, tag: Tag, *, use: Callable[[bpy.types.Image], Outcome[T
         return _created(path, tag, Ok, scope=Some(rollback)).bind(selected)
 
 
-def acquired[T](path: str, tag: Tag, use: Callable[[bpy.types.Image], Outcome[T]], /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[T]:
-    """Loads an exclusive file image owned by the caller after successful use."""
-
-    def owned(image: bpy.types.Image) -> Outcome[T]:
-        image[acquired.__name__] = True
-        return use(image)
-
-    return _created(path, tag, owned, scope=scope)
-
-
 def _created[T](path: str, tag: Tag, use: Callable[[bpy.types.Image], Outcome[T]], /, *, scope: Option[ExitStack]) -> Outcome[T]:
     tiled = is_tiled(path)
     if tiled and tag.sequence:
@@ -88,29 +80,6 @@ def _created[T](path: str, tag: Tag, use: Callable[[bpy.types.Image], Outcome[T]
 
 def _tiled(data: bpy.types.BlendData, path: str, /) -> Outcome[bpy.types.Image]:
     return _load(data, bpy.path.abspath(path)).bind(lambda image: written(image, ("source",), "TILED").map(lambda _: image))
-
-
-def tiled_path(first: Path, *others: Path) -> Outcome[str]:
-    """Resolves one native UDIM template covering the selected files."""
-    if not others:
-        return Ok(str(first))
-    with bpy.data.temp_data() as data:
-
-        def inventory(image: bpy.types.Image) -> Outcome[str]:
-            tree = data.node_groups.new(image.name, bpy.types.ShaderNodeTree.__name__)
-            node = tree.nodes.new(bpy.types.ShaderNodeTexImage.__name__)
-            if not isinstance(node, bpy.types.ShaderNodeTexImage):
-                return Error(Fault.of(HostReason.REFUSED, node))
-
-            def tile_path(tile: bpy.types.UDIMTile) -> str:
-                node.image_user.tile = tile.number
-                return path_key(image.filepath_from_user(image_user=node.image_user))
-
-            files = frozenset(map(tile_path, image.tiles))
-            unmatched = tuple(path for path in (first, *others) if path_key(str(path)) not in files)
-            return Error(Fault.of(HostReason.TAKEN, unmatched, member=first)) if unmatched else Ok(image.filepath)
-
-        return _tiled(data, str(first)).bind(inventory)
 
 
 def _load(data: bpy.types.BlendData, path: str, /) -> Outcome[bpy.types.Image]:
@@ -134,6 +103,39 @@ def _reading(image: bpy.types.Image, /) -> tuple[object, ...] | None:
         if has_colorspace(image)
         else None
     )
+
+
+def acquired[T](path: str, tag: Tag, use: Callable[[bpy.types.Image], Outcome[T]], /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[T]:
+    """Loads an exclusive file image owned by the caller after successful use."""
+
+    def owned(image: bpy.types.Image) -> Outcome[T]:
+        image[acquired.__name__] = True
+        return use(image)
+
+    return _created(path, tag, owned, scope=scope)
+
+
+def tiled_path(first: Path, *others: Path) -> Outcome[str]:
+    """Resolves one native UDIM template covering the selected files."""
+    if not others:
+        return Ok(str(first))
+    with bpy.data.temp_data() as data:
+
+        def inventory(image: bpy.types.Image) -> Outcome[str]:
+            tree = data.node_groups.new(image.name, bpy.types.ShaderNodeTree.__name__)
+            node = tree.nodes.new(bpy.types.ShaderNodeTexImage.__name__)
+            if not isinstance(node, bpy.types.ShaderNodeTexImage):
+                return Error(Fault.of(HostReason.REFUSED, node))
+
+            def tile_path(tile: bpy.types.UDIMTile) -> str:
+                node.image_user.tile = tile.number
+                return path_key(image.filepath_from_user(image_user=node.image_user))
+
+            files = frozenset(map(tile_path, image.tiles))
+            unmatched = tuple(path for path in (first, *others) if path_key(str(path)) not in files)
+            return Error(Fault.of(HostReason.TAKEN, unmatched, member=first)) if unmatched else Ok(image.filepath)
+
+        return _tiled(data, str(first)).bind(inventory)
 
 
 def disk_path(image: bpy.types.Image, /, *, image_user: bpy.types.ImageUser | None = None) -> Option[Path]:
@@ -175,5 +177,7 @@ def tagged_file(path: Path, image: bpy.types.Image, config: PyOpenColorIO.Config
 
     return opened(path, decoded, options=Some(options))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["acquired", "disk_path", "loaded", "tiled_path"]

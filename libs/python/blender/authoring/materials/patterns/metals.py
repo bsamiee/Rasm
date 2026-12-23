@@ -19,6 +19,8 @@ from rasm.nodes.expressions.terms import Expr, math, mixed, rgba, Scalar, Term, 
 from rasm.nodes.expressions.textures import MapRange
 from rasm.nodes.graphs.groups import grouped
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Alloy(msgspec.Struct, frozen=True):
     """Complex optical indices at 650, 550, and 450 nm for Blender's RGB conductor.
@@ -46,133 +48,7 @@ Alloy.FERRITIC_STAINLESS_STEEL = Alloy((2.194, 1.904, 1.494), (3.481, 3.170, 2.7
 Alloy.IRON = Alloy((2.911, 2.950, 2.585), (3.089, 2.932, 2.767))
 Alloy.GOLD = Alloy((0.156, 0.424, 1.383), (3.602, 2.472, 1.915))
 
-
-def _conductor_fit(index: Term, extinction: Term, /) -> tuple[Expr, Expr]:
-    """Projects complex optical constants to the facing color and edge tint of a coated OpenPBR substrate."""
-    n, k = (vector("MAXIMUM", value, 0.0) for value in (index, extinction))
-    n2, k2 = n * n, k * k
-    facing = 1.0 - 4.0 * n / (n2 + 2.0 * n + 1.0 + k2)
-    cosine = 1.0 / 7.0
-    c2, s2 = cosine * cosine, 1.0 - cosine * cosine
-    difference = n2 - k2 - s2
-    norm2 = difference * difference + 4.0 * n2 * k2
-    norm = xyz(*(math("SQRT", norm2[channel]) for channel in ("X", "Y", "Z")))
-    real2 = (norm + difference) * 0.5
-    term = 2.0 * cosine * xyz(*(math("SQRT", real2[channel]) for channel in ("X", "Y", "Z")))
-    perpendicular = (norm + c2 - term) / (norm + c2 + term)
-    parallel = (norm * c2 + s2 * s2 - term * s2) / (norm * c2 + s2 * s2 + term * s2)
-    edge = perpendicular * (1.0 + parallel) * 0.5 / (facing + (1.0 - facing) * (1.0 - cosine) ** 5)
-    facing_rgb, edge_rgb = (rgba(*(math("ADD", value[channel], 0.0, clamp=True) for channel in ("X", "Y", "Z"))) for value in (facing, edge))
-    return facing_rgb, edge_rgb
-
-
-def _tool_marks(
-    position_m: Expr,
-    axis: Term,
-    direction: Term,
-    turning: Scalar,
-    axial_feed: Scalar,
-    pitch_m: Scalar,
-    depth_m: Expr,
-    footprint: tuple[Scalar, Term, Term],
-    brush_length_m: Scalar,
-    brush_depth_m: Expr,
-    crosshatch: Scalar,
-    crosshatch_angle: Scalar,
-    cusp: Scalar,
-    seed: Scalar,
-    /,
-) -> tuple[Expr, Expr, Expr, Expr, Expr]:
-    turning, axial_feed = map(unit_factor, (turning, axial_feed))
-    spindle = vector("NORMALIZE", axis)
-    across = vector("NORMALIZE", vector("CROSS_PRODUCT", spindle, direction))
-    along = vector("CROSS_PRODUCT", across, spindle)
-    axial = vector("DOT_PRODUCT", position_m, spindle)
-    plane = position_m - spindle * axial
-    radius = vector("LENGTH", plane)
-    radial = vector("NORMALIZE", plane)
-    center = math("DIVIDE", radius, pitch_m, clamp=True)
-    taper = mixed(axial_feed, MapRange(interpolation_type="SMOOTHSTEP").node(center), 1.0)
-    taper_gradient = radial * (6.0 * center * (1.0 - center) * math("SUBTRACT", 1.0, axial_feed) / pitch_m)
-    turned = mixed(axial_feed, radial, spindle)
-    spacing, horizontal, vertical = footprint
-    compression = math("DIVIDE", pitch_m, brush_length_m)
-    turned_coordinate = mixed(axial_feed, radius, axial)
-    turned_streaks = plane * compression + spindle * turned_coordinate
-    score_ratio = abs(brush_depth_m) / (abs(brush_depth_m) + abs(depth_m))
-
-    def sinc(angle: Expr, /) -> Expr:
-        return mixed(abs(angle) > 0.0, 1.0, math("SINE", angle) / angle)
-
-    def pass_response(distance: Expr, across: Expr, amplitude: Scalar, derivative: Expr, streaks: Expr, /) -> tuple[Expr, Expr, Expr]:
-        wave = tau * math("FRACT", distance / pitch_m)
-        phase_gradient = across * math("DIVIDE", tau, pitch_m)
-        width = math("MAXIMUM", spacing, 0.0) * vector("LENGTH", phase_gradient)
-        widths = (width, vector("DOT_PRODUCT", phase_gradient, horizontal), vector("DOT_PRODUCT", phase_gradient, vertical))
-
-        def moment(harmonic: float, /) -> Expr:
-            a, b, c = (sinc(angle * (0.5 * harmonic)) for angle in widths)
-            return a * b * c
-
-        first, second = map(moment, (1.0, 2.0))
-        sine, cosine = (math(operation, wave) for operation in ("SINE", "COSINE"))
-        slope = phase_gradient * amplitude
-        cosine_energy = vector("DOT_PRODUCT", derivative, derivative)
-        sine_energy = vector("DOT_PRODUCT", slope, slope)
-        cross_energy = vector("DOT_PRODUCT", slope, derivative)
-        resolved = (derivative * cosine - slope * sine) * first
-        squared = 0.5 * (cosine_energy + sine_energy + second * ((cosine_energy - sine_energy) * math("COSINE", 2.0 * wave) - 2.0 * cross_energy * math("SINE", 2.0 * wave)))
-        variance = math("MAXIMUM", squared - vector("DOT_PRODUCT", resolved, resolved), 0.0)
-        cut_pressure = 2.0 * metric_noise(streaks, pitch_m, seed=seed, detail=2.0) - 1.0
-        resolved_brush = 1.0 - profile(math("MAXIMUM", abs(widths[1]), math("MAXIMUM", width, abs(widths[2]))) / tau, (0.5, 1.5))
-        local_depth = depth_m * (1.0 + cut_pressure * score_ratio * resolved_brush)
-        filtered_cut = amplitude * (first * cosine + cusp * second * math("COSINE", 2.0 * wave)) * local_depth
-        score = cut_pressure * (1.0 + abs(cut_pressure))
-        filtered_brush = brush_depth_m * score * amplitude * resolved_brush
-        cusp_slope = vector("LENGTH", slope) * cusp * 2.0
-        roughening = (variance + 0.5 * (1.0 - second**2) * cusp_slope**2) * local_depth**2 + (1.0 - resolved_brush**2) * (amplitude * brush_depth_m / pitch_m) ** 2
-        return filtered_cut, filtered_brush, roughening
-
-    def straight(direction: Expr, /) -> tuple[Expr, Expr, Expr]:
-        coordinate = vector("DOT_PRODUCT", plane, direction)
-        streaks = plane * compression + direction * (coordinate * (1.0 - compression))
-        return pass_response(coordinate, direction, 1.0, xyz(), streaks)
-
-    crossed = across * math("COSINE", crosshatch_angle) + along * math("SINE", crosshatch_angle)
-    crossed_weight = unit_factor(crosshatch)
-    weights = ((1.0 - turning) * (1.0 - crossed_weight), (1.0 - turning) * crossed_weight, turning)
-    passes = (straight(across), straight(crossed), pass_response(turned_coordinate, turned, taper, taper_gradient, turned_streaks))
-    directions = (across, crossed, vector("NORMALIZE", turned))
-    strengths = (*weights[:2], turning * taper * vector("LENGTH", turned))
-
-    def moment(axis: Expr, /) -> Expr:
-        return reduce(add, (direction * (weight * vector("DOT_PRODUCT", axis, direction)) for direction, weight in zip(directions, strengths, strict=True)))
-
-    favored = mixed(strengths[0] > strengths[1], crossed, across)
-    initial = mixed(strengths[2] > math("MAXIMUM", *strengths[:2]), favored, directions[2])
-    tangent = vector("NORMALIZE", moment(moment(initial)))
-    coherence = math("MAXIMUM", 2.0 * vector("DOT_PRODUCT", tangent, moment(tangent)) - reduce(add, strengths), 0.0)
-    cut, brush, variance = (
-        reduce(add, (response * weight**power for response, weight in zip(values, weights, strict=True))) for power, values in zip((1, 1, 2), zip(*passes, strict=True), strict=True)
-    )
-    return cut, brush, tangent, coherence, variance
-
-
-def _uptake(elapsed: Expr, growth: Expr, abrasion: Expr | float, initial_oxide: Scalar, initial_deposit: Scalar, supply: Expr, capture: Expr, wash: Expr, /) -> tuple[Expr, Expr, Expr]:
-    """Advances compact oxide and loose solids and integrates exposed oxide over time."""
-
-    def kernel(rate: Expr, /) -> Expr:
-        interval = elapsed * rate
-        return elapsed * mixed(interval > 0.012, 1.0 - interval * (0.5 - interval / 6.0), (1.0 - math("EXPONENT", -interval)) / interval)
-
-    oxide_rate, deposit_loss = growth + abrasion, wash + 2.0 * abrasion
-    oxide_survival, deposit_survival = (math("EXPONENT", -elapsed * rate) for rate in (oxide_rate, deposit_loss))
-    equilibrium = growth / oxide_rate
-    initial_offset = math("SUBTRACT", unit_factor(initial_oxide), equilibrium)
-    oxide_time = elapsed * equilibrium + kernel(oxide_rate) * initial_offset
-    overlap = math("EXPONENT", -elapsed * math("MINIMUM", oxide_rate, deposit_loss)) * kernel(abs(oxide_rate - deposit_loss))
-    deposit = math("MAXIMUM", initial_deposit, 0.0) * deposit_survival + capture * ((supply + growth * (1.0 - equilibrium)) * kernel(deposit_loss) - growth * initial_offset * overlap)
-    return equilibrium + initial_offset * oxide_survival, math("MAXIMUM", deposit, 0.0), oxide_time
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @grouped(
@@ -511,5 +387,135 @@ def metal(
         "tool_tangent": tangent,
     }
 
+
+def _conductor_fit(index: Term, extinction: Term, /) -> tuple[Expr, Expr]:
+    """Projects complex optical constants to the facing color and edge tint of a coated OpenPBR substrate."""
+    n, k = (vector("MAXIMUM", value, 0.0) for value in (index, extinction))
+    n2, k2 = n * n, k * k
+    facing = 1.0 - 4.0 * n / (n2 + 2.0 * n + 1.0 + k2)
+    cosine = 1.0 / 7.0
+    c2, s2 = cosine * cosine, 1.0 - cosine * cosine
+    difference = n2 - k2 - s2
+    norm2 = difference * difference + 4.0 * n2 * k2
+    norm = xyz(*(math("SQRT", norm2[channel]) for channel in ("X", "Y", "Z")))
+    real2 = (norm + difference) * 0.5
+    term = 2.0 * cosine * xyz(*(math("SQRT", real2[channel]) for channel in ("X", "Y", "Z")))
+    perpendicular = (norm + c2 - term) / (norm + c2 + term)
+    parallel = (norm * c2 + s2 * s2 - term * s2) / (norm * c2 + s2 * s2 + term * s2)
+    edge = perpendicular * (1.0 + parallel) * 0.5 / (facing + (1.0 - facing) * (1.0 - cosine) ** 5)
+    facing_rgb, edge_rgb = (rgba(*(math("ADD", value[channel], 0.0, clamp=True) for channel in ("X", "Y", "Z"))) for value in (facing, edge))
+    return facing_rgb, edge_rgb
+
+
+def _tool_marks(
+    position_m: Expr,
+    axis: Term,
+    direction: Term,
+    turning: Scalar,
+    axial_feed: Scalar,
+    pitch_m: Scalar,
+    depth_m: Expr,
+    footprint: tuple[Scalar, Term, Term],
+    brush_length_m: Scalar,
+    brush_depth_m: Expr,
+    crosshatch: Scalar,
+    crosshatch_angle: Scalar,
+    cusp: Scalar,
+    seed: Scalar,
+    /,
+) -> tuple[Expr, Expr, Expr, Expr, Expr]:
+    turning, axial_feed = map(unit_factor, (turning, axial_feed))
+    spindle = vector("NORMALIZE", axis)
+    across = vector("NORMALIZE", vector("CROSS_PRODUCT", spindle, direction))
+    along = vector("CROSS_PRODUCT", across, spindle)
+    axial = vector("DOT_PRODUCT", position_m, spindle)
+    plane = position_m - spindle * axial
+    radius = vector("LENGTH", plane)
+    radial = vector("NORMALIZE", plane)
+    center = math("DIVIDE", radius, pitch_m, clamp=True)
+    taper = mixed(axial_feed, MapRange(interpolation_type="SMOOTHSTEP").node(center), 1.0)
+    taper_gradient = radial * (6.0 * center * (1.0 - center) * math("SUBTRACT", 1.0, axial_feed) / pitch_m)
+    turned = mixed(axial_feed, radial, spindle)
+    spacing, horizontal, vertical = footprint
+    compression = math("DIVIDE", pitch_m, brush_length_m)
+    turned_coordinate = mixed(axial_feed, radius, axial)
+    turned_streaks = plane * compression + spindle * turned_coordinate
+    score_ratio = abs(brush_depth_m) / (abs(brush_depth_m) + abs(depth_m))
+
+    def sinc(angle: Expr, /) -> Expr:
+        return mixed(abs(angle) > 0.0, 1.0, math("SINE", angle) / angle)
+
+    def pass_response(distance: Expr, across: Expr, amplitude: Scalar, derivative: Expr, streaks: Expr, /) -> tuple[Expr, Expr, Expr]:
+        wave = tau * math("FRACT", distance / pitch_m)
+        phase_gradient = across * math("DIVIDE", tau, pitch_m)
+        width = math("MAXIMUM", spacing, 0.0) * vector("LENGTH", phase_gradient)
+        widths = (width, vector("DOT_PRODUCT", phase_gradient, horizontal), vector("DOT_PRODUCT", phase_gradient, vertical))
+
+        def moment(harmonic: float, /) -> Expr:
+            a, b, c = (sinc(angle * (0.5 * harmonic)) for angle in widths)
+            return a * b * c
+
+        first, second = map(moment, (1.0, 2.0))
+        sine, cosine = (math(operation, wave) for operation in ("SINE", "COSINE"))
+        slope = phase_gradient * amplitude
+        cosine_energy = vector("DOT_PRODUCT", derivative, derivative)
+        sine_energy = vector("DOT_PRODUCT", slope, slope)
+        cross_energy = vector("DOT_PRODUCT", slope, derivative)
+        resolved = (derivative * cosine - slope * sine) * first
+        squared = 0.5 * (cosine_energy + sine_energy + second * ((cosine_energy - sine_energy) * math("COSINE", 2.0 * wave) - 2.0 * cross_energy * math("SINE", 2.0 * wave)))
+        variance = math("MAXIMUM", squared - vector("DOT_PRODUCT", resolved, resolved), 0.0)
+        cut_pressure = 2.0 * metric_noise(streaks, pitch_m, seed=seed, detail=2.0) - 1.0
+        resolved_brush = 1.0 - profile(math("MAXIMUM", abs(widths[1]), math("MAXIMUM", width, abs(widths[2]))) / tau, (0.5, 1.5))
+        local_depth = depth_m * (1.0 + cut_pressure * score_ratio * resolved_brush)
+        filtered_cut = amplitude * (first * cosine + cusp * second * math("COSINE", 2.0 * wave)) * local_depth
+        score = cut_pressure * (1.0 + abs(cut_pressure))
+        filtered_brush = brush_depth_m * score * amplitude * resolved_brush
+        cusp_slope = vector("LENGTH", slope) * cusp * 2.0
+        roughening = (variance + 0.5 * (1.0 - second**2) * cusp_slope**2) * local_depth**2 + (1.0 - resolved_brush**2) * (amplitude * brush_depth_m / pitch_m) ** 2
+        return filtered_cut, filtered_brush, roughening
+
+    def straight(direction: Expr, /) -> tuple[Expr, Expr, Expr]:
+        coordinate = vector("DOT_PRODUCT", plane, direction)
+        streaks = plane * compression + direction * (coordinate * (1.0 - compression))
+        return pass_response(coordinate, direction, 1.0, xyz(), streaks)
+
+    crossed = across * math("COSINE", crosshatch_angle) + along * math("SINE", crosshatch_angle)
+    crossed_weight = unit_factor(crosshatch)
+    weights = ((1.0 - turning) * (1.0 - crossed_weight), (1.0 - turning) * crossed_weight, turning)
+    passes = (straight(across), straight(crossed), pass_response(turned_coordinate, turned, taper, taper_gradient, turned_streaks))
+    directions = (across, crossed, vector("NORMALIZE", turned))
+    strengths = (*weights[:2], turning * taper * vector("LENGTH", turned))
+
+    def moment(axis: Expr, /) -> Expr:
+        return reduce(add, (direction * (weight * vector("DOT_PRODUCT", axis, direction)) for direction, weight in zip(directions, strengths, strict=True)))
+
+    favored = mixed(strengths[0] > strengths[1], crossed, across)
+    initial = mixed(strengths[2] > math("MAXIMUM", *strengths[:2]), favored, directions[2])
+    tangent = vector("NORMALIZE", moment(moment(initial)))
+    coherence = math("MAXIMUM", 2.0 * vector("DOT_PRODUCT", tangent, moment(tangent)) - reduce(add, strengths), 0.0)
+    cut, brush, variance = (
+        reduce(add, (response * weight**power for response, weight in zip(values, weights, strict=True))) for power, values in zip((1, 1, 2), zip(*passes, strict=True), strict=True)
+    )
+    return cut, brush, tangent, coherence, variance
+
+
+def _uptake(elapsed: Expr, growth: Expr, abrasion: Expr | float, initial_oxide: Scalar, initial_deposit: Scalar, supply: Expr, capture: Expr, wash: Expr, /) -> tuple[Expr, Expr, Expr]:
+    """Advances compact oxide and loose solids and integrates exposed oxide over time."""
+
+    def kernel(rate: Expr, /) -> Expr:
+        interval = elapsed * rate
+        return elapsed * mixed(interval > 0.012, 1.0 - interval * (0.5 - interval / 6.0), (1.0 - math("EXPONENT", -interval)) / interval)
+
+    oxide_rate, deposit_loss = growth + abrasion, wash + 2.0 * abrasion
+    oxide_survival, deposit_survival = (math("EXPONENT", -elapsed * rate) for rate in (oxide_rate, deposit_loss))
+    equilibrium = growth / oxide_rate
+    initial_offset = math("SUBTRACT", unit_factor(initial_oxide), equilibrium)
+    oxide_time = elapsed * equilibrium + kernel(oxide_rate) * initial_offset
+    overlap = math("EXPONENT", -elapsed * math("MINIMUM", oxide_rate, deposit_loss)) * kernel(abs(oxide_rate - deposit_loss))
+    deposit = math("MAXIMUM", initial_deposit, 0.0) * deposit_survival + capture * ((supply + growth * (1.0 - equilibrium)) * kernel(deposit_loss) - growth * initial_offset * overlap)
+    return equilibrium + initial_offset * oxide_survival, math("MAXIMUM", deposit, 0.0), oxide_time
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Alloy", "metal"]

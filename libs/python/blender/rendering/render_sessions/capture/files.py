@@ -26,6 +26,8 @@ from rasm.render_outputs.formats.images import Colorspace, OutputFormat
 from rasm.render_outputs.paths.templates import Pathed
 from rasm.render_sessions.capture.frames import CanonicalCapture, FrameCapture, header_metadata, stable_metadata_key
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def exr_format(space: str | None = None, *, layered: bool = False) -> OutputFormat:
     """Lossless RGBA capture, in native working space or an explicit linear encoding."""
@@ -130,5 +132,7 @@ def rewrite_exr(_scene: bpy.types.Scene, file: Written, _identity: Identity) -> 
 
     return Multilayer.rewritten(Path(file.path), file.display, channels).map(lambda _: None)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["rewrite_exr", "save_canonical", "save_slot"]

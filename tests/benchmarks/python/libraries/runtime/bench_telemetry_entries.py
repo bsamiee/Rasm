@@ -17,7 +17,7 @@ lazy from opentelemetry.sdk.trace import TracerProvider
 from rasm.telemetry.entries import formatter, logger, relayed
 from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _NESTING = (
     pytest.param({"frame": 12, "samples": 128, "duration_ms": 14.25, "layer": "ViewLayer"}, {"frame": 12, "samples": 128, "duration_ms": 14.25, "layer": "ViewLayer"}, id="nesting=flat"),
@@ -54,7 +54,7 @@ _OUTPUT = (
     ),
 )
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class _Line(msgspec.Struct, frozen=True, kw_only=True):
@@ -68,7 +68,7 @@ class _Line(msgspec.Struct, frozen=True, kw_only=True):
     attributes: Mapping[str, object] = msgspec.field(default_factory=dict)
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 @pytest.fixture

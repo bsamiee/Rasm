@@ -10,6 +10,8 @@ from rasm.rasters.color.lattices import Lattice, Logarithmic
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_film_characteristic_is_c1_continuous_across_toe_and_shoulder_and_monotonic() -> None:
     """Achromatic film development is monotonically non-decreasing and smooth across toe_x and across seams."""

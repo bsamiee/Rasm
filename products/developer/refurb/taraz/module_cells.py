@@ -11,7 +11,7 @@ from .modules import Module
 from .rules import Rule
 from .symbols import fullname, resolved
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _EMPTIED = frozenset(map(fullname, (dict, list, set, bytearray)))
 _FACTORIES = frozenset(
@@ -21,7 +21,7 @@ _FACTORIES = frozenset(
     )
 )
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorModuleCell(Rule):

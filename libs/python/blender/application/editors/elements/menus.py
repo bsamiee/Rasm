@@ -40,6 +40,8 @@ if TYPE_CHECKING:
 
     type StockLayout = bpy.types.Panel | bpy.types.Menu | bpy.types.Header | _bpy_types.Panel | _bpy_types.Menu | _bpy_types.Header
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Dropdown(msgspec.Struct, frozen=True, kw_only=True):
     """Menu rows and their optional draw-time order and keyboard search."""
@@ -156,6 +158,11 @@ class PresetMenu[T: msgspec.Struct = Snapshot](msgspec.Struct, frozen=True, kw_o
     source: Store | Listing[T] | Captured
     entries: tuple[RowContent, ...] = ()
 
+    @property
+    def prerequisites(self) -> tuple[Declaration, ...]:
+        """Acquire a store before reading the listing it supplies."""
+        return (self.source,) if isinstance(self.source, Store) else ()
+
     def acquisitions(self, identity: Identity) -> Outcome[Acquisitions]:
         """Build a searchable menu over the selected preset source."""
 
@@ -170,11 +177,6 @@ class PresetMenu[T: msgspec.Struct = Snapshot](msgspec.Struct, frozen=True, kw_o
                 return captured.listing().map(lambda listing: (menu(listing),))
             case Listing() as listing:
                 return Ok((menu(listing),))
-
-    @property
-    def prerequisites(self) -> tuple[Declaration, ...]:
-        """Acquire a store before reading the listing it supplies."""
-        return (self.source,) if isinstance(self.source, Store) else ()
 
 
 class Header(msgspec.Struct, frozen=True, kw_only=True):
@@ -281,6 +283,9 @@ class Append(msgspec.Struct, frozen=True, kw_only=True):
             yield combined(installed, target(), realized(self.rows, identity), pointing())
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def _pie_slot(slot: Option[RowContent]) -> RowContent:
     match slot:
         case Some(OperatorButton() | Opens() as row):
@@ -290,5 +295,7 @@ def _pie_slot(slot: Option[RowContent]) -> RowContent:
         case _:
             return native_row(lambda layout: layout.separator())
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Append", "ContextMenu", "Dropdown", "Header", "Menu", "Pie", "PresetMenu", "Submenus"]

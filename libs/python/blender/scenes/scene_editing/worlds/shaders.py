@@ -23,6 +23,8 @@ from rasm.records.faults import Outcome
 from rasm.scene_editing.worlds.atmosphere import SKY, Sky, SKY_DEFAULT, SKY_FIELDS
 from rasm.scene_editing.worlds.backdrops import active_slots, Backdrop, BackdropSource, Environment, RaySlot
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def shaders(lighting: Term, overrides: Iterable[tuple[Term, Term]] = (), *, volume: Option[Term] = NOTHING) -> Outcome[Graph]:
     """Builds an active world output with ray-specific surface overrides and optional volume shading."""
@@ -89,5 +91,7 @@ def world_graph(environment: Environment) -> Outcome[Graph]:
     (first, lighting), *overrides = active_slots(environment)
     return shaders(background(sourced(first.source, lighting), lighting), starmap(override, overrides))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["shaders", "world_graph"]

@@ -28,8 +28,12 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.stores import content_hash, ContentHash
 from rasm.records.trees import reached, Tree
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Elements[T] = bpy.types.bpy_prop_collection[T]
 type Subject = bpy.types.ID | bpy.types.Node | bpy.types.SceneCompositorEffect
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @overload
@@ -307,5 +311,7 @@ def content_fingerprint(
         case _:
             return accumulated(hashed((subject,) if weighted else subject) for subject in owner)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Subject", "content_fingerprint"]

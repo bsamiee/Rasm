@@ -16,6 +16,8 @@ from rasm.materials.exchange.exports.sampling import operand_field, shader_field
 from rasm.materials.exchange.exports.sources import MaterialExport
 from rasm.textures.errors import MaterialXError
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def export_material(export: MaterialExport, rasterize: Callable[[Field, object, Callable[[str], Coordinates]], Field], /, *, engine: str, retain_materialx: bool, universal: bool) -> None:
     """Authors the closures and displacement Blender's exporter changes or omits, then drops unused shaders.
@@ -107,5 +109,7 @@ def publish_preview(
         if issues:
             usd.Prim.SetCustomDataByKey(network.owner, name, ", ".join(dict.fromkeys(issues)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

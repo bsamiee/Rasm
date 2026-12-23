@@ -9,11 +9,15 @@ from expression import NOTHING, Option, option, Some
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import Native, struct_at
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 ENGINE_SAMPLES: Final = MappingProxyType({
     "BLENDER_EEVEE": (("eevee", "taa_render_samples"), ("eevee", "taa_samples")),
     "BLENDER_WORKBENCH": (("display", "render_aa"), ("display", "viewport_aa")),
     "CYCLES": (("cycles", "samples"), ("cycles", "preview_samples")),
 })
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def samples(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Option[int]:
@@ -42,5 +46,7 @@ def samples(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Option[int]:
         .filter(lambda count: count > 0)
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["samples"]

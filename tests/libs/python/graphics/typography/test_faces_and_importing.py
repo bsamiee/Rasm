@@ -19,7 +19,7 @@ from rasm.typography.faces.importing import imported
 from rasm.typography.faces.joining import fetched, Joining
 from rasm.typography.faces.layout import Contextual, Ligatures, Single
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 NASKH = Face(family="Probe", style="Regular", genre=TextNaskh())
 
@@ -55,7 +55,16 @@ _CONTEXTUAL_LOOKUPS = (
     ),
 )
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="session")
+def glyph_seed() -> Glyph:
+    """Returns one imported glyph whose name type is the public value under test."""
+    return settled(imported(draw_ttf({"a": (500, ())}), NASKH, frozendict())).named["a"]
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 # --- [COVERAGE]
 
@@ -83,7 +92,7 @@ def test_coverage_exclusion_keeps_required_and_kept_codes(code: int) -> None:
     assert Coverage().exclusion(code) is NOTHING
 
 
-# --- [DECLARATIONS_AND_ROLES]
+# --- [NAMES]
 
 
 @pytest.mark.parametrize(
@@ -93,6 +102,24 @@ def test_coverage_exclusion_keeps_required_and_kept_codes(code: int) -> None:
 def test_face_derives_typographic_and_postscript_names(face: Face, expected: tuple[str, str]) -> None:
     """Family, optional suffix, and style form the typographic and compact PostScript names."""
     assert (face.typographic, face.postscript) == expected
+
+
+@given(
+    codes=strategies.lists(strategies.sampled_from((0x0041, 0x002B, 0x00B1, 0x0627, 0x0628, 0x0644, 0x06F0, 0x1EE00)), min_size=1, max_size=3),
+    suffixes=strategies.lists(strategies.sampled_from(("alt1", "far", "pnum", "calt2")), max_size=2),
+    form_index=strategies.integers(min_value=0, max_value=3),
+)
+def test_glyph_name_roundtrips_parse_and_text_across_codes_forms_and_suffixes(glyph_seed: Glyph, codes: list[int], suffixes: list[str], form_index: int) -> None:
+    """`GlyphName.parse(name.text) == name` across AGL, `uniXXXX`, `uXXXXX`, ligatures, all four positional forms, and variant suffixes."""
+    name_type, form_type = type(glyph_seed.name), type(glyph_seed.name.form)
+    form = tuple(form_type)[form_index]
+    built = name_type(stem=tuple(codes), form=form, suffixes=tuple(suffixes))
+    assert name_type.parse(built.text) == built
+    assert name_type.parse(".notdef") == name_type(stem=".notdef")
+    assert form_type.joined(right=form.right, left=form.left) is form
+
+
+# --- [JOINING]
 
 
 @pytest.mark.parametrize(
@@ -111,6 +138,20 @@ def test_joining_of_classifies_listed_transparent_and_non_joining_codes(code: in
     """`Joining.of` reads listed UCD joining types and defaults unlisted `Mn`/`Me`/`Cf` to `TRANSPARENT` and everything else to `NONE`."""
     joinings = frozendict({0x0627: (Joining.RIGHT, "ALEF"), 0x0628: (Joining.DUAL, "BEH"), 0x0640: (Joining.CAUSING, "No_Joining_Group")})
     assert Joining.of(joinings, code) is expected
+
+
+def test_fetched_refuses_checksum_mismatch_and_transport_error_offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Downloading bytes with a mismatched SHA-256 fails with `Reason.OUTSIDE` without writing to cache, and a transport error fails with `Reason.FAILED`."""
+    bad_response = httpx2.Response(200, content=b"corrupt arabic shaping data", request=httpx2.Request("GET", "https://example.invalid"))
+    monkeypatch.setattr("httpx2.get", lambda *_args, **_kwargs: bad_response)
+    refused(fetched(tmp_path), Reason.OUTSIDE)
+    assert not any(tmp_path.rglob("*"))
+
+    monkeypatch.setattr("httpx2.get", lambda *_args, **_kwargs: (_ for _ in ()).throw(httpx2.ConnectError("offline")))
+    refused(fetched(tmp_path), Reason.FAILED)
+
+
+# --- [IMPORTING]
 
 
 def test_imported_assigns_canonical_names_and_roles_across_scripts_and_forms() -> None:
@@ -145,30 +186,6 @@ def test_imported_assigns_canonical_names_and_roles_across_scripts_and_forms() -
     assert str(source.named["uni064E"].role.side) == "top"
     assert isinstance(source.named["uni0650"].role, Mark)
     assert str(source.named["uni0650"].role.side) == "bottom"
-
-
-@pytest.fixture(scope="session")
-def glyph_seed() -> Glyph:
-    """Returns one imported glyph whose name type is the public value under test."""
-    return settled(imported(draw_ttf({"a": (500, ())}), NASKH, frozendict())).named["a"]
-
-
-@given(
-    codes=strategies.lists(strategies.sampled_from((0x0041, 0x002B, 0x00B1, 0x0627, 0x0628, 0x0644, 0x06F0, 0x1EE00)), min_size=1, max_size=3),
-    suffixes=strategies.lists(strategies.sampled_from(("alt1", "far", "pnum", "calt2")), max_size=2),
-    form_index=strategies.integers(min_value=0, max_value=3),
-)
-def test_glyph_name_roundtrips_parse_and_text_across_codes_forms_and_suffixes(glyph_seed: Glyph, codes: list[int], suffixes: list[str], form_index: int) -> None:
-    """`GlyphName.parse(name.text) == name` across AGL, `uniXXXX`, `uXXXXX`, ligatures, all four positional forms, and variant suffixes."""
-    name_type, form_type = type(glyph_seed.name), type(glyph_seed.name.form)
-    form = tuple(form_type)[form_index]
-    built = name_type(stem=tuple(codes), form=form, suffixes=tuple(suffixes))
-    assert name_type.parse(built.text) == built
-    assert name_type.parse(".notdef") == name_type(stem=".notdef")
-    assert form_type.joined(right=form.right, left=form.left) is form
-
-
-# --- [IMPORTING]
 
 
 @pytest.mark.parametrize("payload", [b"", b"not a font", b"\x00\x01\x00\x00" + b"\x00" * 16])
@@ -269,17 +286,3 @@ def test_imported_ornament_face_preserves_drawn_names_maps_spaces_and_drops_blan
     assert isinstance(source.named["space"].role, Space)
     assert "blank_slot" not in source.named
     assert source.glyph("blank_slot") is NOTHING
-
-
-# --- [FETCHED]
-
-
-def test_fetched_refuses_checksum_mismatch_and_transport_error_offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Downloading bytes with a mismatched SHA-256 fails with `Reason.OUTSIDE` without writing to cache, and a transport error fails with `Reason.FAILED`."""
-    bad_response = httpx2.Response(200, content=b"corrupt arabic shaping data", request=httpx2.Request("GET", "https://example.invalid"))
-    monkeypatch.setattr("httpx2.get", lambda *_args, **_kwargs: bad_response)
-    refused(fetched(tmp_path), Reason.OUTSIDE)
-    assert not any(tmp_path.rglob("*"))
-
-    monkeypatch.setattr("httpx2.get", lambda *_args, **_kwargs: (_ for _ in ()).throw(httpx2.ConnectError("offline")))
-    refused(fetched(tmp_path), Reason.FAILED)

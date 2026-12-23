@@ -40,6 +40,14 @@ from rasm.render_sessions.previews.revisions import REVISIONS
 from rasm.render_sessions.previews.scheduling import PreviewQueue
 from rasm.render_sessions.review.history import RenderHistory
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+PATCHES: Final = Resource[LRUCache[tuple[int, int, int, float, str, DisplayView, ChartPlacement], tuple[Layer, Layer]]](
+    made=lambda _identity: nullcontext(LRUCache(64)), renewed=Some(lambda held: LRUCache(held.maxsize))
+)
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Need(StrEnum):
     """Chart requirement, each value the report template of its fault over the subject lacking it."""
@@ -75,17 +83,8 @@ class ChartImage(bpy.types.PropertyGroup):
     opacity: Annotated[float, bpy.props.FloatProperty(name="Opacity", description="Patch fill opacity", subtype="FACTOR", min=0.0, max=1.0, default=0.5)]
 
 
-# --- [STATE] ----------------------------------------------------------------------------
-
-PATCHES: Final = Resource[LRUCache[tuple[int, int, int, float, str, DisplayView, ChartPlacement], tuple[Layer, Layer]]](
-    made=lambda _identity: nullcontext(LRUCache(64)), renewed=Some(lambda held: LRUCache(held.maxsize))
-)
-
-
 class Charting(msgspec.Struct, frozen=True, kw_only=True):
     """Reference chart placement and sampling over images."""
-
-    # --- [STATE]
 
     charts: ClassVar[Attachment[ChartImage]] = Attachment(key="chart", form=ChartImage, owner=bpy.types.Image)
     placed: ClassVar[Stored[PlacedChart]] = Stored(name="placed", decoder=msgspec.msgpack.Decoder(PlacedChart))
@@ -182,6 +181,9 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
         return self.charted(identity, context).bind(lambda found: found.map(layered).default_value(Ok(NOTHING)))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def patch_layers(placement: ChartPlacement, opacity: float, reference: NDArray[numpy.float32], homography: Homography, samples: Colors, /) -> tuple[Layer, Layer]:
     """Builds indexed triangle fills and edge lines for the transformed patch footprints."""
     corners = homography.to_image(placement.footprints)[..., :2]
@@ -208,5 +210,7 @@ def draw_patches(state: tuple[Layer, Layer], canvas: Canvas, /) -> None:
 
     canvas.clipped(canvas.extent, drawn)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ChartImage", "Charting", "PlacedChart"]

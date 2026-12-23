@@ -11,6 +11,8 @@ from rasm.rasters.color.processors import WorkingSpace
 from rasm.rasters.geometry.frames import Region
 from rasm.testing.outcomes import settled
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 def _reading(*, mean_luminance: float = 0.12, contrast: float = 2.5, split: float = 0.2, direction: tuple[float, float] = (1.0, 0.0), palette: tuple[PaletteEntry, ...] = ()) -> LightingReading:
     unit = numpy.full(3, mean_luminance, dtype=numpy.float64)
@@ -33,7 +35,9 @@ def _reading(*, mean_luminance: float = 0.12, contrast: float = 2.5, split: floa
     )
 
 
-# --- [SYMMETRY]
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [READINGS]
 
 
 @pytest.mark.parametrize("size", [15, 16])
@@ -56,46 +60,6 @@ def test_an_offset_plateau_tracks_reflection_in_each_axis(ocio_config: PyOpenCol
     (reflected,) = settled(lighting.read(ocio_config, numpy.ascontiguousarray(plane[::-1, ::-1]))).to_list()
     assert min(first.direction) > 0.0
     assert reflected.direction == pytest.approx(tuple(-component for component in first.direction), abs=1e-12)
-
-
-# --- [MOOD_AND_GELS]
-
-
-@pytest.mark.parametrize(
-    "luminance, contrast, split, expected",
-    [
-        (0.21, 0.99, 0.2, LightingMood.HIGH_KEY),
-        (0.21, 0.99, 0.51, LightingMood.HIGH_KEY),
-        (0.20, 0.99, 0.2, LightingMood.NEUTRAL),
-        (0.21, 1.00, 0.2, LightingMood.NEUTRAL),
-        (0.09, 2.00, 0.2, LightingMood.LOW_KEY),
-        (0.15, 3.01, 0.2, LightingMood.LOW_KEY),
-        (0.15, 2.0, 0.51, LightingMood.LOW_KEY),
-        (0.10, 3.0, 0.5, LightingMood.NEUTRAL),
-    ],
-)
-def test_mood_partitions_each_luminance_contrast_and_split_threshold(luminance: float, contrast: float, split: float, expected: LightingMood) -> None:
-    """Each configured threshold acts independently, with strict boundaries and priority for high key."""
-    lighting = Lighting(high_key_luminance=0.2, low_key_luminance=0.1, high_key_contrast=1.0, low_key_split=0.5)
-    assert lighting.mood(_reading(mean_luminance=luminance, contrast=contrast, split=split)) is expected
-
-
-def test_gels_orders_chromatic_pair_along_direction_and_refuses_achromatic() -> None:
-    """Two chromatic entries order by dot product with light direction; achromatic entries yield NOTHING."""
-    lighting = Lighting()
-    red = PaletteEntry(color=numpy.array([0.8, 0.1, 0.1]), position=(0.2, 0.5), share=0.6)
-    blue = PaletteEntry(color=numpy.array([0.1, 0.1, 0.9]), position=(0.8, 0.5), share=0.4)
-    gray = PaletteEntry(color=numpy.array([0.5, 0.5, 0.5]), position=(0.8, 0.5), share=0.4)
-    dark = PaletteEntry(color=numpy.array([0.0, 0.0, 0.0]), position=(0.5, 0.5), share=0.4)
-    assert (dark.chroma, gray.chroma, red.chroma) == pytest.approx((0.0, 0.0, 0.875))
-
-    assert lighting.gels(_reading(direction=(-1.0, 0.0), palette=(red, blue))) == Some((red, blue))
-    assert lighting.gels(_reading(direction=(1.0, 0.0), palette=(red, blue))) == Some((blue, red))
-    assert lighting.gels(_reading(direction=(1.0, 0.0), palette=(red, gray))) is NOTHING
-    assert lighting.gels(_reading(direction=(1.0, 0.0), palette=(red,))) is NOTHING
-
-
-# --- [SCENES_AND_BOUNDARIES]
 
 
 def test_backlight_triggers_on_bright_border_and_bright_subject_ring(ocio_config: PyOpenColorIO.Config) -> None:
@@ -169,3 +133,40 @@ def test_tiny_planes_succeed_when_subject_covers_full_frame(ocio_config: PyOpenC
     red = numpy.full((size, size, 3), (1.0, 0.0, 0.0), dtype=numpy.float32)
     (aces_reading,) = settled(Lighting(subject=Region()).read(ocio_config, red, working=aces)).to_list()
     assert aces_reading.mean_luminance == pytest.approx(0.26767218, abs=5e-4)
+
+
+# --- [MOODS]
+
+
+@pytest.mark.parametrize(
+    "luminance, contrast, split, expected",
+    [
+        (0.21, 0.99, 0.2, LightingMood.HIGH_KEY),
+        (0.21, 0.99, 0.51, LightingMood.HIGH_KEY),
+        (0.20, 0.99, 0.2, LightingMood.NEUTRAL),
+        (0.21, 1.00, 0.2, LightingMood.NEUTRAL),
+        (0.09, 2.00, 0.2, LightingMood.LOW_KEY),
+        (0.15, 3.01, 0.2, LightingMood.LOW_KEY),
+        (0.15, 2.0, 0.51, LightingMood.LOW_KEY),
+        (0.10, 3.0, 0.5, LightingMood.NEUTRAL),
+    ],
+)
+def test_mood_partitions_each_luminance_contrast_and_split_threshold(luminance: float, contrast: float, split: float, expected: LightingMood) -> None:
+    """Each configured threshold acts independently, with strict boundaries and priority for high key."""
+    lighting = Lighting(high_key_luminance=0.2, low_key_luminance=0.1, high_key_contrast=1.0, low_key_split=0.5)
+    assert lighting.mood(_reading(mean_luminance=luminance, contrast=contrast, split=split)) is expected
+
+
+def test_gels_orders_chromatic_pair_along_direction_and_refuses_achromatic() -> None:
+    """Two chromatic entries order by dot product with light direction; achromatic entries yield NOTHING."""
+    lighting = Lighting()
+    red = PaletteEntry(color=numpy.array([0.8, 0.1, 0.1]), position=(0.2, 0.5), share=0.6)
+    blue = PaletteEntry(color=numpy.array([0.1, 0.1, 0.9]), position=(0.8, 0.5), share=0.4)
+    gray = PaletteEntry(color=numpy.array([0.5, 0.5, 0.5]), position=(0.8, 0.5), share=0.4)
+    dark = PaletteEntry(color=numpy.array([0.0, 0.0, 0.0]), position=(0.5, 0.5), share=0.4)
+    assert (dark.chroma, gray.chroma, red.chroma) == pytest.approx((0.0, 0.0, 0.875))
+
+    assert lighting.gels(_reading(direction=(-1.0, 0.0), palette=(red, blue))) == Some((red, blue))
+    assert lighting.gels(_reading(direction=(1.0, 0.0), palette=(red, blue))) == Some((blue, red))
+    assert lighting.gels(_reading(direction=(1.0, 0.0), palette=(red, gray))) is NOTHING
+    assert lighting.gels(_reading(direction=(1.0, 0.0), palette=(red,))) is NOTHING

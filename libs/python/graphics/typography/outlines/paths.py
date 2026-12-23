@@ -21,9 +21,6 @@ lazy from ..faces.glyphs import draw_points, Point, traced
 type Axis = Literal[0, 1]
 
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
-
 class Box(msgspec.Struct, frozen=True):
     """Axis-aligned outline extent in font units, the rectangle `fontTools.misc.arrayTools` reads in field order."""
 
@@ -199,7 +196,7 @@ def iou(a: tuple[tuple[Point, ...], ...], b: tuple[tuple[Point, ...], ...], /) -
     return float(pathops.op(one, two, pathops.PathOp.INTERSECTION, keep_starting_points=False).area) / joined if joined else 0.0
 
 
-# --- [SHAPES]
+# --- [TRANSFORMS]
 
 
 def transformed(outline: tuple[tuple[Point, ...], ...], matrix: tuple[float, float, float, float, float, float], /) -> tuple[tuple[Point, ...], ...]:

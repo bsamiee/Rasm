@@ -14,6 +14,8 @@ from rasm.rasters.geometry.lenses import Optics
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("dtype, unit", [(numpy.uint8, 3), (numpy.uint16, 251), (numpy.float32, 1 / 64)], ids=("8-bit", "16-bit", "float"))
 def test_layered_tiff_preserves_unicode_tree_and_native_planes(ocio_config: PyOpenColorIO.Config, tmp_path: pathlib.Path, dtype: type[numpy.uint8 | numpy.uint16 | numpy.float32], unit: float) -> None:

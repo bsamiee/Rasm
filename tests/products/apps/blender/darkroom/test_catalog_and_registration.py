@@ -17,7 +17,7 @@ from rasm.compositing.effects.registration import SceneEffects
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 @pytest.mark.blender_subprocess

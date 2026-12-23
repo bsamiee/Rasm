@@ -12,6 +12,8 @@ from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted
 from rasm.testing.outcomes import settled
 
+# --- [BENCHMARKS] -----------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("size", [pytest.param((2160, 3840), id="buffer=fresh-size=3840x2160")])
 def test_pixels_read(benchmark: BenchmarkFixture, size: tuple[int, int]) -> None:

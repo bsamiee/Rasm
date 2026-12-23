@@ -12,6 +12,8 @@ from numpy.typing import NDArray
 from rasm.rasters.geometry.frames import Raster
 from rasm.textures.synthesis.exemplars import Captured, Category, FloatPlane, Indices, Phase, Placement
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class FieldSampler(Protocol):
     """Evaluates registered exemplar fields and observed coverage over target pixel coordinates."""
@@ -21,6 +23,9 @@ class FieldSampler(Protocol):
     ) -> tuple[FloatPlane, FloatPlane, Phase]:
         """Samples fields, observed area mass and phase labels for `pixels` under `place`."""
         ...
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def unravel_2d(indices: Indices, shape: tuple[int, int]) -> tuple[Indices, Indices]:
@@ -226,5 +231,7 @@ def field_sampler(target: Raster, patch_shape: tuple[int, int], captures: tuple[
 
     return sample
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["FieldSampler", "bilinear_stencil", "field_sampler", "footprint_kernel", "weighted_mean", "weighted_mode"]

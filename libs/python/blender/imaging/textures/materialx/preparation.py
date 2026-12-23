@@ -23,6 +23,8 @@ from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.textures.materialx.documents import materialx_filename
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def reachable_nodes(outputs: Iterable[Output], /) -> tuple[Node, ...]:
     """Returns distinct upstream nodes reachable from `outputs` in graph traversal order."""
@@ -234,5 +236,7 @@ def linearize_literals(nodes: Iterable[Node], config: PyOpenColorIO.Config, work
     literals = {port.getNamePath(): port for port in inputs if port.isColorType() and port.hasValueString() and port.getActiveColorSpace() not in {"", "none", "data", "raw"}}
     return completed(map(linearized, literals.values())).map(lambda _: None)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["reachable_nodes", "read_texture"]

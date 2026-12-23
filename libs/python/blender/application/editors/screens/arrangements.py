@@ -19,10 +19,13 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-
-type Step = Editor | EditorState | Arrangement
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _FINISHED: frozenset["rna_enums.OperatorReturnItems"] = frozenset({"FINISHED"})
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Step = Editor | EditorState | Arrangement
 
 
 class EditorState(msgspec.Struct, frozen=True, kw_only=True):
@@ -152,6 +155,9 @@ class Arrangement(msgspec.Struct, frozen=True, kw_only=True):
                 pass
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def _restore_window(owner: tuple[int, int], operator: Operation, properties: Mapping[str, Setting]) -> Outcome[None]:
     return next((Located(window=window, area=area).run(operator, properties, accept=_FINISHED) for window in windows() if window_screen(window) == owner for area in window.screen.areas[:1]), Ok(None))
 
@@ -232,5 +238,7 @@ def quadded(located: Located, *, shown: bool) -> Outcome[None]:
         case _:
             return Error(Fault.of(Reason.ABSENT, located.area, member=bpy.types.SpaceView3D))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Arrangement", "Editor", "EditorState", "Step", "flipped", "quadded"]

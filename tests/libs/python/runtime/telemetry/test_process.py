@@ -30,7 +30,7 @@ import structlog
 from rasm.telemetry.process import instrumented
 from rasm.telemetry.settings import LogSettings
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 pytestmark = pytest.mark.usefixtures("quiet_telemetry", "log_settings")
 
@@ -53,7 +53,15 @@ class Scope(Protocol):
         ...
 
 
-# --- [SERVICES] -------------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _bodies(folder: Path, /) -> list[tuple[object, object]]:
+    path = folder / "suite.log"
+    return [(line["scope"], line["body"]) for line in map(msgspec.json.Decoder(dict[str, object]).decode, path.read_bytes().splitlines())]
+
+
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 class _Stuck(SpanProcessor):
@@ -72,12 +80,13 @@ class _Stuck(SpanProcessor):
         self.finished.set()
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+@pytest.fixture
+def scope(tmp_path: Path, log_settings: LogSettings) -> Scope:
+    """Bind the test folder and fixture defaults to process instrumentation."""
+    return functools.partial(instrumented, tmp_path, service="suite", version="1.2.3", settings=log_settings, scopes=())
 
 
-def _bodies(folder: Path, /) -> list[tuple[object, object]]:
-    path = folder / "suite.log"
-    return [(line["scope"], line["body"]) for line in map(msgspec.json.Decoder(dict[str, object]).decode, path.read_bytes().splitlines())]
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_entries_and_records_pass_the_levels_their_loggers_take(scope: Scope, tmp_path: Path) -> None:
@@ -240,12 +249,3 @@ def test_entry_prunes_abandoned_empty_and_oldest_crash_logs_past_retention(scope
     with scope(settings=LogSettings(files=2)):
         pass
     assert sorted(path.name for path in tmp_path.glob("*.crash.log")) == ["suite.100003.crash.log", "suite.100004.crash.log"]
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-@pytest.fixture
-def scope(tmp_path: Path, log_settings: LogSettings) -> Scope:
-    """Bind the test folder and fixture defaults to process instrumentation."""
-    return functools.partial(instrumented, tmp_path, service="suite", version="1.2.3", settings=log_settings, scopes=())

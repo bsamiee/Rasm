@@ -4,6 +4,8 @@ from textwrap import dedent
 
 import pytest
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize(
     "profile, examples, cache_options",

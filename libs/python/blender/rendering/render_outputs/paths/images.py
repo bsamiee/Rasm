@@ -20,10 +20,16 @@ from rasm.render_jobs.outputs import TextKey
 from rasm.render_outputs.formats.images import extension, file_format_owner
 from rasm.scene_editing.cameras.views import render_views
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 PROJECT_ROOT: Final = "project_root"
 NATIVE: Final = MappingProxyType({TextKey.SCENE: "scene_name", TextKey.CAMERA: "camera_name", TextKey.FILE: "blend_name"})
 CAPACITY: Final = Descriptor.of(bpy.types.RenderSettings, ("filepath",), bpy.types.StringProperty).prop.length_max
 IMAGE_EXTENSIONS: Final[tuple[str, ...]] = tuple(bpy.path.__dict__["extensions_image"])
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [FILES]
 
 
 def frame_views(render: bpy.types.RenderSettings, *, individual: bool | None = None) -> tuple[Option[bpy.types.SceneRenderView], ...]:
@@ -39,133 +45,6 @@ def frame_file(render: bpy.types.RenderSettings, frame: int, *, preview: bool = 
         .map(Path)
         .map_error(partial(Fault.of, HostReason.REFUSED, render))
     )
-
-
-def _path_bytes(text: str, reserve: int = 0) -> str:
-    return os.fsdecode(os.fsencode(text)[: CAPACITY - 1 - reserve])
-
-
-def _path_frame(text: str, frame: int, digits: int) -> str:
-    match re.search(r"#+(?=[^#/\\]*$)", text):
-        case re.Match() as hashes:
-            start, end = hashes.span()
-            width = len(hashes[0])
-            return _path_bytes(f"{text[:start]}{frame:0{width + (frame < 0)}d}{text[end:]}")
-        case _ if digits and len(os.fsencode(text)) + digits < CAPACITY:
-            return _path_bytes(f"{text}{frame:0{digits + (frame < 0)}d}")
-        case _:
-            return text
-
-
-def path_suffix(text: str, suffix: str) -> str:
-    """Inserts a suffix before the extension if it fits the native path buffer."""
-    stem, previous = ntpath.splitext(text)
-    return f"{stem}{suffix}{previous}" if len(os.fsencode(text)) + len(os.fsencode(suffix)) < CAPACITY else text
-
-
-def _sanitize_filename(value: str) -> str:
-    safe = re.sub(r'[\x01-\x1f/\\?*:|"<>]', "_", _path_bytes(value))
-    match safe, os.name:
-        case text, _ if text and not text.strip("."):
-            return f"_{text[1:]}"
-        case text, "nt":
-            replaced = f"_{text[1:]}" if re.match(r"(?:con|prn|aux|null|com[1-9]|lpt[1-9])(?:\.|$)", text, re.IGNORECASE | re.ASCII) else text
-            return f"{replaced[:-1]}_" if replaced.endswith(".") else replaced
-        case _:
-            return safe
-
-
-def _project_path_value(variable: bpy.types.ProjectVariable) -> Option[str]:
-    match variable:
-        case bpy.types.ProjectVariableFilepath(value=value) | bpy.types.ProjectVariableString(subtype="FILEPATH", value=value):
-            return Some(value)
-        case _:
-            return NOTHING
-
-
-def project_path_variable(project: bpy.types.BlenderProject, name: str) -> Option[str]:
-    """Returns the native path spelling of a project directory variable."""
-    return Some(project.root_path) if name == PROJECT_ROOT else catch(project.variables.__getitem__, exception=KeyError)(name).to_option().bind(_project_path_value)
-
-
-def _template_variable_value(variable: bpy.types.ProjectVariable) -> Option[str | int | float]:
-    match _project_path_value(variable), variable:
-        case Some(value), _:
-            return Some(_path_bytes(value))
-        case _, bpy.types.ProjectVariableString(value=value):
-            return Some(_sanitize_filename(value))
-        case _, bpy.types.ProjectVariableInteger(value=value) | bpy.types.ProjectVariableFloat(value=value):
-            return Some(value)
-        case _:
-            return NOTHING
-
-
-def _template_value(held: str | float, specifier: str | None, /) -> str:
-    match held, specifier:
-        case _, None:
-            return str(held)
-        case int() | float(), str(spec) if re.fullmatch(r"#+|#*\.#+", spec):
-            integer, _, fraction = spec.partition(".")
-            width, digits = len(integer), len(fraction)
-            match held, digits:
-                case int(), _:
-                    return f"{held:0{width}d}" + ("." + "0" * digits if digits else "")
-                case float(), 0:
-                    decimal, integral = math.modf(held)
-                    rounded = int(integral) + (int(math.copysign(1, decimal)) if abs(decimal) >= 0.5 else 0)
-                    return f"{rounded:0{width}d}"
-                case _, _:
-                    return f"{held:0{width + digits + 1 if width else 0}.{digits}f}"
-        case _:
-            raise ValueError(f"Invalid format specifier {specifier!r} for {held!r}")
-
-
-def _template_variables(scene: bpy.types.Scene, node: bpy.types.CompositorNodeOutputFile | None) -> dict[str, str | int | float]:
-    render = scene.render
-    global_file = bpy.data.filepath
-    library = (node.id_data or scene).library if node is not None else scene.library
-    library_file = bpy.path.abspath(library.filepath, library=library.parent) if library is not None else global_file
-    project = bpy.data.project
-    return {
-        "resolution_x": render.resolution_x * render.resolution_percentage // 100,
-        "resolution_y": render.resolution_y * render.resolution_percentage // 100,
-        "fps": render.fps / render.fps_base,
-        NATIVE[TextKey.SCENE]: _sanitize_filename(scene.name),
-        **({NATIVE[TextKey.CAMERA]: _sanitize_filename(scene.camera.name)} if scene.camera is not None else {}),
-        **({"node_name": _sanitize_filename(node.name)} if node is not None else {}),
-        **{
-            key: value
-            for suffix, file in (("", global_file), ("_lib", library_file))
-            for key, value in (
-                (f"{NATIVE[TextKey.FILE]}{suffix}", _path_bytes(ntpath.splitext(ntpath.basename(file))[0]) if file else bpy.app.translations.pgettext_data("Unsaved")),
-                (f"blend_dir{suffix}", _path_bytes(f"{Path(file).parent}{os.sep}") if file else "./"),
-            )
-        },
-        **(
-            {variable.name: value for variable in reversed(tuple(project.variables)) for value in _template_variable_value(variable).to_list()}
-            | {PROJECT_ROOT: _path_bytes(project.root_path), "project_name": _sanitize_filename(project.name)}
-            if project is not None
-            else {}
-        ),
-    }
-
-
-def _absolute_path(text: str) -> str:
-    mounted = f"/{text[0].lower()}{text[2:]}" if os.name != "nt" and re.match(r"[A-Za-z]:[/\\]", text) else text
-    prefix = 4 if mounted.startswith("\\\\?\\") else 2 if mounted.startswith("\\\\") else 0
-    slashed = mounted[:prefix] + mounted[prefix:].replace("\\", "/")
-    absolute = _path_bytes(f"{bpy.path.abspath('//')}{slashed[2:]}" if slashed.startswith("//") else bpy.path.abspath(slashed))
-    native = absolute.replace(os.altsep or os.sep, os.sep)
-    tail = native.rpartition(os.sep)[2]
-    normalized = os.path.normpath(native[:-1] if tail == "." and native.endswith(os.sep + ".") else native) if native else native
-    directory = normalized if normalized.endswith(os.sep) else f"{normalized}{os.sep}"
-    match tail:
-        case "." if native.endswith(os.sep + "."):
-            return f"{directory}."
-        case "" | ".." if native and (not tail or ntpath.basename(normalized) not in {".", ".."}):
-            return directory
-        case _:
-            return normalized
 
 
 def image_path(
@@ -246,5 +125,140 @@ def file_output_path(
     suffix = extension(settings) if node.use_file_extension else Some("")
     return suffix.to_result_with(lambda: Fault.of(Reason.OUTSIDE, settings, settings.file_format, member="still image extension")).bind(chosen)
 
+
+# --- [TEMPLATES]
+
+
+def project_path_variable(project: bpy.types.BlenderProject, name: str) -> Option[str]:
+    """Returns the native path spelling of a project directory variable."""
+    return Some(project.root_path) if name == PROJECT_ROOT else catch(project.variables.__getitem__, exception=KeyError)(name).to_option().bind(_project_path_value)
+
+
+def _project_path_value(variable: bpy.types.ProjectVariable) -> Option[str]:
+    match variable:
+        case bpy.types.ProjectVariableFilepath(value=value) | bpy.types.ProjectVariableString(subtype="FILEPATH", value=value):
+            return Some(value)
+        case _:
+            return NOTHING
+
+
+def _template_variable_value(variable: bpy.types.ProjectVariable) -> Option[str | int | float]:
+    match _project_path_value(variable), variable:
+        case Some(value), _:
+            return Some(_path_bytes(value))
+        case _, bpy.types.ProjectVariableString(value=value):
+            return Some(_sanitize_filename(value))
+        case _, bpy.types.ProjectVariableInteger(value=value) | bpy.types.ProjectVariableFloat(value=value):
+            return Some(value)
+        case _:
+            return NOTHING
+
+
+def _template_value(held: str | float, specifier: str | None, /) -> str:
+    match held, specifier:
+        case _, None:
+            return str(held)
+        case int() | float(), str(spec) if re.fullmatch(r"#+|#*\.#+", spec):
+            integer, _, fraction = spec.partition(".")
+            width, digits = len(integer), len(fraction)
+            match held, digits:
+                case int(), _:
+                    return f"{held:0{width}d}" + ("." + "0" * digits if digits else "")
+                case float(), 0:
+                    decimal, integral = math.modf(held)
+                    rounded = int(integral) + (int(math.copysign(1, decimal)) if abs(decimal) >= 0.5 else 0)
+                    return f"{rounded:0{width}d}"
+                case _, _:
+                    return f"{held:0{width + digits + 1 if width else 0}.{digits}f}"
+        case _:
+            raise ValueError(f"Invalid format specifier {specifier!r} for {held!r}")
+
+
+def _template_variables(scene: bpy.types.Scene, node: bpy.types.CompositorNodeOutputFile | None) -> dict[str, str | int | float]:
+    render = scene.render
+    global_file = bpy.data.filepath
+    library = (node.id_data or scene).library if node is not None else scene.library
+    library_file = bpy.path.abspath(library.filepath, library=library.parent) if library is not None else global_file
+    project = bpy.data.project
+    return {
+        "resolution_x": render.resolution_x * render.resolution_percentage // 100,
+        "resolution_y": render.resolution_y * render.resolution_percentage // 100,
+        "fps": render.fps / render.fps_base,
+        NATIVE[TextKey.SCENE]: _sanitize_filename(scene.name),
+        **({NATIVE[TextKey.CAMERA]: _sanitize_filename(scene.camera.name)} if scene.camera is not None else {}),
+        **({"node_name": _sanitize_filename(node.name)} if node is not None else {}),
+        **{
+            key: value
+            for suffix, file in (("", global_file), ("_lib", library_file))
+            for key, value in (
+                (f"{NATIVE[TextKey.FILE]}{suffix}", _path_bytes(ntpath.splitext(ntpath.basename(file))[0]) if file else bpy.app.translations.pgettext_data("Unsaved")),
+                (f"blend_dir{suffix}", _path_bytes(f"{Path(file).parent}{os.sep}") if file else "./"),
+            )
+        },
+        **(
+            {variable.name: value for variable in reversed(tuple(project.variables)) for value in _template_variable_value(variable).to_list()}
+            | {PROJECT_ROOT: _path_bytes(project.root_path), "project_name": _sanitize_filename(project.name)}
+            if project is not None
+            else {}
+        ),
+    }
+
+
+# --- [SPELLING]
+
+
+def path_suffix(text: str, suffix: str) -> str:
+    """Inserts a suffix before the extension if it fits the native path buffer."""
+    stem, previous = ntpath.splitext(text)
+    return f"{stem}{suffix}{previous}" if len(os.fsencode(text)) + len(os.fsencode(suffix)) < CAPACITY else text
+
+
+def _path_bytes(text: str, reserve: int = 0) -> str:
+    return os.fsdecode(os.fsencode(text)[: CAPACITY - 1 - reserve])
+
+
+def _path_frame(text: str, frame: int, digits: int) -> str:
+    match re.search(r"#+(?=[^#/\\]*$)", text):
+        case re.Match() as hashes:
+            start, end = hashes.span()
+            width = len(hashes[0])
+            return _path_bytes(f"{text[:start]}{frame:0{width + (frame < 0)}d}{text[end:]}")
+        case _ if digits and len(os.fsencode(text)) + digits < CAPACITY:
+            return _path_bytes(f"{text}{frame:0{digits + (frame < 0)}d}")
+        case _:
+            return text
+
+
+def _sanitize_filename(value: str) -> str:
+    safe = re.sub(r'[\x01-\x1f/\\?*:|"<>]', "_", _path_bytes(value))
+    match safe, os.name:
+        case text, _ if text and not text.strip("."):
+            return f"_{text[1:]}"
+        case text, "nt":
+            replaced = f"_{text[1:]}" if re.match(r"(?:con|prn|aux|null|com[1-9]|lpt[1-9])(?:\.|$)", text, re.IGNORECASE | re.ASCII) else text
+            return f"{replaced[:-1]}_" if replaced.endswith(".") else replaced
+        case _:
+            return safe
+
+
+def _absolute_path(text: str) -> str:
+    mounted = f"/{text[0].lower()}{text[2:]}" if os.name != "nt" and re.match(r"[A-Za-z]:[/\\]", text) else text
+    prefix = 4 if mounted.startswith("\\\\?\\") else 2 if mounted.startswith("\\\\") else 0
+    slashed = mounted[:prefix] + mounted[prefix:].replace("\\", "/")
+    absolute = _path_bytes(f"{bpy.path.abspath('//')}{slashed[2:]}" if slashed.startswith("//") else bpy.path.abspath(slashed))
+    native = absolute.replace(os.altsep or os.sep, os.sep)
+    tail = native.rpartition(os.sep)[2]
+    normalized = os.path.normpath(native[:-1] if tail == "." and native.endswith(os.sep + ".") else native) if native else native
+    directory = normalized if normalized.endswith(os.sep) else f"{normalized}{os.sep}"
+    match tail:
+        case "." if native.endswith(os.sep + "."):
+            return f"{directory}."
+        case "" | ".." if native and (not tail or ntpath.basename(normalized) not in {".", ".."}):
+            return directory
+        case _:
+            return normalized
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["NATIVE", "file_output_path", "frame_file", "frame_views", "image_path", "project_path_variable"]

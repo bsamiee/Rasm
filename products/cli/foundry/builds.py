@@ -45,7 +45,7 @@ lazy from rasm.typography.shaping.runs import Binary
 from .checks import Check, findings, inspected, ran
 from .declaration import Declared, Faces, FontSet
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Report(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
@@ -83,13 +83,8 @@ def _unbuilt(face: Faces, _original: Binary, _inputs: ContentHash, /) -> Outcome
     return Error(Fault.of(Reason.ABSENT, face.postscript, member="current build"))
 
 
-# --- [SERVICES] -------------------------------------------------------------------------
-
-
 class Builds(msgspec.Struct, frozen=True, kw_only=True):
     """One invocation's declaration, corpus, cache folder, and selected faces with the hashes of their shared inputs, plain values each worker process receives whole."""
-
-    # --- [STATE]
 
     declaration: Declared
     texts: Corpus
@@ -98,8 +93,6 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
     shared: ContentHash
     rules: frozendict[str, bytes]
     checking: tuple[tuple[str, bytes], ...]
-
-    # --- [INPUTS]
 
     @classmethod
     def opened(cls, declaration: Path, name: str | None, /, *, output: Path, cache: Path) -> Outcome[Self]:
@@ -129,6 +122,8 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
             fonts.selected(name),
             _fingerprinted(tools).map_error(partial(Fault.of, Reason.UNREADABLE, tools)),
         )
+
+    # --- [INPUTS]
 
     def _inputs(self, original: Binary, face: Faces, /) -> ContentHash:
         """Hashes the shared inputs and the face's original, declaration, plan, and rule implementations."""
@@ -349,16 +344,6 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [VERIFICATION]
-
-
-def _ufo_coverage(source: Path, /) -> Coverage:
-    with UFOReader(source) as reader, reader.getGlyphSet() as glyphs:
-        return Coverage(required=frozenset(*codes for codes in glyphs.getUnicodes().values()), excluded=(), blocks=frozenset())
-
-
-# --- [DIGESTS]
-
 
 def _elapsed(started: int, /) -> timedelta:
     return timedelta(microseconds=(time.monotonic_ns() - started) // 1_000)
@@ -368,20 +353,9 @@ def _hashed(data: bytes, /) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-@catch(exception=OSError)
-def _fingerprinted(packages: tuple[str, ...], /) -> frozendict[str, bytes]:
-    return frozendict({
-        ".".join((package, *(parts[:-1] if path.stem == "__init__" else parts))): hashlib.sha256(path.read_bytes()).digest()
-        for package in packages
-        if (spec := find_spec(package)) is not None
-        for location in spec.submodule_search_locations or ()
-        for root in (Path(location),)
-        for path in sorted(root.rglob("*.py"))
-        for parts in (path.relative_to(root).with_suffix("").parts,)
-    })
-
-
-# --- [CLOSURE]
+async def _across[T, R](step: Callable[[T], R], items: Iterable[T], /) -> list[R]:
+    """Runs one step per item across worker processes, its results in item order."""
+    return await amap(partial(to_process.run_sync, step), items)
 
 
 @cache
@@ -403,7 +377,22 @@ def _closure(package: str, /) -> frozendict[str, str]:
     return frozendict({name: _installed(name)[0] for name, _ in reached(((package, frozenset[str]()),), _required)})
 
 
-# --- [ACTIONS]
+@catch(exception=OSError)
+def _fingerprinted(packages: tuple[str, ...], /) -> frozendict[str, bytes]:
+    return frozendict({
+        ".".join((package, *(parts[:-1] if path.stem == "__init__" else parts))): hashlib.sha256(path.read_bytes()).digest()
+        for package in packages
+        if (spec := find_spec(package)) is not None
+        for location in spec.submodule_search_locations or ()
+        for root in (Path(location),)
+        for path in sorted(root.rglob("*.py"))
+        for parts in (path.relative_to(root).with_suffix("").parts,)
+    })
+
+
+def _ufo_coverage(source: Path, /) -> Coverage:
+    with UFOReader(source) as reader, reader.getGlyphSet() as glyphs:
+        return Coverage(required=frozenset(*codes for codes in glyphs.getUnicodes().values()), excluded=(), blocks=frozenset())
 
 
 def _reports(builds: tuple[_Built, ...], /) -> tuple[Report, ...]:
@@ -419,8 +408,3 @@ def _published(destination: Path, done: _Built, /) -> Outcome[Report]:
         .bind(lambda data: accumulated(starmap(committed, ((target, data), (target.with_suffix(".woff2"), compressed(data))))))
         .map(lambda _: Report(face=done.face.postscript, duration=_elapsed(started), hash=done.stamp.hash))
     )
-
-
-async def _across[T, R](step: Callable[[T], R], items: Iterable[T], /) -> list[R]:
-    """Runs one step per item across worker processes, its results in item order."""
-    return await amap(partial(to_process.run_sync, step), items)

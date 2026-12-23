@@ -52,13 +52,13 @@ from ..catalog import effect_chain, tones
 from ..effects.formation.display import current_view, displays, encoding, Formation, formation, reformed
 from ..effects.formation.tone import film, FILM_STOCKS, STOCK
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 TONE_KINDS: Final[frozenset[Key]] = frozenset(row.kind for row in tones)
 RESPONSE_KINDS: Final[frozenset[Key]] = TONE_KINDS | {formation.kind}
 LOOK: Final = Descriptor(root=bpy.types.ColorManagedViewSettings, prop=bpy.types.ColorManagedViewSettings.bl_rna.properties["look"])
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class FormationLook(bpy.types.PropertyGroup):
@@ -76,6 +76,8 @@ class FilmStockChoice(bpy.types.PropertyGroup):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [LOOKS]
 
 
 def _look_holder(identity: Identity, scene: bpy.types.Scene) -> bpy.types.Scene | bpy.types.CompositorNodeConvertToDisplay:
@@ -130,6 +132,9 @@ def _look_callbacks(identity: Identity) -> Generator[Mapping[str, Callbacks[Form
                     pass
 
         yield {LOOK.prop.identifier: Callbacks[FormationLook](items=partial(_offered_looks, identity), get=partial(_current_look, identity), set=pick)}
+
+
+# --- [TONES]
 
 
 def _offered_tones(identity: Identity, _owner: Struct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:

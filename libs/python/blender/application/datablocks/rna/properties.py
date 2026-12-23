@@ -7,6 +7,8 @@ from typing import get_args
 
 import bpy
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def annotated(form: type) -> dict[str, bpy.props._PropertyDeferred]:
     """Reads deferred property definitions from annotations without resolving nested typing references."""
@@ -49,5 +51,7 @@ def group_targets(group: type[bpy.types.PropertyGroup], /) -> Iterator[type[bpy.
     """Follows pointer and collection definitions on the actual, possibly scoped, form."""
     return (target for definition in annotated(group).values() if (target := group_target(definition)) is not None)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["annotated", "group_target", "group_targets", "replaced_keywords", "subclass"]

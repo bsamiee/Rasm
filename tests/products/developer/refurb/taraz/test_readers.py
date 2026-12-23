@@ -7,7 +7,7 @@ from textwrap import dedent
 from refurb.error import Error
 from refurb_taraz.readers import ErrorNameReaders
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 RULES = (ErrorNameReaders,)
 CASES = frozendict(
@@ -271,7 +271,7 @@ REPAIRS = frozendict(
     * 2,
 )
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_a_name_reports_by_the_readers_the_build_graph_gives_it(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:

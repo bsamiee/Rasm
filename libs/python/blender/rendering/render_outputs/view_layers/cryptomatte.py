@@ -13,6 +13,8 @@ from rasm.records.faults import Fault, Outcome, Reason
 from rasm.render_outputs.view_layers.passes import CryptomatteKind
 from rasm.render_outputs.view_layers.selection import layer_of
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Recolor(Enum):
     """Colors an ID recolor writes onto layer names."""
@@ -25,6 +27,9 @@ class Recoloring(bpy.types.PropertyGroup):
     """Colors an ID recolor writes."""
 
     mode: Annotated[str, bpy.props.EnumProperty(name="Colors", description="Evenly spaced hues, or the held colors shuffled among names", items=enum_choices(Recolor))]
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def named_entities(layer: bpy.types.ViewLayer, entity: CryptomatteKind) -> tuple[tuple[str, bpy.types.Object | bpy.types.Material, tuple[float, float, float]], ...]:
@@ -54,5 +59,7 @@ def located_matte(scene: bpy.types.Scene, matte: Matte, layer: Option[str] = NOT
         .bind(lambda held: CryptomatteKind.named(bare).to_result_with(absent).map(lambda entity: (held, entity)))
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Recolor", "Recoloring", "located_matte", "named_entities"]

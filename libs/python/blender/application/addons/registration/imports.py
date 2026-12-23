@@ -20,6 +20,8 @@ from rasm.records.faults import Outcome
 if TYPE_CHECKING:
     from rasm.addons.registration.declarations import Acquisitions
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 @contextmanager
 def merging(identity: Identity, /) -> Generator[defaultdict[type[bpy.types.ID], list[Key]]]:
@@ -47,9 +49,6 @@ def merging(identity: Identity, /) -> Generator[defaultdict[type[bpy.types.ID], 
         yield rows
 
 
-MERGES: Final = Resource(made=merging)
-
-
 def ownership_merge(ownership: MarkedIDs, identity: Identity, /) -> "Acquisitions":
     """Subscribes a saved single-holder policy to its extension's import merge."""
     if not ownership.single or ownership.saved is Saved.NEVER:
@@ -69,5 +68,11 @@ def ownership_merge(ownership: MarkedIDs, identity: Identity, /) -> "Acquisition
 
     return MERGES, (Tier.APP_HANDLERS, held())
 
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+MERGES: Final = Resource(made=merging)
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

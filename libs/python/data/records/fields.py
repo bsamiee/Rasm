@@ -16,6 +16,8 @@ import msgspec
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+# --- [ALIASES]
+
 type Finite = Annotated[float, msgspec.Meta(ge=-sys.float_info.max, le=sys.float_info.max)]
 type Unit = Annotated[float, msgspec.Meta(ge=0.0, le=1.0)]
 type Percent = Annotated[float, msgspec.Meta(ge=0.0, le=100.0)]
@@ -27,8 +29,6 @@ type Inclination = Annotated[float, msgspec.Meta(ge=-math.pi / 2.0, le=math.pi /
 type Count = Annotated[int, msgspec.Meta(ge=1)]
 type Name = Annotated[str, msgspec.Meta(min_length=1)]
 type Lens = tuple[object, ...]
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 # --- [BASES]
 

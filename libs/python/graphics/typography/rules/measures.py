@@ -18,7 +18,7 @@ lazy from ..faces.joining import Joinings
 lazy from ..outlines import paths
 lazy from ..shaping.runs import Binary
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Rule(msgspec.Struct, frozen=True, kw_only=True, tag_field="kind", tag=str.lower):

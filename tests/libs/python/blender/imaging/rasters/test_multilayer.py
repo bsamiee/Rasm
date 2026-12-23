@@ -18,6 +18,8 @@ from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 @pytest.fixture(scope="module", params=(pytest.param(False, id="multipart"), pytest.param(True, id="interleaved")))
 def beauty_depth_parts(request: pytest.FixtureRequest) -> tuple[tuple[Pass, ...], ...]:
@@ -25,6 +27,9 @@ def beauty_depth_parts(request: pytest.FixtureRequest) -> tuple[tuple[Pass, ...]
     beauty = Pass(layer="Beauty", channels=("R", "G", "B"), role=PassRole.COLOR)
     depth = Pass(layer="Depth", channels=("Z",), role=PassRole.DATA)
     return ((beauty, depth),) if request.param else ((beauty,), (depth,))
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_multilayer_keeps_data_lossless_in_mixed_and_separate_parts(tmp_path: pathlib.Path, beauty_depth_parts: tuple[tuple[Pass, ...], ...]) -> None:

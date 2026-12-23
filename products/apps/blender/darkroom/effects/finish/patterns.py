@@ -34,7 +34,7 @@ from rasm.nodes.interfaces.stock import StockInput
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import joined, Outcome
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 REDRAW: Final = InterfacePanel.of(CLOCK.key, Clock(speed=0.0))
 BLOCK: Final = Socket(key="size", kind=bpy.types.NodeSocketFloat, description="Block side over greater frame side", min_value=1e-6, default_value=0.005)
@@ -107,7 +107,7 @@ POSTERIZE: Final = InterfacePanel.of(
 )
 GRADIENT: Final = InterfacePanel(key="gradient", name="Gradient Map", description="Luminance mapped through a color ramp", toggle=Some(False))
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Pixelation(CompositorRecord, frozen=True, kw_only=True):
@@ -292,15 +292,10 @@ class Pattern(CompositorRecord, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [TONES]
-
 
 def toned(image: Scalar) -> Expr:
     """Display luma of an image through the RGB to BW node."""
     return Expr(kind=bpy.types.CompositorNodeRGBToBW, inputs=(("Image", image),), socket="Val")
-
-
-# --- [SCREENS]
 
 
 @grouped(kind=bpy.types.CompositorNodeTree)
@@ -334,9 +329,6 @@ def halftone_screen(
     width = slope((1.0, 0.0, 0.0)) + slope((0.0, 1.0, 0.0))
     inside = where(width > 0.0, math("ADD", tone, (tone - area) / width, clamp=True), area < tone)
     return {"coverage": (tone > 0.0) * where(tone < 1.0, inside, 1.0)}
-
-
-# --- [STRUCTURES]
 
 
 def drawn(kind: type[CompositorRecord], shell: GraphInputs, structure: InterfacePanel, instance: int = 0) -> Expr:

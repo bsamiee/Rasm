@@ -35,6 +35,23 @@ import psutil
 from rasm.blender_host.archive import InstalledOrigins, read_manifest
 from rasm.blender_host.bootstrap import Bootstrap
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_BOOTSTRAP = Path(__file__).with_name("bootstrap.py")
+_ARCHIVE_REPOSITORY = "user_default"
+_INSTALL_FAILURE = re.compile(r"^(?:(?:[0-9:.]+ +[\w.-]+ +\| +)?(?:ERROR|FATAL)\b|\w*Error:|Traceback \(most recent call last\):|Exception in )", re.MULTILINE)
+_INSTALL_DIAGNOSTIC_LIMIT = 8192
+_TERMINATION_TIMEOUT = 5
+_STRIPPED_ENV_KEYS = frozenset({"VIRTUAL_ENV", "__PYVENV_LAUNCHER__", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"})
+_BENCH_PINNED_ENV: Mapping[str, str] = MappingProxyType({
+    "PYTHONHASHSEED": "0",
+    "PYTHONNOUSERSITE": "1",
+    "VECLIB_MAXIMUM_THREADS": "1",
+    "OMP_NUM_THREADS": "1",
+    "OPENBLAS_NUM_THREADS": "1",
+    "OIIO_THREADS": "1",
+})
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -78,26 +95,6 @@ class GpuBackend(StrEnum):
     OPENGL = auto()
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_BOOTSTRAP = Path(__file__).with_name("bootstrap.py")
-_ARCHIVE_REPOSITORY = "user_default"
-_INSTALL_FAILURE = re.compile(r"^(?:(?:[0-9:.]+ +[\w.-]+ +\| +)?(?:ERROR|FATAL)\b|\w*Error:|Traceback \(most recent call last\):|Exception in )", re.MULTILINE)
-_INSTALL_DIAGNOSTIC_LIMIT = 8192
-_TERMINATION_TIMEOUT = 5
-_STRIPPED_ENV_KEYS = frozenset({"VIRTUAL_ENV", "__PYVENV_LAUNCHER__", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"})
-_BENCH_PINNED_ENV: Mapping[str, str] = MappingProxyType({
-    "PYTHONHASHSEED": "0",
-    "PYTHONNOUSERSITE": "1",
-    "VECLIB_MAXIMUM_THREADS": "1",
-    "OMP_NUM_THREADS": "1",
-    "OPENBLAS_NUM_THREADS": "1",
-    "OIIO_THREADS": "1",
-})
-
-# --- [MODELS] ---------------------------------------------------------------------------
-
-
 class _LogRecord(msgspec.Struct, frozen=True):
     """OpenTelemetry JSON log line, which a profile fault holds at `SeverityNumber.ERROR` or above."""
 
@@ -131,6 +128,9 @@ class SessionVerdict(msgspec.Struct, frozen=True, kw_only=True):
     pytest_seconds: float | None = None
 
 
+_SESSION_VERDICT = msgspec.json.Decoder(SessionVerdict)
+
+
 class SessionResult(msgspec.Struct, frozen=True, kw_only=True):
     """Completed in-Blender pytest session result, verdict, and collected fault diagnostics."""
 
@@ -139,9 +139,6 @@ class SessionResult(msgspec.Struct, frozen=True, kw_only=True):
     verdict: SessionVerdict | None
     profile_faults: tuple[str, ...]
     verdict_fault: str | None = None
-
-
-_SESSION_VERDICT = msgspec.json.Decoder(SessionVerdict)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -446,7 +443,7 @@ def run_blender_pytest(
         return SessionResult(exit_code=exit_code, artifacts=None if remove_artifacts else artifact_dir, verdict=verdict, profile_faults=profile_faults, verdict_fault=verdict_fault)
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 @contextmanager

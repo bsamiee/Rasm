@@ -26,6 +26,8 @@ from rasm.editors.resources.theme import Metrics
 from rasm.editors.screens.areas import AreaRef, Located
 from rasm.records.faults import Outcome
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class PictureRenderStep[S]:
@@ -127,5 +129,7 @@ class Picture[S](ConditionalRow, frozen=True, kw_only=True, dict=True):
             ref, address = owner.value
             identity.telemetry.faulted(identity.scheduler.waiting(PictureRenderStep(slot=self.slot, key=key, ref=ref, region_address=address, picture=self, identity=identity)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Picture"]

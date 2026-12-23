@@ -30,7 +30,11 @@ from packaging.tags import parse_tag, Tag
 from packaging.utils import canonicalize_name, parse_wheel_filename
 from packaging.version import Version
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_PURE = parse_tag("py3-none-any")
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class _LocalWheel(msgspec.Struct, frozen=True):
@@ -88,10 +92,6 @@ class _Imports(libcst.CSTTransformer):
                 raise ValueError(f"import {name} is outside the vendored portions")
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_PURE = parse_tag("py3-none-any")
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -109,6 +109,10 @@ def _sole[T](items: Iterable[T], subject: str, /) -> T:
             return only
         case found:
             raise ValueError(f"{subject}: expected 1 entry, found {len(found)}")
+
+
+def _tags(values: Iterable[str], /) -> frozenset[Tag]:
+    return frozenset(tag for value in values for tag in parse_tag(value))
 
 
 def _import_fields(values: Sequence[str], /) -> frozendict[str, str]:
@@ -188,8 +192,18 @@ def _write(added: Collection[Path], entry: tuple[Path, bytes], /) -> None:
         stream.write(contents)
 
 
-def _tags(values: Iterable[str], /) -> frozenset[Tag]:
-    return frozenset(tag for value in values for tag in parse_tag(value))
+def _vendor(stage: Path, inputs: tuple[_LocalWheel, ...], /) -> None:
+    wheels = tuple(map(partial(_stage_wheel, stage), inputs))
+    imports = sorted((name, path) for origins, _ in wheels for name, path in origins.items())
+    _require((left == right or right.startswith(f"{left}."), f"overlapping import ownership: {left}, {right}") for (left, _), (right, _) in pairwise(imports))
+    files = tuple(entry for _, contents in wheels for entry in contents)
+    paths = Counter(path for path, _ in files)
+    _require((count > 1, f"overlapping file {path}") for path, count in paths.items())
+    sources = (*files, *((module, None) for module in stage.rglob("*.py")))
+    prepared = run(amap, partial(run_sync, partial(_prepared, stage, frozenset(dict(imports)))), sources)
+    with (stage / "vendored-imports.toml").open("xb") as stream:
+        run(amap, partial(run_sync, partial(_write, paths.keys())), (entry for entry in prepared if entry is not None))
+        stream.write(msgspec.toml.encode(dict(imports), order="sorted"))
 
 
 def _selected(registry: Path, /) -> tuple[dict[str, str], ...]:
@@ -212,21 +226,7 @@ def _selected(registry: Path, /) -> tuple[dict[str, str], ...]:
     return tuple({"url": url, "sha256": digest, "file": name} for url, digest, name in sorted(_sole({info for key, info in candidates if key == selection}, str(selection)) for selection in selected))
 
 
-def _vendor(stage: Path, inputs: tuple[_LocalWheel, ...], /) -> None:
-    wheels = tuple(map(partial(_stage_wheel, stage), inputs))
-    imports = sorted((name, path) for origins, _ in wheels for name, path in origins.items())
-    _require((left == right or right.startswith(f"{left}."), f"overlapping import ownership: {left}, {right}") for (left, _), (right, _) in pairwise(imports))
-    files = tuple(entry for _, contents in wheels for entry in contents)
-    paths = Counter(path for path, _ in files)
-    _require((count > 1, f"overlapping file {path}") for path, count in paths.items())
-    sources = (*files, *((module, None) for module in stage.rglob("*.py")))
-    prepared = run(amap, partial(run_sync, partial(_prepared, stage, frozenset(dict(imports)))), sources)
-    with (stage / "vendored-imports.toml").open("xb") as stream:
-        run(amap, partial(run_sync, partial(_write, paths.keys())), (entry for entry in prepared if entry is not None))
-        stream.write(msgspec.toml.encode(dict(imports), order="sorted"))
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 def _main() -> None:

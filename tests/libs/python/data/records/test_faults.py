@@ -13,14 +13,11 @@ import pytest
 from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason, shown, typed
 from rasm.testing.outcomes import refused, settled
 
-# --- [TYPES] ----------------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 class _CustomReason(StrEnum):
     TRANSLATED = "{subject} rejected {member} because {cause!r}"
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class _Outer:
@@ -42,13 +39,13 @@ class _Dog(_Animal):
     pass
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [RENDERING]
-
-
 def _sample_function() -> None:
     return None
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [RENDERING]
 
 
 @pytest.mark.parametrize(
@@ -117,7 +114,7 @@ def test_shown_bounds_large_containers_while_preserving_long_element_strings() -
     assert "..." in rendered_dict
 
 
-# --- [ACCUMULATION]
+# --- [OUTCOMES]
 
 
 @given(
@@ -146,9 +143,6 @@ def test_paired_combines_values_or_collects_every_fault_across_arities() -> None
     f2 = Fault(reason=Reason.ABSENT, subject="b", member="x")
     f3 = Fault(reason=Reason.FAILED, subject="c")
     assert paired(Error((f1,)), Ok(2), Error((f2, f3)), Ok(4)) == Error((f1, f2, f3))
-
-
-# --- [NARROWING]
 
 
 def test_typed_narrows_exact_and_subclass_values_and_refuses_mismatches() -> None:

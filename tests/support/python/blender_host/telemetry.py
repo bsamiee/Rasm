@@ -14,6 +14,8 @@ import pytest
 if sys.platform != "win32":
     import resource
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 @dataclass(slots=True, kw_only=True)
 class PeakTelemetry:
@@ -24,6 +26,8 @@ class PeakTelemetry:
 
 
 peak = PeakTelemetry()
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def reset_peak() -> None:
@@ -79,5 +83,7 @@ def no_datablock_leaks(*, label: str = "bpy.data", ignore: Collection[str] = ())
             case summary, error:
                 error.add_note(f"{label}: leaked bpy.data datablocks: {summary}")
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["datablock_counts", "datablock_leaks", "no_datablock_leaks", "peak_rss_bytes", "record_pre_teardown_peak", "reset_peak"]

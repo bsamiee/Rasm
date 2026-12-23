@@ -36,7 +36,7 @@ from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render_sessions.editors.viewers import READ
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 LATER: Final = Socket(key="later_gain", kind=bpy.types.NodeSocketFloat, description="Product of later render-enabled exposure gains mixed by opacity", hide_in_modifier=True, default_value=1.0)
 STOPS: Final = Socket(key="stops", kind=bpy.types.NodeSocketFloat, description="Gain in stops, each stop doubling light", min_value=EXPOSURE.hard_min, max_value=EXPOSURE.hard_max)
@@ -51,7 +51,7 @@ CLARITY: Final = Socket(key="clarity", kind=bpy.types.NodeSocketFloat, descripti
 SMOOTHING: Final = Socket(key="smoothing", kind=bpy.types.NodeSocketFloatFactor, description="Share of the wide blur in the base", default_value=0.6)
 REACH: Final = Socket(key="reach", kind=bpy.types.NodeSocketFloatFactor, description="Wide blur radius over greater frame side", default_value=0.25)
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Exposure(CompositorRecord, frozen=True, kw_only=True):
@@ -113,7 +113,10 @@ class LocalExposure(CompositorRecord, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [GAIN]
+
+def exposed(color: Term, stops: Term) -> Expr:
+    """Scales RGB by two to the stops through the Exposure node, alpha unchanged."""
+    return Expr(kind=bpy.types.CompositorNodeExposure, inputs=(("Image", color), ("Exposure", stops)), socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
 def _products(
@@ -169,9 +172,6 @@ def gain(identity: Identity, scene: bpy.types.Scene, *, enabled: Enabled = Enabl
         )
 
 
-# --- [LEVELS]
-
-
 def auto_levels(identity: Identity, _scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
     """Measure levels from the stage input."""
     return Samples.of(PyOpenColorIO.GetCurrentConfig(), file.rgba(), working=file.colorspace).bind(
@@ -183,14 +183,6 @@ def auto_levels(identity: Identity, _scene: bpy.types.Scene, entry: bpy.types.Sc
             .default_value(Ok(False))
         )
     )
-
-
-# --- [GRAPHS]
-
-
-def exposed(color: Term, stops: Term) -> Expr:
-    """Scales RGB by two to the stops through the Exposure node, alpha unchanged."""
-    return Expr(kind=bpy.types.CompositorNodeExposure, inputs=(("Image", color), ("Exposure", stops)), socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

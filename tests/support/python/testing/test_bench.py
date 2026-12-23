@@ -8,6 +8,8 @@ import pytest
 
 from rasm.testing import bench
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_benchmark_plugin_collects_garbage_around_cases_and_runs_each_untimed_workload_once(pytester: pytest.Pytester) -> None:
     """With automatic GC disabled, the plugin collects before a measured case sets up and after it tears down, and an untimed run exercises each oracle without replaying a single-use workload."""

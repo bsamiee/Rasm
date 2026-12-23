@@ -21,11 +21,11 @@ from rasm.datablocks.snapshots.capture import Capture
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.trees import merge, Owner, transfer, Tree
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
     """Assignable values keyed by owner path under struct type, each value named by its member path under that owner."""
-
-    # --- [STATE]
 
     struct: str
     tree: Tree[Value, RnaPath, RnaPath]
@@ -168,8 +168,8 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
         return Snapshot.parsed(subject, manager.clipboard).bind(paste)
 
 
-# --- [CODECS] ---------------------------------------------------------------------------
-
 SNAPSHOT_DECODER: Final = msgspec.json.Decoder(Snapshot)
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["SNAPSHOT_DECODER", "Snapshot"]

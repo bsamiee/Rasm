@@ -16,6 +16,8 @@ from rasm.rasters.files.buffers import applied, checked, Coding, Depth, fitted, 
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 # --- [CODING]
 
 
@@ -124,7 +126,7 @@ def test_floating_depths_pass_hdr_and_negative_values_through(depth: Depth) -> N
     numpy.testing.assert_array_equal(settled(depth.coded(plane, Coding.DIFFUSED)), plane)
 
 
-# --- [ALPHA_AND_CHANNELS]
+# --- [CHANNELS]
 
 
 def test_association_preserves_hidden_color_but_premultiplication_zeros_it() -> None:
@@ -178,7 +180,7 @@ def test_applied_transforms_straight_rgb_and_preserves_alpha() -> None:
     numpy.testing.assert_array_equal(applied(cross_channel, rg), rg[..., ::-1])
 
 
-# --- [BUFFERS_AND_WINDOWS]
+# --- [WINDOWS]
 
 
 @given(

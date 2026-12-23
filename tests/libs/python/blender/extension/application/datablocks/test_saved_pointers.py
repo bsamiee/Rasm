@@ -9,12 +9,17 @@ from rasm.blender_host.plugin import BlendFile
 from rasm.datablocks.snapshots.storage import Stored
 from rasm.testing.outcomes import settled
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 class Selection(msgspec.Struct, frozen=True, kw_only=True):
     """A named reference to an optional scene object."""
 
     label: str
     target: bpy.types.Object | None = None
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_stored_object_reference_survives_rename_and_blend_reload(identity: Identity, scene: bpy.types.Scene, blend_file: BlendFile) -> None:

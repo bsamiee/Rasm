@@ -50,7 +50,11 @@ from rasm.records.fields import amended
 from rasm.render_sessions.editors.fields import declared_fields, field_choices, field_form, field_numeric, FieldInfo, FilePath
 from rasm.render_sessions.editors.viewers import Viewers
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 ACTIVE_ENTRY: Final = Member(root=bpy.types.Scene, path=("compositor_effects", "active"))
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class FieldEdit(Named):
@@ -66,8 +70,6 @@ class FieldEdit(Named):
 
 class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Editor of the scene's active compositor entry beside the stock effect list."""
-
-    # --- [STATE]
 
     rows: SceneEffects
     header: tuple[RowContent, ...] = ()
@@ -360,6 +362,9 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self.toggling, self.choosing, self.numbering, self.writing, self.opening, Panel(section=self.section(), at=at), Panel(section=preview, at=at)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def preview_controls(layout: bpy.types.UILayout, holder: Struct, _context: bpy.types.Context, /) -> None:
     """Draws native cache and proxy controls for the interactive scene compositor."""
     match holder:
@@ -434,5 +439,7 @@ def scened_draw(struct: Callable[[bpy.types.Scene], Struct], draw: RowDraw, layo
         case _:
             pass
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["EntryEditor"]

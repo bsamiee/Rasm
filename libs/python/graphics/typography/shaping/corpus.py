@@ -8,11 +8,11 @@ import msgspec
 
 from ..faces.names import Form
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _JOINS = tuple(("\N{ZERO WIDTH JOINER}" * form.right, "\N{ZERO WIDTH JOINER}" * form.left) for form in Form)
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Corpus(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):

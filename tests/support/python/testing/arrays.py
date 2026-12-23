@@ -82,3 +82,8 @@ def swatch_row(colors: Sequence[tuple[float, ...]], /, *, rows: int = 4) -> NDAr
     swatches = numpy.asarray(colors, dtype=numpy.float32)
     row = swatches.reshape(len(colors), swatches.shape[-1])
     return numpy.broadcast_to(row, (rows, *row.shape)).copy()
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["digest_array", "swatch_row", "synthetic_hdr_grid", "uniform_rgba"]

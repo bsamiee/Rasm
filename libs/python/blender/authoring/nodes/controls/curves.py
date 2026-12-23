@@ -13,9 +13,9 @@ from rasm.datablocks.rna.paths import struct_at
 from rasm.nodes.graphs.content import Edited
 from rasm.records.faults import Fault, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Points = tuple[tuple[float, float], ...]
-
-
 type Handle = Literal["AUTO", "AUTO_CLAMPED", "VECTOR"]
 
 
@@ -106,6 +106,9 @@ class CurvePoints(Edited, frozen=True, kw_only=True):
         return Ok(None)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def _mapping(live: bpy.types.Node | bpy.types.CurveMapping | bpy.types.NodeSocketClosure | bpy.types.NodeTreeInterfaceSocketClosure, /) -> Outcome[bpy.types.CurveMapping]:
     match live:
         case bpy.types.CurveMapping():
@@ -117,5 +120,7 @@ def _mapping(live: bpy.types.Node | bpy.types.CurveMapping | bpy.types.NodeSocke
         case _:
             return struct_at(live, ("mapping",), bpy.types.CurveMapping).to_result_with(partial(Fault.of, Reason.ABSENT, live, member="mapping"))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["CurveAxes", "CurvePoints", "Handle", "Points"]

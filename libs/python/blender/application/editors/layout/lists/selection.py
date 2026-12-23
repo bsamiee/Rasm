@@ -12,7 +12,11 @@ from rasm.datablocks.rna.values import assign
 from rasm.editors.layout.members import At, owner_key, ResolvedMember
 from rasm.records.faults import Fault, Outcome
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Index = At | tuple[bpy.types.Region, str, str]
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def picked_item(
@@ -76,5 +80,7 @@ def write_index(selection: Index, row: int) -> Outcome[None]:
         case (owner, member):
             return assign(owner, member, row).map_error(partial(Fault.of, HostReason.REFUSED, member)).map(lambda _: None)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["selected_index", "write_selected"]

@@ -18,13 +18,16 @@ from rasm.records.stores import committed, content_hash, ContentHash, existing, 
 from rasm.testing.bench import clear_type_lookup_cache
 from rasm.testing.outcomes import refused, settled
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 class _Entry(msgspec.Struct, frozen=True, kw_only=True):
     zeta: Name
     alpha: Count
     tags: Mapping[str, int] = frozendict()
+
+
+_DECODER = msgspec.json.Decoder(_Entry)
 
 
 class _ScopeA:
@@ -41,12 +44,18 @@ class _Provider(msgspec.Struct, frozen=True, kw_only=True):
     __version__: str
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+@pytest.fixture
+def stored_batch(tmp_path: Path) -> tuple[RecordFile[tuple[_Entry, ...]], tuple[_Entry, ...]]:
+    """Writes 1,000 tagged entries and retains the warm decode so msgspec can reuse its cached keys during tracing."""
+    store = RecordFile(path=tmp_path / "batch.json", decoder=msgspec.json.Decoder(tuple[_Entry, ...]))
+    batch = tuple(_Entry(zeta=f"entry-{index:05d}", alpha=index % 64 + 1, tags=frozendict({f"k{slot}": (index + slot) % 97 for slot in range(6)})) for index in range(1000))
+    settled(store.written(batch))
+    decoded = settled(store.read())
+    assert decoded == batch
+    return store, decoded
 
-_DECODER = msgspec.json.Decoder(_Entry)
 
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 # --- [RECORD_FILES]
 
@@ -119,6 +128,13 @@ def test_record_file_written_with_no_clobber_refuses_existing_file(tmp_path: Pat
     assert settled(store.written(first, place=no_clobber_move)) == store.path
     refused(store.written(second, place=no_clobber_move), Reason.UNWRITABLE, subject=str(store.path), cause=FileExistsError)
     assert settled(store.read()) == first
+
+
+def test_record_file_reads_stay_bounded_and_keep_nothing(stored_batch: tuple[RecordFile[tuple[_Entry, ...]], tuple[_Entry, ...]], repeats: int) -> None:
+    """Repeated `read` of a stored batch peaks under 12 MB and keeps no native or Python allocation and no object past each result."""
+    store, batch = stored_batch
+    assert all(settled(store.read()) == batch for _ in range(repeats))
+    clear_type_lookup_cache()
 
 
 # --- [ATOMIC_WRITES]
@@ -233,7 +249,7 @@ def test_files_copied_deduplicates_skips_samefile_copies_trees_and_accumulates_f
     assert tuple((fault.reason, fault.subject) for fault in faults) == ((Reason.UNWRITABLE, str(out_a)), (Reason.UNWRITABLE, str(out_b)))
 
 
-# --- [CONTENT_HASH]
+# --- [CONTENT_HASHES]
 
 
 def test_content_hash_matches_independent_framed_blake2b_oracle() -> None:
@@ -344,24 +360,3 @@ def test_existing_returns_deepest_existing_ancestor_directory(tmp_path: Path) ->
     assert existing(base / "missing" / "deep" / "node") == base
     assert existing(regular) == base
     assert existing(regular / "under_file") == base
-
-
-# --- [MEMORY]
-
-
-@pytest.fixture
-def stored_batch(tmp_path: Path) -> tuple[RecordFile[tuple[_Entry, ...]], tuple[_Entry, ...]]:
-    """Writes 1,000 tagged entries and retains the warm decode so msgspec can reuse its cached keys during tracing."""
-    store = RecordFile(path=tmp_path / "batch.json", decoder=msgspec.json.Decoder(tuple[_Entry, ...]))
-    batch = tuple(_Entry(zeta=f"entry-{index:05d}", alpha=index % 64 + 1, tags=frozendict({f"k{slot}": (index + slot) % 97 for slot in range(6)})) for index in range(1000))
-    settled(store.written(batch))
-    decoded = settled(store.read())
-    assert decoded == batch
-    return store, decoded
-
-
-def test_record_file_reads_stay_bounded_and_keep_nothing(stored_batch: tuple[RecordFile[tuple[_Entry, ...]], tuple[_Entry, ...]], repeats: int) -> None:
-    """Repeated `read` of a stored batch peaks under 12 MB and keeps no native or Python allocation and no object past each result."""
-    store, batch = stored_batch
-    assert all(settled(store.read()) == batch for _ in range(repeats))
-    clear_type_lookup_cache()

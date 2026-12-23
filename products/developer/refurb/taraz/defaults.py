@@ -37,7 +37,7 @@ from .modules import Module
 from .rules import Rule
 from .symbols import classed, fullname, named, STRUCT, typed
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _FIELD = fullname(msgspec.field)
 
@@ -83,7 +83,7 @@ def _defaults(declared: FuncDef | TypeInfo, /) -> Mapping[str, Expression]:
             return {}
 
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorRestatedDefault(Rule):

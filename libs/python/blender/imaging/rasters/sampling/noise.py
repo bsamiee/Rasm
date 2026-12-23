@@ -17,13 +17,17 @@ from rasm.rasters.files.buffers import Depth, native_blue_noise, pixels
 from rasm.records.faults import Outcome
 from rasm.records.stores import content_hash, ContentHash
 
-type Seed = Annotated[int, msgspec.Meta(ge=0, le=SEED_BOUND)]
+# --- [VALUES] ---------------------------------------------------------------------------
 
 SEED_BOUND: Final = 2 ** (numpy.finfo(numpy.float32).nmant + 1)
 SPLITMIX_GAMMA: Final = numpy.uint64(0x9E3779B97F4A7C15)
 SPLITMIX_MUL1: Final = numpy.uint64(0xBF58476D1CE4E5B9)
 SPLITMIX_MUL2: Final = numpy.uint64(0x94D049BB133111EB)
 UINT53_SCALE: Final = 1.0 / float(1 << 53)
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Seed = Annotated[int, msgspec.Meta(ge=0, le=SEED_BOUND)]
 
 
 class Specks(msgspec.Struct, frozen=True, kw_only=True):
@@ -42,6 +46,8 @@ class Specks(msgspec.Struct, frozen=True, kw_only=True):
         floor = numpy.quantile(smudge, 1.0 - self.coverage)
         return numpy.asarray(numpy.clip((smudge - floor) / (smudge.max() - floor), 0.0, 1.0)[: size[0], : size[1]], dtype=numpy.float32)
 
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [DRAWS]
 
@@ -140,5 +146,7 @@ def correlated(plane: NDArray[numpy.float32]) -> NDArray[numpy.float64]:
     pairs = ((plane, right), (plane, down), (plane, numpy.roll(right, -1, axis=0)), (right, down))
     return numpy.stack([numpy.einsum("ijc,ijc->c", a, b, dtype=numpy.float64) for a, b in pairs], dtype=numpy.float64) / math.prod(plane.shape[:2])
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["SEED_BOUND", "Seed", "Specks", "blue_noise_tile", "correlated", "gaussian_tile", "normal_scores", "ranks", "rng", "stream", "uniforms"]

@@ -18,6 +18,20 @@ from rasm.nodes.trees.traversal import successors
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.trees import reached
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+VALUED_SOCKETS: Final = frozenset({"VALUE", "INT", "BOOLEAN"})
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class TargetFilter(Protocol):
+    """Settings protocol controlling which geometry node outputs produce preview targets."""
+
+    scope: str
+    every: bool
+    fields: bool
+
 
 class PreviewScope(Enum):
     """Nodes that take a thumbnail."""
@@ -34,22 +48,14 @@ class RenderKind(Enum):
     GEOMETRY_CLAY = auto()
 
 
-class TargetFilter(Protocol):
-    """Settings protocol controlling which geometry node outputs produce preview targets."""
-
-    scope: str
-    every: bool
-    fields: bool
-
-
-VALUED_SOCKETS: Final = frozenset({"VALUE", "INT", "BOOLEAN"})
-
-
 class NodeSetting(bpy.types.PropertyGroup):
     """Node thumbnail settings."""
 
     use_output: Annotated[bool, bpy.props.BoolProperty(name="Pick Output", description="Show the named output, first linked when off")]
     output: Annotated[str, bpy.props.StringProperty(name="Output", description="Name of the shown output")]
+
+
+SETTING: Final = Attachment(key="node_preview", form=NodeSetting, owner=bpy.types.Node)
 
 
 class Editor(msgspec.Struct, frozen=True, kw_only=True):
@@ -105,6 +111,9 @@ class PreviewTarget(msgspec.Struct, frozen=True, kw_only=True):
     socket: str
     kind: RenderKind
     valued: bool
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def targets(identity: Identity, editor: Editor, tree: bpy.types.NodeTree, settings: TargetFilter) -> Outcome[tuple[tuple[bpy.types.Node, bpy.types.NodeSocket, PreviewTarget], ...]]:
@@ -168,5 +177,6 @@ def enclosing(space: bpy.types.SpaceNodeEditor) -> Outcome[tuple[bpy.types.Node,
     return accumulated(itertools.starmap(entered, itertools.pairwise(trees)))
 
 
-SETTING: Final = Attachment(key="node_preview", form=NodeSetting, owner=bpy.types.Node)
+# --- [EXPORTS] --------------------------------------------------------------------------
+
 __all__ = ["PreviewScope"]

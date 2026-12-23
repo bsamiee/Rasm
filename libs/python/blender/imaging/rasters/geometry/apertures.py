@@ -24,6 +24,8 @@ from rasm.rasters.geometry.units import Bearing
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Aperture(msgspec.Struct, frozen=True, kw_only=True):
     """Iris outline of bokeh and diffraction pupils."""
@@ -261,5 +263,7 @@ class Pupil(msgspec.Struct, frozen=True, kw_only=True):
 
         return matching(config, working, rows[:, 1:]).map(accumulated_kernel)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Aperture", "Pupil"]

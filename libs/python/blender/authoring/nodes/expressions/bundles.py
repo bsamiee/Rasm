@@ -11,6 +11,8 @@ from rasm.nodes.expressions.terms import Expr, Term
 from rasm.nodes.interfaces.sockets import base_socket, DATA_TYPES, StructureType
 from rasm.nodes.interfaces.zones import SocketItem, ZoneItems, ZoneSection
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def combine_bundle(items: Mapping[str, tuple[type[bpy.types.NodeSocket], Term]], /, *, define_signature: bool = False) -> Expr:
     """Pack named values into a typed bundle."""
@@ -56,5 +58,7 @@ def store_bundle_item(bundle: Expr, path: Term, item: Term, socket_type: type[bp
         socket_type=bpy.types.NodeSocketBundle,
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["combine_bundle", "get_bundle_item", "separate_bundle", "store_bundle_item"]

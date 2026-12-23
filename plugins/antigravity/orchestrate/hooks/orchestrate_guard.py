@@ -8,7 +8,7 @@ import re
 import sys
 lazy from collections.abc import Callable, Iterable, Mapping
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _ALLOW = frozendict(decision="allow")
 _UNSAFE = re.compile(r"[^\w.-]", re.ASCII)
@@ -45,9 +45,6 @@ def _recorded(path: Path, record: Mapping[str, object], /) -> None:
     with suppress(OSError):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(_COMPACT.encode(record), encoding="utf-8")
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
 
 
 def _reply(hook: str, event: object, /) -> Mapping[str, object]:
@@ -92,6 +89,8 @@ def _reply(hook: str, event: object, /) -> Mapping[str, object]:
         case _:
             return frozendict()
 
+
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 if __name__ == "__main__":
     sys.stdout.write(_COMPACT.encode(_reply(next(iter(sys.argv[1:]), ""), _decoded(sys.stdin.buffer.read))))

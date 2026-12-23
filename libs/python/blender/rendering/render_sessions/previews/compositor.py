@@ -41,6 +41,8 @@ from rasm.records.faults import accumulated, Fault, joined, Outcome
 from rasm.render_sessions.execution.render import reads_render
 from rasm.render_sessions.previews.rig import CameraPose, PreviewMesh
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class RoutedEntry(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Source effect entry with own or routed group."""
@@ -81,6 +83,9 @@ class Staging(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def size(self) -> tuple[int, int]:
         """Width and height of the actual input plane or rendered surface."""
         return (source.shape[1], source.shape[0]) if isinstance(source := self.input, numpy.ndarray) else source
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def build_preview_input(identity: Identity, pixels: NDArray[numpy.float32], image_owner: Ownership[bpy.types.Image], input_key: Key, /) -> Outcome[bpy.types.NodeTree]:
@@ -147,5 +152,7 @@ def compose_preview(identity: Identity, staging: Staging, scene: bpy.types.Scene
             .bind(lambda _: staging.place(release, identity, staging.source, scene, rasters) if staging.place is not None else Ok(None))
         )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["RoutedEntry", "Staging", "compose_preview"]

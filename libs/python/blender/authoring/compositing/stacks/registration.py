@@ -27,7 +27,11 @@ from rasm.records.faults import combined, Outcome
 from rasm.render_outputs.framing.overscan import FrameSize
 from rasm.render_outputs.view_layers.passes import PassFlags
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 VIEW: Final = Attachment(key=f"{OWNERSHIP.key}_view", form=StackView, owner=bpy.types.Screen)
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class LayerStacks(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -87,5 +91,7 @@ class LayerStacks(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             *(Subscription(owner=owner, setting=owner.bl_rna.properties[name], body=schedule) for owner, name in watched),
         )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["LayerStacks"]

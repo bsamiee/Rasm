@@ -11,7 +11,7 @@ from rasm.datablocks.rna.paths import rooted, Struct
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Case
 
-type Scope = Scenes | ViewLayers | Selection | Objects
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Scoped[O: Struct = Struct](Protocol):
@@ -25,6 +25,9 @@ class Scoped[O: Struct = Struct](Protocol):
     def owners(self, context: bpy.types.Context, /) -> Outcome[tuple[O, ...]]:
         """Returns selected owners in stable order."""
         ...
+
+
+type Scope = Scenes | ViewLayers | Selection | Objects
 
 
 class Scenes(Case, frozen=True, kw_only=True):
@@ -79,5 +82,7 @@ class Objects(Case, frozen=True, kw_only=True):
             .map(lambda collection: tuple(collection.all_objects))
         )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Objects", "Scenes", "Scope", "Scoped", "Selection", "ViewLayers"]

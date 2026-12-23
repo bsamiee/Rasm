@@ -14,6 +14,8 @@ from rasm.nodes.expressions.terms import Expr, math, rgba, vector
 from rasm.nodes.graphs.groups import grouped
 from rasm.records.faults import Outcome
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Zone(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """One `GradingRGBMSW` zone of `GradingToneTransform` as node terms: channel adjustments, master adjustment, start, and width in stops."""
@@ -22,6 +24,33 @@ class Zone(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     master: Expr
     start: Expr
     width: Expr
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def tone(color: Expr, *, blacks: Zone, shadows: Zone, midtones: Zone, highlights: Zone, whites: Zone, contrast: Expr) -> Outcome[Expr]:
+    """`GradingToneTransform` in `GRADING_LIN` style on OCIO's log stop axis: zone chain per channel with master placement, then S-contrast."""
+    whites_start, whites_end = (tone_highlights(edge, highlights.master, highlights.start, highlights.width) for edge in (whites.start, whites.start + whites.width))
+    blacks_start, blacks_end = (tone_shadows(edge, shadows.master, shadows.start, shadows.width) for edge in (blacks.start, blacks.start - blacks.width))
+    placed_zones = (
+        (midtones, tone_midtones, midtones.start, midtones.width),
+        (highlights, tone_highlights, highlights.start, highlights.width),
+        (whites, tone_whites, whites_start, whites_end - whites_start),
+        (shadows, tone_shadows, shadows.start, shadows.width),
+        (blacks, tone_blacks, blacks_start, blacks_start - blacks_end),
+    )
+    offsets = (*(deviation - 1.0 for zone in (blacks, shadows, midtones, highlights, whites) for deviation in (zone.master, *zone.rgb)), contrast - 1.0)
+    total = reduce(lambda held, offset: math("MULTIPLY_ADD", offset, offset, held), offsets[1:], offsets[0] * offsets[0])
+
+    def graded(index: int, value: Expr) -> Expr:
+        steps = ((group, adjustment, low, extent) for zone, group, low, extent in placed_zones for adjustment in (zone.rgb[index], zone.master))
+        return tone_contrast(reduce(lambda held, step: step[0](held, *step[1:]), steps, value), contrast)
+
+    def returned(entering: Expr) -> Outcome[Expr]:
+        return logarithmic(PyOpenColorIO.TRANSFORM_DIR_INVERSE, rgba(*starmap(graded, enumerate((entering["Red"], entering["Green"], entering["Blue"])))))
+
+    return logarithmic(PyOpenColorIO.TRANSFORM_DIR_FORWARD, color).bind(returned).map(lambda linear: switched(total > 0.0, linear, vector("MINIMUM", linear, (65504.0, 65504.0, 65504.0))))
 
 
 @grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_segment"))
@@ -121,6 +150,14 @@ def tone_blacks(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Expr
     return switched(adjustment > 1.0, where(inside, (inner - start) / gain + start, value), falling)
 
 
+@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_contrast"))
+def tone_contrast(value: Expr, contrast: Expr) -> Expr:
+    """S-contrast with independent positive and negative shoulders."""
+    steep = 1.0 / math("MULTIPLY_ADD", math("MINIMUM", contrast, 1.99), -0.8125, 1.8125)
+    gain = switched(contrast > 1.0, math("MULTIPLY_ADD", math("MAXIMUM", contrast, 0.01), 0.71875, 0.28125), steep)
+    return where(value < 0.0, -tone_contrast_end(-value, gain, 5.5), tone_contrast_end(value, gain, 6.5))
+
+
 @grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_contrast_end"))
 def tone_contrast_end(value: Expr, gain: Expr, limit: Expr | float) -> Expr:
     """Contrast shoulder, reflected for negative endpoint."""
@@ -135,36 +172,6 @@ def tone_contrast_end(value: Expr, gain: Expr, limit: Expr | float) -> Expr:
     return where(value < end, where(value < start, value * gain, tone_segment(value, start, end, level, gain, slope)), tail)
 
 
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_contrast"))
-def tone_contrast(value: Expr, contrast: Expr) -> Expr:
-    """S-contrast with independent positive and negative shoulders."""
-    steep = 1.0 / math("MULTIPLY_ADD", math("MINIMUM", contrast, 1.99), -0.8125, 1.8125)
-    gain = switched(contrast > 1.0, math("MULTIPLY_ADD", math("MAXIMUM", contrast, 0.01), 0.71875, 0.28125), steep)
-    return where(value < 0.0, -tone_contrast_end(-value, gain, 5.5), tone_contrast_end(value, gain, 6.5))
-
-
-def tone(color: Expr, *, blacks: Zone, shadows: Zone, midtones: Zone, highlights: Zone, whites: Zone, contrast: Expr) -> Outcome[Expr]:
-    """`GradingToneTransform` in `GRADING_LIN` style on OCIO's log stop axis: zone chain per channel with master placement, then S-contrast."""
-    whites_start, whites_end = (tone_highlights(edge, highlights.master, highlights.start, highlights.width) for edge in (whites.start, whites.start + whites.width))
-    blacks_start, blacks_end = (tone_shadows(edge, shadows.master, shadows.start, shadows.width) for edge in (blacks.start, blacks.start - blacks.width))
-    placed_zones = (
-        (midtones, tone_midtones, midtones.start, midtones.width),
-        (highlights, tone_highlights, highlights.start, highlights.width),
-        (whites, tone_whites, whites_start, whites_end - whites_start),
-        (shadows, tone_shadows, shadows.start, shadows.width),
-        (blacks, tone_blacks, blacks_start, blacks_start - blacks_end),
-    )
-    offsets = (*(deviation - 1.0 for zone in (blacks, shadows, midtones, highlights, whites) for deviation in (zone.master, *zone.rgb)), contrast - 1.0)
-    total = reduce(lambda held, offset: math("MULTIPLY_ADD", offset, offset, held), offsets[1:], offsets[0] * offsets[0])
-
-    def graded(index: int, value: Expr) -> Expr:
-        steps = ((group, adjustment, low, extent) for zone, group, low, extent in placed_zones for adjustment in (zone.rgb[index], zone.master))
-        return tone_contrast(reduce(lambda held, step: step[0](held, *step[1:]), steps, value), contrast)
-
-    def returned(entering: Expr) -> Outcome[Expr]:
-        return logarithmic(PyOpenColorIO.TRANSFORM_DIR_INVERSE, rgba(*starmap(graded, enumerate((entering["Red"], entering["Green"], entering["Blue"])))))
-
-    return logarithmic(PyOpenColorIO.TRANSFORM_DIR_FORWARD, color).bind(returned).map(lambda linear: switched(total > 0.0, linear, vector("MINIMUM", linear, (65504.0, 65504.0, 65504.0))))
-
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Zone", "tone"]

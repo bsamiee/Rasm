@@ -20,6 +20,8 @@ from rasm.datablocks.rna.properties import annotated, group_target, subclass
 from rasm.records.faults import Fault, Outcome
 from rasm.records.trees import reached
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type _RegistrableClass = type[
     bpy.types.Panel
     | bpy.types.UIList
@@ -39,9 +41,7 @@ type _RegistrableClass = type[
     | bpy.types.GizmoGroup
 ]
 
-
-def _registrable(cls: type, /) -> TypeIs[_RegistrableClass]:
-    return issubclass(cls, (_RegistrableClass.__value__.__args__[0], bpy.types.Macro, bpy.types.KeyConfigPreferences, bpy.types.USDHook, bpy.types.NodeTreeInterfaceSocket))
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def entered(
@@ -112,5 +112,11 @@ def registered_class(stack: ExitStack, target: type, /, *, declaration: type | N
         return Error(Fault.of(HostReason.UNREGISTERED, name, error))
     return Ok(None)
 
+
+def _registrable(cls: type, /) -> TypeIs[_RegistrableClass]:
+    return issubclass(cls, (_RegistrableClass.__value__.__args__[0], bpy.types.Macro, bpy.types.KeyConfigPreferences, bpy.types.USDHook, bpy.types.NodeTreeInterfaceSocket))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["entered", "registered_class"]

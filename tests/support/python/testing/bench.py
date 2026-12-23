@@ -33,6 +33,14 @@ if sys.platform != "win32":
 if TYPE_CHECKING:
     from pytest_memray.marks import Stack
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_PCORE_SHARE: Final = 0.98
+_MAXRSS_BYTES: Final = 1 if sys.platform == "darwin" else 1024
+_SAMPLING = ContextVar("sampling", default=True)
+_MEMRAY_TRACKING = ContextVar("memray_tracking", default=False)
+_BUDGETS: Final = ("limit_memory", "limit_leaks", "limit_leaked_objects")
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -59,17 +67,6 @@ class BenchmarkFixture(Protocol):
     ) -> R:
         """Measures explicit rounds with untimed setup and teardown and returns the final result."""
         ...
-
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_PCORE_SHARE: Final = 0.98
-_MAXRSS_BYTES: Final = 1 if sys.platform == "darwin" else 1024
-_SAMPLING = ContextVar("sampling", default=True)
-_MEMRAY_TRACKING = ContextVar("memray_tracking", default=False)
-_BUDGETS: Final = ("limit_memory", "limit_leaks", "limit_leaked_objects")
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class _RusageInfoV6(ctypes.Structure):
@@ -153,7 +150,7 @@ class DarwinCounters(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [FIXTURES]
+# --- [DATA]
 
 
 def digest_bytes(data: bytes, /) -> str:
@@ -164,6 +161,88 @@ def digest_bytes(data: bytes, /) -> str:
 def fixture_word(seed: int, step: int, /) -> int:
     """Returns a reproducible 32-bit fixture word from a seed and indexed LCG step."""
     return ((seed + step * 0x9E3779B9) * 1664525 + 1013904223) & 0xFFFFFFFF
+
+
+# --- [COUNTERS]
+
+
+@cache
+def _proc_pid_rusage() -> Callable[[int, int, object], int]:
+    function = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True).proc_pid_rusage
+    function.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_void_p)
+    function.restype = ctypes.c_int
+    return function
+
+
+def darwin_counters() -> DarwinCounters | None:
+    """Reads the process's `RUSAGE_INFO_V6` counters, or returns None outside Darwin or when the kernel refuses the flavor."""
+    match sys.platform:
+        case "darwin":
+            info = _RusageInfoV6()
+            match _proc_pid_rusage()(os.getpid(), 6, ctypes.byref(info)):
+                case 0:
+                    return DarwinCounters(**{field: int(getattr(info, f"ri_{field}")) for field in DarwinCounters.__struct_fields__})
+                case _:
+                    return None
+        case _:
+            return None
+
+
+def _bytes_written() -> int | None:
+    match sys.platform:
+        case "linux":
+            try:
+                return int(psutil.Process().io_counters().write_bytes)
+            except (psutil.NoSuchProcess, psutil.AccessDenied, FileNotFoundError, RuntimeError):
+                return None
+        case "darwin":
+            match darwin_counters():
+                case DarwinCounters(logical_writes=written):
+                    return written
+                case None:
+                    return None
+        case _:
+            return None
+
+
+# --- [MEMORY]
+
+
+def memory_footprint() -> int:
+    """Returns current physical footprint on Darwin and resident bytes elsewhere.
+
+    Returns:
+        Memory footprint in bytes.
+
+    Raises:
+        OSError: The Darwin kernel refused the `RUSAGE_INFO_V6` flavor.
+    """
+    match sys.platform, darwin_counters():
+        case "darwin", DarwinCounters(phys_footprint=footprint):
+            return footprint
+        case "darwin", None:
+            raise OSError("proc_pid_rusage(RUSAGE_INFO_V6) failed")
+        case _:
+            return psutil.Process().memory_info().rss
+
+
+@contextmanager
+def memory_footprint_budget(max_delta_bytes: int, /, *, settle: Callable[[], object] = gc.collect) -> Generator[None]:
+    """Fails a scope that completes holding more footprint bytes than its budget after `settle`, for memory memray never sees: GPU driver and IOSurface mappings, and Windows."""
+    match max_delta_bytes:
+        case budget if budget < 0:
+            raise ValueError("Memory footprint budget must be nonnegative")
+        case _:
+            before = memory_footprint()
+    try:
+        yield
+    finally:
+        settle()
+    match memory_footprint() - before:
+        case delta if delta > max_delta_bytes:
+            pytest.fail(f"Memory footprint grew by {delta:,} bytes; budget {max_delta_bytes:,} bytes", pytrace=False)
+        case _:
+            pass
 
 
 def fixture_cache_filter(*builders: object, native_caches: tuple[tuple[str, *tuple[str, ...]], ...] = ()) -> Callable[["Stack"], bool]:
@@ -193,66 +272,6 @@ def clear_type_lookup_cache() -> None:
     """Settles CPython's bounded type attribute cache through its public C API."""
     ctypes.pythonapi.PyType_ClearCache()
     gc.collect()
-
-
-# --- [COUNTERS]
-
-
-@cache
-def _proc_pid_rusage() -> Callable[[int, int, object], int]:
-    function = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True).proc_pid_rusage
-    function.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_void_p)
-    function.restype = ctypes.c_int
-    return function
-
-
-def darwin_counters() -> DarwinCounters | None:
-    """Reads the process's `RUSAGE_INFO_V6` counters, or returns None outside Darwin or when the kernel refuses the flavor."""
-    match sys.platform:
-        case "darwin":
-            info = _RusageInfoV6()
-            match _proc_pid_rusage()(os.getpid(), 6, ctypes.byref(info)):
-                case 0:
-                    return DarwinCounters(**{field: int(getattr(info, f"ri_{field}")) for field in DarwinCounters.__struct_fields__})
-                case _:
-                    return None
-        case _:
-            return None
-
-
-def memory_footprint() -> int:
-    """Returns current physical footprint on Darwin and resident bytes elsewhere.
-
-    Returns:
-        Memory footprint in bytes.
-
-    Raises:
-        OSError: The Darwin kernel refused the `RUSAGE_INFO_V6` flavor.
-    """
-    match sys.platform, darwin_counters():
-        case "darwin", DarwinCounters(phys_footprint=footprint):
-            return footprint
-        case "darwin", None:
-            raise OSError("proc_pid_rusage(RUSAGE_INFO_V6) failed")
-        case _:
-            return psutil.Process().memory_info().rss
-
-
-def _bytes_written() -> int | None:
-    match sys.platform:
-        case "linux":
-            try:
-                return int(psutil.Process().io_counters().write_bytes)
-            except (psutil.NoSuchProcess, psutil.AccessDenied, FileNotFoundError, RuntimeError):
-                return None
-        case "darwin":
-            match darwin_counters():
-                case DarwinCounters(logical_writes=written):
-                    return written
-                case None:
-                    return None
-        case _:
-            return None
 
 
 # --- [PASSES]
@@ -396,34 +415,7 @@ def waited(command: Sequence[str], /, *, env: Mapping[str, str] | None = None) -
     pytest.fail(f"{status_line}\n{diagnostic}" if diagnostic else status_line, pytrace=False)
 
 
-# --- [GATES]
-
-
-@contextmanager
-def memory_footprint_budget(max_delta_bytes: int, /, *, settle: Callable[[], object] = gc.collect) -> Generator[None]:
-    """Fails a scope that completes holding more footprint bytes than its budget after `settle`, for memory memray never sees: GPU driver and IOSurface mappings, and Windows."""
-    match max_delta_bytes:
-        case budget if budget < 0:
-            raise ValueError("Memory footprint budget must be nonnegative")
-        case _:
-            before = memory_footprint()
-    try:
-        yield
-    finally:
-        settle()
-    match memory_footprint() - before:
-        case delta if delta > max_delta_bytes:
-            pytest.fail(f"Memory footprint grew by {delta:,} bytes; budget {max_delta_bytes:,} bytes", pytrace=False)
-        case _:
-            pass
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-def pytest_addoption(pluginmanager: pytest.PytestPluginManager) -> None:
-    """Loads pytest-memray under its entry-point name when automatic discovery is disabled."""
-    pluginmanager.load_setuptools_entrypoints("pytest11", name="memray")
+# --- [SELECTION]
 
 
 def _tracked(config: pytest.Config, /, *, markers: Iterable[pytest.Mark] = ()) -> bool:
@@ -459,6 +451,14 @@ def _measured(item: pytest.Item, /) -> bool:
             return _tracked(item.config, markers=item.iter_markers())
         case _:
             return False
+
+
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
+
+
+def pytest_addoption(pluginmanager: pytest.PytestPluginManager) -> None:
+    """Loads pytest-memray under its entry-point name when automatic discovery is disabled."""
+    pluginmanager.load_setuptools_entrypoints("pytest11", name="memray")
 
 
 @pytest.hookimpl(trylast=True)
@@ -522,3 +522,23 @@ def pytest_make_collect_report(collector: pytest.Collector) -> Generator[None, p
         case _:
             pass
     return report
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = [
+    "BenchmarkFixture",
+    "DarwinCounters",
+    "allocated",
+    "clear_type_lookup_cache",
+    "counted",
+    "darwin_counters",
+    "digest_bytes",
+    "fixture_cache_filter",
+    "fixture_word",
+    "memory_footprint",
+    "memory_footprint_budget",
+    "traced",
+    "waited",
+    "written",
+]

@@ -19,9 +19,13 @@ from rasm.rasters.errors import RasterReason
 from rasm.records.faults import Fault, Outcome, paired, Reason
 from rasm.records.fields import Frozen
 
-type Colors = tuple[Rgb, ...]
+# --- [VALUES] ---------------------------------------------------------------------------
 
 CEILING: Final = 1.0 / (3 * float(numpy.finfo(numpy.float64).eps))
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Colors = tuple[Rgb, ...]
 
 
 class CalibrationReport(Frozen, frozen=True, kw_only=True, eq=False):
@@ -127,6 +131,16 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
         """Calibration undoing this one, its exposure negated."""
         return msgspec.convert({"color_matrix": numpy.linalg.inv(numpy.array(self.color_matrix, dtype=numpy.float64)).tolist(), "exposure": -self.exposure}, type(self))
 
+    @property
+    def matrix(self) -> NDArray[numpy.float64]:
+        """RGB rows without factored exposure."""
+        return numpy.array(self.color_matrix, dtype=numpy.float64) * math.exp2(-self.exposure)
+
+    @property
+    def transform(self) -> PyOpenColorIO.MatrixTransform:
+        """OCIO matrix transform with exposure."""
+        return matrix(numpy.array(self.color_matrix, dtype=numpy.float64))
+
     def normalized(
         self,
         source: Rgb,
@@ -154,15 +168,8 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
         predicted = source @ numpy.array(self.color_matrix, dtype=numpy.float64).T
         return CalibrationReport.of(config, working, predicted, target, terms=3, condition=self.condition)
 
-    @property
-    def matrix(self) -> NDArray[numpy.float64]:
-        """RGB rows without factored exposure."""
-        return numpy.array(self.color_matrix, dtype=numpy.float64) * math.exp2(-self.exposure)
 
-    @property
-    def transform(self) -> PyOpenColorIO.MatrixTransform:
-        """OCIO matrix transform with exposure."""
-        return matrix(numpy.array(self.color_matrix, dtype=numpy.float64))
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @numpy.errstate(over="raise")
@@ -183,5 +190,7 @@ def validated_colors(values: NDArray[numpy.float32 | numpy.float64]) -> Outcome[
     """Validates an array of RGB triples into finite `Colors`."""
     return catch(lambda: msgspec.convert(values.tolist(), tuple[Rgb, ...]), exception=msgspec.ValidationError)().map_error(functools.partial(Fault.of, Reason.INVALID, Colors))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Calibration", "CalibrationReport", "Colors", "PolynomialCalibration", "converted_colors"]

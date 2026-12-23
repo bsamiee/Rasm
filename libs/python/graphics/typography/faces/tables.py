@@ -5,7 +5,7 @@ from typing import Self
 import msgspec
 lazy from fontTools.ttLib import TTFont
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Header(msgspec.Struct, frozen=True, kw_only=True):

@@ -19,6 +19,8 @@ from rasm.nodes.graphs.content import ItemContent
 from rasm.nodes.interfaces.collections import matched_items, reconciled_items
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Choice = Enum | type[msgspec.Struct]
 
 
@@ -50,16 +52,6 @@ class MenuItems(ItemContent, frozen=True, kw_only=True):
     selected: MenuItem | None = None
     slot: ClassVar[Key] = "menu_items"
 
-    @staticmethod
-    def bound(live: bpy.types.GeometryNodeMenuSwitch, namespace: str, /) -> tuple[Mapping[str, Mapping[str, str]], dict[str, bpy.types.NodeEnumItem], bpy.types.NodeInputs, bpy.types.NodeOutputs]:
-        """Stored names, native items, and socket collections."""
-        bindings = msgspec.convert(live.get(identifier(namespace, MenuItems.slot), {}), dict[str, dict[str, str]])
-        match live:
-            case bpy.types.GeometryNodeMenuSwitch(inputs=bpy.types.bpy_prop_collection() as inputs, outputs=bpy.types.bpy_prop_collection() as outputs):
-                return bindings, {socket.identifier: item for item, socket in zip(live.enum_items, islice(outputs, 1, None))}, inputs, outputs
-            case _:
-                raise TypeError(live)
-
     @classmethod
     def of(cls, source: bpy.types.EnumProperty | Iterable[Choice] | TypeAliasType, /) -> Self:
         """Builds items from the RNA enum the menu matches, from enum members or case classes, or from a union alias's cases, each item named and described as `MenuItem.of` states it."""
@@ -70,6 +62,16 @@ class MenuItems(ItemContent, frozen=True, kw_only=True):
                 return cls.of(get_args(source.__value__))
             case _:
                 return cls(items=tuple(map(MenuItem.of, source)))
+
+    @staticmethod
+    def bound(live: bpy.types.GeometryNodeMenuSwitch, namespace: str, /) -> tuple[Mapping[str, Mapping[str, str]], dict[str, bpy.types.NodeEnumItem], bpy.types.NodeInputs, bpy.types.NodeOutputs]:
+        """Stored names, native items, and socket collections."""
+        bindings = msgspec.convert(live.get(identifier(namespace, MenuItems.slot), {}), dict[str, dict[str, str]])
+        match live:
+            case bpy.types.GeometryNodeMenuSwitch(inputs=bpy.types.bpy_prop_collection() as inputs, outputs=bpy.types.bpy_prop_collection() as outputs):
+                return bindings, {socket.identifier: item for item, socket in zip(live.enum_items, islice(outputs, 1, None))}, inputs, outputs
+            case _:
+                raise TypeError(live)
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
@@ -152,9 +154,14 @@ class MenuItems(ItemContent, frozen=True, kw_only=True):
         }
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def menu_switch(live: bpy.types.Node) -> Outcome[bpy.types.GeometryNodeMenuSwitch]:
     """Node as Menu Switch, else `absent` fault naming its items."""
     return option.of_optional(try_downcast(bpy.types.GeometryNodeMenuSwitch, live)).to_result_with(lambda: Fault.of(Reason.ABSENT, live, member="enum_items"))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Choice", "MenuItem", "MenuItems"]

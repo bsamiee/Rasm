@@ -11,6 +11,8 @@ from rasm.nodes.graphs.topology import INPUTS, NodeGroup
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.sockets import StructureType
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def group_input(key: Key | Socket, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat, *, structure_type: StructureType = "AUTO") -> Expr:
     """Reads a Group Input output by its declaration or interface item key."""
@@ -23,5 +25,7 @@ def place_group(group: NodeGroup, inputs: Mapping[Key, Term], output: Key) -> Ex
     socket = {socket.key: socket for socket in group.interface.socket_items("OUTPUT")}[output]
     return Expr(kind=bpy.types.ShaderNodeGroup, inputs=tuple(inputs.items()), content=Some(group), socket=output, socket_type=socket.refined, structure_type=socket.structure_type or "AUTO")
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["group_input", "place_group"]

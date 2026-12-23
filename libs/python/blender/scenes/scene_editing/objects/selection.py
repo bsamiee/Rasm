@@ -10,6 +10,8 @@ from rasm.datablocks.ids.scopes import Objects, Scenes, Scope, Selection, ViewLa
 from rasm.datablocks.rna.paths import rooted
 from rasm.records.faults import combined, Fault, Outcome, Reason
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def active_object(view_layer: bpy.types.ViewLayer) -> Outcome[bpy.types.Object]:
     """Returns active object of view layer, `absent` when none is active."""
@@ -37,5 +39,7 @@ def targets(scope: Scope, context: bpy.types.Context) -> Outcome[tuple[tuple[bpy
         case Selection() | Objects():
             return combined(lambda owners, view_layer: tuple((item, (view_layer,)) for item in owners), scope.owners(context), rooted(bpy.types.ViewLayer, context))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["active_object", "descendants", "targets"]

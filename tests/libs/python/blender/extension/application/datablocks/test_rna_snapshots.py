@@ -22,6 +22,8 @@ from rasm.datablocks.snapshots.restoration import BeforeAfter
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 class _RowItem(bpy.types.PropertyGroup):
     """Runtime collection row for snapshot resize tests."""
@@ -35,6 +37,9 @@ class _RuntimeSettings(bpy.types.PropertyGroup):
 
     flag: Annotated[bool, bpy.props.BoolProperty(default=False)]
     rows: Annotated[PropertyRows[_RowItem], bpy.props.CollectionProperty(type=_RowItem)]
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_id_path_handles_rna_ancestors_fallback(scene: bpy.types.Scene) -> None:

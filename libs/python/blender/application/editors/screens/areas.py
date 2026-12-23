@@ -21,6 +21,7 @@ from rasm.records.faults import combined, Fault, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
 
 type Edge = Literal["LEFT", "RIGHT", "TOP", "BOTTOM"]
 
@@ -145,6 +146,9 @@ class AreaQuery(msgspec.Struct, frozen=True, kw_only=True):
         return filter(matched, _locations(windows))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def windows() -> Iterable[bpy.types.Window]:
     """Iterates all native windows across active window managers."""
     return (window for manager in bpy.data.window_managers for window in manager.windows)
@@ -155,25 +159,25 @@ def window_screen(window: bpy.types.Window) -> tuple[int, int]:
     return window.as_pointer(), window.screen.session_uid
 
 
-def _contains_space(area: bpy.types.Area, address: int) -> bool:
-    return any(space.as_pointer() == address for space in area.spaces)
-
-
-def _window_areas(window: bpy.types.Window, /) -> Iterable[bpy.types.Area]:
-    return chain(window.screen.areas, window.global_areas)
+def areas(windows: Iterable[bpy.types.Window]) -> tuple[Located, ...]:
+    """Returns every screen and global area of the windows."""
+    return tuple(_locations(windows))
 
 
 def _locations(windows: Iterable[bpy.types.Window]) -> Iterable[Located]:
     return (Located(window=window, area=area) for window in windows for area in _window_areas(window))
 
 
+def _window_areas(window: bpy.types.Window, /) -> Iterable[bpy.types.Area]:
+    return chain(window.screen.areas, window.global_areas)
+
+
+def _contains_space(area: bpy.types.Area, address: int) -> bool:
+    return any(space.as_pointer() == address for space in area.spaces)
+
+
 def _area_size(at: Located) -> int:
     return at.area.width * at.area.height
-
-
-def areas(windows: Iterable[bpy.types.Window]) -> tuple[Located, ...]:
-    """Returns every screen and global area of the windows."""
-    return tuple(_locations(windows))
 
 
 def region_in(area: bpy.types.Area, kind: "rna_enums.RegionTypeItems" = "WINDOW") -> Outcome[bpy.types.Region]:
@@ -191,5 +195,7 @@ def retyped(kind: str, at: Located) -> Outcome[Option[Value | Struct]]:
     with at.override_region(None):
         return written(at.area, ("ui_type",), kind)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["AreaQuery", "AreaRef", "Edge", "Located", "areas", "reached", "region_in", "retyped", "windows"]

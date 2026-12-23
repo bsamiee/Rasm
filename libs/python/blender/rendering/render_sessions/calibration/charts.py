@@ -45,16 +45,19 @@ from rasm.render_sessions.calibration.editing import ChartEditing
 from rasm.render_sessions.calibration.luts import Baking, extension, Writing
 from rasm.render_sessions.calibration.patches import Need, PlacedChart
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+KEY: Final = "chart_calibration"
+DIRECTIONS: Final = (PyOpenColorIO.TRANSFORM_DIR_FORWARD, PyOpenColorIO.TRANSFORM_DIR_INVERSE)
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Aim(Enum):
     """Colors samples map onto: published chart values in a config colorspace, or a second image's samples."""
 
     REFERENCE = auto()
     IMAGE = auto()
-
-
-KEY: Final = "chart_calibration"
-DIRECTIONS: Final = (PyOpenColorIO.TRANSFORM_DIR_FORWARD, PyOpenColorIO.TRANSFORM_DIR_INVERSE)
 
 
 class Calibrating(bpy.types.PropertyGroup):
@@ -94,8 +97,6 @@ class Calibrated(msgspec.Struct, frozen=True, kw_only=True):
 
 class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Scene calibration over the sampled charts `charts` edits, its fit warned past `ceiling` condition, `actions` drawn beside its file commands, its scene values seeded by `seed`."""
-
-    # --- [STATE]
 
     charts: ChartEditing
     actions: tuple[RowContent, ...] = ()
@@ -266,5 +267,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the scene calibration, the matrix group, and the calibration commands."""
         return (self.calibrations, *color_matrix.group.imported_ownership(), self.inserting, self.baking, self.writing)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Aim", "Calibrated", "Calibrating", "ChartCalibration"]

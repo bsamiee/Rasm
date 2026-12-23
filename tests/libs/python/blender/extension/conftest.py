@@ -16,6 +16,8 @@ from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.nodes.expressions.terms import Expr
 from rasm.records.faults import Outcome
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 @pytest.fixture
 def linked(scene: bpy.types.Scene) -> Callable[[bpy.types.Mesh | bpy.types.Curve | bpy.types.Curves], bpy.types.Object]:

@@ -19,6 +19,8 @@ import PyOpenColorIO
 
 from rasm.records.faults import Fault, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Coded = numpy.uint8 | numpy.uint16 | numpy.float32
 type IntegerDepth = Literal[Depth.UINT8, Depth.UINT16]
 
@@ -76,29 +78,6 @@ class Coding(Enum):
         return Ok(values.astype(integer))
 
 
-def diffused(color: NDArray[numpy.float32], levels: float) -> None:
-    height, width, channels = color.shape
-    headroom = 0.5 / levels
-    numpy.clip(color, -headroom, 1.0 + headroom, out=color)
-    color *= levels
-    ring = numpy.zeros((height + 1, 4, channels), numpy.float32)
-
-    def wavefront(step: int) -> None:
-        low, high = max(0, (step - width + 2) // 2), min(height - 1, step // 2)
-        rows, ahead = numpy.arange(low, high + 1), min(high, (step - 1) // 2) + 1
-        columns = step - 2 * rows
-        visited = numpy.clip(color[rows, columns] + ring[low : high + 1, step % 4], 0.0, levels)
-        rounded = numpy.rint(visited)
-        color[rows, columns], error = rounded, visited - rounded
-        ring[low : high + 1, step % 4] = 0.0
-        ring[low + 1 : ahead + 1, (step + 1) % 4] += error[: ahead - low] * (3 / 16)
-        ring[low + 1 : high + 2, (step + 2) % 4] += error * (5 / 16)
-        ring[low + 1 : high + 2, (step + 3) % 4] += error * (1 / 16)
-        ring[low : high + 1, (step + 1) % 4] += error * (7 / 16)
-
-    seq.iter(wavefront)(range(width + 2 * height - 2))
-
-
 class Depth(IntEnum):
     """Stored channel type, its value the OpenImageIO base type."""
 
@@ -126,7 +105,32 @@ class Depth(IntEnum):
                 return Ok(plane)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 # --- [DITHER]
+
+
+def diffused(color: NDArray[numpy.float32], levels: float) -> None:
+    height, width, channels = color.shape
+    headroom = 0.5 / levels
+    numpy.clip(color, -headroom, 1.0 + headroom, out=color)
+    color *= levels
+    ring = numpy.zeros((height + 1, 4, channels), numpy.float32)
+
+    def wavefront(step: int) -> None:
+        low, high = max(0, (step - width + 2) // 2), min(height - 1, step // 2)
+        rows, ahead = numpy.arange(low, high + 1), min(high, (step - 1) // 2) + 1
+        columns = step - 2 * rows
+        visited = numpy.clip(color[rows, columns] + ring[low : high + 1, step % 4], 0.0, levels)
+        rounded = numpy.rint(visited)
+        color[rows, columns], error = rounded, visited - rounded
+        ring[low : high + 1, step % 4] = 0.0
+        ring[low + 1 : ahead + 1, (step + 1) % 4] += error[: ahead - low] * (3 / 16)
+        ring[low + 1 : high + 2, (step + 2) % 4] += error * (5 / 16)
+        ring[low + 1 : high + 2, (step + 3) % 4] += error * (1 / 16)
+        ring[low : high + 1, (step + 1) % 4] += error * (7 / 16)
+
+    seq.iter(wavefront)(range(width + 2 * height - 2))
 
 
 @functools.cache
@@ -146,7 +150,7 @@ def blue_noise_tpdf() -> NDArray[numpy.float32]:
     return tile
 
 
-# --- [CHECKS]
+# --- [ACCESS]
 
 
 def checked(image: OpenImageIO.ImageBuf) -> Outcome[OpenImageIO.ImageBuf]:
@@ -320,6 +324,8 @@ def applied(
         out[..., colors] = color[..., : len(colors)]
     return out
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
     "Coded",

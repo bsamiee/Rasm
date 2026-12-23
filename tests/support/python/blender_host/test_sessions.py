@@ -12,6 +12,8 @@ import pytest
 
 from rasm.blender_host.runner import run_blender_pytest
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize(
     "arguments,interrupt_between_ticks,expected_status,evidence",

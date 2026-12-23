@@ -42,6 +42,8 @@ from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
 from rasm.records.stores import content_hash
 from rasm.render_sessions.staging.graph import Authored, Owner, Preparation, StagedScene
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class PreparedStages:
     """Prepares each view and retains images until the native frame finishes."""
@@ -198,5 +200,7 @@ class PreparedStages:
         seq.iter(lambda image: image.buffers_free())(self.images.get(SceneSample.of(scene), ()) if scene.session_uid == self.staging.scene.session_uid else ())
         return Ok(None)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

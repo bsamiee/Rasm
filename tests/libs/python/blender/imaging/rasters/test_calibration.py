@@ -18,6 +18,8 @@ from rasm.rasters.geometry.panoramas import Equirectangular, PanoramaView, Recti
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 # --- [CHARTS]
 
 
@@ -31,9 +33,6 @@ def test_published_charts_provide_24_positive_patches_with_monotonic_gray_ramp(o
     grays = rgb[18:24].mean(axis=1)
     assert numpy.all(numpy.diff(grays) < 0.0)
     assert 0.15 <= grays[3] <= 0.22
-
-
-# --- [PLACEMENT_AND_FINDINGS]
 
 
 def test_chart_placement_findings_detect_reversed_skewed_wide_and_clipped_geometries() -> None:

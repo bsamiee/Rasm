@@ -16,8 +16,9 @@ from rasm.editors.drawing.rectangles import Rect
 from rasm.editors.drawing.state import draw_batch
 from rasm.editors.resources.theme import Color
 
-QUAD: Final = ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0))
+# --- [VALUES] ---------------------------------------------------------------------------
 
+QUAD: Final = ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0))
 PIXEL_UNITS: Final = """
 vec2 pixel_units(vec2 local) {
     vec2 dx = dFdx(local);
@@ -25,6 +26,8 @@ vec2 pixel_units(vec2 local) {
     return max(vec2(length(vec2(dx.x, dy.x)), length(vec2(dx.y, dy.y))), vec2(1e-8));
 }
 """
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class RoundedStorage:
@@ -51,6 +54,9 @@ class RoundedStorage:
                 buffer = gpu.types.GPUStorageBuf(staging)
                 self._held = staging, buffer
                 return buffer
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def quad_info(interface: gpu.types.GPUStageInterfaceInfo, vertex: str, fragment: str, *, display: bool = True) -> gpu.types.GPUShaderCreateInfo:
@@ -187,6 +193,10 @@ def programs(*clears: Callable[[], None]) -> Resource[None]:
     return Resource[None](made=cleared)
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 PROGRAMS: Final = programs(rounded_program.cache_clear, textured_quad.cache_clear, point_program.cache_clear, pattern_program.cache_clear)
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["pattern_program", "programs", "quad_batch", "quad_info"]

@@ -9,6 +9,8 @@ from rasm.blender_host.plugin import BlendFile, Registered
 from rasm.datablocks.rna.paths import PropertyRows
 from rasm.testing.outcomes import settled
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 class Entry(bpy.types.PropertyGroup):
     """A weight stored as a collection item or pointer target."""
@@ -21,6 +23,9 @@ class CollectionSettings(bpy.types.PropertyGroup):
 
     entries: Annotated[PropertyRows[Entry], bpy.props.CollectionProperty(type=Entry)]
     active: Annotated[Entry, bpy.props.PointerProperty(type=Entry)]
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_registration_acquires_both_nested_native_property_group_types(registered: Registered, scene: bpy.types.Scene, blend_file: BlendFile) -> None:

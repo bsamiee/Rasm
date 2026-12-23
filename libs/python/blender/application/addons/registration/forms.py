@@ -22,6 +22,13 @@ from rasm.datablocks.rna.properties import annotated, group_target, group_target
 from rasm.records.faults import Fault, Outcome
 from rasm.records.trees import reached
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+CALLBACK_ARITIES: Final[Mapping[str, Literal[1, 2, 3, 4]]] = MappingProxyType({"get": 1, "set": 2, "update": 2, "poll": 2, "get_transform": 3, "search": 3, "set_transform": 4, "items": 2})
+MAX_STRUCT_NAME_BYTES: Final = 63
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Changed = Callable[[Struct, bpy.types.Context], None]
 
 
@@ -38,17 +45,7 @@ class Callbacks[T: Struct = Struct](TypedDict, total=False):
     search: ReadOnly[Callable[[T, bpy.types.Context, str], Iterable[str | tuple[str, str]]]]
 
 
-CALLBACK_ARITIES: Final[Mapping[str, Literal[1, 2, 3, 4]]] = MappingProxyType({"get": 1, "set": 2, "update": 2, "poll": 2, "get_transform": 3, "search": 3, "set_transform": 4, "items": 2})
-MAX_STRUCT_NAME_BYTES: Final = 63
-
-
-def kept_items(callback: Callable[[Struct, bpy.types.Context | None], Iterable[EnumRow]], /) -> Callable[[Struct, bpy.types.Context | None], tuple[tuple[object, ...] | None, ...]]:
-    strings: dict[str, str] = {}
-
-    def items(owner: Struct, context: bpy.types.Context | None, /) -> tuple[tuple[object, ...] | None, ...]:
-        return tuple(None if row is None else tuple(strings.setdefault(value, value) if isinstance(value, str) else value for value in row) for row in callback(owner, context))
-
-    return items
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def hosted(
@@ -95,6 +92,15 @@ def hosted(
     return replaced_keywords(definition, overrides) if overrides else definition
 
 
+def kept_items(callback: Callable[[Struct, bpy.types.Context | None], Iterable[EnumRow]], /) -> Callable[[Struct, bpy.types.Context | None], tuple[tuple[object, ...] | None, ...]]:
+    strings: dict[str, str] = {}
+
+    def items(owner: Struct, context: bpy.types.Context | None, /) -> tuple[tuple[object, ...] | None, ...]:
+        return tuple(None if row is None else tuple(strings.setdefault(value, value) if isinstance(value, str) else value for value in row) for row in callback(owner, context))
+
+    return items
+
+
 def _callback_needs_hosting(callback: object, name: str, /) -> TypeGuard[Callable[[*tuple[object, ...]], object]]:
     """Whether Blender needs function adaptation or retained enum strings for this callback."""
     match CALLBACK_ARITIES.get(name), callback:
@@ -106,17 +112,17 @@ def _callback_needs_hosting(callback: object, name: str, /) -> TypeGuard[Callabl
             return callable(callback)
 
 
-def hosted_annotations(form: type, /, *, remap: Mapping[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] = MappingProxyType({})) -> dict[str, bpy.props._PropertyDeferred]:
-    """Returns fresh hosted property definitions for `form`, remapping pointer/collection targets without mutating `form.__annotations__`."""
-    return {name: hosted(definition, remap=remap) for name, definition in annotated(form).items()}
-
-
 def needs_hosting(form: type, /) -> bool:
     """Whether a class already exposes the property definitions and callbacks Blender can register directly."""
     declared = vars(form).get("__annotations__", {})
     return any(
         declared.get(name) is not definition or any(_callback_needs_hosting(callback, keyword) for keyword, callback in definition.keywords.items()) for name, definition in annotated(form).items()
     )
+
+
+def hosted_annotations(form: type, /, *, remap: Mapping[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] = MappingProxyType({})) -> dict[str, bpy.props._PropertyDeferred]:
+    """Returns fresh hosted property definitions for `form`, remapping pointer/collection targets without mutating `form.__annotations__`."""
+    return {name: hosted(definition, remap=remap) for name, definition in annotated(form).items()}
 
 
 def rebound[T: Struct](form: type[T], /, **callbacks: Callbacks | Callbacks[T]) -> type[T]:
@@ -182,5 +188,7 @@ def reconciling[T: bpy.types.ID](kind: type[T], write: Callable[[Handle[T], Iden
 
         yield changed
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Callbacks", "Changed", "declaring", "needs_hosting", "pointed", "rebound", "reconciling"]

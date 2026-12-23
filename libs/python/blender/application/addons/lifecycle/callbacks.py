@@ -20,6 +20,8 @@ from rasm.datablocks.rna.properties import annotated, group_targets
 from rasm.records.faults import Outcome
 from rasm.records.trees import reached
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class AppHandler(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Shared lifecycle of a persistent `bpy.app.handlers` listener."""
@@ -195,6 +197,9 @@ class Startup(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return UnitHandler(handlers=bpy.app.handlers.load_post, body=reloaded), Timer(body=lambda: next((body() for body in pending), Ok(None)).map(lambda _: NOTHING))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def reported_listener[**P](identity: Identity, subject: object, body: Callable[P, Outcome[None] | None], /) -> Callable[P, None]:
     """Report callback failures through the active add-on's telemetry."""
 
@@ -208,5 +213,7 @@ def _first[T](kind: type[T], arguments: tuple[object, ...], /) -> Option[T]:
     argument = next(iter(arguments), None)
     return Some(argument) if isinstance(argument, kind) else NOTHING
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["AppHandler", "DataHandler", "DepsgraphHandler", "ExitHandler", "FileHandlerHook", "ImportHandler", "SceneHandler", "Startup", "Subscription", "Timer", "UnitHandler"]

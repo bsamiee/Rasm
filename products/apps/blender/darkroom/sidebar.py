@@ -66,6 +66,15 @@ from .views import camera_controls, styles
 if TYPE_CHECKING:
     from bpy.stub_internal.rna_enums import EventTypeItems
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+VIEW_SPACE: Final = Setting(descriptor=Descriptor.of(bpy.types.SpaceView3D, ("type",), bpy.types.EnumProperty), accepted=(VIEW3D_HT_header.bl_space_type,))
+COMPOSITOR_SPACE: Final = Setting(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty), accepted=(rna_definition(bpy.types.CompositorNodeTree).identifier,))
+BORDER_ENABLED: Final = Setting(descriptor=Descriptor.of(bpy.types.Scene, ("render", "use_border"), bpy.types.BoolProperty))
+EFFECT_MENU: Final = effect_chain.rows.commands.menu
+daylight: Final = SceneSun()
+SIDEBAR_TAB: Final = EditorState.of(bpy.types.Region, {("active_panel_category",): CATEGORY}, Some("UI"))
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -89,18 +98,6 @@ class WorkflowSlot(Enum):
     FILES_EXTRAS = auto()
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-VIEW_SPACE: Final = Setting(descriptor=Descriptor.of(bpy.types.SpaceView3D, ("type",), bpy.types.EnumProperty), accepted=(VIEW3D_HT_header.bl_space_type,))
-COMPOSITOR_SPACE: Final = Setting(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty), accepted=(rna_definition(bpy.types.CompositorNodeTree).identifier,))
-BORDER_ENABLED: Final = Setting(descriptor=Descriptor.of(bpy.types.Scene, ("render", "use_border"), bpy.types.BoolProperty))
-EFFECT_MENU: Final = effect_chain.rows.commands.menu
-daylight: Final = SceneSun()
-SIDEBAR_TAB: Final = EditorState.of(bpy.types.Region, {("active_panel_category",): CATEGORY}, Some("UI"))
-
-# --- [MODELS] ---------------------------------------------------------------------------
-
-
 class WorkflowStrip(bpy.types.PropertyGroup):
     """Active modality tab of the unified Darkroom strip on one screen."""
 
@@ -120,6 +117,9 @@ class ModelAvailable(Condition, frozen=True, kw_only=True):
         return "this area holds a 3D View"
 
 
+MODEL_AVAILABLE: Final = IMAGE_SPACE & ModelAvailable()
+
+
 class ProofReady(Condition, frozen=True, kw_only=True, eq=False):
     """Holds while the active Image Editor can open Look or Test Strip slice comparisons."""
 
@@ -134,11 +134,6 @@ class ProofReady(Condition, frozen=True, kw_only=True, eq=False):
     def message(self) -> str:
         return "render a picture to compare slices"
 
-
-# --- [STATE] ----------------------------------------------------------------------------
-
-MODEL_AVAILABLE: Final = IMAGE_SPACE & ModelAvailable()
-STRIP_MODE: Final = Member(root=Attachment(key="workflow_strip", form=WorkflowStrip, owner=bpy.types.Screen), path=("mode",))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -182,12 +177,12 @@ def files_sentence(identity: Identity, context: bpy.types.Context) -> Iterable[s
             return ()
 
 
+# --- [COMMANDS]
+
+
 def arrange_editor(call: Call[Empty], *steps: Outcome[EditorState | Editor]) -> Outcome[Answer]:
     """Queues the live editor updates in order through one arrangement."""
     return combined(lambda at, updates: Arrangement(at=at, steps=updates), Located.current(call.context), accumulated(steps)).bind(call.identity.scheduler.queued).map(lambda _: Done())
-
-
-# --- [COMMANDS] -------------------------------------------------------------------------
 
 
 @Operator.of(Empty, condition=Some(VIEW_SPACE | IMAGE_SPACE | COMPOSITOR_SPACE), icon=Some("IMAGE_DATA"), options=frozenset())
@@ -240,7 +235,7 @@ def toggle_difference_proof(call: Call[Empty]) -> Outcome[Answer]:
     return rooted(bpy.types.Scene, call.context).bind(toggled)
 
 
-# --- [LAYOUTS] --------------------------------------------------------------------------
+# --- [LAYOUTS]
 
 
 def readout(read: Callable[[Identity, bpy.types.Context], Iterable[str | Keywords]]) -> Layout:
@@ -409,7 +404,7 @@ def workflow_panel(*, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]] 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-
+STRIP_MODE: Final = Member(root=Attachment(key="workflow_strip", form=WorkflowStrip, owner=bpy.types.Screen), path=("mode",))
 _OPEN_BUTTON: Final = OperatorButton(target=show_darkroom, keywords={"text": CATEGORY})
 _EDITORS: Final[tuple[tuple[type[VIEW3D_HT_header | IMAGE_HT_header | NODE_HT_header], Option[Condition], str, tuple[tuple["EventTypeItems", Placement], ...]], ...]] = (
     (VIEW3D_HT_header, NOTHING, "3D View", (("K", EFFECT_MENU.popup), ("R", Placement(review_render)))),

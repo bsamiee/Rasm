@@ -19,6 +19,8 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import Fault, joined, Outcome, paired, Reason, typed
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def widened(camera: bpy.types.Camera, factor: float) -> Option[Snapshot]:
     """Returns a wider camera snapshot preserving field center and stereo convergence, `Nothing` for panoramic cameras."""
@@ -127,5 +129,7 @@ def place_camera(item: bpy.types.Object, camera: bpy.types.Camera, depsgraph: bp
         outcome = catch(fit_pose, exception=ValueError)(original, points, location, near.hard_min).bind(moved).map_error(refused).bind(clipped)
         return retained(outcome, rollback)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["framed", "widened"]

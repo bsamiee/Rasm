@@ -26,12 +26,15 @@ from structlog.processors import CallsiteParameter, CallsiteParameterAdder, Even
 from structlog.stdlib import BoundLogger, ExtraAdder, filter_by_level, ProcessorFormatter
 from structlog.typing import EventDict, ExcInfo, Processor, WrappedLogger
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _LOCATION: Final = MappingProxyType({CallsiteParameter.PATHNAME.value: CODE_FILE_PATH, CallsiteParameter.LINENO.value: CODE_LINE_NUMBER, CallsiteParameter.FUNC_NAME.value: CODE_FUNCTION_NAME})
 _SENSITIVE: Final = re.compile(r"passw(or)?d|secret|credential|authorization|cookie|(api|private)[._-]?key|(^|[._-])token$", re.IGNORECASE)
+_CALLSITE: Final = CallsiteParameterAdder([CallsiteParameter(key) for key in _LOCATION], additional_ignores=[__name__])
+_CONTEXT_KEYS: Final = ("trace_id", "span_id", "trace_flags")
+_UNHANDLED: Final = dict[tuple[str, tuple[str, ...]], object]()
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class _Entry(UserDict[str, object]):
@@ -50,10 +53,7 @@ class _Entry(UserDict[str, object]):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [PROCESSORS]
-
-_CALLSITE: Final = CallsiteParameterAdder([CallsiteParameter(key) for key in _LOCATION], additional_ignores=[__name__])
-_CONTEXT_KEYS: Final = ("trace_id", "span_id", "trace_flags")
+# --- [FORMATTING]
 
 
 def formatter(*added: Processor, service: str, version: str, export: Callable[[logging.LogRecord], Logger | None] | None = None) -> ProcessorFormatter:
@@ -81,12 +81,6 @@ def formatter(*added: Processor, service: str, version: str, export: Callable[[l
             JSONRenderer(ensure_ascii=False, separators=(",", ":")),
         ),
     )
-
-
-def _wrapped(logger: logging.Logger, method: str, event_dict: EventDict, /) -> tuple[tuple[EventDict], dict[str, dict[str, object]]]:
-    """Hands an entry and the code location of its call to stdlib handlers in the form `ProcessorFormatter` reads, printing as its event through every other formatter."""
-    message = {"event": str(error)} if "event" not in event_dict and isinstance(error := event_dict.get("exc_info"), BaseException) else {}
-    return ProcessorFormatter.wrap_for_formatter(logger, method, _Entry(event_dict, **_CALLSITE(logger, method, {}), **message))
 
 
 def _recorded(_logger: WrappedLogger, _method: str, event_dict: EventDict, /) -> EventDict:
@@ -152,7 +146,14 @@ def _nested(service: str, version: str, export: Callable[[logging.LogRecord], Lo
     }
 
 
-# --- [LOGGERS]
+# --- [RECORDING]
+
+
+def _wrapped(logger: logging.Logger, method: str, event_dict: EventDict, /) -> tuple[tuple[EventDict], dict[str, dict[str, object]]]:
+    """Hands an entry and the code location of its call to stdlib handlers in the form `ProcessorFormatter` reads, printing as its event through every other formatter."""
+    message = {"event": str(error)} if "event" not in event_dict and isinstance(error := event_dict.get("exc_info"), BaseException) else {}
+    return ProcessorFormatter.wrap_for_formatter(logger, method, _Entry(event_dict, **_CALLSITE(logger, method, {}), **message))
+
 
 PROCESSORS: Final[tuple[Processor, ...]] = (merge_contextvars, filter_by_level, _wrapped)
 
@@ -164,9 +165,6 @@ def logger(name: str, /) -> BoundLogger:
     With no handler anywhere, stdlib `logging` prints the event of a warning or worse to standard error.
     """
     return BoundLogger(logging.getLogger(name), PROCESSORS, {})
-
-
-# --- [PROCESSES]
 
 
 def relayed(lines: Iterable[bytes], handler: logging.Handler, scope: str, /) -> Generator[str]:
@@ -188,11 +186,6 @@ def relayed(lines: Iterable[bytes], handler: logging.Handler, scope: str, /) -> 
         return message
 
     yield from map(relayed_text, filter(None, map(bytes.rstrip, lines)))
-
-
-# --- [EXCEPTIONS]
-
-_UNHANDLED: Final = dict[tuple[str, tuple[str, ...]], object]()
 
 
 @contextmanager

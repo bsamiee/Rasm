@@ -61,6 +61,12 @@ from rasm.records.trees import Deleted, diff, Edit, Inserted, Moved
 from rasm.render_sessions.capture.frames import CompletedRender
 from rasm.render_sessions.review.history import RenderHistory, Renders
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+BEFORE_TEXTURES: Final = Resource[Textures[None]](made=lambda _identity: nullcontext(Textures()), renewed=Some(lambda _held: Textures()))
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Baseline(Enum):
     """Before frame source: the browsed stored render, or the shown render's view layer ahead of the scene's compositor effects."""
@@ -107,13 +113,8 @@ class ReferenceFrame(msgspec.Struct, frozen=True, kw_only=True):
         return source.bind(lambda file: self.formation.form(config, file.rgba(), file.colorspace))
 
 
-BEFORE_TEXTURES: Final = Resource[Textures[None]](made=lambda _identity: nullcontext(Textures()), renewed=Some(lambda _held: Textures()))
-
-
 class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Render history browsing and before frame selection per window manager."""
-
-    # --- [STATE]
 
     icon: Icon
     view: Callable[[Identity, bpy.types.Scene], Outcome[DisplayView]] = lambda _identity, scene: Ok(viewed(scene))
@@ -440,5 +441,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             overlaid(partial(self.difference, identity), draw_masks, self.compare.shown, self.refreshes(identity), draw_type="POST_VIEW"),
         )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Baseline", "Browsing", "HistoryBrowser", "Noting"]

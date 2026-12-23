@@ -22,6 +22,8 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Tick[S](msgspec.Struct, frozen=True, kw_only=True):
     """Native timer interval, step, and optional progress. Nothing finishes a run."""
@@ -225,5 +227,7 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
         namespace = {"bl_options": base.bl_options | self.gesture.flags, "modal": modal, "cancel": cancel, "invoke": body.invoking(began)}
         return body.derived(base, namespace), FEEDBACK, (Tier.OPERATORS, scoped())
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Modal", "Tick"]

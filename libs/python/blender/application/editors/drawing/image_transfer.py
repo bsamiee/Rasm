@@ -4,6 +4,8 @@ from enum import auto, Enum
 
 import bpy
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class ColorTransfer(Enum):
     """Explicit color transfer applied when drawing an image or texture onto the active framebuffer."""
@@ -11,6 +13,9 @@ class ColorTransfer(Enum):
     RAW = auto()
     LINEAR_TO_SRGB = auto()
     CUSTOM_OCIO = auto()
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def image_transfer(image: bpy.types.Image, /) -> ColorTransfer:
@@ -23,5 +28,7 @@ def image_transfer(image: bpy.types.Image, /) -> ColorTransfer:
         case _:
             return ColorTransfer.CUSTOM_OCIO
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ColorTransfer", "image_transfer"]

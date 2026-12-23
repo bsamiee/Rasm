@@ -34,6 +34,8 @@ from rasm.editors.screens.areas import Located
 from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason, typed
 from rasm.records.fields import label
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Preference[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
     """A keyed form hosted by extension preferences."""
@@ -59,9 +61,6 @@ class Preference[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
             .to_result_with(lambda: Fault.of(Reason.ABSENT, identity.package, member=self.key))
             .bind(lambda held: typed(self.form, held, getattr(held, self.key)))
         )
-
-
-LOGS: Final = Preference(key="logs", form=LogPreferences)
 
 
 class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
@@ -148,6 +147,9 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
         return (*groups, show_preferences, *sections, *section_popovers(sections), (Tier.PREFERENCES, prepared()))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def preference_values(struct: Struct) -> tuple[tuple[str, object], ...]:
     def read(prop: bpy.types.Property) -> object:
         name = prop.identifier
@@ -198,5 +200,11 @@ def show_preferences(call: Call[Empty]) -> Outcome[Answer]:
     """Open the calling extension's preferences in Blender."""
     return Located.current(call.context).bind(lambda located: located.run(bpy.ops.preferences.addon_show, {"module": call.identity.package})).map(lambda _: Done())
 
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+LOGS: Final = Preference(key="logs", form=LogPreferences)
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Preference", "PreferencesPage", "show_preferences"]

@@ -13,7 +13,7 @@ from refurb_taraz.flattening import ErrorChainFlattening
 from refurb_taraz.listings import ErrorUnorderedEntry
 from refurb_taraz.searches import ErrorCollectedSearch
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 RULES = (ErrorChainFlattening, ErrorCollectedSearch, ErrorMaterializedTest, ErrorUnorderedEntry)
 CASES = frozendict(
@@ -170,7 +170,7 @@ REPAIRS = frozendict(
     ),
 )
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("version", ["3.13", "3.15"], scope="module")

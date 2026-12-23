@@ -19,6 +19,8 @@ from rasm.records.fields import Case, NonNegative
 from rasm.render_sessions.previews.rig import PreviewMesh
 from rasm.scene_editing.worlds.shaders import shaders
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class White(Case, frozen=True):
     """Uniform white ambient light."""
@@ -71,5 +73,7 @@ class PreviewLighting(msgspec.Struct, frozen=True, kw_only=True):
         """Key sun at key strength and aim as light object members."""
         return {("data", "energy"): self.key, ("rotation_euler",): self.aim}
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Ambient", "PreviewLighting", "Studio", "White"]

@@ -42,7 +42,7 @@ def _settled(settings: Settings, /) -> Sequence[Error | str]:
     return next(found for _ in repeat(None) if (found := pass_()) is not None)
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 def main() -> int:

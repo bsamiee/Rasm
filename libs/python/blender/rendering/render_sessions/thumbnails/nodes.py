@@ -33,10 +33,14 @@ from rasm.render_sessions.previews.lighting import PreviewLighting
 from rasm.render_sessions.previews.runtime import PreviewScene
 from rasm.render_sessions.thumbnails.targets import PreviewTarget, RenderKind
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 CLAY: Final = Ownership(kind=bpy.types.Material, key="preview_clay", saved=Saved.NEVER)
 SWATCH: Final = Ownership(kind=bpy.types.Material, key="preview_swatch", saved=Saved.NEVER)
 
 CLAY_AIM: Final = Vector((0.3, -0.6, 0.9)).normalized().to_track_quat("Z", "Y").to_euler()
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def lighting_for(kind: RenderKind, requested: PreviewLighting) -> PreviewLighting:
@@ -165,5 +169,7 @@ def rendered(identity: Identity, preview: PreviewScene, target: PreviewTarget, s
 
     return target.editor.scene.resolve().bind(sourced)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

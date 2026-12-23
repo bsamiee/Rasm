@@ -5,7 +5,7 @@ from textwrap import dedent
 from refurb_taraz.faults import ErrorUntypedFault
 from refurb_taraz.iterated_absence import ErrorIteratedAbsence
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 RULES = (ErrorUntypedFault, ErrorIteratedAbsence)
 CASES = frozendict(
@@ -88,7 +88,7 @@ CASES = frozendict(
     """),
 )
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_a_misused_result_or_option_reports_where_it_is_declared_or_iterated(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:

@@ -12,11 +12,11 @@ from rasm.typography.faces.joining import Joining, Joinings
 from rasm.typography.shaping.corpus import Corpus
 from rasm.typography.shaping.runs import Binary, Shaped
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _WORDS = ("کتاب", "باران", "معلم", "تابلو", "جهان", "سلام", "نگاه", "پیچید")
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="session")

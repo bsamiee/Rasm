@@ -11,7 +11,7 @@ from .modules import Module
 from .rules import Rule
 from .symbols import STRUCT
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _MUTABLE = tuple(f"typing.{kind.__name__}" for kind in (MutableMapping, MutableSequence, MutableSet))
 
@@ -33,7 +33,7 @@ def _mutable(part: Type, /, *within: TypeAlias) -> bool:
             return False
 
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorMutableStruct(Rule):

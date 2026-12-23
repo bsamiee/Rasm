@@ -39,7 +39,7 @@ from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.render_sessions.editors.viewers import READ
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 SOURCE_PEAK: Final = Socket(
     key="source_peak", kind=bpy.types.NodeSocketFloat, description="Source channel peak in cd/m²", min_value=0.0, max_value=ST2084_CONSTANTS.peak, default_value=ST2084_CONSTANTS.peak
@@ -48,7 +48,7 @@ TARGET_PEAK: Final = Socket(key="target_peak", kind=bpy.types.NodeSocketFloat, d
 DISPLAY_BLACK: Final = Socket(key="display_black", kind=bpy.types.NodeSocketFloatFactor, description="Share of fitted peak luminance, inverse of display contrast ratio")
 KNEE_OFFSET: Final = Socket(key="knee_offset", kind=bpy.types.NodeSocketFloat, description="Offset from fitted peak down to knee, 0.5 in BT.2390", min_value=0.5, max_value=2.0, default_value=0.5)
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Formation(CompositorRecord, frozen=True, kw_only=True):

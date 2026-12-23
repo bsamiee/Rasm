@@ -20,19 +20,18 @@ from rasm.editors.drawing.state import blended, depth_tested
 from rasm.editors.resources.textures import ensure_gpu
 from rasm.records.faults import Fault, Outcome, Reason
 
-type PixelSlice = slice[int | None, int | None, int | None]
-
-type PixelSelection = Callable[[int, int], tuple[PixelSlice, PixelSlice]]
+# --- [VALUES] ---------------------------------------------------------------------------
 
 DEFAULT_MIN_LOG_LUMA: Final = -10.0
-
 DEFAULT_MAX_LOG_LUMA: Final = 6.0
-
 DEFAULT_FALLBACK_SIDE: Final = 256
-
 REC709_LUMA: Final[tuple[float, float, float]] = (0.2126, 0.7152, 0.0722)
-
 LOCAL_GROUP_SIDE: Final = 8
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type PixelSlice = slice[int | None, int | None, int | None]
+type PixelSelection = Callable[[int, int], tuple[PixelSlice, PixelSlice]]
 
 
 class LuminanceHistogram(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -157,6 +156,9 @@ class LuminanceReducer:
         self._fallback.close()
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def _selection_axis(window: PixelSlice, size: int, /) -> tuple[int, int, int]:
     pixels = range(*window.indices(size))
     if not pixels:
@@ -231,8 +233,12 @@ void main() {
     return gpu.shader.create_from_info(info)
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 LUMINANCE_REDUCERS: Final = Resource[LuminanceReducer](
     made=lambda _identity: closing(LuminanceReducer()), file_scoped=True, prerequisites=(programs(luminance_compute_shader.cache_clear, bilinear_program.cache_clear),)
 )
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["DEFAULT_FALLBACK_SIDE", "DEFAULT_MAX_LOG_LUMA", "DEFAULT_MIN_LOG_LUMA", "LUMINANCE_REDUCERS", "REC709_LUMA", "LuminanceHistogram", "LuminanceReducer", "PixelSelection"]

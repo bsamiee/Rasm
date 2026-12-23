@@ -14,126 +14,11 @@ from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector
 from rasm.nodes.expressions.textures import Noise, Voronoi, WhiteNoise
 from rasm.nodes.graphs.groups import grouped
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type _Length = Annotated[Scalar, bpy.types.NodeSocketFloatUnsigned]
 
-
-def _sites(at: Expr, seed: Scalar, jitter: float, dimensions: Literal["2D", "3D"] = "3D", /) -> tuple[Expr, Expr, Expr, Expr]:
-    cells = Voronoi(voronoi_dimensions=dimensions, scale=1.0, randomness=jitter)
-    center = cells.node(at, socket="Position", socket_type=bpy.types.NodeSocketVector)
-    address = vector("FLOOR", center)
-    marks = WhiteNoise(noise_dimensions="4D").node(address, seed, socket="Color", socket_type=bpy.types.NodeSocketColor)
-    limit = msgspec.structs.replace(cells, feature="N_SPHERE_RADIUS").node(at, socket="Radius")
-    return at - center, limit, address, marks
-
-
-def _rotate(value: Term, rotation: Term, /) -> Expr:
-    return Expr(
-        kind=bpy.types.ShaderNodeVectorRotate, members={"rotation_type": "EULER_XYZ"}, inputs=(("Vector", value), ("Rotation", rotation)), socket="Vector", socket_type=bpy.types.NodeSocketVector
-    )
-
-
-def _facing(face: Expr, size: Expr, gap: Scalar, fiber_pitch: Scalar, saw_pitch: Scalar, footprint: Scalar, seed: Scalar, /) -> tuple[Expr, Expr, Expr, Expr, Expr]:
-    across = face["Y"] / size["Y"]
-    row = math("FLOOR", across)
-    along = face["X"] / size["X"] + WhiteNoise().node(xyz(row, seed))
-    u, v = math("FRACT", along), math("FRACT", across)
-    board = xyz(math("FLOOR", along), row, seed)
-    marks = WhiteNoise().node(board, socket="Color", socket_type=bpy.types.NodeSocketColor)
-    edge = math("MINIMUM", math("MINIMUM", u, 1.0 - u) * size["X"], math("MINIMUM", v, 1.0 - v) * size["Y"])
-    seam = transition_above(math("MULTIPLY_ADD", gap, 0.5, math("MULTIPLY", footprint, 0.5)) - edge, footprint) * math("GREATER_THAN", gap, 0.0)
-    stock = xyz(u * 3.1, v * 2.7, marks["Blue"] * 17.0)
-    contact = Noise(scale=1.0, detail=1.0).node(stock)
-    knot = xyz((u - mixed(marks["Green"], 0.06, 0.94)) * 7.0, (v - marks["Blue"]) * 4.1)
-    twist = math("EXPONENT", -vector("DOT_PRODUCT", knot, knot)) * knot["Y"] * (marks["Red"] < 0.34)
-    across_grain = (v + 0.14 * twist + (contact - 0.5) * 0.037 + u * (marks["Green"] - 0.5) * 0.17) * size["Y"]
-    fiber = Noise(scale=1.0, detail=1.3).node(xyz(stock["X"], across_grain / fiber_pitch, stock["Z"])) - 0.5
-    scoring = Noise(scale=4.1, detail=1.2).node(stock * (0.87, 1.9, 1.0))
-    saw = (u * size["X"] + (v * (marks["Green"] - 0.30) + 0.12 * v**2.0) * size["Y"]) / saw_pitch + contact * 1.6 + scoring * 0.64
-    kerf = profile(abs(math("FRACT", saw) - 0.5), (0.20, 0.0)) * profile(contact, (0.52, 0.82)) * profile(scoring, (0.44, 0.71))
-    visibility = 1.0 - profile(math("DIVIDE", footprint, saw_pitch), (0.17, 0.47))
-    return seam, marks["Red"] - 0.5, contact, fiber, kerf * visibility
-
-
-def _air(face: Expr, section: Expr, clearance: Expr, cluster: Expr, pitch: Scalar, size: Scalar, rate: Scalar, ratio: Scalar, seed: Scalar, /) -> tuple[Expr, Expr, Expr]:
-    points = face / pitch + xyz(seed, math("MULTIPLY", seed, sqrt(2.0)))
-    local, space, address, marks = _sites(points, seed, 0.94, "2D")
-    radius = math("MINIMUM", math("MULTIPLY", size, mixed(marks["Green"] ** 2.05, 0.07, 1.0)), space * pitch * 0.91)
-    orientation = marks["Blue"] * tau
-    turn = math("SINE", orientation)
-    across = math("COSINE", orientation)
-    shape = WhiteNoise().node(vector("ADD", address, (11.0, 5.0, 7.0)), socket="Color", socket_type=bpy.types.NodeSocketColor)
-    x = (local["X"] * across + local["Y"] * turn) * pitch
-    z = (local["Y"] * across - local["X"] * turn) * pitch
-    compressed = z * mixed(shape["Red"], 1.0, 2.3)
-    lip = (Noise(scale=2.3, detail=1.0).node(xyz(x, z) / radius) - 0.5) * radius * 0.29
-    main = radius - vector("LENGTH", xyz(x, compressed))
-    lobe = radius * mixed(shape["Blue"] ** 2.0, 0.06, 0.49) - vector("LENGTH", xyz(x - radius * 0.45, z - radius * 0.32))
-    margin = math("MINIMUM", math("MAXIMUM", main, lobe) + lip, space * pitch * 0.97 - vector("LENGTH", local) * pitch)
-    formed = profile(margin / radius, (0.0, 1.0)) * radius * ratio * mixed(shape["Green"], 0.56, 1.53)
-    formed = math("MAXIMUM", formed - clearance, 0.0) * (marks["Red"] < rate * cluster)
-    bulk_pitch = math("MULTIPLY", pitch, 1.55)
-    bulk_at = section / bulk_pitch + xyz(seed, math("ADD", seed, 17.0), seed)
-    offset, capacity, _, bulk = _sites(bulk_at, math("ADD", seed, 1.0), 0.84)
-    sphere = math("MINIMUM", math("DIVIDE", size, bulk_pitch) * mixed(bulk["Green"] ** 2.0, 0.12, 0.88), capacity * 0.93)
-    chord = math("SQRT", math("MAXIMUM", sphere**2.0 - offset["X"] ** 2.0 - offset["Z"] ** 2.0, 0.0))
-    opening = (abs(offset["Y"]) < chord) * (bulk["Red"] < rate)
-    interior = (chord - offset["Y"]) * bulk_pitch * opening
-    return formed, interior, mixed(interior > formed, radius, sphere * bulk_pitch)
-
-
-@grouped(kind=bpy.types.ShaderNodeTree)
-def _aggregate(
-    section: Annotated[Expr, bpy.types.NodeSocketVector], pitch: Scalar, loading: Scalar, clearance: Scalar, angularity: Scalar, bond: Scalar, footprint: Scalar, step: Scalar, seed: Scalar, /
-) -> dict[str, Term]:
-    lattice = (0.417, 0.569, 0.743)
-    at = _rotate(section / pitch, lattice) + vector("SCALE", (sqrt(2.0), sqrt(3.0), sqrt(5.0)), seed)
-    offset, capacity, address, marks = _sites(at, seed, 0.38)
-    mineral = WhiteNoise(noise_dimensions="4D").node(address, math("ADD", seed, 1.0), socket="Color", socket_type=bpy.types.NodeSocketColor)
-    turning = WhiteNoise(noise_dimensions="4D").node(address, math("ADD", seed, 2.0), socket="Color", socket_type=bpy.types.NodeSocketColor)
-    spin = xyz((turning["Red"] - 0.5) * pi, turning["Green"] * tau, (turning["Blue"] - 0.5) * pi)
-    axis = xyz(1.0, mixed(marks["Blue"], 0.49, 1.0), mixed(marks["Green"], 0.70, 1.0))
-    radius = math("MINIMUM", capacity * 0.95, (math("DIVIDE", loading, 4.0 * pi / 3.0 * 0.70)) ** (1.0 / 3.0) * mixed(marks["Red"], 0.57, 1.28))
-    p, ray = (_rotate(value, spin) / axis for value in (offset, _rotate((0.0, 1.0, 0.0), lattice)))
-    inverse = 1.0 / vector("DOT_PRODUCT", ray, ray)
-    middle = -vector("DOT_PRODUCT", p, ray) * inverse
-    closest = p + ray * middle
-    crossing = radius**2.0 - vector("DOT_PRODUCT", closest, closest)
-    half_chord = math("SQRT", math("MAXIMUM", crossing * inverse, 0.0))
-    crushed = turning["Blue"] < angularity
-    facets = ((vector("NORMALIZE", (1.0, 0.59, -0.27)), marks["Green"]), (vector("NORMALIZE", (-0.42, 1.0, 0.63)), marks["Blue"]), (vector("NORMALIZE", (-0.48, -0.39, -1.0)), turning["Red"]))
-    planes = tuple((radius * mixed(crushed, 1.24, mixed(mark, 0.39, 0.81)) - vector("DOT_PRODUCT", p, normal), vector("DOT_PRODUCT", ray, normal)) for normal, mark in facets)
-    margin = reduce(partial(math, "MINIMUM"), (plane for plane, _ in planes), radius - vector("LENGTH", p)) * pitch * axis["Y"]
-    filter_width = math("MINIMUM", math("MAXIMUM", footprint, math("MULTIPLY", pitch, 0.003)), (capacity - radius) * pitch * axis["Y"] * 2.0)
-    relative_footprint = math("DIVIDE", footprint, pitch)
-    resolved = 1.0 - profile(relative_footprint, (0.44, 1.35))
-    section_area = profile(margin, (-filter_width * 0.5, filter_width * 0.5)) * (radius > 0.0)
-    area = mixed(resolved, math("MINIMUM", loading, 4.0 * pi / 3.0 * 0.70 * 0.39**3), section_area) * math("GREATER_THAN", pitch, 0.0)
-
-    def clipped(end: Expr, side: float, extreme: Literal["MINIMUM", "MAXIMUM"], /) -> Expr:
-        return reduce(lambda held, plane: math(extreme, held, mixed(plane[1] * side > 0.001, side, plane[0] / plane[1])), planes, end)
-
-    enter, leave = clipped(middle - half_chord, -1.0, "MAXIMUM"), clipped(middle + half_chord, 1.0, "MINIMUM")
-    crown = math("MINIMUM", clearance, math("MAXIMUM", -enter * pitch, 0.0))
-    mesh = crown * profile(radius * pitch, (math("MULTIPLY", step, 1.35), math("MULTIPLY", step, 2.7))) * profile(margin, (0.0, step))
-    exposed = p - ray * crown / pitch
-    local = exposed / radius
-    crystal = Noise(scale=2.5, detail=1.7, distortion=0.32).node(local * (1.7, 0.84, 1.0) + xyz(z=mineral["Red"] * 19.0))
-    fleck = (profile(crystal, (0.53, 0.72)) - 0.12) * (1.0 - profile(relative_footprint, (0.13, 0.47)))
-    rind = profile(vector("LENGTH", local), (0.73, 1.0))
-    embedded = math("MAXIMUM", leave * pitch, 0.0)
-    dislodged = profile(crown / (embedded + math("MULTIPLY", pitch, 0.08)), (0.48, 1.83)) * (mineral["Blue"] > bond)
-    collar = crown * (1.0 - area) * profile(margin, (math("MULTIPLY", pitch, -0.11), 0.0)) * resolved * (crossing > 0.0) * 0.24
-    return {
-        "area": area,
-        "crown": crown * resolved,
-        "mesh": mesh * resolved,
-        "rind": rind,
-        "pigment": mixed(resolved, 0.5, mineral["Red"]),
-        "crystal": fleck,
-        "dislodged": dislodged * resolved,
-        "socket": embedded * resolved,
-        "collar": collar,
-    }
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @grouped(
@@ -355,5 +240,126 @@ def concrete(
         "capillary_access": binder * mixed(open_stock, mixed(release, 0.12, 0.38), 1.0),
     }
 
+
+def _facing(face: Expr, size: Expr, gap: Scalar, fiber_pitch: Scalar, saw_pitch: Scalar, footprint: Scalar, seed: Scalar, /) -> tuple[Expr, Expr, Expr, Expr, Expr]:
+    across = face["Y"] / size["Y"]
+    row = math("FLOOR", across)
+    along = face["X"] / size["X"] + WhiteNoise().node(xyz(row, seed))
+    u, v = math("FRACT", along), math("FRACT", across)
+    board = xyz(math("FLOOR", along), row, seed)
+    marks = WhiteNoise().node(board, socket="Color", socket_type=bpy.types.NodeSocketColor)
+    edge = math("MINIMUM", math("MINIMUM", u, 1.0 - u) * size["X"], math("MINIMUM", v, 1.0 - v) * size["Y"])
+    seam = transition_above(math("MULTIPLY_ADD", gap, 0.5, math("MULTIPLY", footprint, 0.5)) - edge, footprint) * math("GREATER_THAN", gap, 0.0)
+    stock = xyz(u * 3.1, v * 2.7, marks["Blue"] * 17.0)
+    contact = Noise(scale=1.0, detail=1.0).node(stock)
+    knot = xyz((u - mixed(marks["Green"], 0.06, 0.94)) * 7.0, (v - marks["Blue"]) * 4.1)
+    twist = math("EXPONENT", -vector("DOT_PRODUCT", knot, knot)) * knot["Y"] * (marks["Red"] < 0.34)
+    across_grain = (v + 0.14 * twist + (contact - 0.5) * 0.037 + u * (marks["Green"] - 0.5) * 0.17) * size["Y"]
+    fiber = Noise(scale=1.0, detail=1.3).node(xyz(stock["X"], across_grain / fiber_pitch, stock["Z"])) - 0.5
+    scoring = Noise(scale=4.1, detail=1.2).node(stock * (0.87, 1.9, 1.0))
+    saw = (u * size["X"] + (v * (marks["Green"] - 0.30) + 0.12 * v**2.0) * size["Y"]) / saw_pitch + contact * 1.6 + scoring * 0.64
+    kerf = profile(abs(math("FRACT", saw) - 0.5), (0.20, 0.0)) * profile(contact, (0.52, 0.82)) * profile(scoring, (0.44, 0.71))
+    visibility = 1.0 - profile(math("DIVIDE", footprint, saw_pitch), (0.17, 0.47))
+    return seam, marks["Red"] - 0.5, contact, fiber, kerf * visibility
+
+
+def _air(face: Expr, section: Expr, clearance: Expr, cluster: Expr, pitch: Scalar, size: Scalar, rate: Scalar, ratio: Scalar, seed: Scalar, /) -> tuple[Expr, Expr, Expr]:
+    points = face / pitch + xyz(seed, math("MULTIPLY", seed, sqrt(2.0)))
+    local, space, address, marks = _sites(points, seed, 0.94, "2D")
+    radius = math("MINIMUM", math("MULTIPLY", size, mixed(marks["Green"] ** 2.05, 0.07, 1.0)), space * pitch * 0.91)
+    orientation = marks["Blue"] * tau
+    turn = math("SINE", orientation)
+    across = math("COSINE", orientation)
+    shape = WhiteNoise().node(vector("ADD", address, (11.0, 5.0, 7.0)), socket="Color", socket_type=bpy.types.NodeSocketColor)
+    x = (local["X"] * across + local["Y"] * turn) * pitch
+    z = (local["Y"] * across - local["X"] * turn) * pitch
+    compressed = z * mixed(shape["Red"], 1.0, 2.3)
+    lip = (Noise(scale=2.3, detail=1.0).node(xyz(x, z) / radius) - 0.5) * radius * 0.29
+    main = radius - vector("LENGTH", xyz(x, compressed))
+    lobe = radius * mixed(shape["Blue"] ** 2.0, 0.06, 0.49) - vector("LENGTH", xyz(x - radius * 0.45, z - radius * 0.32))
+    margin = math("MINIMUM", math("MAXIMUM", main, lobe) + lip, space * pitch * 0.97 - vector("LENGTH", local) * pitch)
+    formed = profile(margin / radius, (0.0, 1.0)) * radius * ratio * mixed(shape["Green"], 0.56, 1.53)
+    formed = math("MAXIMUM", formed - clearance, 0.0) * (marks["Red"] < rate * cluster)
+    bulk_pitch = math("MULTIPLY", pitch, 1.55)
+    bulk_at = section / bulk_pitch + xyz(seed, math("ADD", seed, 17.0), seed)
+    offset, capacity, _, bulk = _sites(bulk_at, math("ADD", seed, 1.0), 0.84)
+    sphere = math("MINIMUM", math("DIVIDE", size, bulk_pitch) * mixed(bulk["Green"] ** 2.0, 0.12, 0.88), capacity * 0.93)
+    chord = math("SQRT", math("MAXIMUM", sphere**2.0 - offset["X"] ** 2.0 - offset["Z"] ** 2.0, 0.0))
+    opening = (abs(offset["Y"]) < chord) * (bulk["Red"] < rate)
+    interior = (chord - offset["Y"]) * bulk_pitch * opening
+    return formed, interior, mixed(interior > formed, radius, sphere * bulk_pitch)
+
+
+def _sites(at: Expr, seed: Scalar, jitter: float, dimensions: Literal["2D", "3D"] = "3D", /) -> tuple[Expr, Expr, Expr, Expr]:
+    cells = Voronoi(voronoi_dimensions=dimensions, scale=1.0, randomness=jitter)
+    center = cells.node(at, socket="Position", socket_type=bpy.types.NodeSocketVector)
+    address = vector("FLOOR", center)
+    marks = WhiteNoise(noise_dimensions="4D").node(address, seed, socket="Color", socket_type=bpy.types.NodeSocketColor)
+    limit = msgspec.structs.replace(cells, feature="N_SPHERE_RADIUS").node(at, socket="Radius")
+    return at - center, limit, address, marks
+
+
+@grouped(kind=bpy.types.ShaderNodeTree)
+def _aggregate(
+    section: Annotated[Expr, bpy.types.NodeSocketVector], pitch: Scalar, loading: Scalar, clearance: Scalar, angularity: Scalar, bond: Scalar, footprint: Scalar, step: Scalar, seed: Scalar, /
+) -> dict[str, Term]:
+    lattice = (0.417, 0.569, 0.743)
+    at = _rotate(section / pitch, lattice) + vector("SCALE", (sqrt(2.0), sqrt(3.0), sqrt(5.0)), seed)
+    offset, capacity, address, marks = _sites(at, seed, 0.38)
+    mineral = WhiteNoise(noise_dimensions="4D").node(address, math("ADD", seed, 1.0), socket="Color", socket_type=bpy.types.NodeSocketColor)
+    turning = WhiteNoise(noise_dimensions="4D").node(address, math("ADD", seed, 2.0), socket="Color", socket_type=bpy.types.NodeSocketColor)
+    spin = xyz((turning["Red"] - 0.5) * pi, turning["Green"] * tau, (turning["Blue"] - 0.5) * pi)
+    axis = xyz(1.0, mixed(marks["Blue"], 0.49, 1.0), mixed(marks["Green"], 0.70, 1.0))
+    radius = math("MINIMUM", capacity * 0.95, (math("DIVIDE", loading, 4.0 * pi / 3.0 * 0.70)) ** (1.0 / 3.0) * mixed(marks["Red"], 0.57, 1.28))
+    p, ray = (_rotate(value, spin) / axis for value in (offset, _rotate((0.0, 1.0, 0.0), lattice)))
+    inverse = 1.0 / vector("DOT_PRODUCT", ray, ray)
+    middle = -vector("DOT_PRODUCT", p, ray) * inverse
+    closest = p + ray * middle
+    crossing = radius**2.0 - vector("DOT_PRODUCT", closest, closest)
+    half_chord = math("SQRT", math("MAXIMUM", crossing * inverse, 0.0))
+    crushed = turning["Blue"] < angularity
+    facets = ((vector("NORMALIZE", (1.0, 0.59, -0.27)), marks["Green"]), (vector("NORMALIZE", (-0.42, 1.0, 0.63)), marks["Blue"]), (vector("NORMALIZE", (-0.48, -0.39, -1.0)), turning["Red"]))
+    planes = tuple((radius * mixed(crushed, 1.24, mixed(mark, 0.39, 0.81)) - vector("DOT_PRODUCT", p, normal), vector("DOT_PRODUCT", ray, normal)) for normal, mark in facets)
+    margin = reduce(partial(math, "MINIMUM"), (plane for plane, _ in planes), radius - vector("LENGTH", p)) * pitch * axis["Y"]
+    filter_width = math("MINIMUM", math("MAXIMUM", footprint, math("MULTIPLY", pitch, 0.003)), (capacity - radius) * pitch * axis["Y"] * 2.0)
+    relative_footprint = math("DIVIDE", footprint, pitch)
+    resolved = 1.0 - profile(relative_footprint, (0.44, 1.35))
+    section_area = profile(margin, (-filter_width * 0.5, filter_width * 0.5)) * (radius > 0.0)
+    area = mixed(resolved, math("MINIMUM", loading, 4.0 * pi / 3.0 * 0.70 * 0.39**3), section_area) * math("GREATER_THAN", pitch, 0.0)
+
+    def clipped(end: Expr, side: float, extreme: Literal["MINIMUM", "MAXIMUM"], /) -> Expr:
+        return reduce(lambda held, plane: math(extreme, held, mixed(plane[1] * side > 0.001, side, plane[0] / plane[1])), planes, end)
+
+    enter, leave = clipped(middle - half_chord, -1.0, "MAXIMUM"), clipped(middle + half_chord, 1.0, "MINIMUM")
+    crown = math("MINIMUM", clearance, math("MAXIMUM", -enter * pitch, 0.0))
+    mesh = crown * profile(radius * pitch, (math("MULTIPLY", step, 1.35), math("MULTIPLY", step, 2.7))) * profile(margin, (0.0, step))
+    exposed = p - ray * crown / pitch
+    local = exposed / radius
+    crystal = Noise(scale=2.5, detail=1.7, distortion=0.32).node(local * (1.7, 0.84, 1.0) + xyz(z=mineral["Red"] * 19.0))
+    fleck = (profile(crystal, (0.53, 0.72)) - 0.12) * (1.0 - profile(relative_footprint, (0.13, 0.47)))
+    rind = profile(vector("LENGTH", local), (0.73, 1.0))
+    embedded = math("MAXIMUM", leave * pitch, 0.0)
+    dislodged = profile(crown / (embedded + math("MULTIPLY", pitch, 0.08)), (0.48, 1.83)) * (mineral["Blue"] > bond)
+    collar = crown * (1.0 - area) * profile(margin, (math("MULTIPLY", pitch, -0.11), 0.0)) * resolved * (crossing > 0.0) * 0.24
+    return {
+        "area": area,
+        "crown": crown * resolved,
+        "mesh": mesh * resolved,
+        "rind": rind,
+        "pigment": mixed(resolved, 0.5, mineral["Red"]),
+        "crystal": fleck,
+        "dislodged": dislodged * resolved,
+        "socket": embedded * resolved,
+        "collar": collar,
+    }
+
+
+def _rotate(value: Term, rotation: Term, /) -> Expr:
+    return Expr(
+        kind=bpy.types.ShaderNodeVectorRotate, members={"rotation_type": "EULER_XYZ"}, inputs=(("Vector", value), ("Rotation", rotation)), socket="Vector", socket_type=bpy.types.NodeSocketVector
+    )
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["concrete"]

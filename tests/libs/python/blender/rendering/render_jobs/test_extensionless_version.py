@@ -5,6 +5,8 @@ from pathlib import Path
 from rasm.render_jobs.outputs import Fields, NumberKey, OutputName, TextKey
 from rasm.testing.outcomes import settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_version_scan_includes_extensionless_names_ending_in_a_dotted_version(tmp_path: Path) -> None:
     """A trailing version number must participate in version selection."""

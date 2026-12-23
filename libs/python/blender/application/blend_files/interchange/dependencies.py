@@ -13,13 +13,7 @@ from expression.collections import seq
 from rasm.records.faults import Fault, Faults, Outcome
 from rasm.records.stores import committed, content_hash, no_clobber_move
 
-
-def _asset_digest(directory: Path, files: Iterable[Path], /) -> str:
-    def entry(path: Path, /) -> tuple[str, bytes]:
-        with path.open("rb") as stream:
-            return path.relative_to(directory).as_posix(), file_digest(stream, "sha256").digest()
-
-    return content_hash(Path, tuple(map(entry, sorted(files)))).hex()
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def publish_dependencies(staged: Path, destination: Path, /, *, relative: bool) -> Outcome[None]:
@@ -88,5 +82,15 @@ def publish_dependencies(staged: Path, destination: Path, /, *, relative: bool) 
 
     return place(assets).map(lambda _: None) if files else Ok(None)
 
+
+def _asset_digest(directory: Path, files: Iterable[Path], /) -> str:
+    def entry(path: Path, /) -> tuple[str, bytes]:
+        with path.open("rb") as stream:
+            return path.relative_to(directory).as_posix(), file_digest(stream, "sha256").digest()
+
+    return content_hash(Path, tuple(map(entry, sorted(files)))).hex()
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

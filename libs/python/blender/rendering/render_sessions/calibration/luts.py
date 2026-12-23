@@ -46,7 +46,11 @@ from rasm.render_sessions.capture.files import exr_format
 from rasm.render_sessions.capture.results import intermediate, INTERMEDIATES
 from rasm.render_sessions.previews.runtime import PreviewScene
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 FORMATS: Final = MappingProxyType({row.name: row for row in (*LutFormat.writable(), *LutFormat.bakeable())})
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class LatticeFields(bpy.types.PropertyGroup):
@@ -175,6 +179,9 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self.lattices, STAMPS, INTERMEDIATES, self.strip_baking
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def extension(properties: Baking | Writing) -> tuple[str]:
     """Returns the chosen format's file extension."""
     return (f".{FORMATS[properties.format].extension}",)
@@ -216,5 +223,7 @@ def bake_chain_lut(rows: SceneEffects, call: Call[Baking], *, formation_kind: Ke
 
     return rooted(bpy.types.Scene, call.context).bind(baked)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Baking", "LutExport", "ToneView", "Writing", "bake_chain_lut", "closing", "extension", "selected"]

@@ -35,9 +35,7 @@ from rasm.render_outputs.view_layers.passes import denoising_guides, Family, Pas
 
 from ..grade.exposure import LATER, later
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-# --- [SPATIAL]
+# --- [VALUES] ---------------------------------------------------------------------------
 
 NOISY: Final = Socket(key="noisy", kind=bpy.types.NodeSocketColor)
 ALBEDO: Final = Socket(key="albedo", kind=bpy.types.NodeSocketColor)
@@ -68,13 +66,9 @@ LIGHT_GROUPS: Final = InterfacePanel.of("light_groups", FILTER, description="Lig
 TARGETS: Final = Interface(panels=(FRAME, LIGHT_PASSES, LIGHT_GROUPS))
 TARGET: Final = Socket(key="target", kind=bpy.types.NodeSocketMenu, description="Frame or recombined light terms to denoise", default_value=FRAME.title, items=TARGETS.menu.items)
 
-# --- [SHARPENING]
-
 SHARPNESS: Final = Socket(key="sharpness", kind=bpy.types.NodeSocketFloat, description="Gain of each pixel's difference from the mean of its eight neighbors", min_value=0.0, max_value=10.0)
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
-# --- [SPATIAL]
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class SpatialDenoise(CompositorRecord, frozen=True, kw_only=True):
@@ -92,9 +86,6 @@ class SpatialDenoise(CompositorRecord, frozen=True, kw_only=True):
         return luminance_group(shell.config).bind(denoiser).map(targeted)
 
     requested = staticmethod(PassRequest.denoising)
-
-
-# --- [SHARPENING]
 
 
 class Sharpen(CompositorRecord, frozen=True, kw_only=True):

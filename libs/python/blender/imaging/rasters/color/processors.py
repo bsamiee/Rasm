@@ -23,10 +23,14 @@ from rasm.rasters.files.buffers import applied
 from rasm.records.faults import Fault, Outcome, paired, Reason
 from rasm.records.fields import Name
 
-type Stops = Annotated[float, msgspec.Meta(ge=-float(numpy.finfo(numpy.float32).maxexp), le=float(numpy.finfo(numpy.float32).maxexp))]
+# --- [VALUES] ---------------------------------------------------------------------------
 
 GRAY: Final = 0.18
 REC709_SCENE: Final = "lin_rec709_scene"
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Stops = Annotated[float, msgspec.Meta(ge=-float(numpy.finfo(numpy.float32).maxexp), le=float(numpy.finfo(numpy.float32).maxexp))]
 
 
 class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True):
@@ -52,7 +56,9 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True):
         return self.resolved(config).map(PyOpenColorIO.ColorSpace.getName)
 
 
-# --- [RESOLUTION]
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [COLOR_SPACES]
 
 
 def color_space(config: PyOpenColorIO.Config, space: WorkingSpace | str, /, *, context: PyOpenColorIO.Context | None = None) -> Outcome[PyOpenColorIO.ColorSpace]:
@@ -65,14 +71,17 @@ def color_space(config: PyOpenColorIO.Config, space: WorkingSpace | str, /, *, c
             return named_space(config, name).to_result_with(lambda: Fault.of(RasterReason.INVALID_SPACE, config.getName() or config, member=name))
 
 
-def space_processor(config: PyOpenColorIO.Config, source: WorkingSpace | str, target: WorkingSpace | str, /, *, context: PyOpenColorIO.Context | None = None) -> Outcome[PyOpenColorIO.CPUProcessor]:
-    """Compiles a conversion between colorspaces with the supplied context."""
-    active = config.getCurrentContext() if context is None else context
-    return (
-        paired(color_space(config, source, context=active), color_space(config, target, context=active))
-        .bind(lambda spaces: called(config.getProcessor, (source, target), active, *spaces))
-        .map(PyOpenColorIO.Processor.getDefaultCPUProcessor)
-    )
+def hdr(space: PyOpenColorIO.ColorSpace) -> bool:
+    """Whether a display colorspace's OCIO encoding is hdr-video or edr-video."""
+    return space.getEncoding() in {"hdr-video", "edr-video"}
+
+
+def pq(space: PyOpenColorIO.ColorSpace) -> bool:
+    """Whether a display colorspace's interop ID names absolute PQ luminance."""
+    return space.getInteropID().rpartition(":")[2].startswith("pq_")
+
+
+# --- [TRANSFORMS]
 
 
 def curve_transform(lut: NDArray[numpy.float32], *, hue: PyOpenColorIO.Lut1DHueAdjust = PyOpenColorIO.HUE_NONE) -> Outcome[PyOpenColorIO.Lut1DTransform]:
@@ -89,9 +98,6 @@ def curve_transform(lut: NDArray[numpy.float32], *, hue: PyOpenColorIO.Lut1DHueA
             return Ok(table)
         case shape:
             return Error(Fault.of(RasterReason.SHAPE_MISMATCH, curve_transform, shape, member="finite curve with at least two RGB triplets or scalar samples"))
-
-
-# --- [TRANSFORMS]
 
 
 def bracketed(
@@ -147,7 +153,16 @@ def lin_to_log() -> PyOpenColorIO.LogCameraTransform:
     return PyOpenColorIO.LogCameraTransform(linSideBreak=[lin_break] * 3, linSideSlope=[slope] * 3, linSideOffset=[shift * slope] * 3)
 
 
-# --- [BUILDS]
+def staged[T: PyOpenColorIO.Transform](kind: type[T], transform: PyOpenColorIO.Transform, /) -> Option[T]:
+    """First stage of `kind` in a transform, read depth-first through nested group transforms."""
+    return option.of_optional(next((stage for stage in _stages(transform) if isinstance(stage, kind)), None))
+
+
+def _stages(transform: PyOpenColorIO.Transform) -> Iterable[PyOpenColorIO.Transform]:
+    return chain.from_iterable(map(_stages, transform)) if isinstance(transform, PyOpenColorIO.GroupTransform) else (transform,)
+
+
+# --- [PROCESSORS]
 
 
 def called[**P, T](call: Callable[P, T], subject: object, *args: P.args, **kwargs: P.kwargs) -> Outcome[T]:
@@ -170,6 +185,16 @@ def processor(
 def optimized_group(built: PyOpenColorIO.Processor) -> PyOpenColorIO.GroupTransform:
     """Returns the default-optimized transform sequence of a compiled OCIO processor."""
     return built.getOptimizedProcessor(PyOpenColorIO.OPTIMIZATION_DEFAULT).createGroupTransform()
+
+
+def space_processor(config: PyOpenColorIO.Config, source: WorkingSpace | str, target: WorkingSpace | str, /, *, context: PyOpenColorIO.Context | None = None) -> Outcome[PyOpenColorIO.CPUProcessor]:
+    """Compiles a conversion between colorspaces with the supplied context."""
+    active = config.getCurrentContext() if context is None else context
+    return (
+        paired(color_space(config, source, context=active), color_space(config, target, context=active))
+        .bind(lambda spaces: called(config.getProcessor, (source, target), active, *spaces))
+        .map(PyOpenColorIO.Processor.getDefaultCPUProcessor)
+    )
 
 
 def converted(
@@ -271,27 +296,7 @@ def matching(config: PyOpenColorIO.Config, working: WorkingSpace | str, tristimu
     return rgb(config, working, tristimulus).bind(normalized)
 
 
-# --- [PREDICATES]
-
-
-def hdr(space: PyOpenColorIO.ColorSpace) -> bool:
-    """Whether a display colorspace's OCIO encoding is hdr-video or edr-video."""
-    return space.getEncoding() in {"hdr-video", "edr-video"}
-
-
-def pq(space: PyOpenColorIO.ColorSpace) -> bool:
-    """Whether a display colorspace's interop ID names absolute PQ luminance."""
-    return space.getInteropID().rpartition(":")[2].startswith("pq_")
-
-
-def _stages(transform: PyOpenColorIO.Transform) -> Iterable[PyOpenColorIO.Transform]:
-    return chain.from_iterable(map(_stages, transform)) if isinstance(transform, PyOpenColorIO.GroupTransform) else (transform,)
-
-
-def staged[T: PyOpenColorIO.Transform](kind: type[T], transform: PyOpenColorIO.Transform, /) -> Option[T]:
-    """First stage of `kind` in a transform, read depth-first through nested group transforms."""
-    return option.of_optional(next((stage for stage in _stages(transform) if isinstance(stage, kind)), None))
-
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
     "GRAY",

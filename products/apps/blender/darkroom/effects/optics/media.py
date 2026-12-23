@@ -28,7 +28,7 @@ from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome
 from rasm.scene_editing.cameras.settings import camera_type
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 # --- [ATMOSPHERE]
 
@@ -74,7 +74,7 @@ WIDTH: Final = Socket(key="width", kind=bpy.types.NodeSocketFloat, description="
 HEIGHT: Final = Socket(key="height", kind=bpy.types.NodeSocketFloat, description="Vertical radius over greater frame side", min_value=0.0, default_value=0.5)
 ENVELOPE: Final = InterfacePanel.of("envelope", Interface(inputs=(WIDTH, HEIGHT)), description="Falloff before the texture cut", toggle=Some(True))
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Atmosphere(CompositorRecord, frozen=True, kw_only=True):
@@ -155,7 +155,7 @@ class NoiseField(CompositorRecord, frozen=True, kw_only=True):
     requested = staticmethod(precise)
 
 
-# --- [INTERFACES] -----------------------------------------------------------------------
+# --- [COMPOSITION] ----------------------------------------------------------------------
 
 NOISE_BASIS: Final = bases("basis", Atmosphere().noise_basis, "Procedural opacity field")
 NOISE: Final = InterfacePanel.of(
@@ -163,8 +163,6 @@ NOISE: Final = InterfacePanel.of(
 )
 BASIS: Final = bases("basis", FIRE, "Procedural texture")
 EMISSION: Final = emission("emission", GLOW, "Light the field adds", Some(True))
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
 
 atmosphere: Final = CompositorEffect(
     Atmosphere,

@@ -6,6 +6,8 @@ import sys
 import PyOpenColorIO
 import pytest
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
 
 @pytest.fixture(scope="session")
 def ocio_config() -> object:

@@ -21,6 +21,8 @@ from rasm.render_outputs.formats.images import file_format_owner, OutputFormat, 
 from rasm.render_outputs.paths.images import file_output_path, frame_file, frame_views, image_path, path_suffix
 from rasm.scene_editing.cameras.views import render_views
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Written(msgspec.Struct, frozen=True, kw_only=True):
     """Path and native encoding of a render output, with layer and pass names when known."""
@@ -78,6 +80,9 @@ class Written(msgspec.Struct, frozen=True, kw_only=True):
             for form in (OutputFormat.stored(settings),)
             for path, view in paths
         )
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _scene_files(scene: bpy.types.Scene, path: str | Path) -> tuple[Written, ...]:
@@ -140,5 +145,7 @@ def node_files(scene: bpy.types.Scene, live: bpy.types.CompositorNodeOutputFile,
 
     return FileItems.read(live, namespace).bind(files)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Written", "animation_files", "node_files", "still_files"]

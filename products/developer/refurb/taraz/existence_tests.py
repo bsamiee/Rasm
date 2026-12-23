@@ -34,7 +34,7 @@ from .rules import Rule
 from .symbols import based, fullname, resolved
 from .traversal import inert, iteration, walked
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _COLLECTIONS = ("list(items)", "tuple(items)", "set(items)", "frozenset(items)", "dict(items)", "sorted(items)")
 _LAZY = frozenset((fullname(filter), "builtins.map", fullname(filterfalse)))
@@ -60,7 +60,7 @@ def _unobserved(generator: GeneratorExpr, /) -> bool:
     return not any(generator.is_async) and all(based(sequence, "typing.Collection") for sequence in generator.sequences) and all(map(inert, iteration(generator)))
 
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorMaterializedTest(Rule):

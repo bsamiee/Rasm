@@ -12,6 +12,8 @@ from rasm.records.fields import label
 from rasm.scene_editing.worlds.atmosphere import SKY_DEFAULT, SKY_FIELDS, SOLAR_ANGLES
 from rasm.scene_editing.worlds.backdrops import Backdrop, BackdropSource, RaySlot
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def backdrop_section(member: Member, /) -> Section:
     """Draws controls for the ray slot named by the backdrop member."""
@@ -42,5 +44,7 @@ def _draw_backdrop(layout: bpy.types.UILayout, holder: Struct, _context: bpy.typ
             fields = SKY_FIELDS[holder.sky_model.default_value(SKY_DEFAULT)]
             seq.iter(lambda member: layout.prop(holder.sky, member))(member for member in fields if member not in hidden)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

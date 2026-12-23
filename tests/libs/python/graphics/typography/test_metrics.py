@@ -21,11 +21,13 @@ from rasm.typography.rules.spacing import Spacing
 from rasm.typography.shaping.corpus import Corpus
 from rasm.typography.shaping.runs import Binary
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 NASKH = Face(family="Probe", style="Regular", genre=TextNaskh())
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [SPACING]
 
 
 def test_spacing_kerns_a_ligature_ending_a_part_across_its_marks(rebuilt: functools.partial[Source]) -> None:
@@ -68,15 +70,6 @@ def test_spacing_tightens_no_pair_into_the_vowels_its_letters_carry(corpus: Corp
     assert voweled > bare
 
 
-def test_ornament_win_metrics_cover_its_art_and_its_line(corpus: Corpus) -> None:
-    """An ornament face's win metrics reach the top of its art at 900 and its line's 300 descent, the art's 200 under the baseline inside it."""
-    original = Binary(data=TTFont(BytesIO(draw_ttf({"uniE000": (1000, ((0, -200, 1000, 900),))}))))
-    face = OrnamentFace(family="Probe", style="Regular")
-    rule = next(rule for rule in planned(face) if isinstance(rule, Metrics))
-    vertical = rule.measured(settled(imported(original, face, frozendict())), corpus=corpus, binary=original)
-    assert (vertical.win_ascent, vertical.win_descent) == (900, 300)
-
-
 def test_spacing_sets_word_space_and_widens_it_under_wide_marks(rebuilt: functools.partial[Source]) -> None:
     """When a mark wider than the word space plus clearances sits on a space, `Spacing` emits a `kern` lift widening the space symmetrically."""
     glyphs = {"space": (300, ()), "uni0627": (300, ((100, 0, 200, 700),)), "uni0653": (0, ((-200, 0, 200, 50),))}
@@ -87,6 +80,18 @@ def test_spacing_sets_word_space_and_widens_it_under_wide_marks(rebuilt: functoo
     adjustment = rule.input[0][1]
     assert adjustment is not None
     assert (adjustment.dx, adjustment.advance) == (124, 247)
+
+
+# --- [METRICS]
+
+
+def test_ornament_win_metrics_cover_its_art_and_its_line(corpus: Corpus) -> None:
+    """An ornament face's win metrics reach the top of its art at 900 and its line's 300 descent, the art's 200 under the baseline inside it."""
+    original = Binary(data=TTFont(BytesIO(draw_ttf({"uniE000": (1000, ((0, -200, 1000, 900),))}))))
+    face = OrnamentFace(family="Probe", style="Regular")
+    rule = next(rule for rule in planned(face) if isinstance(rule, Metrics))
+    vertical = rule.measured(settled(imported(original, face, frozendict())), corpus=corpus, binary=original)
+    assert (vertical.win_ascent, vertical.win_descent) == (900, 300)
 
 
 def test_metrics_clamps_marked_pitch_to_budget_and_pads_short_pitch_symmetrically(corpus: Corpus) -> None:

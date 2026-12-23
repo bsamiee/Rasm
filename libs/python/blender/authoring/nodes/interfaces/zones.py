@@ -25,9 +25,9 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type ZoneInput = bpy.types.GeometryNodeRepeatInput | bpy.types.NodeClosureInput | bpy.types.GeometryNodeSimulationInput | bpy.types.GeometryNodeForeachGeometryElementInput
-
-
 ZONE_INPUTS: Final = get_args(ZoneInput.__value__)
 
 
@@ -215,10 +215,18 @@ class ZoneItems(ItemContent, frozen=True, kw_only=True):
         }
 
 
-def _ports(node: bpy.types.Node, /, *, output: bool) -> Mapping[ZoneSection, tuple[str, ...]]:
-    sections = _PORTS.get(type(node), ((), ()))[output]
-    sockets = (node.outputs if output else node.inputs) or ()
-    return {section: tuple(socket.identifier for socket in sockets if socket.identifier.startswith(prefix)) for section, prefix in sections}
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _types(live: bpy.types.Node, section: ZoneSection, /) -> tuple[str, ...]:
+    match section, live:
+        case ZoneSection.GRID, bpy.types.GeometryNodeFieldToGrid():
+            return tuple(item.data_type for item in live.grid_items)
+        case ZoneSection.CAPTURE, _:
+            addresses = frozenset(_identifiers(live, section))
+            return tuple(DATA_TYPES[base_socket(type(socket))] for socket in live.outputs or () if socket.identifier in addresses)
+        case _:
+            return tuple(item.socket_type for item in getattr(live, section.value))
 
 
 def _identifiers(live: bpy.types.Node, section: ZoneSection, /) -> tuple[str, ...]:
@@ -232,15 +240,10 @@ def _identifiers(live: bpy.types.Node, section: ZoneSection, /) -> tuple[str, ..
             return _ports(live, output=True).get(section, ()) or _ports(live, output=False).get(section, ())
 
 
-def _types(live: bpy.types.Node, section: ZoneSection, /) -> tuple[str, ...]:
-    match section, live:
-        case ZoneSection.GRID, bpy.types.GeometryNodeFieldToGrid():
-            return tuple(item.data_type for item in live.grid_items)
-        case ZoneSection.CAPTURE, _:
-            addresses = frozenset(_identifiers(live, section))
-            return tuple(DATA_TYPES[base_socket(type(socket))] for socket in live.outputs or () if socket.identifier in addresses)
-        case _:
-            return tuple(item.socket_type for item in getattr(live, section.value))
+def _ports(node: bpy.types.Node, /, *, output: bool) -> Mapping[ZoneSection, tuple[str, ...]]:
+    sections = _PORTS.get(type(node), ((), ()))[output]
+    sockets = (node.outputs if output else node.inputs) or ()
+    return {section: tuple(socket.identifier for socket in sockets if socket.identifier.startswith(prefix)) for section, prefix in sections}
 
 
 def _members(item: Struct, section: ZoneSection, wanted: SocketItem, /) -> dict[RnaPath, Value]:
@@ -260,5 +263,7 @@ def _bindings(namespace: str, live: bpy.types.Node, section: ZoneSection, /) -> 
 def _keys(identifiers: Iterable[str], expected: Iterable[SocketItem], /) -> dict[str, str]:
     return {identifier: item.key for identifier, item in zip(identifiers, expected) if item.key is not None}
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["SocketItem", "ZoneItems", "ZoneSection"]

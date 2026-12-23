@@ -15,7 +15,7 @@ from .patterns import captured, MATERIALIZED
 from .rules import Rule
 from .symbols import fullname, resolved
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _PATH_GLOB = f"{pathlib.__name__}.{Path.glob.__qualname__}"
 _PATTERNS = frozenset((_PATH_GLOB, fullname(glob), fullname(iglob)))
@@ -47,7 +47,7 @@ def _listing(expression: Expression, /) -> Expression | None:
             return None
 
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorUnorderedEntry(Rule):

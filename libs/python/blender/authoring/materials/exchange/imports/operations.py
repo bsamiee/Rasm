@@ -18,6 +18,8 @@ from rasm.nodes.expressions.terms import Expr, math, rgba, Scalar, Term, typed_m
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.graph import component_count, component_index
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 FRAME_AXES: Final = ("tangent", "bitangent", "normal")
 VALUE_INPUTS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType({
     "mix": ("fg", "bg"),
@@ -25,6 +27,34 @@ VALUE_INPUTS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType({
     "rotate3d": ("in",),
     **dict.fromkeys(("ifequal", "ifgreater", "ifgreatereq"), ("in1", "in2")),
 })
+
+VECTOR_OPERATIONS: Final[Mapping[str, Callable[[*tuple[Term, ...]], Expr]]] = MappingProxyType({
+    **{mode.lower(): partial(vector, mode) for mode in ("ADD", "SUBTRACT", "MULTIPLY", "DIVIDE", "NORMALIZE", "DISTANCE")},
+    "absval": partial(vector, "ABSOLUTE"),
+    "dotproduct": partial(vector, "DOT_PRODUCT"),
+    "crossproduct": partial(vector, "CROSS_PRODUCT"),
+    "magnitude": partial(vector, "LENGTH"),
+    "min": partial(vector, "MINIMUM"),
+    "max": partial(vector, "MAXIMUM"),
+})
+SCALAR_OPERATIONS: Final[Mapping[str, Callable[[*tuple[Term, ...]], Term]]] = MappingProxyType({
+    **{mode.lower(): partial(math, mode) for mode in ("ADD", "SUBTRACT", "MULTIPLY", "DIVIDE", "POWER", "FLOOR", "CEIL", "SQRT", "SIGN", "ROUND", "TRUNC")},
+    "atan2": partial(math, "ARCTAN2"),
+    "absval": partial(math, "ABSOLUTE"),
+    "min": partial(math, "MINIMUM"),
+    "max": partial(math, "MAXIMUM"),
+    "sin": partial(math, "SINE"),
+    "cos": partial(math, "COSINE"),
+    "tan": partial(math, "TANGENT"),
+    "asin": partial(math, "ARCSINE"),
+    "acos": partial(math, "ARCCOSINE"),
+    "exp": partial(math, "EXPONENT"),
+    "modulo": partial(math, "FLOORED_MODULO"),
+    "clamp": partial(Expr.of, bpy.types.ShaderNodeClamp),
+    "remap": partial(Expr.of, bpy.types.ShaderNodeMapRange, members={"clamp": False}),
+})
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class HeightField(Struct, frozen=True):
@@ -89,7 +119,9 @@ class PortValue(Struct, frozen=True):
                 raise MaterialXError("missing MaterialX component", index)
 
 
-# --- [VALUES]
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [COMPONENTS]
 
 
 def scalar_term(term: Term, /) -> Scalar:
@@ -206,58 +238,6 @@ def rotated(value: Term, amount: Term, axis: Term = (0.0, 0.0, 1.0), /) -> Expr:
     )
 
 
-VECTOR_OPERATIONS: Final[Mapping[str, Callable[[*tuple[Term, ...]], Expr]]] = MappingProxyType({
-    **{mode.lower(): partial(vector, mode) for mode in ("ADD", "SUBTRACT", "MULTIPLY", "DIVIDE", "NORMALIZE", "DISTANCE")},
-    "absval": partial(vector, "ABSOLUTE"),
-    "dotproduct": partial(vector, "DOT_PRODUCT"),
-    "crossproduct": partial(vector, "CROSS_PRODUCT"),
-    "magnitude": partial(vector, "LENGTH"),
-    "min": partial(vector, "MINIMUM"),
-    "max": partial(vector, "MAXIMUM"),
-})
-SCALAR_OPERATIONS: Final[Mapping[str, Callable[[*tuple[Term, ...]], Term]]] = MappingProxyType({
-    **{mode.lower(): partial(math, mode) for mode in ("ADD", "SUBTRACT", "MULTIPLY", "DIVIDE", "POWER", "FLOOR", "CEIL", "SQRT", "SIGN", "ROUND", "TRUNC")},
-    "atan2": partial(math, "ARCTAN2"),
-    "absval": partial(math, "ABSOLUTE"),
-    "min": partial(math, "MINIMUM"),
-    "max": partial(math, "MAXIMUM"),
-    "sin": partial(math, "SINE"),
-    "cos": partial(math, "COSINE"),
-    "tan": partial(math, "TANGENT"),
-    "asin": partial(math, "ARCSINE"),
-    "acos": partial(math, "ARCCOSINE"),
-    "exp": partial(math, "EXPONENT"),
-    "modulo": partial(math, "FLOORED_MODULO"),
-    "clamp": partial(Expr.of, bpy.types.ShaderNodeClamp),
-    "remap": partial(Expr.of, bpy.types.ShaderNodeMapRange, members={"clamp": False}),
-})
-
-
-def _scalar(name: str, *terms: Term) -> Term:
-    match name, terms:
-        case "smoothstep", (value, low, high):
-            return Expr.of(bpy.types.ShaderNodeMapRange, value, low, high, 0.0, 1.0, members={"interpolation_type": "SMOOTHSTEP"})
-        case "mix", (front, back, factor):
-            return mixed_values(factor, back, front)
-        case "ln", (value,):
-            return math("LOGARITHM", value, e)
-        case "invert", (value, amount):
-            return math("SUBTRACT", amount, value)
-        case (("ifequal" | "ifgreater" | "ifgreatereq"), (left, right, held, other)):
-            match name:
-                case "ifequal":
-                    condition = math("COMPARE", left, right, 0.0)
-                case "ifgreater":
-                    condition = math("GREATER_THAN", left, right)
-                case _:
-                    condition = math("SUBTRACT", 1.0, math("LESS_THAN", left, right))
-            return mixed_values(condition, other, held)
-        case _ if (operation := SCALAR_OPERATIONS.get(name)) is not None:
-            return operation(*terms)
-        case _:
-            raise MaterialXError("unsupported scalar operation", name, len(terms))
-
-
 def native_operation(name: str, output: str, kind: str, inputs: Mapping[str, PortValue], widths: Mapping[str, int], /) -> PortValue:
     """Translate a MaterialX operation into native nodes, splitting components for scalar inputs."""
     size, color = component_count(kind), kind.startswith("color")
@@ -329,5 +309,32 @@ def native_operation(name: str, output: str, kind: str, inputs: Mapping[str, Por
         case _:
             raise MaterialXError("unsupported MaterialX operation", name, output, widths)
 
+
+def _scalar(name: str, *terms: Term) -> Term:
+    match name, terms:
+        case "smoothstep", (value, low, high):
+            return Expr.of(bpy.types.ShaderNodeMapRange, value, low, high, 0.0, 1.0, members={"interpolation_type": "SMOOTHSTEP"})
+        case "mix", (front, back, factor):
+            return mixed_values(factor, back, front)
+        case "ln", (value,):
+            return math("LOGARITHM", value, e)
+        case "invert", (value, amount):
+            return math("SUBTRACT", amount, value)
+        case (("ifequal" | "ifgreater" | "ifgreatereq"), (left, right, held, other)):
+            match name:
+                case "ifequal":
+                    condition = math("COMPARE", left, right, 0.0)
+                case "ifgreater":
+                    condition = math("GREATER_THAN", left, right)
+                case _:
+                    condition = math("SUBTRACT", 1.0, math("LESS_THAN", left, right))
+            return mixed_values(condition, other, held)
+        case _ if (operation := SCALAR_OPERATIONS.get(name)) is not None:
+            return operation(*terms)
+        case _:
+            raise MaterialXError("unsupported scalar operation", name, len(terms))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

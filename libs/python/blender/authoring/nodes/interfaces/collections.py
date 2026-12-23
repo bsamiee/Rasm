@@ -6,6 +6,8 @@ from itertools import starmap
 
 from expression.collections import seq
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def matched_items[K: Hashable, T](live: Iterable[tuple[K, T]], requests: Iterable[K], /) -> tuple[T | None, ...]:
     """Matches each request to the next live item with that key in native order."""
@@ -35,5 +37,7 @@ def reconciled_items[T](size: int, matched: tuple[int | None, ...], removed: Cal
     ordered_items((*sorted(kept), *(index for index in desired if index < 0)), desired, moved)
     return rows
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ordered_items"]

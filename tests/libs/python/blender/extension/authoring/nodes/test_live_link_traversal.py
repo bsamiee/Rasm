@@ -4,6 +4,8 @@ import bpy
 
 from rasm.nodes.trees.traversal import feeds, SocketOccurrence, upstream
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_upstream_follows_rewiring_and_keeps_group_instances_distinct() -> None:
     """Distinguish callers sharing one tree and follow rewired native links."""

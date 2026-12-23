@@ -10,7 +10,7 @@ from .modules import Module
 from .rules import Form, Rule
 from .symbols import classed, fullname, typed
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _CONTAINERS = frozenset(map(fullname, (list, tuple, dict, set, frozenset, str, bytes, range)))
 
@@ -45,7 +45,7 @@ def _merged(_file: Module, _found: Expression, held: Mapping[str, Expression], /
             return False
 
 
-# --- [ERRORS] ---------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class ErrorChainFlattening(Rule):

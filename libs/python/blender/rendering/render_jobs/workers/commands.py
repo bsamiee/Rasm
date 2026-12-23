@@ -27,6 +27,12 @@ from rasm.render_jobs.queues.files import QueueFiles, RunFile
 from rasm.render_jobs.workers.processes import output_lines, reaped, spawned, terminate_child
 from rasm.telemetry.entries import relayed
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+TRACER: Final = trace.get_tracer(__name__)
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class RunCommand(StrEnum):
     """Extension command a queue run starts, valued by its command key."""
@@ -34,9 +40,6 @@ class RunCommand(StrEnum):
     PREPARE = auto()
     SUPERVISE = auto()
     RENDER = auto()
-
-
-TRACER: Final = trace.get_tracer(__name__)
 
 
 class Program(Case, frozen=True, kw_only=True):
@@ -119,5 +122,7 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
                     pass
             return answer
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["HostCommands", "Program", "RunCommand"]

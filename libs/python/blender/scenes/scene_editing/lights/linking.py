@@ -29,10 +29,14 @@ from rasm.records.faults import completed, Outcome
 from rasm.scene_editing.objects.collections import collection_entries, created, relinked
 from rasm.scene_editing.objects.selection import active_object
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 LINK_STATE: Final = Descriptor.of(bpy.types.CollectionLightLinking, ("link_state",), bpy.types.EnumProperty)
 RECEIVERS: Final = Descriptor(root=bpy.types.ObjectLightLinking, prop=bpy.types.ObjectLightLinking.bl_rna.properties["receiver_collection"])
 BLOCKERS: Final = Descriptor(root=bpy.types.ObjectLightLinking, prop=bpy.types.ObjectLightLinking.bl_rna.properties["blocker_collection"])
 LINKERS: Final = MappingProxyType({RECEIVERS: bpy.ops.object.light_linking_receivers_link, BLOCKERS: bpy.ops.object.light_linking_blockers_link})
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Unlinking(bpy.types.PropertyGroup):
@@ -74,6 +78,9 @@ class LightLinks(msgspec.Struct, frozen=True, kw_only=True):
             ),
             identity,
         )
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def linked(
@@ -134,5 +141,7 @@ def light_linking_unlink(call: Call[Unlinking]) -> Outcome[Answer]:
 
     return rooted(bpy.types.ViewLayer, call.context).bind(lambda layer: active_object(layer).bind(lambda emitter: unlinked(layer, emitter)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["BLOCKERS", "LINK_STATE", "RECEIVERS", "LightLinks", "linked"]

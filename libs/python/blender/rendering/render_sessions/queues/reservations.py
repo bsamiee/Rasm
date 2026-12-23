@@ -20,11 +20,16 @@ from rasm.render_outputs.paths.templates import OutputPath, Pathed
 from rasm.render_outputs.view_layers.selection import used
 from rasm.render_sessions.queues.plans import cameras_of, JobScope, Plan, scene_of
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class VersionReservations(msgspec.Struct, frozen=True, kw_only=True):
     """Next unclaimed takes by output name and fixed template fields."""
 
     next: Mapping[str, int] = MappingProxyType({})
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def reserved(plan: Plan, pathed: Pathed, *, source: Option[Path] = NOTHING) -> Outcome[Plan]:
@@ -80,5 +85,7 @@ def reserved(plan: Plan, pathed: Pathed, *, source: Option[Path] = NOTHING) -> O
         )
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

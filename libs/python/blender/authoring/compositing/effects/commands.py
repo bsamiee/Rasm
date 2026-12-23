@@ -33,8 +33,11 @@ from rasm.records.faults import accumulated, Outcome
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [VALUES] ---------------------------------------------------------------------------
 
 TREE_ICON: Final = Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty).prop.enum_items[rna_definition(bpy.types.CompositorNodeTree).identifier].icon
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Choice(bpy.types.PropertyGroup):
@@ -63,8 +66,6 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Operators and menu entries for one effect catalog."""
 
     catalog: EffectCatalog
-
-    # --- [COMMANDS]
 
     @cached_property
     def choice(self) -> type[Choice]:
@@ -171,5 +172,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             *(Interchange(key=row.kind, title=Some(row.title), extensions=opened.extensions(), importing=Some(operator), drop=partial(dropped_in, spaces)) for row, opened, operator in self.opening),
         )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Choice", "EffectCommands", "Shift"]

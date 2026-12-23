@@ -50,6 +50,8 @@ def _load_optional_plugins(config: pytest.Config, /) -> None:
 settings.register_profile("default", settings.get_profile("default"), max_examples=40, deadline=None, database=None)
 settings.register_profile("thorough", settings.get_profile("default"), max_examples=250)
 
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
+
 
 @pytest.hookimpl(wrapper=True)
 def pytest_load_initial_conftests(early_config: pytest.Config) -> Iterator[None]:

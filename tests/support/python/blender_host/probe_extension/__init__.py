@@ -7,7 +7,7 @@ import bpy
 from rasm.addons.registration.declarations import Registration
 from rasm.addons.settings.attachments import Attachment
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class _ProbeSettings(bpy.types.PropertyGroup):
@@ -20,6 +20,9 @@ class _ProbeSettings(bpy.types.PropertyGroup):
 
 settings = Attachment(key="settings", form=_ProbeSettings, owner=bpy.types.Scene)
 _registration = Registration(__name__, (settings,))
+
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
+
 register = _registration.register
 unregister = _registration.unregister
 

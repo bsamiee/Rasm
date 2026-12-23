@@ -18,6 +18,8 @@ from rasm.datablocks.rna.paths import Native, rna_definition, RnaPath, Struct
 from rasm.datablocks.rna.values import Value
 from rasm.records.faults import accumulated, Outcome
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Root = type[Struct] | Attachment
 type At = tuple[Native, str]
 type Reach = Callable[[bpy.types.Context], Option[Struct]]
@@ -106,26 +108,37 @@ class Member[R: Root = Root]:
         )
 
 
-# --- [IDENTITY]
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def owner_key(struct: Native) -> str:
-    """Stable non-pointer identifier per native owner using ID `session_uid` and RNA path."""
-    match struct:
-        case bpy.types.bpy_prop_collection(data=bpy.types.bpy_struct() as holder):
-            return owner_key(holder)
-        case bpy.types.ID(session_uid=uid):
-            return str(uid)
-        case bpy.types.bpy_struct():
-            owner = struct.id_data
-            prefix = str(owner.session_uid) if isinstance(owner, bpy.types.ID) else rna_definition(struct).identifier
-            path = catch(struct.path_from_id, exception=ValueError)().to_option().default_with(lambda: rna_definition(struct).identifier)
-            return f"{prefix}:{path}" if path else prefix
+def bound(
+    identity: Identity, members: Iterable[Member], place: Callable[[LocatedMembers, bpy.types.UILayout, Struct, bpy.types.Context], None], /
+) -> Outcome[Callable[[bpy.types.UILayout, Struct, bpy.types.Context], None]]:
+    """Resolves fixed members once and reached members each draw, drawing over the located owners while every one is found."""
+
+    def drawn(held: tuple[ResolvedMember | Member[type[Struct]], ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+        """Draws over present owners, logging every refusal."""
+        current = identity.telemetry.settled(accumulated(resolved_at(each, holder, context) for each in held))
+        located = current.map(lambda found: tuple(member for each in found for member in each.to_list()))
+        seq.iter(lambda found: place(found, layout, holder, context))(located.filter(lambda found: len(found) == len(held)).to_list())
+
+    return accumulated(member.located(identity).bind(lambda found: found.bound()) for member in members).map(lambda held: partial(drawn, held))
+
+
+def resolved_at(member: Member[type[Struct]] | ResolvedMember, holder: Struct, context: bpy.types.Context, /) -> Outcome[Option[tuple[Descriptor, At]]]:
+    """Returns metadata and owner from one reach, nothing for an absent root or owner, or faults from resolving metadata."""
+    match member:
+        case ResolvedMember():
+            return Ok(member.at(holder, context).map(lambda at: (member.descriptor, at)))
+        case _ if isinstance(member.reach, Some):
+            return (
+                member.reach
+                .value(context)
+                .map(lambda root: member.resolved(root=Some(root)).map(lambda found: found.descriptor.owner_of(root).map(lambda owner: (found.descriptor, (owner, found.descriptor.prop.identifier)))))
+                .default_value(Ok(NOTHING))
+            )
         case _:
-            raise TypeError(struct)
-
-
-# --- [LABELS]
+            return member.resolved().bind(lambda found: resolved_at(found, holder, context))
 
 
 def marked(setting: Descriptor, owners: tuple[Struct, ...], /) -> Option[str]:
@@ -149,37 +162,22 @@ def marked(setting: Descriptor, owners: tuple[Struct, ...], /) -> Option[str]:
     return Some(f"{bpy.app.translations.pgettext_iface(prop.name, prop.translation_context)} —") if any(not same(first, value) for value in values) else NOTHING
 
 
-# --- [BINDING]
-
-
-def resolved_at(member: Member[type[Struct]] | ResolvedMember, holder: Struct, context: bpy.types.Context, /) -> Outcome[Option[tuple[Descriptor, At]]]:
-    """Returns metadata and owner from one reach, nothing for an absent root or owner, or faults from resolving metadata."""
-    match member:
-        case ResolvedMember():
-            return Ok(member.at(holder, context).map(lambda at: (member.descriptor, at)))
-        case _ if isinstance(member.reach, Some):
-            return (
-                member.reach
-                .value(context)
-                .map(lambda root: member.resolved(root=Some(root)).map(lambda found: found.descriptor.owner_of(root).map(lambda owner: (found.descriptor, (owner, found.descriptor.prop.identifier)))))
-                .default_value(Ok(NOTHING))
-            )
+def owner_key(struct: Native) -> str:
+    """Stable non-pointer identifier per native owner using ID `session_uid` and RNA path."""
+    match struct:
+        case bpy.types.bpy_prop_collection(data=bpy.types.bpy_struct() as holder):
+            return owner_key(holder)
+        case bpy.types.ID(session_uid=uid):
+            return str(uid)
+        case bpy.types.bpy_struct():
+            owner = struct.id_data
+            prefix = str(owner.session_uid) if isinstance(owner, bpy.types.ID) else rna_definition(struct).identifier
+            path = catch(struct.path_from_id, exception=ValueError)().to_option().default_with(lambda: rna_definition(struct).identifier)
+            return f"{prefix}:{path}" if path else prefix
         case _:
-            return member.resolved().bind(lambda found: resolved_at(found, holder, context))
+            raise TypeError(struct)
 
 
-def bound(
-    identity: Identity, members: Iterable[Member], place: Callable[[LocatedMembers, bpy.types.UILayout, Struct, bpy.types.Context], None], /
-) -> Outcome[Callable[[bpy.types.UILayout, Struct, bpy.types.Context], None]]:
-    """Resolves fixed members once and reached members each draw, drawing over the located owners while every one is found."""
-
-    def drawn(held: tuple[ResolvedMember | Member[type[Struct]], ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
-        """Draws over present owners, logging every refusal."""
-        current = identity.telemetry.settled(accumulated(resolved_at(each, holder, context) for each in held))
-        located = current.map(lambda found: tuple(member for each in found for member in each.to_list()))
-        seq.iter(lambda found: place(found, layout, holder, context))(located.filter(lambda found: len(found) == len(held)).to_list())
-
-    return accumulated(member.located(identity).bind(lambda found: found.bound()) for member in members).map(lambda held: partial(drawn, held))
-
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["At", "LocatedMembers", "Member", "ResolvedMember", "bound"]

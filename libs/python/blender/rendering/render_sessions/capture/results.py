@@ -39,6 +39,12 @@ from rasm.render_outputs.framing.regions import Framing
 from rasm.render_sessions.capture.files import consume_capture, rewrite_exr, save_canonical, save_slot, write_codes_file
 from rasm.render_sessions.capture.frames import Consume, FrameCapture
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+INTERMEDIATES: Final = Resource[set[int]](made=lambda _identity: nullcontext(set()))
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 @dataclass(slots=True, kw_only=True)
 class _Request:
@@ -125,15 +131,6 @@ class Finishing(msgspec.Struct, frozen=True, kw_only=True):
         return _registered(RENDER_ORIGINS[identity].finishers, self)
 
 
-@contextmanager
-def _registered[T](rows: list[T], row: T) -> Generator[Acquisitions]:
-    rows.append(row)
-    try:
-        yield ()
-    finally:
-        rows.remove(row)
-
-
 @dataclass(slots=True, kw_only=True, eq=False)
 class _Origins:
     requests: dict[int, _Request] = field(default_factory=dict)
@@ -184,7 +181,16 @@ class _Origins:
         )
 
 
-INTERMEDIATES: Final = Resource[set[int]](made=lambda _identity: nullcontext(set()))
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+@contextmanager
+def _registered[T](rows: list[T], row: T) -> Generator[Acquisitions]:
+    rows.append(row)
+    try:
+        yield ()
+    finally:
+        rows.remove(row)
 
 
 def active_render_slot(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor | None = None) -> Option[tuple[int, str]]:
@@ -334,10 +340,12 @@ def intermediate(identity: Identity, scene: bpy.types.Scene) -> Generator[None]:
             held.discard(key)
 
 
-RENDER_ORIGINS: Final = Resource[_Origins](made=_origins, renewed=Some(_Origins.renewed), prerequisites=(INTERMEDIATES,))
+# --- [COMPOSITION] ----------------------------------------------------------------------
 
+RENDER_ORIGINS: Final = Resource[_Origins](made=_origins, renewed=Some(_Origins.renewed), prerequisites=(INTERMEDIATES,))
 
 rewrite: Final = Finish(run=rewrite_exr, formats=EXR, depths=frozenset({Depth.HALF, Depth.FLOAT}))
 
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["INTERMEDIATES", "RENDER_ORIGINS", "Finish", "Finishing", "ResultRead", "active_render_slot", "rewrite"]

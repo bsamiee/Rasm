@@ -15,12 +15,15 @@ from rasm.rasters.files.buffers import applied
 from rasm.records.faults import Outcome
 from rasm.records.fields import Case
 
-type SingleFloat = Annotated[float, msgspec.Meta(ge=-float(numpy.finfo(numpy.float32).max), le=float(numpy.finfo(numpy.float32).max))]
-type Shaper = Uniform | Logarithmic | Rational
+# --- [VALUES] ---------------------------------------------------------------------------
 
 LATTICE_SIZES: Final = range(2, 130)
 HALF_LOW: Final = math.log2(float(numpy.finfo(numpy.float16).smallest_subnormal))
 HALF_HIGH: Final = math.log2(float(numpy.finfo(numpy.float16).max))
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type SingleFloat = Annotated[float, msgspec.Meta(ge=-float(numpy.finfo(numpy.float32).max), le=float(numpy.finfo(numpy.float32).max))]
 
 
 class Uniform(Case, frozen=True, kw_only=True):
@@ -62,6 +65,9 @@ class Rational(Case, frozen=True):
         return Some(table)
 
 
+type Shaper = Uniform | Logarithmic | Rational
+
+
 class Lattice(msgspec.Struct, frozen=True, kw_only=True):
     """Cube edge length and tagged input shaper."""
 
@@ -95,6 +101,9 @@ class Lattice(msgspec.Struct, frozen=True, kw_only=True):
         return PyOpenColorIO.GroupTransform(transforms=[*self.shaper.shaper.to_list(), self.lut3d(outputs)])
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def cube_split(config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform) -> Outcome[tuple[PyOpenColorIO.GroupTransform, Option[tuple[Lattice, NDArray[numpy.float32]]]]]:
     """Returns the processor operations of `transform` before its first 3D table, and that table's lattice with the suffix sampled at its nodes."""
 
@@ -114,5 +123,7 @@ def cube_split(config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform)
 
     return processor(config, transform).bind(sampled)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["LATTICE_SIZES", "Lattice", "Logarithmic", "Rational", "Shaper", "Uniform", "cube_split"]

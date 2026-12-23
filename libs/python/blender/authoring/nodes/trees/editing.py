@@ -16,8 +16,7 @@ from rasm.datablocks.rna.values import converted_value
 from rasm.datablocks.rna.writes import written
 from rasm.records.faults import accumulated, Fault, Outcome, Reason, typed
 
-type Holder = bpy.types.NodeTree | bpy.types.Material | bpy.types.World | bpy.types.Light
-
+# --- [VALUES] ---------------------------------------------------------------------------
 
 NATIVE_NODES: Final[Mapping[type[bpy.types.NodeTree], Mapping[type[bpy.types.Node], type[bpy.types.Node]]]] = MappingProxyType({
     bpy.types.ShaderNodeTree: MappingProxyType(dict[type[bpy.types.Node], type[bpy.types.Node]]()),
@@ -33,8 +32,15 @@ NATIVE_NODES: Final[Mapping[type[bpy.types.NodeTree], Mapping[type[bpy.types.Nod
     }),
 })
 
-
 OUTPUT_NODES: Final[tuple[type[bpy.types.Node], ...]] = (bpy.types.ShaderNodeOutputMaterial, bpy.types.ShaderNodeOutputWorld, bpy.types.ShaderNodeOutputLight, bpy.types.NodeGroupOutput)
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Holder = bpy.types.NodeTree | bpy.types.Material | bpy.types.World | bpy.types.Light
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [NODES]
 
 
 def native(tree: type[bpy.types.NodeTree], kind: type[bpy.types.Node]) -> Outcome[type[bpy.types.Node]]:
@@ -45,24 +51,6 @@ def native(tree: type[bpy.types.NodeTree], kind: type[bpy.types.Node]) -> Outcom
         .map(lambda table: table.get(kind, kind))
         .to_result_with(lambda: Fault.of(Reason.OUTSIDE, "tree", tree.__name__, member=", ".join(each.__name__ for each in NATIVE_NODES)))
     )
-
-
-@overload
-def tree_of(holder: bpy.types.Material | bpy.types.World | bpy.types.Light) -> Outcome[bpy.types.ShaderNodeTree]: ...
-
-
-@overload
-def tree_of(holder: bpy.types.ID) -> Outcome[bpy.types.NodeTree]: ...
-
-
-def tree_of(holder: bpy.types.ID) -> Outcome[bpy.types.NodeTree]:
-    """Returns group itself or embedded tree, `absent` fault for holder without one."""
-    return (Some(holder) if isinstance(holder, bpy.types.NodeTree) else embedded_tree(holder)).to_result_with(lambda: Fault.of(Reason.ABSENT, holder, member=bpy.types.NodeTree))
-
-
-def emptied[T: bpy.types.ID](holder: T) -> Outcome[T]:
-    """Removes every node of holder tree, returning holder."""
-    return tree_of(holder).map(lambda tree: tree.nodes.clear()).map(lambda _: holder)
 
 
 def created[N: bpy.types.Node](tree: bpy.types.NodeTree, kind: type[N]) -> Outcome[N]:
@@ -117,6 +105,27 @@ def active_output(tree: bpy.types.NodeTree) -> Outcome[bpy.types.NodeGroupOutput
     )
 
 
+# --- [TREES]
+
+
+@overload
+def tree_of(holder: bpy.types.Material | bpy.types.World | bpy.types.Light) -> Outcome[bpy.types.ShaderNodeTree]: ...
+
+
+@overload
+def tree_of(holder: bpy.types.ID) -> Outcome[bpy.types.NodeTree]: ...
+
+
+def tree_of(holder: bpy.types.ID) -> Outcome[bpy.types.NodeTree]:
+    """Returns group itself or embedded tree, `absent` fault for holder without one."""
+    return (Some(holder) if isinstance(holder, bpy.types.NodeTree) else embedded_tree(holder)).to_result_with(lambda: Fault.of(Reason.ABSENT, holder, member=bpy.types.NodeTree))
+
+
+def emptied[T: bpy.types.ID](holder: T) -> Outcome[T]:
+    """Removes every node of holder tree, returning holder."""
+    return tree_of(holder).map(lambda tree: tree.nodes.clear()).map(lambda _: holder)
+
+
 def new_group[T: bpy.types.NodeTree](kind: type[T], name: str, /) -> Outcome[T]:
     """Creates empty node group of a tree class, `refused` fault for a class the host refuses."""
     refused = partial(Fault.of, HostReason.REFUSED, bpy.data.node_groups)
@@ -128,5 +137,7 @@ def new_group[T: bpy.types.NodeTree](kind: type[T], name: str, /) -> Outcome[T]:
         .bind(partial(typed, kind, name))
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["OUTPUT_NODES", "Holder", "active_output", "created", "emptied", "group_set", "group_tree", "native", "new_group", "removed", "tree_of"]

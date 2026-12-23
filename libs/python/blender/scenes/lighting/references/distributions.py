@@ -11,6 +11,8 @@ import numpy
 from rasm.rasters.color.calibration import Colors
 from rasm.rasters.color.colorimetry import Rgb
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Gel(Enum):
     """Lighting gel, valued by its scene-linear RGB tint."""
@@ -136,5 +138,7 @@ class ReferenceDistribution(IntEnum):
         ),
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Draw", "Gel", "ReferenceDistribution", "scattered", "slotted"]

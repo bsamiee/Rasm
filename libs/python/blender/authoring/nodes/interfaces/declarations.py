@@ -17,6 +17,8 @@ from rasm.nodes.interfaces.records import item_key, nested_record, record_fields
 from rasm.nodes.interfaces.stock import resolve_stocks, StockInput, StockSpec
 from rasm.records.faults import Outcome
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type DesiredItem = tuple[Socket, Literal["INPUT", "OUTPUT"]] | InterfacePanel
 
 
@@ -90,6 +92,19 @@ class InterfacePanel(Interface, frozen=True, kw_only=True):
     closed: bool = False
     toggle: Option[bool] = NOTHING
 
+    @classmethod
+    def of(cls, key: Key, source: Interface | msgspec.Struct, /, *, name: str | None = None, description: str | None = None, closed: bool = False, toggle: Option[bool] = NOTHING) -> Self:
+        """Builds the panel at `key` holding an interface's items or the interface derived from a record, prefixing every item key by `key`."""
+        held, stated = (source, "") if isinstance(source, Interface) else (record_interface(source), option.of_optional(type(source).__doc__).map(inspect.cleandoc).default_value(""))
+        prefixed = mapped_interface(
+            held,
+            lambda socket: msgspec.structs.replace(socket, key=item_key(key, socket.key), name=socket.title),
+            lambda panel: msgspec.structs.replace(panel, key=item_key(key, panel.key), name=panel.title),
+        )
+        return cls(
+            key=key, name=name, description=stated if description is None else description, closed=closed, toggle=toggle, outputs=prefixed.outputs, inputs=prefixed.inputs, panels=prefixed.panels
+        )
+
     @property
     def title(self) -> str:
         """Stated name, else the key's display name."""
@@ -116,18 +131,8 @@ class InterfacePanel(Interface, frozen=True, kw_only=True):
             case _:
                 raise LookupError(f"{item_key(self.key, *path)} names no panel under {self.key}")
 
-    @classmethod
-    def of(cls, key: Key, source: Interface | msgspec.Struct, /, *, name: str | None = None, description: str | None = None, closed: bool = False, toggle: Option[bool] = NOTHING) -> Self:
-        """Builds the panel at `key` holding an interface's items or the interface derived from a record, prefixing every item key by `key`."""
-        held, stated = (source, "") if isinstance(source, Interface) else (record_interface(source), option.of_optional(type(source).__doc__).map(inspect.cleandoc).default_value(""))
-        prefixed = mapped_interface(
-            held,
-            lambda socket: msgspec.structs.replace(socket, key=item_key(key, socket.key), name=socket.title),
-            lambda panel: msgspec.structs.replace(panel, key=item_key(key, panel.key), name=panel.title),
-        )
-        return cls(
-            key=key, name=name, description=stated if description is None else description, closed=closed, toggle=toggle, outputs=prefixed.outputs, inputs=prefixed.inputs, panels=prefixed.panels
-        )
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def record_interface(record: msgspec.Struct, /) -> Interface:
@@ -174,5 +179,7 @@ def found_item(panel: InterfacePanel, key: Key, /) -> Option[DesiredItem]:
     """Item the panel holds at `key` at any depth."""
     return option.of_optional(next((item for held, item, _, _ in panel.walked() if held == key), None))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["DesiredItem", "Interface", "InterfacePanel", "record_interface"]

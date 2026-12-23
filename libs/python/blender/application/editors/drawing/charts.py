@@ -20,13 +20,17 @@ from rasm.editors.drawing.rectangles import Rect
 from rasm.editors.drawing.state import Blend, blended, draw_batch, mapped, Polyline
 from rasm.editors.resources.theme import Color, display_color, Metrics, Spacing
 
-type Mark = Literal["LINES", "LINE_STRIP", "POINTS", "TRIS"]
-type NumericArray = NDArray[numpy.float32] | NDArray[numpy.float64] | NDArray[numpy.uint32] | NDArray[numpy.int64]
+# --- [VALUES] ---------------------------------------------------------------------------
 
 GRID: Final[Color] = (1.0, 1.0, 1.0, 0.2)
 MAJOR: Final[Color] = (1.0, 1.0, 1.0, 0.5)
 TRACE: Final[Color] = (1.0, 1.0, 1.0, 0.75)
 UNITS: Final = 10
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Mark = Literal["LINES", "LINE_STRIP", "POINTS", "TRIS"]
+type NumericArray = NDArray[numpy.float32] | NDArray[numpy.float64] | NDArray[numpy.uint32] | NDArray[numpy.int64]
 
 
 class Layer(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
@@ -194,6 +198,8 @@ class PresentedChart(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=T
         return NOTHING
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 # --- [MARKS]
 
 
@@ -296,5 +302,7 @@ def vectorscope_chart(
     labels = tuple(Label(text=name, x=tx + 0.5, y=ty + 0.5, align=Align.CENTER) for name, tx, ty in targets)
     return Chart(width=side, height=side, layers=layers, labels=labels, caption=caption, corner=corner)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["GRID", "TRACE", "Chart", "Label", "Layer", "PresentedChart", "Sample", "ruled", "stop_histogram_chart", "vectorscope_chart"]

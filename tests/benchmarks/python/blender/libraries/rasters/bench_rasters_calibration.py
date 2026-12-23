@@ -9,6 +9,8 @@ from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
 from rasm.testing.outcomes import settled
 
+# --- [BENCHMARKS] -----------------------------------------------------------------------
+
 
 def test_sample_projective_colorchecker(benchmark: BenchmarkFixture, render_size: tuple[int, int]) -> None:
     """Read all 24 patch means through the perspective and spatial coverage of a placed chart."""

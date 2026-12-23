@@ -10,7 +10,23 @@ from rasm.records.faults import Reason
 from rasm.testing.fonts import draw_ttf
 from rasm.testing.outcomes import refused, settled
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
+
+
+@pytest.fixture
+def report_script(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
+    """Installs a case's report script as the only `fontspector` on `PATH`."""
+    program = tmp_path / "fontspector"
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    def install(body: str, /) -> None:
+        program.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        program.chmod(0o755)
+
+    return install
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_each_face_holds_its_file_checks_then_its_folder_checks(tmp_path: Path, report_script: Callable[[str], None]) -> None:
@@ -40,19 +56,3 @@ def test_the_installed_fontspector_report_decodes_for_every_face(tmp_path: Path)
         face.write_bytes(draw_ttf(glyphs, style=style, descent=-200))
     routed = settled(inspected(tuple(faces)))
     assert {face: frozenset(check.check_id.startswith("opentype/family/") for check in checks) for face, checks in routed.items()} == dict.fromkeys(faces, frozenset({True, False}))
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-@pytest.fixture
-def report_script(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
-    """Installs a case's report script as the only `fontspector` on `PATH`."""
-    program = tmp_path / "fontspector"
-    monkeypatch.setenv("PATH", str(tmp_path))
-
-    def install(body: str, /) -> None:
-        program.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
-        program.chmod(0o755)
-
-    return install

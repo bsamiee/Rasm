@@ -16,6 +16,13 @@ import msgspec
 from rasm.records.faults import Fault, Outcome
 from rasm.render_jobs.errors import JobReason
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+ADDRESS: Final = socket.inet_ntoa(socket.INADDR_LOOPBACK.to_bytes(4))
+TIMEOUT: Final = 0.5
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Request(StrEnum):
     """Control of one live supervisor attempt."""
@@ -25,8 +32,7 @@ class Request(StrEnum):
     CANCEL_SHUTDOWN = auto()
 
 
-ADDRESS: Final = socket.inet_ntoa(socket.INADDR_LOOPBACK.to_bytes(4))
-TIMEOUT: Final = 0.5
+REQUEST_DECODER: Final = msgspec.json.Decoder(tuple[UUID, Request])
 
 
 class ControlAddress(msgspec.Struct, frozen=True, kw_only=True):
@@ -49,11 +55,6 @@ class ControlAddress(msgspec.Struct, frozen=True, kw_only=True):
             .filter_with(bool, lambda _: Fault.of(JobReason.UNREACHABLE, request, member="matching queue phase"))
             .map(lambda _: None)
         )
-
-
-# --- [CODECS] ---------------------------------------------------------------------------
-
-REQUEST_DECODER: Final = msgspec.json.Decoder(tuple[UUID, Request])
 
 
 class QueueControl:
@@ -105,6 +106,9 @@ class QueueControl:
         return self.finish(None)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 @contextmanager
 def listening(control: QueueControl) -> Generator[ControlAddress]:
     """Serves controls scoped to a freshly bound endpoint."""
@@ -130,5 +134,7 @@ def listening(control: QueueControl) -> Generator[ControlAddress]:
             server.shutdown()
             worker.join()
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ControlAddress", "QueueControl", "Request", "listening"]

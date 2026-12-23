@@ -15,6 +15,16 @@ from rasm.records.faults import Outcome, Reason
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def _built(declaration: Path, /, *selection: str) -> Outcome[object]:
+    root = declaration.parent
+    command, bound, _ = app.parse_args(("build", str(declaration), *selection, "--output", str(root / "build")), exit_on_error=False)
+    outcome: Outcome[object] = anyio.run(partial(command, *bound.args, **bound.kwargs, cache=root / "cache"))
+    return outcome
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
+
+
 @pytest.mark.parametrize("name,status", [pytest.param("set.toml", sysexits.EX_DATAERR, id="empty-set-name"), pytest.param("absent.toml", sysexits.EX_NOINPUT, id="missing-file")])
 def test_declared_input_failures_keep_their_cli_status(name: str, status: int, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """A declaration with an empty name exits `EX_DATAERR` and a missing one `EX_NOINPUT`, each with one error line naming its path."""
@@ -35,10 +45,3 @@ def test_independent_corpus_and_selection_failures_accumulate(tmp_path: Path) ->
     )
     named = _built(declaration, "Missing").map_error(lambda faults: tuple((fault.reason, fault.subject) for fault in faults))
     assert named == Error(((Reason.UNREADABLE, str(tmp_path / "missing.toml")), (Reason.ABSENT, "Set")))
-
-
-def _built(declaration: Path, /, *selection: str) -> Outcome[object]:
-    root = declaration.parent
-    command, bound, _ = app.parse_args(("build", str(declaration), *selection, "--output", str(root / "build")), exit_on_error=False)
-    outcome: Outcome[object] = anyio.run(partial(command, *bound.args, **bound.kwargs, cache=root / "cache"))
-    return outcome

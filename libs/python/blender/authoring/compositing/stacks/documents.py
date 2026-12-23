@@ -29,6 +29,8 @@ from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired, Reason, typed
 from rasm.render_outputs.paths.images import file_output_path
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def document(stacking: LayerStackService, config: PyOpenColorIO.Config, view: DisplayView, scene: bpy.types.Scene, frame: Multilayer, depth: Depth) -> Outcome[Document]:
     """Reads a stack's composited layers and nested groups at the saved frame."""
@@ -110,5 +112,7 @@ def document(stacking: LayerStackService, config: PyOpenColorIO.Config, view: Di
 
     return stacking.head(scene).bind(lambda held: joined(partial(composed, held[0], held[1]), stacking.read(held[1]), number))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["document"]

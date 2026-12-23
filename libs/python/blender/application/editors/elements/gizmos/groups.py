@@ -36,8 +36,7 @@ from rasm.records.fields import label
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-
-type OperatorSlots = tuple[bpy.types.OperatorProperties, ...]
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _STOCK_TARGETS = MappingProxyType({
     "GIZMO_GT_arrow_3d": ("offset", 0.0),
@@ -45,6 +44,10 @@ _STOCK_TARGETS = MappingProxyType({
     "GIZMO_GT_move_3d": ("offset", (0.0,) * 3),
     **dict.fromkeys(("GIZMO_GT_cage_2d", "GIZMO_GT_cage_3d"), ("matrix", tuple(component for row in mathutils.Matrix.Identity(4) for component in row))),
 })
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type OperatorSlots = tuple[bpy.types.OperatorProperties, ...]
 
 
 class Gizmo[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=True):
@@ -62,8 +65,6 @@ class Gizmo[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=True):
 class GizmoGroup[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=True):
     """Gizmo group of parts in one editor region, holding each active target through its gesture."""
 
-    # --- [STATE]
-
     key: Key
     space: "rna_enums.SpaceTypeItems"
     gizmos: tuple[Gizmo[S], ...]
@@ -72,8 +73,6 @@ class GizmoGroup[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=Tru
     condition: Option[Condition] = NOTHING
     keymap: Option[str] = NOTHING
     options: frozenset[Literal["3D", "SCALE", "DEPTH_3D", "SELECT", "PERSISTENT", "SHOW_MODAL_ALL", "EXCLUDE_MODAL", "TOOL_INIT", "TOOL_FALLBACK_KEYMAP", "VR_REDRAWS"]] = frozenset({"PERSISTENT"})
-
-    # --- [REGISTRATION]
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
@@ -85,8 +84,6 @@ class GizmoGroup[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=Tru
         located = self.keymap.map(lambda name: nesting(name).map(lambda found: Some(found[0]))).default_value(Ok(NOTHING))
         shapes = tuple(part.kind for part in self.gizmos if isinstance(part.kind, Shape))
         return located.map(lambda keymap: (*shapes, (Tier.INTERFACE, Classes(build=partial(_grouped, self, identity, keymap)))))
-
-    # --- [LINKING]
 
     @contextmanager
     def ensured(self, identity: Identity) -> Generator[Outcome[None]]:
@@ -149,6 +146,9 @@ class _Placed[S]:
         self.attach(identity, context)
         self.position(identity, state)
         seq.iter(identity.telemetry.faulted)(state.map2(lambda snapshot, prepare: prepare(context, self.gizmo, snapshot, self.operators), self.model.prepare).to_list())
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _grouped[S](group: GizmoGroup[S], identity: Identity, keymap: Option[Location]) -> Outcome[tuple[type[bpy.types.GizmoGroup]]]:
@@ -293,5 +293,7 @@ def _operators(gizmo: bpy.types.Gizmo, placements: tuple[tuple[str, Pairs], ...]
         for index, placed in enumerate(placements)
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Gizmo", "GizmoGroup", "OperatorSlots"]

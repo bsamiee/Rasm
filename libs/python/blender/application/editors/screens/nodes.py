@@ -14,6 +14,8 @@ from rasm.datablocks.rna.paths import struct_at
 from rasm.editors.screens.areas import AreaRef, Located, retyped
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class NodeEditing(msgspec.Struct, frozen=True, kw_only=True):
     """The live node canvas and its current tree, cursor, and selected active node."""
@@ -121,5 +123,7 @@ class NodeEditing(msgspec.Struct, frozen=True, kw_only=True):
 
         return Located.resolve(self.target, region_address=self.region_address).to_result_with(partial(Fault.of, Reason.ABSENT, self.target, member=bpy.types.Region)).bind(invoked)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["NodeEditing"]

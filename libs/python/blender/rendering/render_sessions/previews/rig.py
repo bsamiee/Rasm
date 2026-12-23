@@ -22,6 +22,12 @@ from rasm.records.faults import Outcome
 from rasm.records.fields import label
 from rasm.scene_editing.objects.creation import owned_object
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+FIXED_TRANSFORM: Final[Mapping[RnaPath, Value]] = MappingProxyType({("location",): (0.0, 0.0, 0.0), ("rotation_euler",): (0.0, 0.0, 0.0), ("scale",): (1.0, 1.0, 1.0), ("hide_render",): False})
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class PreviewMesh(Enum):
     """Shader preview surface, named after the material preview type the host offers."""
@@ -76,9 +82,6 @@ CAMERAS: Final[Mapping[tuple[CameraPose, str | None], tuple[Mapping[RnaPath, Val
 })
 
 
-FIXED_TRANSFORM: Final[Mapping[RnaPath, Value]] = MappingProxyType({("location",): (0.0, 0.0, 0.0), ("rotation_euler",): (0.0, 0.0, 0.0), ("scale",): (1.0, 1.0, 1.0), ("hide_render",): False})
-
-
 class PreviewObject[D: bpy.types.Mesh | bpy.types.Camera | bpy.types.Light](msgspec.Struct, frozen=True, kw_only=True):
     """Owned preview object over owned data every preview render reuses."""
 
@@ -107,15 +110,14 @@ SURFACE_OBJECTS: Final[Mapping[PreviewMesh, PreviewObject[bpy.types.Mesh]]] = Ma
     for shape in PreviewMesh
 })
 
-
 CAMERA_OBJECT: Final[PreviewObject[bpy.types.Camera]] = PreviewObject(
     data=Ownership(kind=bpy.types.Camera, key="preview_camera", saved=Saved.NEVER), created=lambda data, name: data.cameras.new(name), rest=FIXED_TRANSFORM
 )
-
 
 SUN_OBJECT: Final[PreviewObject[bpy.types.Light]] = PreviewObject(
     data=Ownership(kind=bpy.types.Light, key="preview_sun", saved=Saved.NEVER), created=lambda data, name: data.lights.new(name, type="SUN"), rest=FIXED_TRANSFORM
 )
 
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["CameraPose", "PreviewMesh"]

@@ -14,6 +14,10 @@ from mypy.typeops import try_getting_instance_fallback, type_object_type
 from mypy.types import AnyType, CallableType, flatten_nested_unions, FunctionLike, get_proper_type, Instance, ProperType, Type, TypeOfAny, TypeType, UnionType
 from refurb.checks.common import get_mypy_type
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+TYPING = frozenset(("typing", "typing_extensions"))
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -24,16 +28,16 @@ class Declared(Protocol):
     __qualname__: str
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-TYPING = frozenset(("typing", "typing_extensions"))
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def fullname(declared: Declared, /) -> str:
     """Fullname mypy gives a runtime class or function."""
     return f"{declared.__module__}.{declared.__qualname__}"
+
+
+STRUCT = fullname(msgspec.Struct)
+EMPTY = tuple(map(fullname, (expression.Nothing, expression.Error)))
 
 
 def special(*names: str) -> frozenset[str]:
@@ -145,11 +149,6 @@ def resolved(reference: Expression, /) -> str:
         case _:
             return ""
 
-
-# --- [HOSTS] ----------------------------------------------------------------------------
-
-STRUCT = fullname(msgspec.Struct)
-EMPTY = tuple(map(fullname, (expression.Nothing, expression.Error)))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

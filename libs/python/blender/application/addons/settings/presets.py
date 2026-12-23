@@ -23,14 +23,14 @@ from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import label
 from rasm.records.stores import no_clobber_move, RecordFile
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type PresetName = Annotated[str, msgspec.Meta(pattern=r"[^\W_]")]
 type Revision = tuple[Path, int, int, int, int, int]
 
 
 class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Record type presets under `presets/<extension id>/<key>` of every host preset path, user files overriding stock by stem."""
-
-    # --- [STATE]
 
     key: Key
     decoder: msgspec.json.Decoder[T]
@@ -130,6 +130,9 @@ class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=
         return self.read(source).bind(partial(self.written, target))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def revision(path: Path, /) -> Option[Revision]:
     """File or directory identity and nanosecond metadata for read-through caches."""
     return catch(path.stat, exception=OSError)().to_option().map(lambda stat: (path, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
@@ -175,5 +178,7 @@ def skipped_paths(struct: Struct, incoming: tuple[Snapshot, ...] = ()) -> frozen
     }
     return live.union(path for path in prefixes - live for member in Descriptor.resolve(type(struct), path, bpy.types.Property).to_option().to_list() if member.prop.is_skip_preset)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Preset"]

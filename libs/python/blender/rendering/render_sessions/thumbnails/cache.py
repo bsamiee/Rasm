@@ -34,10 +34,13 @@ from rasm.render_sessions.thumbnails.nodes import rendered
 from rasm.render_sessions.thumbnails.settings import NODE_PREVIEWS
 from rasm.render_sessions.thumbnails.targets import Editor, PreviewTarget
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 THUMBNAIL_SUFFIX: Final = ".exr"
-
-
 THUMBNAIL_SUFFIXES: Final[tuple[str, *tuple[str, ...]]] = (THUMBNAIL_SUFFIX, *(suffix for row in Format.writable() for suffix in row.suffixes))
+NODE_TEXTURES: Final = Resource[Textures[Option[float]]](made=lambda _identity: nullcontext(Textures()))
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Cell(msgspec.Struct, frozen=True, kw_only=True):
@@ -61,8 +64,7 @@ class NodeState:
 
 NODE_STATES: Final = Resource[NodeState](made=lambda _identity: nullcontext(NodeState()), renewed=Some(lambda _held: NodeState()))
 
-
-NODE_TEXTURES: Final = Resource[Textures[Option[float]]](made=lambda _identity: nullcontext(Textures()))
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def thumbnail_folder(identity: Identity) -> Path:
@@ -143,5 +145,7 @@ def cache_thumbnail(
         case _:
             return evaluated()
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

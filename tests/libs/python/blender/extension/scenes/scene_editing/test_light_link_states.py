@@ -9,6 +9,8 @@ from rasm.blender_host.plugin import Registered
 from rasm.scene_editing.lights.linking import LightLinks, linked, RECEIVERS
 from rasm.testing.outcomes import settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_receiver_states_preserve_mixed_members_and_restore_on_scope_exit(registered: Registered, scene: bpy.types.Scene) -> None:
     """Restore the original include and exclude states of every receiver."""

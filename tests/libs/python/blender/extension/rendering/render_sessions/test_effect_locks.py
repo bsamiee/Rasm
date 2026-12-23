@@ -7,6 +7,8 @@ from rasm.blender_host.plugin import BlendFile
 from rasm.render_sessions.setups.locks import ENTRY_LOCKS
 from rasm.testing.outcomes import settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_unlocking_reopened_effect_preserves_individual_inputs(identity: Identity, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
     """Removing a whole-effect lock leaves the input that was locked before it in place."""

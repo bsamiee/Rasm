@@ -23,18 +23,16 @@ from rasm.nodes.trees.editing import group_tree
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.stores import content_hash
 
-type GraphTree = bpy.types.CompositorNodeTree | bpy.types.GeometryNodeTree | bpy.types.ShaderNodeTree
-
-
-type Members = Mapping[str | RnaPath, Value] | Mapping[RnaPath, Value] | Mapping[str, Value]
+# --- [VALUES] ---------------------------------------------------------------------------
 
 INPUTS: Final[Key] = "inputs"
-
-
 OUTPUTS: Final[Key] = "outputs"
-
-
 RESULT: Final[Key] = "result"
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type GraphTree = bpy.types.CompositorNodeTree | bpy.types.GeometryNodeTree | bpy.types.ShaderNodeTree
+type Members = Mapping[str | RnaPath, Value] | Mapping[RnaPath, Value] | Mapping[str, Value]
 
 
 class ZonePair(msgspec.Struct, frozen=True, kw_only=True):
@@ -119,28 +117,6 @@ class Graph(Membered, frozen=True, kw_only=True, dict=True):
     links: tuple[Link, ...] = ()
     zones: tuple[ZonePair, ...] = ()
 
-    @property
-    def contents(self) -> dict[Key, NodeGroup | NodeSettings]:
-        """Content each placed node holds, by key."""
-        return {key: content for key, node in self.nodes.items() for content in node.content.to_list()}
-
-    @cached_property
-    def digest_form(self) -> bytes:
-        """Fingerprint of the topology and content, independent of node inventory order."""
-        declarations = tuple(
-            (
-                key,
-                node.kind.__name__,
-                ordered_members(node.paths),
-                tuple(node.inputs.items()),
-                tuple(node.outputs.items()),
-                node.content.map(lambda content: content.digest_form).to_optional(),
-                node.parent,
-            )
-            for key, node in sorted(self.nodes.items())
-        )
-        return content_hash(Graph, encode((self.kind.__name__, ordered_members(self.paths), declarations, self.links, self.zones)))
-
     @classmethod
     def merged(
         cls,
@@ -176,6 +152,31 @@ class Graph(Membered, frozen=True, kw_only=True, dict=True):
                 return Ok(cls(kind=kind, members=paths, nodes=by_key, links=tuple(link for link, _ in unique), zones=paired))
             case first:
                 return Error((first, *faults))
+
+    @property
+    def contents(self) -> dict[Key, NodeGroup | NodeSettings]:
+        """Content each placed node holds, by key."""
+        return {key: content for key, node in self.nodes.items() for content in node.content.to_list()}
+
+    @cached_property
+    def digest_form(self) -> bytes:
+        """Fingerprint of the topology and content, independent of node inventory order."""
+        declarations = tuple(
+            (
+                key,
+                node.kind.__name__,
+                ordered_members(node.paths),
+                tuple(node.inputs.items()),
+                tuple(node.outputs.items()),
+                node.content.map(lambda content: content.digest_form).to_optional(),
+                node.parent,
+            )
+            for key, node in sorted(self.nodes.items())
+        )
+        return content_hash(Graph, encode((self.kind.__name__, ordered_members(self.paths), declarations, self.links, self.zones)))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def member_paths(members: Members) -> Mapping[RnaPath, Value]:
@@ -217,5 +218,7 @@ def occurrences(links: Iterable[Link], /) -> Iterable[tuple[Link, int]]:
     indices: defaultdict[Link, count[int]] = defaultdict(count)
     return ((link, next(indices[link])) for link in links)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["INPUTS", "OUTPUTS", "RESULT", "End", "Graph", "GraphTree", "Link", "Membered", "Members", "Node", "NodeGroup", "ZonePair", "member_paths"]

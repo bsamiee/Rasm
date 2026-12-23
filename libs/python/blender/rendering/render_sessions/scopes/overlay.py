@@ -35,6 +35,10 @@ from rasm.render_sessions.previews.scheduling import PreviewFeed, PreviewQueue
 from rasm.render_sessions.scopes.charts import chromaticity_scope, stop_histogram_scope, vectorscope_scope
 from rasm.render_sessions.scopes.jobs import scheduled, visible_editors
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type ScopeSample = tuple[NDArray[numpy.float32], Option[NDArray[numpy.float32]], str]
+
 
 class ScopeKind(Enum):
     """Cached off-draw scope family."""
@@ -44,23 +48,12 @@ class ScopeKind(Enum):
     CHROMATICITY = auto()
 
 
-type ScopeSample = tuple[NDArray[numpy.float32], Option[NDArray[numpy.float32]], str]
-
-
 class ScopeRequest(msgspec.Struct, frozen=True, kw_only=True):
     """Off-draw scope request keyed on L1 scene `PreviewState` and display width."""
 
     fingerprint: PreviewState
     view: tuple[int, str | None, str, str, int | None]
     width: int
-
-
-def displayed(scene: bpy.types.Scene, editor: bpy.types.SpaceImageEditor) -> tuple[bpy.types.Scene, int | None, tuple[int, str | None, str, str, int | None]]:
-    """Reads the native scene, slot, and display selection made in an editor."""
-    effective = (editor.render_scene or scene) if editor.is_render_viewer else scene
-    slot, name = active_render_slot(effective, editor).default_value((None, None))
-    image = editor.image
-    return effective, slot, (effective.session_uid, name, editor.render_stage, editor.render_display_compositor, image.session_uid if image is not None else None)
 
 
 class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False):
@@ -159,5 +152,18 @@ class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
             editor = bpy.types.SpaceImageEditor
             yield Ok((*lifecycle, PreviewFeed(feed=feed), overlay, *Subscription.on(editor, "image", "render_slot", "render_stage", "render_display_compositor", body=changed)))
 
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def displayed(scene: bpy.types.Scene, editor: bpy.types.SpaceImageEditor) -> tuple[bpy.types.Scene, int | None, tuple[int, str | None, str, str, int | None]]:
+    """Reads the native scene, slot, and display selection made in an editor."""
+    effective = (editor.render_scene or scene) if editor.is_render_viewer else scene
+    slot, name = active_render_slot(effective, editor).default_value((None, None))
+    image = editor.image
+    return effective, slot, (effective.session_uid, name, editor.render_stage, editor.render_display_compositor, image.session_uid if image is not None else None)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ScopeKind", "ScopeOverlay", "ScopeSample"]

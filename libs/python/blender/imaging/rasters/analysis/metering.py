@@ -19,6 +19,8 @@ from rasm.rasters.geometry.units import Percent
 from rasm.records.faults import Fault, Outcome
 from rasm.records.fields import Frozen, Unit
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Extent(msgspec.Struct, frozen=True, kw_only=True):
     """Lowest covered luminance and percentile frame white."""
@@ -36,16 +38,6 @@ class ClippedCounts(Frozen, frozen=True, kw_only=True, eq=False):
     low_union_count: int
     high_union_count: int
 
-    @property
-    def low_percent(self) -> float:
-        """Share of covered pixels clipped below the low bound, in percent."""
-        return 100.0 * self.low_union_count / self.covered_count if self.covered_count else 0.0
-
-    @property
-    def high_percent(self) -> float:
-        """Share of covered pixels clipped at or above the high bound, in percent."""
-        return 100.0 * self.high_union_count / self.covered_count if self.covered_count else 0.0
-
     @classmethod
     def of(cls, color: NDArray[numpy.float32], low: float, high: float) -> Self:
         """Counts per-channel and union pixels outside `[low, high)` (shape `(2, 3)` in `channels`)."""
@@ -56,6 +48,16 @@ class ClippedCounts(Frozen, frozen=True, kw_only=True, eq=False):
             low_union_count=int(numpy.count_nonzero(low_mask.any(axis=-1))),
             high_union_count=int(numpy.count_nonzero(high_mask.any(axis=-1))),
         )
+
+    @property
+    def low_percent(self) -> float:
+        """Share of covered pixels clipped below the low bound, in percent."""
+        return 100.0 * self.low_union_count / self.covered_count if self.covered_count else 0.0
+
+    @property
+    def high_percent(self) -> float:
+        """Share of covered pixels clipped at or above the high bound, in percent."""
+        return 100.0 * self.high_union_count / self.covered_count if self.covered_count else 0.0
 
 
 class Samples(Frozen, frozen=True, kw_only=True, eq=False):
@@ -213,8 +215,7 @@ class TileTones(Frozen, frozen=True, kw_only=True, eq=False):
         return Samples.of(config, plane, working=working).map(tiled)
 
 
-def _sampled[D: (numpy.float32, numpy.float64)](values: NDArray[D], /) -> Option[NDArray[D]]:
-    return Some(values) if values.size else NOTHING
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def pq_peak(color: NDArray[numpy.float32], covered: NDArray[numpy.bool], /) -> Option[float]:
@@ -224,5 +225,11 @@ def pq_peak(color: NDArray[numpy.float32], covered: NDArray[numpy.bool], /) -> O
         lambda held: float(st2084_eotf(numpy.clip(numpy.percentile(held, Extent.percentile, overwrite_input=True, method="inverted_cdf"), 0.0, 1.0)))
     )
 
+
+def _sampled[D: (numpy.float32, numpy.float64)](values: NDArray[D], /) -> Option[NDArray[D]]:
+    return Some(values) if values.size else NOTHING
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ClippedCounts", "Extent", "Meter", "Reach", "Samples", "TileTones", "pq_peak"]

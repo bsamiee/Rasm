@@ -15,6 +15,8 @@ from rasm.datablocks.ids.references import Handle
 from rasm.records.faults import Outcome
 from rasm.records.stores import files_copied
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Rebased(msgspec.Struct, frozen=True, kw_only=True):
     """Paths under source directory moved under another directory."""
@@ -29,6 +31,9 @@ class ExternalPath(msgspec.Struct, frozen=True, kw_only=True):
     owner: bpy.types.ID
     path: Path
     metadata: bpy.types.BlendDataPathMeta
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def absolute_path(owner: bpy.types.ID, path: str, /, *, data: bpy.types.BlendData | None = None) -> Path:
@@ -111,5 +116,7 @@ def referenced(
     path = path_reference(filepath, bpy.path.abspath("//"), str(destination), mode=mode, copy_subdir=copy_subdir, copy_set=copies, library=library)
     return files_copied((Path(source), Path(target)) for source, target in copies).map(lambda _: path)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ExternalPath", "Rebased", "absolute_path", "external_paths", "referenced", "relinked"]

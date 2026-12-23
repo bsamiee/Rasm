@@ -10,6 +10,8 @@ from rasm.records.faults import Reason
 from rasm.scene_editing.cameras.projection import CameraProjection
 from rasm.testing.outcomes import refused, settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("kind", ["PERSP", "ORTHO"])
 def test_unproject_returns_world_point_at_camera_depth(scene: bpy.types.Scene, kind: Literal["PERSP", "ORTHO"]) -> None:

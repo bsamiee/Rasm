@@ -15,6 +15,8 @@ from .layout import Tag
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+# --- [ALIASES]
+
 type _Name = Annotated[str, msgspec.Meta(min_length=1)]
 type Style = Annotated[str, msgspec.Meta(pattern=r"\A[A-Z][A-Za-z]*(?: [A-Z][A-Za-z]*)*\Z")]
 type Code = Annotated[int, msgspec.Meta(ge=0, le=0x10FFFF)]
@@ -22,6 +24,8 @@ type Weight = Annotated[int, msgspec.Meta(ge=1, le=1000)]
 type Em = Annotated[float, msgspec.Meta(ge=0.0, le=4.0)]
 type Ratio = Annotated[float, msgspec.Meta(gt=0.0)]
 type Band = tuple[Em, Em]
+
+# --- [SCRIPTS]
 
 
 class Recipe(StrEnum):
@@ -52,28 +56,6 @@ class Arrangement(StrEnum):
     STACKED = auto()
     OVERLAID = auto()
     ROW = auto()
-
-
-class Advance(StrEnum):
-    """Digit advance kind, each kind's OpenType feature setting the digits at it."""
-
-    TABULAR = auto()
-    PROPORTIONAL = auto()
-
-    @property
-    def feature(self) -> str:
-        """OpenType feature tag setting digits at this advance."""
-        return "tnum" if self is Advance.TABULAR else "pnum"
-
-    @property
-    def other(self) -> Advance:
-        """The advance kind the face's alternate digits take."""
-        return Advance.PROPORTIONAL if self is Advance.TABULAR else Advance.TABULAR
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
-
-# --- [SCRIPTS]
 
 
 class Derived(msgspec.Struct, frozen=True, kw_only=True):
@@ -287,6 +269,23 @@ class Segmented(Treatment, frozen=True, kw_only=True):
 type Treatments = Sheared | Ringed | Contour | Shadow | Segmented
 
 # --- [FACES]
+
+
+class Advance(StrEnum):
+    """Digit advance kind, each kind's OpenType feature setting the digits at it."""
+
+    TABULAR = auto()
+    PROPORTIONAL = auto()
+
+    @property
+    def feature(self) -> str:
+        """OpenType feature tag setting digits at this advance."""
+        return "tnum" if self is Advance.TABULAR else "pnum"
+
+    @property
+    def other(self) -> Advance:
+        """The advance kind the face's alternate digits take."""
+        return Advance.PROPORTIONAL if self is Advance.TABULAR else Advance.TABULAR
 
 
 class Values(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):

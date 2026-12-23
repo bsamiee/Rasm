@@ -42,6 +42,8 @@ from rasm.scene_editing.worlds.clouds import cloud_density, CLOUD_MATERIAL, CLOU
 from rasm.scene_editing.worlds.controls import backdrop_section
 from rasm.scene_editing.worlds.shaders import world_graph
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type WorldUpdate = Callable[[bpy.types.Scene, Identity], Outcome[None]]
 
 
@@ -107,6 +109,9 @@ class WorldEnvironment(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 )
             ),
         )
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def effective_worlds(owner: bpy.types.Scene | bpy.types.ViewLayer, /) -> tuple[bpy.types.World, ...]:
@@ -258,6 +263,10 @@ def _world_commands(synchronize: Option[WorldUpdate], /) -> tuple[Operator[Empty
     return environment_place, environment_restore
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 environment_place, environment_restore = _world_commands(NOTHING)
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["WorldEnvironment", "WorldUpdate", "effective_worlds", "followers"]

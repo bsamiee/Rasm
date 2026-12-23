@@ -11,7 +11,8 @@ from rasm.rasters.color.colorimetry import Rgb
 from rasm.rasters.geometry.units import Bearing, Inclination
 from rasm.records.fields import Case, Finite, Positive, Unit
 
-type Emitter = Point | Spot | Disk | Sun
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Diameter = Annotated[float, msgspec.Meta(ge=0.0, le=math.pi)]
 type Spread = Annotated[float, msgspec.Meta(gt=0.0, le=math.pi)]
 
@@ -45,6 +46,9 @@ class Disk(Case, frozen=True, kw_only=True):
 
 class Sun(Case, frozen=True, kw_only=True):
     """Distant light at uniform irradiance."""
+
+
+type Emitter = Point | Spot | Disk | Sun
 
 
 class Light(msgspec.Struct, frozen=True, kw_only=True):
@@ -85,5 +89,7 @@ class AmbientLight(msgspec.Struct, frozen=True, kw_only=True):
     color: Rgb = (1.0, 1.0, 1.0)
     stops: Finite = 0.0
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["AmbientLight", "Diameter", "Disk", "Emitter", "Light", "LightRole", "Point", "Spot", "Sun"]

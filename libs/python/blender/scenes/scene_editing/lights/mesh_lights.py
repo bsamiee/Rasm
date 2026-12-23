@@ -43,6 +43,8 @@ from rasm.scene_editing.objects.creation import spawned
 from rasm.scene_editing.objects.geometry import shaped, VERTEX
 from rasm.scene_editing.objects.state import ObjectState
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class MeshLight(bpy.types.PropertyGroup):
     """Rectangular mesh emitter with independent width and aspect."""
@@ -81,6 +83,9 @@ class MeshLights(msgspec.Struct, frozen=True, kw_only=True):
     def section(self) -> Section:
         """Returns mesh light section of active object."""
         return Section(key="mesh_light", store=Some(Store(attachment=MeshLights.attachment, host=Some(Member(root=bpy.types.LayerObjects, path=("active",))), retention=self.retention)))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def lit(record: MeshLight, item: bpy.types.Object, identity: Identity) -> Outcome[None]:
@@ -160,5 +165,7 @@ def mesh_light_add(call: Call[MeshLight]) -> Outcome[Done]:
 
     return joined(made, rooted(bpy.types.Scene, call.context), rooted(bpy.types.Collection, call.context)).map(lambda item: Done(notes=(("INFO", f"Added {item.name}"),)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["MeshLight", "MeshLights"]

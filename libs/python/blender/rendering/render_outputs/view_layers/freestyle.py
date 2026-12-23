@@ -34,6 +34,8 @@ from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, R
 from rasm.records.fields import Name
 from rasm.render_outputs.view_layers.selection import layer_listing, spread, used
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 SETTINGS, LINESET = (
     Descriptor.saved(kind, lambda prop: not prop.is_readonly and not (isinstance(prop, bpy.types.PointerProperty) and isinstance(prop.fixed_type, bpy.types.FreestyleLineStyle)))
     for kind in (bpy.types.FreestyleSettings, bpy.types.FreestyleLineSet)
@@ -41,6 +43,8 @@ SETTINGS, LINESET = (
 STACKS: Final = tuple(
     prop.identifier for prop in bpy.types.FreestyleLineStyle.bl_rna.properties if isinstance(prop, bpy.types.CollectionProperty) and isinstance(prop.fixed_type, bpy.types.LineStyleModifier)
 )
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class StyleModifier(msgspec.Struct, frozen=True, kw_only=True):
@@ -83,6 +87,9 @@ class FreestyleRow(ConditionalRow, frozen=True):
     def acquisitions(self, identity: Identity) -> Acquisitions:
         """Returns preset listing, copy operator, and line style ownership."""
         return self.listing(identity), freestyle_copy, self.ownership
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _reconciled[H, W, T](
@@ -197,7 +204,10 @@ def freestyle_copy(call: Call[Empty]) -> Outcome[Answer]:
     )
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 FREESTYLE: Final = Section(key="freestyle", rows=(FreestyleRow(),))
 
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["FREESTYLE", "Freestyle", "FreestyleRow", "LineSet", "StyleModifier", "applied", "captured", "freestyle_copy"]

@@ -25,6 +25,8 @@ from rasm.editors.layout.rows import ConditionalRow, RowDraw
 from rasm.records.faults import Outcome
 from rasm.records.fields import label
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class GalleryScale(TypedDict, total=False):
     """Native preview scale in the row and in the selection popup."""
@@ -112,5 +114,7 @@ class PresetGallery[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True
         """Realizes the gallery over the pick."""
         return Gallery(target=Member(root=self.attachment, path=("preset",))).drawn(identity)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Gallery", "PresetGallery"]

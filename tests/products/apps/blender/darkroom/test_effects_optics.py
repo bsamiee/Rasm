@@ -24,9 +24,7 @@ from rasm.render_sessions.previews.rig import CameraPose
 from rasm.testing.arrays import uniform_rgba
 from rasm.testing.outcomes import raised, refused, settled
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [DETAIL]
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_spatial_denoise_suppresses_isolated_firefly_and_sharpen_gates_halo_by_later_gain(
@@ -63,9 +61,6 @@ def test_spatial_denoise_suppresses_isolated_firefly_and_sharpen_gates_halo_by_l
     overshoot_gated = float(out_gated[6, 6, 0] - step[6, 6, 0])
     assert overshoot_open > 0.05
     assert overshoot_gated < overshoot_open
-
-
-# --- [GLARE_AND_PSF]
 
 
 def test_star_glare_spreads_highlights_beyond_the_source(installed: Installed, identity: Identity, offered: SceneEffects, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
@@ -107,9 +102,6 @@ def test_aperture_psf_spreads_light_and_separates_chromatic_channels(installed: 
 
     psf_closed = place_effect(camera_scene, lens_mod.aperture_psf, record=lens_mod.aperture_psf.record(aperture=replace(aperture, obstruction=1.0), radius=0.15))
     assert_pixels_close(sampler((psf_closed,), impulse), impulse, rtol=0.0, atol=1e-4, label="aperture-psf-closed-identity")
-
-
-# --- [LENS_AND_WARPS]
 
 
 def test_lens_effects_cover_defocus_camera_iris_distortion_aberration_and_vignette(
@@ -205,9 +197,6 @@ def test_transform_refuses_nonconvex_corner_pin_and_orthographic_tilt(
     refused(warps_mod.transform.checked(identity, camera_scene, Some(transform_entry)), installed.symbol(Reason).UNMET)
     cam_data.type = "PERSP"
     settled(warps_mod.transform.checked(identity, camera_scene, Some(transform_entry)))
-
-
-# --- [FLARES_MEDIA_AND_PARTICLES]
 
 
 def test_flares_and_media_refuse_invalid_sources_and_cameras_and_emit_nonnegative_light(

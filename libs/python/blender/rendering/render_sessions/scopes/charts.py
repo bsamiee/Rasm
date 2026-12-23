@@ -14,6 +14,8 @@ from rasm.rasters.color.processors import WorkingSpace
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import Outcome
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 
 def stop_histogram_scope(
     config: PyOpenColorIO.Config,
@@ -96,5 +98,7 @@ def chromaticity_scope(
 
     return Chromaticity.of(config, plane, view, cells, extent, working=working).map(charted)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["chromaticity_scope", "stop_histogram_scope", "vectorscope_scope"]

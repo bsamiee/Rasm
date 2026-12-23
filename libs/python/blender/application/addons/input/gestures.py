@@ -11,6 +11,12 @@ import msgspec
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+MODIFIERS = tuple((key, key.lower()) for key in ("SHIFT", "CTRL", "ALT", "OSKEY", "HYPER"))
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Gesture(Enum):
     """Pointer movement with the modal cursor and native grab flags."""
@@ -74,7 +80,7 @@ class Press(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-MODIFIERS = tuple((key, key.lower()) for key in ("SHIFT", "CTRL", "ALT", "OSKEY", "HYPER"))
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def active_items(context: bpy.types.Context, name: str, /) -> Iterator[bpy.types.KeyMapItem]:
@@ -116,5 +122,7 @@ def matches_event(item: bpy.types.KeyMapItem, event: bpy.types.Event, pressed: f
         and (item.any or all(modifier == key or getattr(item, member) in {-1, getattr(event, member)} for key, member in MODIFIERS))
     )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Gesture", "Press", "Travel", "active_items", "matches_event", "precise"]

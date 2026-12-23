@@ -20,6 +20,8 @@ from rasm.datablocks.operators import called, Setting
 from rasm.records.faults import accumulated, Fault, Faults, Outcome
 from rasm.records.stores import committed
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class UsdShading(Enum):
     """Native USD material networks. MaterialX also requests Preview Surface for compatible graphs."""
@@ -42,6 +44,9 @@ class UsdImport(msgspec.Struct, frozen=True, kw_only=True):
     path: Path
     editable: tuple[str, ...] = ()
     fallbacks: Mapping[str, Faults] = MappingProxyType({})
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def write_stage[T](path: Path, read: Callable[[str], object], run: Callable[[Path, Mapping[str, bool]], Outcome[T]], /, *, engine: str) -> Outcome[Path]:
@@ -99,5 +104,7 @@ def usd_imported(path: Path, identity: Identity, /, *, scene: bpy.types.Scene, v
             .bind(lambda _: run())
         )
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["UsdImport", "UsdShading", "usd_imported", "write_stage"]

@@ -30,7 +30,7 @@ def _flat(boxes: tuple[Box | None, ...], /) -> tuple[float | None, ...]:
     return tuple(edge for box in boxes for edge in (msgspec.structs.astuple(box) if box is not None else (None,)))
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="module")

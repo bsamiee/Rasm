@@ -10,7 +10,7 @@ from refurb_taraz.races import ErrorRacingTest
 from refurb_taraz.reexports import ErrorReexport
 from refurb_taraz.sentinels import ErrorIdentitySentinel
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 RULES = (ErrorAliasedBinding, ErrorDiscardedIteration, ErrorDuplicateDefinition, ErrorIdentitySentinel, ErrorModuleCell, ErrorRacingTest, ErrorReexport)
 CASES = frozendict(
@@ -425,7 +425,7 @@ REPAIRS = frozendict(
     ),
 )
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_only_relays_copies_cells_sentinels_discards_races_and_reexports_report(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:

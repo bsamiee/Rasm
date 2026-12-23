@@ -37,7 +37,7 @@ from rasm.records.faults import joined, Outcome
 from rasm.render_outputs.framing.overscan import FrameSize
 from rasm.render_outputs.view_layers.passes import PassRequest
 
-STOCK_INPUTS: Final = Resource[dict[StockInput, StockSpec]](made=lambda _: nullcontext({}))
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def effect_graph(
@@ -132,5 +132,11 @@ def effect_graph(
 
     return interface.resolved(stocks=stocks).bind(graph).bind(mixed).bind(assembled)
 
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+STOCK_INPUTS: Final = Resource[dict[StockInput, StockSpec]](made=lambda _: nullcontext({}))
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["STOCK_INPUTS", "effect_graph"]

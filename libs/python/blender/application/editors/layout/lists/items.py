@@ -35,13 +35,13 @@ from rasm.editors.layout.members import At, Member, ResolvedMember
 from rasm.editors.layout.rows import ConditionalRow, FUNCTIONS, joined_draws, Keywords, realized, RowContent, RowDraw
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired, Reason
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Selection = tuple[Member[type[Struct]], Option[ResolvedMember]]
 
 
 class ItemList[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup, Item: Struct = Struct](ConditionalRow, frozen=True, kw_only=True):
     """Draws a host collection with region-owned selection when `active` is omitted."""
-
-    # --- [STATE]
 
     key: Key
     collection: Member
@@ -82,6 +82,36 @@ class ItemList[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup, Item: Struc
         name = identity.name(bpy.types.UIList, self.key)
 
         return self._selection(identity).map(lambda parts: partial(picked_item, name, *parts))
+
+    def _selection(self, identity: Identity, /) -> Outcome[tuple[ResolvedMember[bpy.types.CollectionProperty], Option[ResolvedMember[bpy.types.IntProperty]]]]:
+        """Binds the selected index after the attachment tier has opened."""
+
+        def selected(
+            parts: tuple[ResolvedMember[bpy.types.CollectionProperty], Option[Selection]],
+        ) -> Outcome[tuple[ResolvedMember[bpy.types.CollectionProperty], Option[ResolvedMember[bpy.types.IntProperty]]]]:
+            collection, selection = parts
+            index = selection.starmap(lambda member, _: member.resolved(bpy.types.IntProperty).map(Some)).default_value(Ok(NOTHING))
+            return paired(Ok(collection), index)
+
+        return self._resolved(identity).bind(selected)
+
+    def _resolved(self, identity: Identity) -> Outcome[tuple[ResolvedMember[bpy.types.CollectionProperty], Option[Selection]]]:
+        """Resolves the collection and any bound selection members."""
+
+        def resolved(listing: Member[type[Struct]], pointing: Option[Member[type[Struct]]]) -> Outcome[tuple[ResolvedMember[bpy.types.CollectionProperty], Option[Selection]]]:
+            selection = pointing.map(lambda member: member.resolved().map(lambda bound: Some(self._index(identity, listing, member, bound)))).default_value(Ok(NOTHING))
+            return paired(listing.resolved(bpy.types.CollectionProperty), selection)
+
+        pointing: Outcome[Option[Member[type[Struct]]]] = self.active.map(lambda member: member.located(identity).map(Some)).default_value(Ok(NOTHING))
+        return joined(resolved, self.collection.located(identity), pointing)
+
+    def _index(self, identity: Identity, listing: Member[type[Struct]], pointing: Member[type[Struct]], bound: ResolvedMember) -> Selection:
+        """Uses an integer member directly and gives pointer selection a native index property."""
+        if isinstance(bound.descriptor.prop, bpy.types.IntProperty):
+            return pointing, NOTHING
+        shared = issubclass(listing.root, bpy.types.ID) and (pointing.root, pointing.reach) == (listing.root, listing.reach)
+        owner = (listing.root, listing.reach) if shared else (bpy.types.WindowManager, NOTHING)
+        return Member(root=owner[0], path=(identity.identifier(self.key),), reach=owner[1]), Some(bound)
 
     # --- [DRAWING]
 
@@ -153,38 +183,6 @@ class ItemList[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup, Item: Struc
                 seq.iter(lambda address: shown(listing, address))(bound.at(holder, context).to_list())
             case Some(listing), Nothing():
                 shown(listing, (None, ""))
-
-    # --- [RESOLUTION]
-
-    def _resolved(self, identity: Identity) -> Outcome[tuple[ResolvedMember[bpy.types.CollectionProperty], Option[Selection]]]:
-        """Resolves the collection and any bound selection members."""
-
-        def resolved(listing: Member[type[Struct]], pointing: Option[Member[type[Struct]]]) -> Outcome[tuple[ResolvedMember[bpy.types.CollectionProperty], Option[Selection]]]:
-            selection = pointing.map(lambda member: member.resolved().map(lambda bound: Some(self._index(identity, listing, member, bound)))).default_value(Ok(NOTHING))
-            return paired(listing.resolved(bpy.types.CollectionProperty), selection)
-
-        pointing: Outcome[Option[Member[type[Struct]]]] = self.active.map(lambda member: member.located(identity).map(Some)).default_value(Ok(NOTHING))
-        return joined(resolved, self.collection.located(identity), pointing)
-
-    def _index(self, identity: Identity, listing: Member[type[Struct]], pointing: Member[type[Struct]], bound: ResolvedMember) -> Selection:
-        """Uses an integer member directly and gives pointer selection a native index property."""
-        if isinstance(bound.descriptor.prop, bpy.types.IntProperty):
-            return pointing, NOTHING
-        shared = issubclass(listing.root, bpy.types.ID) and (pointing.root, pointing.reach) == (listing.root, listing.reach)
-        owner = (listing.root, listing.reach) if shared else (bpy.types.WindowManager, NOTHING)
-        return Member(root=owner[0], path=(identity.identifier(self.key),), reach=owner[1]), Some(bound)
-
-    def _selection(self, identity: Identity, /) -> Outcome[tuple[ResolvedMember[bpy.types.CollectionProperty], Option[ResolvedMember[bpy.types.IntProperty]]]]:
-        """Binds the selected index after the attachment tier has opened."""
-
-        def selected(
-            parts: tuple[ResolvedMember[bpy.types.CollectionProperty], Option[Selection]],
-        ) -> Outcome[tuple[ResolvedMember[bpy.types.CollectionProperty], Option[ResolvedMember[bpy.types.IntProperty]]]]:
-            collection, selection = parts
-            index = selection.starmap(lambda member, _: member.resolved(bpy.types.IntProperty).map(Some)).default_value(Ok(NOTHING))
-            return paired(Ok(collection), index)
-
-        return self._resolved(identity).bind(selected)
 
     # --- [REGISTRATION]
 
@@ -329,6 +327,9 @@ class ItemList[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup, Item: Struc
                 yield Error(faults)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def entry_buttons(identity: Identity, column: bpy.types.UILayout, items: str, index: str, keywords: Keywords, /, *, occupied: bool) -> None:
     """Draws stock add, remove, menu, and move buttons beside a bound list."""
     values = {"list_path": items, "active_index_path": index}
@@ -382,5 +383,7 @@ def draw_grouped[T: bpy.types.PropertyGroup](attached: Attached[T], draw: RowDra
     """Draws over the item's attached group."""
     draw(layout, getattr(holder, attached.name), context)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ItemList"]

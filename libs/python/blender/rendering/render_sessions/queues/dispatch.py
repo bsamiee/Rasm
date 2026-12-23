@@ -63,11 +63,11 @@ from rasm.render_sessions.queues.worker import commanded
 from rasm.render_sessions.setups.sets import RenderSet
 from rasm.render_sessions.staging.render import StagedRender
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Render queue commands, status timer, section with its progress row, and the preference its setup commands sit beside, each frame running through `render` and each plan revised through `planning`."""
-
-    # --- [STATE]
 
     sets: RenderSet[C]
     render: Render | StagedRender = native
@@ -221,6 +221,9 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
         )
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def dispatch(dispatcher: Dispatcher, call: Call[Dispatch]) -> Outcome[Done]:
     """Plan render jobs and prepare their files in a background process before submission."""
     context, identity, moment = call.context, call.identity, datetime.datetime.now(datetime.UTC)
@@ -290,5 +293,7 @@ def launched(dispatcher: Dispatcher, plan: Plan, preferences: QueuePreferences, 
 
     return arguments.capture.to_result_with(lambda: Fault.of(Reason.ABSENT, bpy.data, member="source blend")).bind(lambda capture: state.cancel().bind(lambda _: captured(capture)))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["QueueRun"]

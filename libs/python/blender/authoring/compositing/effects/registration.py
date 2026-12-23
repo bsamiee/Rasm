@@ -22,6 +22,8 @@ from rasm.datablocks.ids.references import Handle
 from rasm.nodes.trees.traversal import dependent_trees
 from rasm.records.faults import accumulated, Outcome
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class SceneEffects(EffectCatalog, frozen=True, kw_only=True):
     """Install a catalog's commands and keep its scene entries synchronized."""
@@ -95,5 +97,7 @@ class SceneEffects(EffectCatalog, frozen=True, kw_only=True):
                 *Subscription.on(bpy.types.Image, "alpha_mode", "use_half_precision", body=lambda: schedule(tuple(bpy.data.scenes), groups_using(tuple(bpy.data.images)))),
             ))
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["SceneEffects"]

@@ -23,7 +23,7 @@ lazy from ..faces.glyphs import Glyph, Letter, Point, Source
 lazy from ..faces.names import Form, GlyphName
 lazy from ..outlines import measure, paths
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Outlines(measures.Rule, frozen=True, kw_only=True):

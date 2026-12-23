@@ -9,7 +9,11 @@ from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.paths import Struct
 from rasm.records.faults import Outcome
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
 type Predicate[O: Struct] = Condition | Callable[[bpy.types.Context, bpy.types.UIList, O], Outcome[bool]]
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def item_name(collection: bpy.types.CollectionProperty, /) -> Option[str]:
@@ -45,5 +49,7 @@ def ranked_item(prop: bpy.types.Property, item: Struct) -> tuple[bool, object]:
     position = value.map(lambda held: prop.enum_items.find(held) if isinstance(prop, bpy.types.EnumProperty) and isinstance(held, str) else held)
     return position.is_none(), position.default_value(0)
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Predicate"]

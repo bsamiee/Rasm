@@ -12,6 +12,8 @@ from rasm.blend_files.projects.settings import Project, ProjectLibrary
 from rasm.records.faults import Reason, shown
 from rasm.testing.outcomes import refused, settled
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 
 def test_project_variables_preserve_types_and_order_across_failed_edits_and_reopen(tmp_path: Path) -> None:
     """A failed library replacement must undo a variable type change before the next save."""

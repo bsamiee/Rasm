@@ -19,16 +19,19 @@ from rasm.rasters.geometry.units import Bearing, Inclination
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Count, Finite, Frozen
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_DAY: Final = datetime.timedelta(days=1)
+_DAY_SECONDS: Final = _DAY.total_seconds()
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
 
 class Polar(Enum):
     """Day sun crosses no horizon."""
 
     DAY = auto()
     NIGHT = auto()
-
-
-_DAY: Final = datetime.timedelta(days=1)
-_DAY_SECONDS: Final = _DAY.total_seconds()
 
 
 class Site(msgspec.Struct, frozen=True, kw_only=True):
@@ -61,6 +64,22 @@ class SunPosition(Frozen, frozen=True, kw_only=True, eq=False):
     elevation: NDArray[numpy.float64]
     north: float
 
+    @classmethod
+    def of(cls, site: Site, declination: NDArray[numpy.float64], hour: NDArray[numpy.float64]) -> Self:
+        """Returns pole-safe positions, azimuth unwrapped along time axis."""
+        east, north, up = _horizontal(site.latitude, declination, hour)
+        azimuth = numpy.arctan2(east, north)
+        return cls(azimuth=_unwrapped(azimuth), elevation=numpy.arctan2(up, numpy.hypot(east, north)), north=site.north)
+
+    @classmethod
+    def at(cls, site: Site, seconds: NDArray[numpy.float64]) -> Self:
+        """Returns topocentric positions shaped as POSIX seconds, with time on the last axis."""
+        _, _, _, elevation, azimuth, _ = spa.solar_position(
+            seconds.ravel(), math.degrees(site.latitude), math.degrees(site.longitude), site.altitude, pressure=0.0, temp=12.0, delta_t=site.delta_t.total_seconds(), atmos_refract=0.5667
+        )
+        bearing = numpy.where(azimuth < 180.0, azimuth, azimuth - 360.0)
+        return cls(azimuth=_unwrapped(numpy.radians(bearing).reshape(seconds.shape)), elevation=numpy.radians(elevation).reshape(seconds.shape), north=site.north)
+
     @property
     def rotation(self) -> NDArray[numpy.float64]:
         """Clockwise angle from scene +Y for sky and sun light."""
@@ -83,22 +102,6 @@ class SunPosition(Frozen, frozen=True, kw_only=True, eq=False):
         sidereal, ascension, declination = spa.solar_position(seconds.ravel(), 0.0, 0.0, 0.0, 0.0, 0.0, delta_t=delta_t.total_seconds(), atmos_refract=0.0, sst=True)
         hour = spa.local_hour_angle(sidereal, math.degrees(longitude), ascension)
         return numpy.radians(declination).reshape(seconds.shape), numpy.radians(hour).reshape(seconds.shape)
-
-    @classmethod
-    def of(cls, site: Site, declination: NDArray[numpy.float64], hour: NDArray[numpy.float64]) -> Self:
-        """Returns pole-safe positions, azimuth unwrapped along time axis."""
-        east, north, up = _horizontal(site.latitude, declination, hour)
-        azimuth = numpy.arctan2(east, north)
-        return cls(azimuth=_unwrapped(azimuth), elevation=numpy.arctan2(up, numpy.hypot(east, north)), north=site.north)
-
-    @classmethod
-    def at(cls, site: Site, seconds: NDArray[numpy.float64]) -> Self:
-        """Returns topocentric positions shaped as POSIX seconds, with time on the last axis."""
-        _, _, _, elevation, azimuth, _ = spa.solar_position(
-            seconds.ravel(), math.degrees(site.latitude), math.degrees(site.longitude), site.altitude, pressure=0.0, temp=12.0, delta_t=site.delta_t.total_seconds(), atmos_refract=0.5667
-        )
-        bearing = numpy.where(azimuth < 180.0, azimuth, azimuth - 360.0)
-        return cls(azimuth=_unwrapped(numpy.radians(bearing).reshape(seconds.shape)), elevation=numpy.radians(elevation).reshape(seconds.shape), north=site.north)
 
     def apparent(self, *, pressure: float = 1013.25, temperature: float = 12.0, refraction: float = 0.5667) -> Self:
         """Applies atmospheric refraction given millibars, Celsius, and horizon refraction in degrees."""
@@ -151,12 +154,6 @@ class SunPaths(Frozen, frozen=True, kw_only=True, eq=False):
     analemmas: NDArray[numpy.float64]
     sky_band: NDArray[numpy.float64]
 
-    @property
-    def faces(self) -> NDArray[numpy.int64]:
-        """Sky band quads as rows of four corner indices."""
-        grid = numpy.arange(math.prod(self.sky_band.shape[:2]), dtype=numpy.int64).reshape(self.sky_band.shape[:2])
-        return numpy.stack((grid[:-1, :-1], grid[:-1, 1:], grid[1:, 1:], grid[1:, :-1]), axis=-1).reshape(-1, 4)
-
     @classmethod
     def of(cls, site: Site, year: int, *, spacing: float = math.radians(1.0)) -> Self:
         """Returns (24, days, 3) mean-time analemmas and (rows, columns, 3) sky band."""
@@ -176,6 +173,12 @@ class SunPaths(Frozen, frozen=True, kw_only=True, eq=False):
         heading = numpy.array(((cosine, sine, 0.0), (-sine, cosine, 0.0), (0.0, 0.0, 1.0)))
         analemmas, sky_band = (numpy.stack(_horizontal(site.latitude, delta, angle), axis=-1) @ heading for delta, angle in ((declination, hour), (rows, half_day * phases)))
         return cls(analemmas=analemmas, sky_band=sky_band)
+
+    @property
+    def faces(self) -> NDArray[numpy.int64]:
+        """Sky band quads as rows of four corner indices."""
+        grid = numpy.arange(math.prod(self.sky_band.shape[:2]), dtype=numpy.int64).reshape(self.sky_band.shape[:2])
+        return numpy.stack((grid[:-1, :-1], grid[:-1, 1:], grid[1:, 1:], grid[1:, :-1]), axis=-1).reshape(-1, 4)
 
     @property
     def arcs(self) -> tuple[tuple[NDArray[numpy.float64], bool], ...]:
@@ -221,6 +224,9 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
         return self.moments(site.clock).map(positioned)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def _unwrapped(azimuth: NDArray[numpy.float64], /) -> NDArray[numpy.float64]:
     return numpy.unwrap(numpy.atleast_1d(azimuth), axis=-1).reshape(azimuth.shape)
 
@@ -231,5 +237,7 @@ def _horizontal(latitude: float, declination: NDArray[numpy.float64], hour: NDAr
     meridian = cosine * numpy.cos(hour)
     return -cosine * numpy.sin(hour), latitude_cosine * sine - latitude_sine * meridian, latitude_sine * sine + latitude_cosine * meridian
 
+
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Daylight", "Polar", "Site", "SolarDay", "Study", "SunPaths", "SunPosition"]
