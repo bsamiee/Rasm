@@ -1,7 +1,7 @@
 {
     "extends": "../../../../tsconfig.base.json",
     "compilerOptions": { "types": ["node"] },
-    "exclude": ["dist", "codegen.ts"],
+    "exclude": ["dist", "codegen.ts", "sdk.node.ts"],
     "references": [
         { "path": "../../graphics/vector" },
         { "path": "../../system/process" },

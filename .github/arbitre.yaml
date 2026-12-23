@@ -4,12 +4,6 @@ profile: pedantic
 online: true
 strict-exit: true
 
-# --- [SELF_HOSTED_RUNNER] ---------------------------------------------------------------
-
-self-hosted-runner:
-    labels: [self-hosted, ubuntu-slim, unreal]
-    strict-labels: true
-
 # --- [SHELLCHECK] -----------------------------------------------------------------------
 
 shellcheck:
@@ -20,7 +14,6 @@ shellcheck:
 rules:
     continue-on-error: { steps: true }
     max-run-lines: false # Script length is a review decision
-    self-hosted-runner: { allow: [ubuntu-slim] }
     timeout-too-long: { max: 120 }
     undocumented-permissions: false # Permission names describe access
 
@@ -30,7 +23,3 @@ ignores:
     - rule: stale-action-refs
       uses: bsamiee/Parametric_Forge/.github/actions/nix-env
       reason: The flake lock determines the action revision
-    - rule: unpinned-images
-      file: .github/workflows/release.yml
-      job: unreal
-      reason: The build matrix selects image tags from project engine versions

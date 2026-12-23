@@ -28,8 +28,7 @@ it('writes each declared output of a build where swift build puts the product, w
 it('runs the tests of a package directly through its workspace scheme', async ({ graph, fileWorkspace }) => {
     vi.stubEnv('CFFIXED_USER_HOME', fileWorkspace.root);
     vi.stubEnv('XDG_CONFIG_HOME', join(fileWorkspace.root, '.config'));
-    const built = await fileWorkspace.execute(run, { graph, project: 'Fixture-Package', target: 'build-for-testing' });
-    const tested = await fileWorkspace.execute(run, { graph, project: 'Fixture-Package', target: 'test' });
+    const { success } = await fileWorkspace.execute(run, { graph, project: 'Fixture-Package', target: 'test' });
 
-    expect([built.success, tested.success]).toStrictEqual([true, true]);
+    expect(success).toBe(true);
 });

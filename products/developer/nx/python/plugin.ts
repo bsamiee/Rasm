@@ -526,7 +526,7 @@ const plugin = Plugin({
                                 .join(' ')}`;
                             const installTarget = hasScripts ? { verb: 'install', target: { executor: 'nx:run-commands', weight: context.cores, options: { command: installCmd, cwd: root }, inputs: [...projectFiles, ...frozenInputs], metadata: installMeta } satisfies TargetConfiguration } : undefined;
                             const publishable = versioned && !dynamic.includes('classifiers') && !classifiers.some((c: string) => c.startsWith('Private ::'));
-                            const publishOpts = { commands: Array.make(Array.make('uv', '--project', root, 'publish', ...publishIndex, '{args.file}')), preview: [Array.make('uv', '--project', root, 'publish', '--dry-run', ...publishIndex, '{args.file}')], credentials: ['ACTIONS_ID_TOKEN_REQUEST_URL'] };
+                            const publishOpts = { commands: Array.make(Array.make('uv', '--project', root, 'publish', ...publishIndex, '{args.file}')), preview: [Array.make('uv', '--project', root, 'publish', '--dry-run', ...publishIndex, '{args.file}')] };
                             const publishTarget = publishable ? context.publish({ dependsOn: [context.targetName('build')], files: ['**/*.whl', '**/*.tar.gz'], options: publishOpts, help: 'uv publish --help' }) : undefined;
                             const testTarget = planned.test.pipe(
                                 Option.map((t) => {

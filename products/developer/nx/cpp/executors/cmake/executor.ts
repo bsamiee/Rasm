@@ -1,10 +1,11 @@
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
+import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { Reach } from '@rasm/nx/reach';
 import { run } from '@rasm/process/child/run';
 import { ExitError } from '@rasm/process/errors';
-import { Array, Cause, Deferred, Effect, Equal, Exit, FileSystem, Function, Option, Ref, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, Cause, Console, Deferred, Effect, Equal, Exit, FileSystem, Function, identity, Option, Ref, Result, Schema, Stream, String, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { CMakeTree } from '#/cmake-tree';
 
@@ -55,15 +56,20 @@ const runCmake = executor.batch(
             const source = new CMakeTree({ workspaceRoot: root, tree });
             const owed = (later: boolean) => (later ? [] : words);
             const configured = yield* source.configure(configure, build === undefined && !group.some(follows) ? words : undefined);
-            const members = yield* Effect.forEach(
-                group,
-                Effect.fnUntraced(function* (unit) {
-                    const member = configured.member(unit.task.project.data.root);
-                    return { ...unit, ...member, later: follows(unit) || member.fixesDirs.length > 0, plan: group.length > 1 && Result.isSuccess(member.targets) ? yield* configured.planned(member.targets.success) : Option.none<readonly string[]>() };
-                }),
-                { concurrency: availableParallelism() },
+            const [members, absent] = Array.partition(
+                yield* Effect.forEach(
+                    group,
+                    (unit) =>
+                        configured.member(unit.task.project).pipe(
+                            Effect.flatMap((member) => Effect.map(group.length > 1 && member.targets.length > 0 ? configured.planned(member.targets) : Effect.succeedNone, (plan) => Result.succeed({ ...unit, ...member, later: follows(unit) || member.fixesDirs.length > 0, plan }))),
+                            Effect.catchReason('NxError', 'Unsupported', (_, error) => Effect.succeed(Result.fail({ exit: unit.exit, error }))),
+                        ),
+                    { concurrency: availableParallelism() },
+                ),
+                identity,
             );
-            const named = Array.dedupe(members.flatMap(({ targets }) => Result.getOrElse(targets, Array.empty<string>)));
+            yield* Effect.forEach(absent, ({ exit, error }) => Effect.andThen(Console.log(error.message), Deferred.fail(exit, error)), { discard: true });
+            const named = Array.dedupe(members.flatMap(Struct.get('targets')));
             const later = members.some(Struct.get('later'));
             const printed = ({ plan }: (typeof members)[number], ended: ReturnType<typeof CMakeTree.steps>) => ended.filter(({ name, text }) => text.trim().includes('\n') && Option.match(plan, { onNone: Function.constTrue, onSome: Array.contains(name) }));
             const told = (ended: ReturnType<typeof CMakeTree.steps>) => ended.map(Struct.get('text')).join('');
@@ -88,7 +94,7 @@ const runCmake = executor.batch(
             yield* Effect.forEach(
                 members,
                 (member) => {
-                    const { task, exit, targets, fixesDirs, buildless } = member;
+                    const { task, exit, targets, fixesDirs } = member;
                     const { options, project, launch } = task;
                     const commands = options.commands ?? [];
                     const own = Effect.fnUntraced(function* (error: ExitError, names: readonly string[]) {
@@ -96,10 +102,9 @@ const runCmake = executor.batch(
                         return yield* Option.exists(yield* configured.planned(names), Array.isReadonlyArrayEmpty) ? Effect.succeed(error.stdout) : Effect.fail(mine.some(Struct.get('failed')) ? ExitError.of({ ...error, stdout: told(mine) }) : error);
                     });
                     const compile =
-                        build === undefined || buildless
+                        build === undefined || targets.length === 0
                             ? Effect.succeed('')
-                            : Effect.fromResult(targets).pipe(
-                                  Effect.andThen((names) => (members.length === 1 ? built : Effect.catchTag(built, 'ExitError', (error) => own(error, names)))),
+                            : (members.length === 1 ? built : Effect.catchTag(built, 'ExitError', (error) => own(error, targets))).pipe(
                                   Effect.tap(() =>
                                       Effect.filter(fixesDirs, (dir) => fs.exists(dir), UNBOUNDED).pipe(Effect.flatMap((dirs) => Effect.forEach(dirs, (dir) => run(['clang-apply-replacements', '--format', '--style=file', dir, ...owed(commands.length > 0)], { cwd: join(root, project.data.root) }), { discard: true }))),
                                   ),
@@ -141,7 +146,8 @@ const runCmake = executor.batch(
                     const causes = exits.filter(Exit.isFailure).map(Struct.get('cause'));
                     const failures = causes.flatMap(({ reasons }) => reasons.flatMap((reason) => (Cause.isFailReason(reason) ? Array.ensure(reason.error) : Cause.prettyErrors(Cause.fromReasons([reason])))));
                     const terminalOutput = [...exits.filter(Exit.isSuccess).map(Struct.get('value')), ...failures.flatMap((error) => (Schema.is(ExitError)(error) && String.isNonEmpty(error.stderr) ? [error.stdout, error.message] : [error.message]))].join('\n');
-                    return { task: task.id, result: causes.some(Cause.hasInterruptsOnly) ? { success: false, status: 'skipped' as const, terminalOutput: '' } : { success: causes.length === 0, terminalOutput } };
+                    const absent = failures.some((error) => Schema.is(NxError)(error) && error.reason._tag === 'Unsupported');
+                    return { task: task.id, result: absent || causes.some(Cause.hasInterruptsOnly) ? { success: false, status: 'skipped' as const, terminalOutput } : { success: causes.length === 0, terminalOutput } };
                 }),
                 { concurrency: 'unbounded', unordered: true },
             ),

@@ -106,7 +106,7 @@ internal static class CoverageControls {
 
     internal static Widget FloorLines(GradedFrame frame, Bound<(UnitsNet.Length Near, UnitsNet.Length Far)> span, Func<UnitsNet.Length, bool, string> label) {
         CameraView camera = frame.Camera;
-        Rhino.LengthUnit unit = camera.Unit;
+        LengthUnit unit = camera.Unit;
         double unitsPerMeter = Quantities.As(UnitsNet.Length.FromMeters(1d), unit);
         const double Minimum = 0d;
         double farthest = span.Value.Map(pair => Quantities.As(pair.Far, unit)).Filter(double.IsFinite).IfNone(Minimum);
@@ -119,7 +119,7 @@ internal static class CoverageControls {
         (double Min, double Max) range) {
         Plane eye = camera.Pose.Frame;
         Rectangle3d sheet = camera.Sheet;
-        Rhino.LengthUnit unit = camera.Unit;
+        LengthUnit unit = camera.Unit;
         Bound<UnitsNet.Length> distance = span.Focused(pair => Optional(first ? pair.Near : pair.Far).Filter(static at => double.IsFinite(at.Meters.ToDouble())),
             (pair, value) => first ? (value, pair.Far) : (pair.Near, value)) with {
             Key = new Key.Named(first ? nameof(CoverageSource.Distance.Near) : nameof(CoverageSource.Distance.Far)).Under(span.Key),

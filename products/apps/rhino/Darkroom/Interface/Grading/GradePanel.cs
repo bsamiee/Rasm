@@ -137,7 +137,7 @@ internal static class GradePanel {
                     .Map(_ => Tool("Layers", DarkroomWords.Write(culture, "Picture.Layers"), "Layers.NoPicture", new PictureTool.Layers())).ToSeq(),
                 Form.Button(DarkroomInterface.Find with { Name = None, Help = add, Icon = DarkroomPanes.IconFor("Add") }, form.State),
             ]),
-            .. listed.IsEmpty ? [] : Seq(Form.Button(EffectRows.Films(form.State, new Arrangement.List(), Some<Func<Effect, View>>(Detail)),
+            .. listed.IsEmpty ? [] : Seq(Form.Button(EffectRows.Films(form.State, new Arrangement.List(), Some(Detail)),
                 form.State).Stretched(PhysicalAxis.Horizontal)),
         ]) { Gap = Gap.Inset }.Stretched(PhysicalAxis.Horizontal);
         View Detail(Effect effect) {
@@ -202,7 +202,7 @@ internal static class GradePanel {
             History(DarkroomWords.Write(LocalText.Culture, "Picture.Undo"), DarkroomPanes.IconFor("Undo"), static doc => UndoRecords.Undo(doc)),
             History(DarkroomWords.Write(LocalText.Culture, "Picture.Redo"), DarkroomPanes.IconFor("Redo"), static doc => UndoRecords.Redo(doc)),
             line with { BoxSizing = new BoxSizing(DarkroomInterface.Fixed(1f), DarkroomInterface.Fixed(16f)) },
-            .. room.BaseLook.Filter(look => room.LookChanged && look.Place.Writable).Map<View>(look => Form.Button(
+            .. room.BaseLook.Filter(look => room.LookChanged && look.Place.Writable).Map(look => Form.Button(
                 Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Look.Update"), state =>
                     EffectGallery.Updated(state, new LookEdit.Updated(look.Id, state.Stack), culture)), form.State)).ToSeq(),
             Form.Button(Row.Change<DarkroomState>(DarkroomWords.Write(culture, "Picture.Save"), static state =>

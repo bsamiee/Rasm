@@ -138,7 +138,7 @@ internal static class LightPoint {
 
     public static Widget Of(WidgetState<DarkroomState> room, GradedFrame frame, UnitPoint at) {
         Rectangle3d sheet = frame.Camera.Sheet;
-        Rhino.Geometry.Plane plane = sheet.Plane with { Origin = sheet.PointAt(at) };
+        Plane plane = sheet.Plane with { Origin = sheet.PointAt(at) };
         DarkroomState state = room.Value;
         Option<FrameSample> sample = frame.At(at);
         QuantityFormat format = RhinoQuantities.Of(room.Document);
@@ -183,7 +183,7 @@ internal static class LightPoint {
                 }),
             }
             : part));
-        Seq<(Widget Widget, Scalar Hover, Scalar Pressed)> hands = (Seq<Widget>(light with { Follows = exposure }, warmth, ring) + haze.ToSeq()).Map(static hand => (
+        Seq<(Widget Widget, Scalar Hover, Scalar Pressed)> hands = (Seq(light with { Follows = exposure }, warmth, ring) + haze.ToSeq()).Map(static hand => (
             hand, Active(hand, WidgetStyleState.Hover), Active(hand, WidgetStyleState.Pressed))).Strict();
         Scalar hovered = hands.Fold((Scalar)0d, static (seen, hand) => seen.Max(hand.Hover));
         Scalar pressed = hands.Fold((Scalar)0d, static (seen, hand) => seen.Max(hand.Pressed));
@@ -209,7 +209,7 @@ internal static class LightPoint {
     private static Scalar Active(Widget hand, WidgetStyleState state) => hand.Parts.Filter(static part => part.Input is PartInput.Hold).Fold((Scalar)0d, (seen, part) => seen.Max(part.In(state)));
 
     private static Handle Arrow<T>(
-        WidgetState<DarkroomState> room, Property<DarkroomState, T> property, Rhino.Geometry.Plane plane, Vector3d along, Scalar pixels,
+        WidgetState<DarkroomState> room, Property<DarkroomState, T> property, Plane plane, Vector3d along, Scalar pixels,
         double length, double pace, Seq<Landmark> marks, ColorBinding low, ColorBinding high) where T : notnull {
         Scale scale = property.Domain(room.Value) is Domain<T>.Measured measured ? measured.Scale : Scale.Free;
         Interval normal = scale.Usual.Map(static usual => new Interval(usual.Low, usual.High)).IfNone(() => new Interval(scale.Low.At, scale.High.At));
@@ -219,7 +219,7 @@ internal static class LightPoint {
         };
         Bound<T> bound = room.Of(property with { Domain = _ => new Domain<T>.Measured(linear) });
         Scalar At(double number) => (length + (number - bound.Initial()) * pace) * pixels;
-        Rhino.Geometry.Plane axis = new(plane.Origin, along);
+        Plane axis = new(plane.Origin, along);
         Handle hand = Handles.Of(new Drag(new Rasm.RhinoCommon.Widgets.Interaction.Motion.Translate(bound, axis, Axes.Z) {
             Spans = [(At(linear.Low.At), At(linear.High.At))],
         }) {
@@ -269,7 +269,7 @@ internal static class LightPoint {
                 : SpecialFunctions.Log1p(exposure.Mix * SpecialFunctions.Expm1(exposure.State.Stops * Constants.Ln2)) / Constants.Ln2
             : 0d).IfNone(0d);
 
-    private static Widget Reading(WidgetState<DarkroomState> widget, QuantityFormat format, Rhino.Geometry.Plane plane,
+    private static Widget Reading(WidgetState<DarkroomState> widget, QuantityFormat format, Plane plane,
         FrameSample sample, Bound<Fraction> mix, Scalar opacity, Option<StateEdit> balance) {
         DarkroomState room = widget.Value;
         Seq<string> details = sample.Object.Bind(id => DarkroomWords.OwnerName(room.Document, id)).ToSeq()
@@ -316,7 +316,7 @@ internal static class LightPoint {
     private static Vector3d HazeDirection(CameraView camera, Point3d origin, Option<UnitsNet.Length> distance) {
         Vector3d forward = -camera.Pose.Frame.ZAxis;
         Vector3d flat = new(forward.X, forward.Y, 0d);
-        Rhino.Geometry.Plane plane = camera.Pose.Frame;
+        Plane plane = camera.Pose.Frame;
         return (from measure in distance
                 where !flat.IsTiny(RhinoMath.ZeroTolerance)
                 let span = Quantities.As(measure, camera.Unit)

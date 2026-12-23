@@ -151,7 +151,7 @@ index db0740c..6a2e3ab 100644
          if (runTasks !== 'yes') {
              process.exit(1);
 diff --git i/dist/src/tasks-runner/task-orchestrator.js w/dist/src/tasks-runner/task-orchestrator.js
-index 2dcb50e..78b4341 100644
+index 2dcb50e..bb23dc5 100644
 --- i/dist/src/tasks-runner/task-orchestrator.js
 +++ w/dist/src/tasks-runner/task-orchestrator.js
 @@ -5,6 +5,7 @@ exports.getThreadPoolSize = getThreadPoolSize;
@@ -223,7 +223,7 @@ index 2dcb50e..78b4341 100644
              const runGraph = (0, utils_1.removeTasksFromTaskGraph)(batch.taskGraph, tasks.filter((t) => !runIds.has(t.id)).map((t) => t.id));
              for (const task of Object.values(runGraph.tasks)) {
                  this.detectTaskInvocationLoop(task);
-@@ -784,7 +785,7 @@ class TaskOrchestrator {
+@@ -784,16 +785,17 @@ class TaskOrchestrator {
                  id: batch.id,
                  executorName: batch.executorName,
                  taskGraph: runGraph,
@@ -232,7 +232,19 @@ index 2dcb50e..78b4341 100644
              // Re-hash tasks that read dep outputs — those outputs are now on disk
              const tasksToRehash = batchResults
                  .filter((r) => rehashAfterRun.has(r.task.id) &&
-@@ -805,7 +806,8 @@ class TaskOrchestrator {
+                 (r.status === 'success' || r.status === 'failure'))
+                 .map((r) => r.task);
+-            if (tasksToRehash.length > 0) {
++            const leftOut = Object.values(runGraph.tasks).filter((t) => rehashAfterRun.has(t.id) && !batchResults.some((r) => r.task.id === t.id));
++            if (tasksToRehash.length + leftOut.length > 0) {
+                 // hashTasks skips tasks that already have a hash — clear the
+                 // preliminary hashes so these tasks actually get re-hashed
+-                for (const task of tasksToRehash) {
++                for (const task of [...tasksToRehash, ...leftOut]) {
+                     task.hash = undefined;
+                     task.hashDetails = undefined;
+                 }
+@@ -805,7 +807,8 @@ class TaskOrchestrator {
          }
          return [...cachedResults, ...batchResults];
      }
@@ -242,7 +254,7 @@ index 2dcb50e..78b4341 100644
          const runBatchStart = perf_hooks_1.performance.mark('TaskOrchestrator-run-batch:start');
          let batchProcess;
          let workerLogAnnounced = false;
-@@ -837,18 +839,21 @@ class TaskOrchestrator {
+@@ -837,18 +840,21 @@ class TaskOrchestrator {
                  if (status !== 'skipped' && !(0, output_1.shouldGroupBatchOutput)()) {
                      this.options.lifeCycle.printTaskTerminalOutput?.(task, status, result.terminalOutput ?? '');
                  }
@@ -266,7 +278,7 @@ index 2dcb50e..78b4341 100644
                  task.endTime = result.endTime;
                  const status = resolveBatchTaskStatus(result);
                  return {
-@@ -870,7 +875,10 @@ class TaskOrchestrator {
+@@ -870,7 +876,10 @@ class TaskOrchestrator {
          }
          catch (e) {
              const isBatchStopping = this.stopRequested;
@@ -277,7 +289,7 @@ index 2dcb50e..78b4341 100644
                  const task = this.taskGraph.tasks[taskId];
                  if (isBatchStopping) {
                      task.endTime = Date.now();
-@@ -1119,11 +1127,28 @@ class TaskOrchestrator {
+@@ -1119,11 +1128,28 @@ class TaskOrchestrator {
       * another lookup would re-query the DB and (for Nx Cloud users) repeat
       * the remote HTTP retrieval.
       */
@@ -310,7 +322,7 @@ index 2dcb50e..78b4341 100644
              this.pendingDiscreteWorkers.delete(worker);
              // Wake coordinator — the delete above may satisfy the exit condition
              // (pendingDiscreteWorkers.size === 0) that was missed when
-@@ -1131,6 +1156,7 @@ class TaskOrchestrator {
+@@ -1131,6 +1157,7 @@ class TaskOrchestrator {
              this.releaseThreads();
          });
          this.pendingDiscreteWorkers.add(worker);
@@ -318,7 +330,7 @@ index 2dcb50e..78b4341 100644
      }
      /**
       * Route a worker rejection (e.g. remote cache errors) through the normal
-@@ -1894,7 +1920,7 @@ class TaskOrchestrator {
+@@ -1894,7 +1921,7 @@ class TaskOrchestrator {
                  if (terminalOutput === undefined) {
                      throw new Error(`Task ${task.id} has no terminal output to cache.`);
                  }
@@ -327,7 +339,7 @@ index 2dcb50e..78b4341 100644
                  if (files)
                      this.copiedOutputFiles.set(task.id, files);
              }));
-@@ -2436,6 +2462,10 @@ class TaskOrchestrator {
+@@ -2436,6 +2463,10 @@ class TaskOrchestrator {
      }
  }
  exports.TaskOrchestrator = TaskOrchestrator;

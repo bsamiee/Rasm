@@ -131,7 +131,7 @@ internal sealed class RuiDocument(Guid plugInId, Assembly source) {
     internal Fin<RuiScript> Script(Option<Macro> macro, CommandPresentation presentation)
         => macro.Traverse(static held => held.Text).As().Map(text => new RuiScript(
             Uuid.NewNameBased(Id, "macro_item/" + string.Concat(
-                Seq<Option<string>>(presentation.Name, text, presentation.Caption, presentation.Help.Map(static help => "/" + help),
+                Seq(presentation.Name, text, presentation.Caption, presentation.Help.Map(static help => "/" + help),
                     presentation.Icon.Map(icon => IconId(icon).ToString("D")), presentation.Platforms.Key)
                 .Map(static part => part.Match(static field => string.Create(CultureInfo.InvariantCulture, $"{field.Length}:{field}"), static () => "0:")))),
             text, macro, presentation));

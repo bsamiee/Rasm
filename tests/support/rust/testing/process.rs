@@ -7,7 +7,6 @@ use tokio::process::Command;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#[expect(clippy::disallowed_methods, reason = "Programs and system libraries resolve through both variables after `env_clear`")]
 pub fn isolated(program: impl AsRef<OsStr>, dir: &Path) -> io::Result<Command> {
     let resolved;
     let folder = match dir {

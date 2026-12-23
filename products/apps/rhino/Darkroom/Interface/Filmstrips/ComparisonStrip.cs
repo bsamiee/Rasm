@@ -198,10 +198,10 @@ internal static class ComparisonStrip {
     private static Widget Band(CameraView camera, Slice slice, UnitRect crop, bool filling) {
         Rectangle3d area = camera.Sheet.Cropped(crop);
         string failed = DarkroomWords.Write(LocalText.Culture, "Strip.Unavailable");
-        return slice.Pick.Match<Widget>(
+        return slice.Pick.Match(
             Succ: select => {
                 StateEdit click = new((_, _) => select);
-                return slice.Picture(camera).Match<Widget>(
+                return slice.Picture(camera).Match(
                     Some: picture => new WidgetPart(picture with {
                         Clip = Some(crop),
                         Unavailable = Some((DarkroomWords.Write(LocalText.Culture, "Strip.Loading"), failed)),
@@ -218,7 +218,7 @@ internal static class ComparisonStrip {
 
     private static Widget Ruler(WidgetState<DarkroomState> room, Rectangle3d area, SolvedTheme theme,
         Seq<(Slice Band, float Left, float Right)> spans, Option<Key> hover, double width) {
-        Rhino.Geometry.Plane plane = area.Plane with { Origin = area.PointAt(0d, 0d) };
+        Plane plane = area.Plane with { Origin = area.PointAt(0d, 0d) };
         WidgetPart anchor = WidgetPart.Anchored(area.Center);
         Scalar point = new Scalar.PointAt(anchor);
         double gap = theme.Points(Gap.Cell);

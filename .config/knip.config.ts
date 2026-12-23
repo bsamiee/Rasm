@@ -15,7 +15,7 @@ import ts from 'typescript';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const BUILTIN_IGNORED = new Set(['@types/node', 'knip', 'typescript']);
+const BUILTIN_IGNORED = new Set(['@types/node', 'knip', 'nx', 'typescript']);
 const DECLARATION = /\.d\.[cm]?ts$/v;
 const PACKAGE = /^(?!node:)(?<name>(?:@[^\/]+\/)?[^#.\/][^\/]*)/v;
 const SCRIPT = /\.[cm]?ts$/v;
@@ -28,6 +28,8 @@ const Emitted = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Record
 const decodeEmitted = Schema.decodeUnknownOption(Schema.Struct({ emitted: Schema.String }));
 const decodeGenerators = Schema.decodeUnknownOption(Schema.Struct({ executor: Schema.Literal(`${NxWorkspace.library.name}:codegen`), options: Schema.Struct({ commands: Schema.String.pipe(Schema.Array, Schema.Array) }) }));
 const decodeTypescriptOptions = Schema.decodeUnknownEffect(Schema.UndefinedOr(Schema.Struct(Struct.Record(['compiler', 'oxlintConfig', 'stylelintConfig'], Schema.optionalKey(Schema.String)))));
+
+const scripts = (held: unknown): string[] => (Predicate.isObjectOrArray(held) ? [...(Array.isArray(held) && held[0] === 'node' ? held.filter(Predicate.isString).filter((word) => SCRIPT.test(word)) : []), ...Record.values<string, unknown>({ ...held }).flatMap(scripts)] : []);
 
 const mergeWorkspace = (left: WorkspaceProjectConfig, right: WorkspaceProjectConfig): WorkspaceProjectConfig => {
     const concat = <A>(first: A | readonly A[] | undefined, second: A | readonly A[] | undefined): A[] | undefined => (first === undefined && second === undefined ? undefined : [...Array.ensure(first ?? []), ...Array.ensure(second ?? [])]);
@@ -106,7 +108,7 @@ const configuration = Effect.gen(function* () {
     const graph = yield* Effect.try({ try: () => readCachedProjectGraph(), catch: (cause) => new Cause.UnknownError(cause, 'knip reads the project graph Nx caches when it runs this target') });
     const projects = Record.values(graph.nodes);
     const generatorEntries = projects.flatMap(({ data }) => {
-        const entry = Record.values(data.targets ?? {}).flatMap((target) => Option.toArray(decodeGenerators(target)).flatMap(({ options }) => options.commands.flat().filter((word) => SCRIPT.test(word))));
+        const entry = scripts(Record.values(data.targets ?? {}).map(({ options }): unknown => options));
         return workspaces.has(data.root) && Array.isReadonlyArrayNonEmpty(entry) ? [[data.root, { entry }] as const] : [];
     });
     const importedPackages = (files: readonly string[]) =>
@@ -145,7 +147,7 @@ const configuration = Effect.gen(function* () {
         treatConfigHintsAsErrors: true,
         treatTagHintsAsErrors: true,
 
-        ignoreBinaries: ['uv', 'xcode-select'],
+        ignoreBinaries: ['lsappinfo', 'osacompile', 'uv', 'xcode-select'],
         ignoreDependencies: ['@effect/language-service', 'adobe', Mod.module],
         ignoreIssues: { 'products/apps/chrome/{mezrab,varaq}/package.json': ['subpaths'] },
 

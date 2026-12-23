@@ -23,7 +23,7 @@ internal sealed record ArchIncrements(bool Enabled = true, bool PartsOfSpan = fa
         from store in Store
         from current in store.Read
         from next in (Prompt.Of("Arch increments", new ValueRequest<Unit>(new Domain<Unit>.Any()), _ => IO.pure(current)) with {
-            Options = PromptOptions.Choose<ArchIncrements>([
+            Options = PromptOptions.Choose([
                 ("Units", static _ => IO.pure(new ArchIncrements())),
                 ("Span", static _ => IO.pure(new ArchIncrements(PartsOfSpan: true))),
                 ("Off", _ => IO.pure(current with { Enabled = false })),
@@ -53,7 +53,7 @@ internal sealed record ArchIncrements(bool Enabled = true, bool PartsOfSpan = fa
         Action = Macro.Of(Definition, new MacroStep.Enter()),
         Marked = new Condition<Option<RhinoDoc>>(static _ => IO.lift(static () => Current.Enabled)) {
             Menus = true,
-            Changed = static _ => ArchIncrements.Changed,
+            Changed = static _ => Changed,
         },
         Alternate = new CommandItem<Macro>.Run(Definition.Presentation with { Caption = "Change increment units" },
             Macro.Of(Definition, new MacroStep.Literal(new ScriptValue.Named("ChangeUnits")))),

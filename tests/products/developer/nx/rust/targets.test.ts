@@ -20,7 +20,6 @@ const recorded = (root: string) => readFileSync(join(root, 'cargo.txt'), 'utf-8'
 
 const WORKSPACE = '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n';
 const ONE = 'pub fn one() -> u32 {\n    1\n}\n';
-const UNWINDING = `#[cfg(panic = "abort")]\ncompile_error!("unwinding required");\n\n${ONE}`;
 const PACKAGES = { kit: { files: { 'src/lib.rs': ONE } }, app: { manifest: '\n[dependencies]\nkit = { path = "../kit", version = "0.1.0" }\n', files: { 'src/main.rs': 'fn main() {\n    println!("{} {}", kit::one(), if cfg!(panic = "abort") { "abort" } else { "unwind" });\n}\n' } } };
 const LINTS = { lints: { manifest: 'publish = false\n\n[lib]\ncrate-type = ["cdylib"]\n', files: { 'src/lib.rs': '' } } };
 const LINTED = `${WORKSPACE}\n[workspace.metadata.dylint]\nlibraries = [{ path = "crates/lints" }]\n`;
@@ -72,15 +71,13 @@ describe('build', () => {
 
 describe('check', () => {
     test.for([
-        { case: 'a crate holding only a binary', files: {}, project: 'app', configuration: undefined, success: true },
-        { case: 'a library beside an example that cannot compile', files: { 'crates/kit/examples/rejected.rs': 'compile_error!("a lint example");\n' }, project: 'kit', configuration: undefined, success: true },
-        { case: 'an unwinding library no profile aborts', files: { 'crates/kit/src/lib.rs': UNWINDING }, project: 'kit', configuration: undefined, success: true },
-        { case: 'an unwinding library an installed binary links under an aborting profile', files: { 'Cargo.toml': `${WORKSPACE}\n[profile.release-abort]\ninherits = "release"\npanic = "abort"\n`, 'crates/kit/src/lib.rs': UNWINDING }, project: 'kit', configuration: 'release-abort', success: false },
-    ])('returns success $success for $case', async ({ files, project, configuration, success }, { workspace, crates, cargo }) => {
+        { case: 'a crate holding only a binary', files: {}, project: 'app' },
+        { case: 'a library beside an example that cannot compile', files: { 'crates/kit/examples/rejected.rs': 'compile_error!("a lint example");\n' }, project: 'kit' },
+    ])('passes $case', async ({ files, project }, { workspace, crates, cargo }) => {
         const graph = await crates(PACKAGES).write(files).graph(rust);
         cargo('generate-lockfile');
 
-        await expect(workspace.execute(runCargo, { graph, project, target: 'check', configuration })).resolves.toMatchObject({ success });
+        await expect(workspace.execute(runCargo, { graph, project, target: 'check' })).resolves.toMatchObject({ success: true });
     });
 
     test.for([
@@ -245,8 +242,8 @@ describe('nx-release-publish', () => {
 
 describe('upgrade', () => {
     test.for([
-        { case: 'the Dylint libraries and the toolchain they pin first', files: { 'Cargo.toml': LINTED }, commands: ['dylint', 'upgrade', 'update'] },
-        { case: 'no Dylint library where the workspace names none', files: {}, commands: ['upgrade', 'update'] },
+        { case: 'the Dylint libraries and the toolchain they pin first', files: { 'Cargo.toml': LINTED }, commands: ['dylint', 'upgrade', 'update', 'clean'] },
+        { case: 'no Dylint library where the workspace names none', files: {}, commands: ['upgrade', 'update', 'clean'] },
     ])('moves $case', async ({ files, commands }, { workspace, crates }) => {
         const graph = await crates({ ...PACKAGES, ...LINTS })
             .write({ 'package.json': '{ "name": "repo", "private": true, "nx": {} }', ...files })

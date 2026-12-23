@@ -1,7 +1,7 @@
 import { SystemLog } from '@rasm/telemetry/logs/system';
 import { Effect, Layer, type LogLevel, Option, PlatformError, Predicate } from 'effect';
 import { Ffi } from '#/ffi';
-import { sdk } from '#/sdk/bindings';
+import { sdk } from '#/sdk';
 
 // --- [VALUES] --------------------------------------------------------------------------
 

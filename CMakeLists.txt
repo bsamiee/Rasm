@@ -43,85 +43,82 @@ endforeach()
 
 # --- [TESTING]
 
-enable_testing()
+option(BUILD_TESTING "Suites, benchmarks and their support" ON)
+if(BUILD_TESTING)
+    enable_testing()
+    include(tests/support/cpp/package/package.cmake)
+endif()
 
-# --- [LIBRARIES] ------------------------------------------------------------------------
-
-# --- [DATA]
+# --- [EVERY_SYSTEM] ---------------------------------------------------------------------
 
 add_subdirectory(libs/cpp/data/handles)
-
-# --- [GRAPHICS]
-
 add_subdirectory(libs/cpp/graphics/shading)
 add_subdirectory(libs/cpp/graphics/imaging)
 
-include(CheckIncludeFileCXX)
-check_include_file_cxx(simd/vector_types.h HAVE_SIMD_VECTOR_TYPES)
-if(HAVE_SIMD_VECTOR_TYPES)
+if(BUILD_TESTING)
+    add_subdirectory(tests/support/cpp/catch2)
+    add_subdirectory(tests/support/cpp/bench)
+    add_subdirectory(tests/libs/cpp/data/handles)
+    add_subdirectory(tests/benchmarks/cpp/data/handles)
+endif()
+
+# --- [APPLE] ----------------------------------------------------------------------------
+
+if(APPLE)
     add_subdirectory(libs/cpp/graphics/effects)
     add_subdirectory(libs/cpp/graphics/vector)
 endif()
 
-add_subdirectory(libs/cpp/graphics/denoising)
+# --- [APPLE_SILICON] --------------------------------------------------------------------
 
-# --- [RHINO]
+if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
+    # --- [LIBRARIES]
 
-add_subdirectory(libs/cpp/rhino/values)
-add_subdirectory(libs/cpp/rhino/modeling)
-add_subdirectory(libs/cpp/rhino/render)
-add_subdirectory(libs/cpp/rhino/events)
-add_subdirectory(libs/cpp/rhino/document)
-add_subdirectory(libs/cpp/rhino/viewport)
-add_subdirectory(libs/cpp/rhino/interactive)
-add_subdirectory(libs/cpp/rhino/session)
+    add_subdirectory(libs/cpp/graphics/denoising)
+    add_subdirectory(libs/cpp/rhino/values)
+    add_subdirectory(libs/cpp/rhino/modeling)
+    add_subdirectory(libs/cpp/rhino/render)
+    add_subdirectory(libs/cpp/rhino/events)
+    add_subdirectory(libs/cpp/rhino/document)
+    add_subdirectory(libs/cpp/rhino/viewport)
+    add_subdirectory(libs/cpp/rhino/interactive)
+    add_subdirectory(libs/cpp/rhino/session)
 
-# --- [TESTS] ----------------------------------------------------------------------------
+    if(BUILD_TESTING)
+        # --- [SUPPORT]
 
-# --- [SUPPORT]
+        add_subdirectory(tests/support/cpp/metal)
+        add_subdirectory(tests/support/cpp/background)
+        add_subdirectory(tests/support/cpp/rhino)
 
-include(tests/support/cpp/package/package.cmake)
-add_subdirectory(tests/support/cpp/catch2)
-add_subdirectory(tests/support/cpp/bench)
-add_subdirectory(tests/support/cpp/metal)
-add_subdirectory(tests/support/cpp/background)
-add_subdirectory(tests/support/cpp/rhino)
+        # --- [SUITES]
 
-# --- [SUITES]
+        add_subdirectory(tests/libs/cpp/graphics/denoising)
+        add_subdirectory(tests/libs/cpp/graphics/denoising/package)
+        add_subdirectory(tests/libs/cpp/graphics/effects)
+        add_subdirectory(tests/libs/cpp/graphics/imaging)
+        add_subdirectory(tests/libs/cpp/graphics/shading)
+        add_subdirectory(tests/libs/cpp/graphics/vector)
+        add_subdirectory(tests/libs/cpp/rhino/document)
+        add_subdirectory(tests/libs/cpp/rhino/events)
+        add_subdirectory(tests/libs/cpp/rhino/interactive)
+        add_subdirectory(tests/libs/cpp/rhino/modeling)
+        add_subdirectory(tests/libs/cpp/rhino/package)
+        add_subdirectory(tests/libs/cpp/rhino/render)
+        add_subdirectory(tests/libs/cpp/rhino/session)
+        add_subdirectory(tests/libs/cpp/rhino/values)
+        add_subdirectory(tests/libs/cpp/rhino/values/status)
+        add_subdirectory(tests/libs/cpp/rhino/viewport)
 
-add_subdirectory(tests/libs/cpp/data/handles)
-add_subdirectory(tests/libs/cpp/graphics/denoising)
-add_subdirectory(tests/libs/cpp/graphics/denoising/package)
-add_subdirectory(tests/libs/cpp/graphics/effects)
-add_subdirectory(tests/libs/cpp/graphics/imaging)
-add_subdirectory(tests/libs/cpp/graphics/shading)
-add_subdirectory(tests/libs/cpp/graphics/vector)
-add_subdirectory(tests/libs/cpp/rhino/document)
-add_subdirectory(tests/libs/cpp/rhino/events)
-add_subdirectory(tests/libs/cpp/rhino/interactive)
-add_subdirectory(tests/libs/cpp/rhino/modeling)
-add_subdirectory(tests/libs/cpp/rhino/package)
-add_subdirectory(tests/libs/cpp/rhino/render)
-add_subdirectory(tests/libs/cpp/rhino/session)
-add_subdirectory(tests/libs/cpp/rhino/values)
-add_subdirectory(tests/libs/cpp/rhino/viewport)
+        # --- [BENCHMARKS]
 
-# --- [BENCHMARKS] -----------------------------------------------------------------------
-
-# --- [DATA]
-
-add_subdirectory(tests/benchmarks/cpp/data/handles)
-
-# --- [GRAPHICS]
-
-add_subdirectory(tests/benchmarks/cpp/graphics/denoising)
-add_subdirectory(tests/benchmarks/cpp/graphics/imaging)
-add_subdirectory(tests/benchmarks/cpp/graphics/vector)
-
-# --- [RHINO]
-
-add_subdirectory(tests/benchmarks/cpp/rhino/events)
-add_subdirectory(tests/benchmarks/cpp/rhino/interactive)
-add_subdirectory(tests/benchmarks/cpp/rhino/modeling)
-add_subdirectory(tests/benchmarks/cpp/rhino/render)
-add_subdirectory(tests/benchmarks/cpp/rhino/viewport)
+        add_subdirectory(tests/benchmarks/cpp/graphics/denoising)
+        add_subdirectory(tests/benchmarks/cpp/graphics/imaging)
+        add_subdirectory(tests/benchmarks/cpp/graphics/vector)
+        add_subdirectory(tests/benchmarks/cpp/rhino/events)
+        add_subdirectory(tests/benchmarks/cpp/rhino/interactive)
+        add_subdirectory(tests/benchmarks/cpp/rhino/modeling)
+        add_subdirectory(tests/benchmarks/cpp/rhino/render)
+        add_subdirectory(tests/benchmarks/cpp/rhino/viewport)
+    endif()
+endif()

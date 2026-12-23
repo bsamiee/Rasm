@@ -27,7 +27,10 @@
 
 #include "bench/host.hpp"
 
-extern "C" auto open_file(const char* path, int flags) noexcept -> int __asm__("open");
+extern "C" {
+auto open_file(const char* path, int flags) noexcept -> int __asm__("open");
+auto open_event(long call, const perf_event_attr* attributes, int thread, int processor, int group, unsigned long flags) noexcept -> long __asm__("syscall");
+}
 
 namespace bench {
 
@@ -57,20 +60,18 @@ struct Group_counts {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto read_file(const std::filesystem::path& path, std::span<char> buffer) noexcept -> std::optional<std::string_view> {
-    constexpr std::string_view space{" \t\r\n"};
     const int descriptor = open_file(path.c_str(), O_RDONLY | O_CLOEXEC);
     const auto count = ::read(descriptor, buffer.data(), buffer.size());
     static_cast<void>(::close(descriptor));
-    const std::string_view text{buffer.data(), count > 0 ? static_cast<std::size_t>(count) : 0U};
-    const auto first = text.find_first_not_of(space);
-    return count >= 0 ? std::optional{first == std::string_view::npos ? std::string_view{} : text.substr(first, text.find_last_not_of(space) - first + 1U)} : std::nullopt;
+    std::string_view text{buffer.data(), count > 0 ? static_cast<std::size_t>(count) : 0U};
+    text.remove_suffix(static_cast<std::size_t>(text.ends_with('\n')));
+    return count < 0 ? std::nullopt : std::optional{text};
 }
 
 auto parse_uint64(std::string_view text) noexcept -> std::optional<std::uint64_t> {
-    const auto first = text.find_first_not_of(" \t\r\n");
-    const auto token = first == std::string_view::npos ? std::string_view{} : text.substr(first);
+    const auto* const digits = std::to_address(std::ranges::find_if(text, [](char symbol) static noexcept { return symbol >= '0' && symbol <= '9'; }));
     std::uint64_t value{};
-    return std::from_chars(std::to_address(token.begin()), std::to_address(token.end()), value).ec == std::errc{} ? std::optional{value} : std::nullopt;
+    return std::from_chars(digits, std::to_address(text.end()), value).ec == std::errc{} ? std::optional{value} : std::nullopt;
 }
 
 auto read_uint64(const std::filesystem::path& path) noexcept -> std::optional<std::uint64_t> {
@@ -87,10 +88,10 @@ public:
             attributes.type = PERF_TYPE_HARDWARE;
             attributes.size = sizeof(attributes);
             attributes.config = event.id;
-            attributes.read_format = PERF_FORMAT_GROUP | PERF_FORMAT_TOTAL_TIME_ENABLED | PERF_FORMAT_TOTAL_TIME_RUNNING;
+            attributes.read_format = std::uint64_t{PERF_FORMAT_GROUP} | std::uint64_t{PERF_FORMAT_TOTAL_TIME_ENABLED} | std::uint64_t{PERF_FORMAT_TOTAL_TIME_RUNNING};
             attributes.exclude_kernel = 1;
             attributes.exclude_hv = 1;
-            const int descriptor = static_cast<int>(syscall(SYS_perf_event_open, &attributes, 0, -1, events_.empty() ? -1 : events_.front().descriptor, PERF_FLAG_FD_CLOEXEC));
+            const auto descriptor = static_cast<int>(open_event(SYS_perf_event_open, &attributes, 0, -1, events_.empty() ? -1 : events_.front().descriptor, PERF_FLAG_FD_CLOEXEC));
             events_.append_range(descriptor >= 0 ? std::optional{Event{.descriptor = descriptor, .quantity = event.quantity}} : std::nullopt);
         });
         std::error_code unlisted;
@@ -117,8 +118,8 @@ public:
 
     auto sample() noexcept -> Reading {
         Group_counts counts{};
-        const auto expected_bytes = static_cast<ssize_t>(sizeof(std::uint64_t) * (3U + events_.size()));
-        const bool read = !events_.empty() && ::read(events_.front().descriptor, &counts, sizeof(counts)) == expected_bytes && counts.count == events_.size();
+        const bool read =
+            !events_.empty() && std::cmp_equal(::read(events_.front().descriptor, &counts, sizeof(counts)), sizeof(std::uint64_t) * (3U + events_.size())) && counts.count == events_.size();
         const double scale = !read || counts.running == 0U      ? std::numeric_limits<double>::quiet_NaN()
                              : counts.enabled == counts.running ? 1.0
                                                                 : static_cast<double>(counts.enabled) / static_cast<double>(counts.running);
@@ -151,11 +152,11 @@ private:
     std::vector<Package> packages_{};
 };
 
-}
-
-static auto prepare_host() -> void {
+auto prepare_host() -> void {
     std::array<char, 64> buffer{};
     benchmark::AddCustomContext("perf_event_paranoid", std::string{read_file("/proc/sys/kernel/perf_event_paranoid", buffer).value_or("absent")});
+}
+
 }
 
 auto thread_meter() -> std::function<Reading()> {
@@ -174,10 +175,9 @@ auto footprint() noexcept -> Reading {
     constexpr auto unread = std::numeric_limits<double>::quiet_NaN();
     std::array<char, 8192> status{};
     const auto hwm = read_file("/proc/self/status", status)
-                         .and_then([](std::string_view content) static noexcept -> std::optional<std::uint64_t> {
+                         .and_then([](std::string_view content) static noexcept {
                              constexpr std::string_view key{"VmHWM:"};
-                             const auto found = content.find(key);
-                             return found == std::string_view::npos ? std::nullopt : parse_uint64(content.substr(found + key.size()));
+                             return parse_uint64(std::string_view{std::ranges::search(content, key).end(), content.end()});
                          })
                          .transform([](std::uint64_t kib) static noexcept { return static_cast<double>(kib) * 1024.0; });
     rusage usage{};

@@ -17,7 +17,7 @@ const decodePlan = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ tas
 const checkouts = Object.assign(
     Effect.fnUntraced(function* (
         { root, nxJsonConfiguration, projectName = '', targetName = '', configurationName }: Pick<ExecutorContext, 'root' | 'nxJsonConfiguration'> & Partial<Record<'projectName' | 'targetName' | 'configurationName', string | undefined>>,
-        { base = getBaseRef(nxJsonConfiguration), prepare }: { readonly base?: string | undefined; readonly prepare?: ((tree: string) => Effect.Effect<unknown, Error, Runtime['Services']>) | undefined } = {},
+        { base = getBaseRef(nxJsonConfiguration) }: { readonly base?: string | undefined } = {},
     ) {
         const location = resolveSharedDataLocation(root);
         const tree = location.share === 'user' ? join(process.env['XDG_CACHE_HOME'] ?? join(homedir(), '.cache'), 'merge-base', location.dirName) : join(dirname(cacheDirectoryForWorkspace(root)), 'merge-base');
@@ -40,7 +40,6 @@ const checkouts = Object.assign(
                 (file) => Effect.andThen(fs.remove(join(tree, file), { force: true }), fs.symlink(join(root, file), join(tree, file))),
                 { discard: true },
             );
-            yield* prepare?.(tree) ?? Effect.void;
             const id = createTaskId(projectName, targetName, configurationName);
             const nx = (...args: readonly string[]) => [...String.split(exec, ' '), 'nx', ...args] as const;
             const { tasks } = yield* Effect.flatMap(run(nx('run', id, '--graph=stdout'), inside), ({ stdout }) => decodePlan(stdout));

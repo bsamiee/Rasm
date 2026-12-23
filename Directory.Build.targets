@@ -127,13 +127,9 @@
     </ItemGroup>
 
     <ItemGroup Label="Native Assets">
-        <NativeLibrary Update="@(NativeLibrary)" NxImplicitDependency="%(Identity)" />
-        <NativeLibrary Update="@(NativeLibrary->HasMetadata('Port'))" NxImplicitDependency="%(Port)" />
-
-        <NativeAsset Include="@(NativeLibrary->WithMetadataValue('Port', '')->'$(NativeOutputRoot)xcode/lib/lib%(Identity).dylib')" RuntimeIdentifier="$(MacOSRuntimeIdentifier)" />
-        <NativeAsset Include="@(NativeLibrary->WithMetadataValue('Port', '')->'$(NativeOutputRoot)xcode-asan/lib/lib%(Identity).dylib')" RuntimeIdentifier="$(MacOSRuntimeIdentifier)" Preset="xcode-asan" />
-        <NativeAsset Include="@(NativeLibrary->HasMetadata('Port')->'$(NativeTreeRoot)xcode/vcpkg_installed/xcode/lib/lib%(Identity).dylib')" RuntimeIdentifier="$(MacOSRuntimeIdentifier)" />
-        <NativeAsset Include="@(NativeLibrary->HasMetadata('Port')->'$(NativeTreeRoot)xcode-asan/vcpkg_installed/xcode-asan/lib/lib%(Identity).dylib')" RuntimeIdentifier="$(MacOSRuntimeIdentifier)" Preset="xcode-asan" />
+        <NativeLibrary Update="@(NativeLibrary->WithMetadataValue('NxImplicitDependency', ''))" NxImplicitDependency="%(Identity)" />
+        <NativeAsset Include="@(NativeLibrary->'$(NativeOutputRoot)xcode/%(NxImplicitDependency)/lib%(Identity).dylib')" RuntimeIdentifier="$(MacOSRuntimeIdentifier)" />
+        <NativeAsset Include="@(NativeLibrary->'$(NativeOutputRoot)xcode-asan/%(NxImplicitDependency)/lib%(Identity).dylib')" RuntimeIdentifier="$(MacOSRuntimeIdentifier)" Preset="xcode-asan" />
 
         <NxImplicitDependency Include="@(NativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->'%(NxImplicitDependency)')" ReferenceOutputAssembly="false" Private="$([MSBuild]::ValueOrDefault('$(CopyLocalLockFileAssemblies)', 'false'))" /> <!-- Projects that run copy the library, and a compile reads its headers alone -->
         <ProjectReferenceTargets Include="Build;Publish;GetNativeAssets" Targets="GetNativeAssets" SkipNonexistentTargets="true" />

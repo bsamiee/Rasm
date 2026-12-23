@@ -5,9 +5,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#if defined(BENCH_COUNTING_VARIABLE) && defined(__linux__)
-#include <bit>
-#endif
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -28,20 +25,12 @@ auto retry(std::invocable auto pending) noexcept -> void {
     }
 }
 
-template <std::invocable Action>
-auto perform(bool active, const Action& action) noexcept -> void {
-    constexpr void (*execute)(const Action&) noexcept = [](const Action& work) static noexcept { work(); };
-    constexpr void (*skip)(const Action&) noexcept = [](const Action&) static noexcept {};
-    const auto selected = active ? execute : skip;
-    selected(action);
-}
-
 class Control final {
 public:
     auto lock() noexcept -> void {
         retry([this] noexcept {
             const bool busy = held_.test_and_set(std::memory_order_acquire);
-            perform(busy, [this] noexcept { held_.wait(true, std::memory_order_relaxed); });
+            bench::perform(busy, [this] noexcept { held_.wait(true, std::memory_order_relaxed); });
             return busy;
         });
     }
@@ -78,7 +67,7 @@ public:
 
     auto leave() noexcept -> void {
         const auto previous = state_.fetch_sub(1U, std::memory_order_release);
-        perform((previous & (writers | accepting)) == 1U, [this] noexcept { state_.notify_all(); });
+        bench::perform((previous & (writers | accepting)) == 1U, [this] noexcept { state_.notify_all(); });
     }
 
     auto close() noexcept -> bool {
@@ -86,7 +75,7 @@ public:
         retry([this] noexcept {
             const auto held = state_.load(std::memory_order_acquire);
             const bool draining = (held & writers) != 0U;
-            perform(draining, [this, held] noexcept { state_.wait(held, std::memory_order_acquire); });
+            bench::perform(draining, [this, held] noexcept { state_.wait(held, std::memory_order_acquire); });
             return draining;
         });
         return (previous & accepting) != 0U;
@@ -143,7 +132,7 @@ public:
         const auto attributed = std::span{sites_}.first(used_.load(std::memory_order_relaxed));
         const auto unattributed = std::span{unattributed_}.first(static_cast<std::size_t>(unattributed_.front().count.load(std::memory_order_relaxed) != 0U));
         const auto required = attributed.size() + unattributed.size();
-        perform(required != 0U && required <= output.size(), [&] noexcept { std::ranges::transform(std::array{attributed, unattributed} | std::views::join, output.begin(), &Site::read); });
+        bench::perform(required != 0U && required <= output.size(), [&] noexcept { std::ranges::transform(std::array{attributed, unattributed} | std::views::join, output.begin(), &Site::read); });
         return required;
     }
 
@@ -163,7 +152,7 @@ private:
                 return held == busy;
             });
             const bool acquired = held == head && bucket.compare_exchange_strong(held, busy, std::memory_order_acquire);
-            perform(acquired, [&] noexcept {
+            bench::perform(acquired, [&] noexcept {
                 selected = insert(head, bucket_index, stack);
                 bucket.store(selected == 0U ? head : selected, std::memory_order_release);
             });
@@ -213,13 +202,10 @@ struct Ledger {
     std::atomic<std::int64_t> live{};
     std::atomic<std::int64_t> peak{};
     alignas(128) std::atomic<std::uint64_t> contention{};
-#if defined(BENCH_COUNTING_VARIABLE) && defined(__linux__)
-    std::atomic<std::uintptr_t> interposer{};
-#endif
     std::int64_t base{};
     Control control;
 
-    auto stop() noexcept -> void { perform(admission.close(), bench::stop_trace); }
+    auto stop() noexcept -> void { bench::perform(admission.close(), bench::stop_trace); }
 
     auto moved(std::size_t taken, std::size_t released, const std::array<const void*, bench_stack_depth>& stack) noexcept -> void {
         const auto change_live = [&] noexcept {
@@ -230,15 +216,15 @@ struct Ledger {
                 auto maximum = peak.load(std::memory_order_relaxed);
                 retry([&] noexcept { return maximum < next && !peak.compare_exchange_weak(maximum, next, std::memory_order_relaxed); });
             };
-            perform(taken > released, raise_peak);
+            bench::perform(taken > released, raise_peak);
         };
         const auto allocate = [&] noexcept {
             count.fetch_add(1U, std::memory_order_relaxed);
             bytes.fetch_add(taken, std::memory_order_relaxed);
             sites.at(stack).add(taken);
         };
-        perform(taken != released, change_live);
-        perform(taken != 0U, allocate);
+        bench::perform(taken != released, change_live);
+        bench::perform(taken != 0U, allocate);
     }
 };
 
@@ -266,30 +252,18 @@ auto bench::Allocation_event::interval() noexcept -> std::uint64_t { return ledg
 #endif
 
 bench::Allocation_event::~Allocation_event() {
-    perform(admitted_, [] static noexcept { ledger().admission.leave(); });
+    bench::perform(admitted_, [] static noexcept { ledger().admission.leave(); });
 }
 
 auto bench::Allocation_event::moved(std::size_t taken, std::size_t released, const std::array<const void*, bench_stack_depth>& stack) const noexcept -> void {
-    perform(admitted_, [&] noexcept { ledger().moved(taken, released, stack); });
+    bench::perform(admitted_, [&] noexcept { ledger().moved(taken, released, stack); });
 }
 
 auto bench::Allocation_event::contended() const noexcept -> void {
-    perform(admitted_, [] static noexcept { ledger().contention.fetch_add(1U, std::memory_order_relaxed); });
+    bench::perform(admitted_, [] static noexcept { ledger().contention.fetch_add(1U, std::memory_order_relaxed); });
 }
 
 extern "C" void bench_contended() noexcept { bench::Allocation_event{}.contended(); }
-
-#if defined(BENCH_COUNTING_VARIABLE) && defined(__linux__)
-namespace {
-
-static_assert(std::atomic<std::uintptr_t>::is_always_lock_free);
-
-}
-
-auto bench::interposer_address() noexcept -> std::uintptr_t { return ledger().interposer.load(std::memory_order_acquire); }
-
-extern "C" void bench_register_interposer(const void* marker) noexcept { ledger().interposer.store(std::bit_cast<std::uintptr_t>(marker), std::memory_order_release); }
-#endif
 
 // --- [RECORDING]
 

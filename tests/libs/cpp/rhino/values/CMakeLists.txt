@@ -1,42 +1,24 @@
-if(NOT TARGET rasm-rhino-abi OR NOT TARGET rasm-test-catch2)
-    return()
-endif()
-
-project(rasm-rhino-values-tests LANGUAGES CXX)
+project(rasm-rhino-values-tests LANGUAGES CXX OBJCXX)
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-# --- [STATUS]
-
-add_executable(rasm-rhino-status-tests arguments_test.cpp)
-target_link_libraries(rasm-rhino-status-tests PRIVATE rasm-rhino-abi magic_enum::magic_enum)
-catch2_suite(rasm-rhino-status-tests)
-
 # --- [BOUNDARY]
 
-if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    add_executable(rasm-rhino-boundary-tests boundary_test.mm callbacks_test.mm)
-    if(TARGET rasm-rhino-values)
-        target_sources(rasm-rhino-boundary-tests PRIVATE $<TARGET_OBJECTS:rasm-rhino-values>)
-    else()
-        target_sources(rasm-rhino-boundary-tests PRIVATE "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/values/callbacks.mm")
-    endif()
-    set_target_properties(rasm-rhino-boundary-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
-    target_link_libraries(rasm-rhino-boundary-tests PRIVATE rasm-rhino-abi magic_enum::magic_enum)
-    target_frameworks(rasm-rhino-boundary-tests PRIVATE Foundation CoreFoundation)
-    catch2_suite(rasm-rhino-boundary-tests TIMEOUT 30)
-endif()
+add_executable(rasm-rhino-boundary-tests boundary_test.mm callbacks_test.mm)
+target_sources(rasm-rhino-boundary-tests PRIVATE $<TARGET_OBJECTS:rasm-rhino-values>)
+set_target_properties(rasm-rhino-boundary-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
+target_link_libraries(rasm-rhino-boundary-tests PRIVATE rasm-rhino-abi magic_enum::magic_enum)
+target_frameworks(rasm-rhino-boundary-tests PRIVATE Foundation CoreFoundation)
+catch2_suite(rasm-rhino-boundary-tests TIMEOUT 30)
 
 # --- [VALUES]
 
-if(TARGET rasm-rhino-values AND TARGET rhino_sdk_cpp::Runtime)
-    add_executable(rasm-rhino-values-tests values_test.mm)
-    target_link_libraries(
-        rasm-rhino-values-tests
-        PRIVATE rasm-rhino-abi magic_enum::magic_enum "$<COMPILE_ONLY:rhino_sdk_cpp::RhCore>" rhino_sdk_cpp::OpenNURBS rhino_sdk_cpp::Runtime
-    )
-    target_frameworks(rasm-rhino-values-tests PRIVATE Foundation)
-    set_target_properties(rasm-rhino-values-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
-    reuse_rhino_headers(rasm-rhino-values-tests)
-    catch2_suite(rasm-rhino-values-tests)
-endif()
+add_executable(rasm-rhino-values-tests values_test.mm)
+target_link_libraries(
+    rasm-rhino-values-tests
+    PRIVATE rasm-rhino-abi magic_enum::magic_enum "$<COMPILE_ONLY:rhino_sdk_cpp::RhCore>" rhino_sdk_cpp::OpenNURBS rhino_sdk_cpp::Runtime
+)
+target_frameworks(rasm-rhino-values-tests PRIVATE Foundation)
+set_target_properties(rasm-rhino-values-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
+reuse_rhino_headers(rasm-rhino-values-tests)
+catch2_suite(rasm-rhino-values-tests)

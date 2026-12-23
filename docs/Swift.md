@@ -31,7 +31,7 @@ Files of the Swift workspace and the change each owns:
 |  [21]   | `tests/benchmarks/swift/{headless,metal}/Package.swift`   | Benchmark packages, each resolving into its own `Package.resolved`          |
 |  [22]   | `libs/swift/macos/DarwinExports/Package.swift`            | Dynamic library package with its C header module and suites                 |
 |  [23]   | `products/developer/nx/swift/`                            | `@rasm/nx-swift` plugin, executors, version actions, sync generator         |
-|  [24]   | `nx.json` `@rasm/nx-swift` options                        | Output path, target inputs, SwiftLint config, export options                |
+|  [24]   | `nx.json` `@rasm/nx-swift` options                        | Output path and SwiftLint config                                            |
 
 Layout rules:
 - Use `docs/architecture/Swift.md` for module categories and target folders
@@ -49,7 +49,7 @@ Sources of each tool and variable:
 | :-----: | :------------------------------ | :----------------------------------------------------------------------------------------------- |
 |  [01]   | Xcode `xcode-select` selects    | `xcodebuild` and the SwiftPM it embeds, `metal`, `xcprojformatter`, `notarytool`, SDK            |
 |  [02]   | Forge `swift` row of `swift`    | Swift toolchain bundle `TOOLCHAINS` and `EXTERNAL_TOOLCHAINS_DIR` select, host libraries patched |
-|  [03]   | Flake slices `base` and `swift` | `CACHE_DIR`, `ARTIFACTS_DIR`, `SWIFT_BACKTRACE`, `NX_SWIFT_REQUIRE_PROJECT_GRAPH`                |
+|  [03]   | Flake slices `base` and `swift` | `CACHE_DIR`, `ARTIFACTS_DIR`, `SWIFT_BACKTRACE`, `NODE_SEA_EXECUTABLE`                           |
 |  [04]   | Slice `native-build` on macOS   | `XCODE_XCCONFIG_FILE`; Forge `cpp` row: `SDKROOT`, `Package.swift`'s `MACOSX_DEPLOYMENT_TARGET`  |
 |  [05]   | Flake slice `apple`             | Forge's patched `swiftlint`, `app-store-connect`, `rclone`, Sparkle tools (`generate_appcast`)   |
 |  [06]   | Shell `default` `editorTools`   | `clangd`, Forge's patched `metal-analyzer` and `swiftlint`, run with the shell environment       |
@@ -236,20 +236,21 @@ Inference rules:
 - Executors hold a lock on the DerivedData and test products an `xcodebuild` run names, so one run at a time writes each
 - Xcode and benchmark `build` run uncached, as their products stay in the incremental state of `xcodebuild` and SwiftPM
 - `check` analyzes in the DerivedData of `build`, where `Logs/<configuration>.log` keeps the newest compiler invocation of each source for SwiftLint
-- `Rasm-Package:check` joins that analysis and the `check` of each Swift module outside an app folder, so an edit lints the modules reaching it
-- App `check` analyzes and lints the app and the library module in its folder
+- Xcode prints an invocation only when it compiles and names those of package modules nowhere else, as `-showBuildSettingsForIndex` lists project targets alone
+- `Rasm-Package:check` joins that analysis and the SwiftLint row of each Swift module, app library modules included, so an edit lints the modules reaching it
+- Apps get an analysis of their own only for source files their target compiles (`RelayMain.swift`), as Xcode copies and signs all an app embeds to analyze it
 - Module checks take one slot each, as SwiftLint analyzes a module in one thread that caches gigabytes of syntax trees
 - Checks repeat the analysis, then clean it, while the log lacks an invocation newer than each source they read
-- `build-for-testing` builds test products uncached, which `test` and suites with a host run through `test-without-building`
-- Build tool plugins count as dependencies of the targets using them, and `targetInputs` in `nx.json` states files and tool versions a plugin reads
+- `test` builds and runs its test products in one cached task, and `build-for-testing` builds them once for the suites with a host
+- Build tool plugins count as dependencies of the targets using them, with each file their sources name by a path in the package
+- Targets holding `.metal` sources hash the version of `metal`
 - Paths in script phases, build rules, and their file lists count as inputs of the app
 - Archived apps are release projects that take `attach`, and apps with a Sparkle feed take `nx-release-publish`
-- `metadata.codesign`, `metadata.notarize`, and `metadata.retain` on `archive` and `pack` state what a release needs of its host
-- Hosts outside `metadata.platforms` infer the release targets of each app alone, read from project files without Xcode or Swift
+- Hosts without Xcode infer no Apple project, as `swift package dump-package` alone names the modules an app reaches
 - `xcode-project.ts` reads project files, schemes, test plans, xcconfig layers, `SUFeedURL`, and `MARKETING_VERSION` for the plugin
 - Sync generator `package-schemes` writes scheme build entries, default plan `testTargets`, and workspace `FileRef` rows from manifests
 - Targets of `Rasm-Package` name that generator, so a Mac updates its files ahead of each target reading them
-- Files an app embeds from another project's outputs (`.artifacts/vite/...`, `libDarwinExports.dylib`) add an implicit dependency
+- Files an app embeds from another project's outputs (`.artifacts/vite/...`, `libDarwinExports.dylib`) add an implicit dependency, whose `build` and `codegen` run ahead of `build`, `install`, and `archive`
 - Package `build` defaults to release where `package.json` `files` publishes a product or a product is a dynamic library, which dependents receive
 - Package `build` caches each product file with its dSYM, bundles, and frameworks where every product is an executable or dynamic library
 - Other packages build uncached, and their `check` caches the diagnostics of that build
@@ -259,7 +260,7 @@ Inference rules:
 - Other suites and benchmarks linking `Vision` take `metadata.host` `vision`, as Vision selects its own compute device
 - `test` skips each suite with a host, through `-skip-testing` or `swift test --skip`, and reads no suite only a hosted plan lists
 - `project.pbxproj` without a `project.xcproj` beside it fails the graph
-- `NX_SWIFT_REQUIRE_PROJECT_GRAPH=true` requires SwiftPM 6.5 or newer for graph creation
+- Packages needing a newer SwiftPM than the selected toolchain stay out of the graph with a warning
 
 Commands:
 - `hk check --all --step swiftlint --step swift-format` -> lints and checks formatting across Swift sources, including tests and manifests
@@ -302,7 +303,7 @@ Apps are release projects:
 - Version actions write `MARKETING_VERSION` into project `build-settings`, and read the current version from the Sparkle appcast
 - Apps sign with `CODE_SIGN_STYLE = Manual` and the SDK's `Apple Development` identity under `DEVELOPMENT_TEAM` of `app.xcconfig`
 - `sign-server.sh` signs the embedded server as `<bundle id>.<binary>` with `allow-jit`, adding `get-task-allow` outside deployment builds
-- `sign-server.sh` writes the server's LaunchAgent plist from its URL in `plugins/shared/tool/.mcp.json`, constrained to the team
+- `sign-server.sh` writes the server's LaunchAgent plist from its URL in the `.mcp.json` its script phase lists, constrained to the team
 - `pack` zips the archived app, and `-c release` exports Developer ID, builds a `.dmg`, notarizes, staples, and runs `syspolicy_check`
 - `pack` writes Developer ID export options itself, so option `exportOptions` stays unset and no `ExportOptions.plist` exists
 - Notarization reads `ASC_API_KEY_P8`, `ASC_API_KEY_ID`, and `ASC_API_ISSUER_ID` from Doppler config `release`

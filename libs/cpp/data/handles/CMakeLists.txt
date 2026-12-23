@@ -1,7 +1,3 @@
-if(NOT boost-scope IN_LIST VCPKG_MANIFEST_FEATURES)
-    return()
-endif()
-
 project(rasm-handles VERSION 0.1.0 DESCRIPTION "Slot map with generation-checked native handles" LANGUAGES CXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------

@@ -1,7 +1,3 @@
-if(NOT TARGET rasm-handles OR NOT TARGET rasm-test-catch2)
-    return()
-endif()
-
 project(rasm-handles-tests LANGUAGES CXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
