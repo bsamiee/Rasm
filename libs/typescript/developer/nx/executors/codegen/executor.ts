@@ -1,6 +1,6 @@
 import { join, posix } from 'node:path';
 import { getOutputs } from '@nx/devkit/internal';
-import { Array, Cause, Console, Effect, FileSystem, Option, Schema, Stream } from 'effect';
+import { Array, Cause, Console, Effect, FileSystem, Schema, Stream } from 'effect';
 import { install } from '#/delivery/install';
 import { executor, ExecutorCommand } from '#/executor';
 import { NxWorkspace } from '#/workspace';
@@ -36,7 +36,7 @@ const codegen = executor.batch(
         const attributes = Array.dedupe(tasks.flatMap(({ options }) => (options.dryRun ? [] : Array.fromNullishOr(options.package))));
         return Stream.fromEffect(attributes.length > 1 ? Effect.ignore(build(attributes, false, '--no-link')) : Effect.void).pipe(
             Stream.flatMap(() => Stream.fromIterable(tasks)),
-            Stream.mapEffect((task) => Effect.map(Effect.matchCause(generate(task), { onSuccess: (terminalOutput) => ({ success: true, terminalOutput }), onFailure: (cause) => ({ success: false, terminalOutput: Cause.pretty(cause) }) }), (result) => ({ task: task.id, result })), { concurrency: 'unbounded', unordered: true }),
+            Stream.mapEffect((task) => generate(task).pipe(Effect.matchCause({ onSuccess: (terminalOutput) => ({ success: true, terminalOutput }), onFailure: (cause) => ({ success: false, terminalOutput: Cause.pretty(cause) }) }), Effect.map((result) => ({ task: task.id, result }))), { concurrency: 'unbounded', unordered: true }),
         );
     },
 );

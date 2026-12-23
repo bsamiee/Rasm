@@ -429,10 +429,9 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
             const entries = readers.map(({ modules }) => modules.map((at) => join(workspaceRoot, at)));
             const walks = entries.map((held) => Reach.from(held.filter(leads), (at) => loads(at).modules));
             const reached = Array.dedupe(walks.flat());
-            const located = (at: string) => escapeGlob(NxWorkspace.relativize(realRoot, realpathMemo(at)));
             return {
                 sources: [
-                    ...[...reached.filter((at) => !isGenerated(at)), ...Reach.from(Array.dedupe(entries.flat().map(ownerOf)), linked)].map(located),
+                    ...[...reached.filter((at) => !isGenerated(at)), ...Reach.from(Array.dedupe(entries.flat().map(ownerOf)), linked)].map((at) => escapeGlob(NxWorkspace.relativize(realRoot, realpathMemo(at)))),
                     ...Array.dedupe(reached.flatMap((at) => loads(at).missing)).flatMap((manifest) => (Option.isNone(generatedBy(manifest)) ? [posix.join(escapeGlob(rootOf(manifest)), '**/*')] : [])),
                 ],
                 projects: walks.map((walk) => Array.sort(Array.dedupe(walk.flatMap((at) => (isGenerated(at) ? [ownerOf(at)] : loads(at).missing.filter((manifest) => Option.isSome(generatedBy(manifest)))))).map((manifest) => readProjectName(rootOf(manifest))), Order.String)),
