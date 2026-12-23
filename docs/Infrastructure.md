@@ -26,7 +26,7 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 `nx install @rasm/infra` uses Doppler config `dev`. Machines sharing one Docker engine share the Pulumi Cloud stack `local.<engine host>.<local domain>` and its per-app stacks. Supply Pulumi Cloud access in that config or the invoking session. An engine outside Forge's inventory takes a digest of its Docker engine ID in place of the host and keeps its state in `$XDG_STATE_HOME/pulumi`. Local buckets, lifecycle rules, credentials and bindings use the engine and workspace name, and preview retention still applies.
 
 - `nx install` uses the engine of the host Forge's `dockerHost` names, over SSH, or the machine's own. `DOCKER_HOST` overrides both
-- App images build in one BuildKit container on that engine, whatever builders the caller's machine lists
+- App images build on that engine's own BuildKit, whatever builders the caller's machine lists, and pull base images as the Docker Hub account of `dev`
 - T3 Code tunnels previews from the engine host's loopback
 - Containers use the engine's default log driver, and apps take CPU and memory limits from `limits` in their hosting config alone
 - Packages declaring a Docker client hold `containers` in `metadata.channels`, which opens the channel to each suite and benchmark they run
