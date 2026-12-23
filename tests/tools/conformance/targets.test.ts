@@ -83,6 +83,23 @@ describe('targets', () => {
         ]);
     });
 
+    it('refuses commands on a target that runs none and accepts one grouping others', async ({ workspace }) => {
+        const violations = await runRule(workspace, targetsRule, undefined, {
+            projects: {
+                lib: {
+                    targets: {
+                        base: { executor: 'nx:noop', options: { command: 'echo base' } },
+                        named: { executor: 'nx:noop', configurations: { release: { commands: ['echo release'] } } },
+                        check: { executor: 'nx:noop', dependsOn: [{ target: 'check--*', params: 'forward' }], configurations: { ci: {} } },
+                        'check--lint': run(),
+                    },
+                },
+            },
+        });
+
+        expect(violations).toStrictEqual(['lib:base', 'lib:named'].map((task) => ({ sourceProject: 'lib', message: `${task} runs nx:noop and states commands it never runs, give them an executor or drop them` })));
+    });
+
     it('accepts input kinds, wildcard and cross-project dependsOn forms, and targets without an executor', async ({ workspace }) => {
         await expect(
             runRule(workspace, targetsRule, undefined, {

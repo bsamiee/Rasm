@@ -470,13 +470,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
             ...((platforms !== undefined || runner !== undefined) && { metadata: { ...(platforms !== undefined && { platforms }), ...(runner !== undefined && { host: runner }) } }),
             ...(versioned && { release: {} }),
             ...(builds.length > 0 && { namedInputs: { default: [...(getNamedInputs(join(workspaceRoot, root), context)['default'] ?? ['{projectRoot}/**/*', '!{projectRoot}/**/*.md']), ...ownedInputs(building, ...pendingInputs)] } }),
-            ...((root === tree || manifests.length > 0) && {
-                clean: {
-                    ...(root === tree && patterns.length > 0 && { patterns }),
-                    ...(root === tree && cachePatterns.length > 0 && { cachePatterns }),
-                    ...(manifests.length > 0 && { cacheFolders: [{ variable: 'VCPKG_DEFAULT_BINARY_CACHE' }, { variable: 'VCPKG_DOWNLOADS' }, { variable: 'X_VCPKG_REGISTRIES_CACHE' }] }),
-                },
-            }),
+            ...(root === tree && { clean: { ...(patterns.length > 0 && { patterns }), ...(cachePatterns.length > 0 && { cachePatterns }) } }),
             targets,
         };
         return [root, rows.some(({ member }) => member.hasAbstractTargets) || targets.length > 0 ? Option.some(project) : Option.none()] as const;

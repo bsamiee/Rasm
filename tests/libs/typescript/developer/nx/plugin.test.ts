@@ -64,7 +64,7 @@ const refusing = Plugin({
     nodes: (_missed, context) => (file) => (file.startsWith('refused/') ? Effect.fail(new Cause.NoSuchElementError(file)) : { projects: { [dirname(file)]: { metadata: { description: context.input(dirname(file)) } } } }),
 });
 
-const contributing = (tool: string, upgrade: object) =>
+const contributing = (tool: string, inputs: NonNullable<TargetConfiguration['inputs']>, upgrade: object) =>
     `import { Plugin } from ${Formatter.formatJson(import.meta.resolve('@rasm/nx/plugin'))};
 import { Schema } from ${Formatter.formatJson(import.meta.resolve('effect'))};
 export const { name, createNodes } = Plugin({
@@ -76,7 +76,7 @@ export const { name, createNodes } = Plugin({
         projects: {
             app: {
                 clean: ${Formatter.formatJson({ commands: [[tool, 'clean']], cachePatterns: [`app/*.${tool}`] })},
-                targets: [${Formatter.formatJson({ verb: 'check', merge: true, target: { executor: `${manifest.name}:run`, options: { commands: [[tool, 'check']] } } })}, upgrade(${Formatter.formatJson({ inputs: [], options: { commands: [{ apply: [tool, 'upgrade'] }] }, ...upgrade })})],
+                targets: [${Formatter.formatJson({ verb: 'check', merge: true, technology: tool, target: { executor: `${manifest.name}:run`, cache: true, options: { commands: [[tool, 'check']] }, inputs } })}, upgrade(${Formatter.formatJson({ inputs: [], options: { commands: [{ apply: [tool, 'upgrade'] }] }, ...upgrade })})],
             },
         },
     }),
@@ -134,9 +134,9 @@ describe('Plugin.configInputs', () => {
             '^default',
             '{workspaceRoot}/app/sub/index.ts',
             '{workspaceRoot}/extra/settings.ts',
-            { json: '{workspaceRoot}/app/sub/tsconfig.json', fields: ['compilerOptions'] },
-            { json: '{workspaceRoot}/shared/tsconfig.shared.json', fields: ['compilerOptions'] },
-            { dependentTasksOutputFiles: '**/*', transitive: true },
+            { json: '{workspaceRoot}/app/sub/tsconfig.json', fields: ['compilerOptions'], excludeFields: ['compilerOptions.plugins'] },
+            { json: '{workspaceRoot}/shared/tsconfig.shared.json', fields: ['compilerOptions'], excludeFields: ['compilerOptions.plugins'] },
+            { dependentTasksOutputFiles: '**/!(*.tsbuildinfo)', transitive: true },
             { externalDependencies: ['vite'] },
         ]);
     });
@@ -333,10 +333,19 @@ describe('inferred projects', () => {
         expect(project?.targets?.['clean']).toStrictEqual(clean === undefined ? undefined : expect.objectContaining(clean));
     });
 
-    it('join the clean, check, and upgrade commands every plugin contributes to a project, running upgrades alone where one plugin asks for it', ({ workspace }) => {
-        workspace.install(import.meta.resolve('nx/package.json')).write({ ...provider, './alpha.mjs': contributing('alpha', { parallelism: false }), './beta.mjs': contributing('beta', {}), 'nx.json': Formatter.formatJson({ plugins: ['./alpha.mjs', './beta.mjs'] }) });
+    it('share the clean and upgrade commands every plugin contributes to a project, and give each check its own row under one join selecting every file any row reads', ({ workspace }) => {
+        workspace
+            .install(import.meta.resolve('nx/package.json'))
+            .write({
+                ...provider,
+                './alpha.mjs': contributing('alpha', ['default', '!{projectRoot}/*.md', '{workspaceRoot}/app/alpha.lock'], { parallelism: false }),
+                './beta.mjs': contributing('beta', ['default', { dependentTasksOutputFiles: 'app/beta.d.ts' }], {}),
+                'nx.json': Formatter.formatJson({ plugins: ['./alpha.mjs', './beta.mjs'] }),
+            });
 
         const { targets } = parseJson<{ readonly targets?: Readonly<Record<string, TargetConfiguration>> }>(execFileSync(...workspace.spawned(execPath, [NX, 'show', 'project', 'app', '--json'], { encoding: 'utf-8', env: { NX_ISOLATE_PLUGINS: 'false' } })));
+
+        const none = { externalDependencies: [] };
 
         expect(targets).toMatchObject({
             clean: {
@@ -350,13 +359,13 @@ describe('inferred projects', () => {
                 configurations: { cache: { cache: true } },
             },
             check: {
-                options: {
-                    commands: [
-                        ['alpha', 'check'],
-                        ['beta', 'check'],
-                    ],
-                },
+                executor: 'nx:noop',
+                dependsOn: [{ target: 'check--*', params: 'forward' }],
+                inputs: [{ fileset: '{projectRoot}/**/*' }, { fileset: '{workspaceRoot}/app/alpha.lock' }, none, { fileset: '{projectRoot}/**/*' }, { dependentTasksOutputFiles: 'app/beta.d.ts', transitive: true }, none],
+                metadata: { technologies: ['alpha', 'beta'] },
             },
+            'check--alpha': { cache: true, options: { commands: [['alpha', 'check']] }, inputs: ['default', '!{projectRoot}/*.md', '{workspaceRoot}/app/alpha.lock', none] },
+            'check--beta': { cache: true, options: { commands: [['beta', 'check']] }, inputs: ['default', { dependentTasksOutputFiles: 'app/beta.d.ts' }, none] },
             upgrade: { parallelism: false, options: { commands: [{ apply: ['alpha', 'upgrade'] }, { apply: ['beta', 'upgrade'] }] } },
         });
     });
@@ -439,11 +448,11 @@ describe('pack target', () => {
     it.for([
         { case: 'the project states production inputs', namedInputs: { default: ['{projectRoot}/**/*'], production: ['{projectRoot}/src/**'] }, input: 'production' },
         { case: 'no production inputs are stated', namedInputs: { default: ['{projectRoot}/**/*'] }, input: 'default' },
-    ])('hashes $input inputs where $case', async ({ namedInputs, input }, { workspace }) => {
+    ])('hashes $input inputs of the project alone where $case', async ({ namedInputs, input }, { workspace }) => {
         workspace.write({ 'apps/web/project.json': Formatter.formatJson({ name: 'web', namedInputs }) });
 
         const web = await inferred(packing('dist'), workspace.root, 'apps/web/manifest.json');
 
-        expect(web?.targets?.['pack']?.inputs?.filter(Predicate.isString)).toStrictEqual([input, `^${input}`]);
+        expect(web?.targets?.['pack']?.inputs?.filter(Predicate.isString)).toStrictEqual([input]);
     });
 });

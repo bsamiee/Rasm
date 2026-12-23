@@ -40,12 +40,7 @@ const plugin = Plugin({
                           listings: UPGRADE_INPUTS,
                           projects: {
                               '.': {
-                                  clean: {
-                                      folders: [{ variable: 'ARTIFACTS_DIR' }],
-                                      cacheFolders: [{ variable: 'CACHE_DIR' }],
-                                      parallelism: false,
-                                      metadata: { description: 'Clears workspace outputs and artifacts. The cache configuration also clears unowned entries in CACHE_DIR and resets Nx.', help: { command: 'nx reset --help', example: { options: { dryRun: true } } } },
-                                  },
+                                  clean: { configurations: { cache: { cache: true } }, parallelism: false, metadata: { description: "Under configuration cache, resets this checkout's Nx graph data and daemon", help: { command: 'nx reset --help', example: { options: { dryRun: true } } } } },
                                   targets: Array.match(moves, {
                                       onEmpty: Array.empty,
                                       onNonEmpty: (commands) => [
@@ -72,7 +67,7 @@ const plugin = Plugin({
             yield* clean === undefined || cache === false || cache === 'false'
                 ? Effect.void
                 : Effect.promise(() => import('@rasm/process/child/run')).pipe(
-                      Effect.flatMap(({ run }) => run([execPath, fileURLToPath(import.meta.resolve('nx/bin/nx')), 'reset', '--only-cache', '--only-workspace-data', '--only-daemon'], { cwd: workspaceRoot, stdout: 'inherit', stderr: 'inherit' })),
+                      Effect.flatMap(({ run }) => run([execPath, fileURLToPath(import.meta.resolve('nx/bin/nx')), 'reset', '--only-workspace-data', '--only-daemon'], { cwd: workspaceRoot, stdout: 'inherit', stderr: 'inherit' })),
                       Effect.when(live),
                   );
             yield* recordTasks(context);
