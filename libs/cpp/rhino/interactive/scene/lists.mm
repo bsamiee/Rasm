@@ -345,7 +345,8 @@ auto adopt(List& list, List_snapshot next, Clock::time_point now) -> void {
     const auto mapped = [&](std::uint32_t part) { return rows.part_index(prior.parts[part].id); };
     next.interaction.hovered = list.interaction.hovered.and_then(mapped);
     next.interaction.focused = list.interaction.focused.and_then(mapped);
-    std::ranges::for_each(next.interaction.pressed, [&](Press& held) { held.part = mapped(held.part).value(); });
+    next.interaction.pressed = next.interaction.pressed.and_then(
+        [&](const Press& held) { return mapped(held.part).transform([&](std::uint32_t part) { return Press{.part = part, .faulted = held.faulted, .hold = held.hold}; }); });
     auto parts = edit ? edit->parts | std::views::transform(mapped) | std::views::join | std::ranges::to<std::flat_multiset<std::uint32_t>>() : std::flat_multiset<std::uint32_t>{};
     const bool hidden = magic_enum::enum_flags_test(rows.presence, rhino_presence_flags_hidden);
     auto departure = hidden ? std::nullopt : departure_of(list, rows, now);
