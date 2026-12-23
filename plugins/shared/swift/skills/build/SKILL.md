@@ -120,8 +120,12 @@ Experimental accessor features (`CoroutineAccessors`) change protocol witness la
 `XCODE_XCCONFIG_FILE` names an xcconfig that `xcodebuild` lays over every target, package targets included, so it owns the settings a manifest cannot state:
 
 ```text
+COMPILATION_CACHE_CAS_PATH = $(CCHROOT)/CompilationCache.noindex
 COMPILATION_CACHE_ENABLE_CACHING = YES
-COMPILATION_CACHE_LIMIT_SIZE = 4G
+SWIFT_ENABLE_PREFIX_MAPPING = YES
+SWIFT_ENABLE_PROJECT_PREFIX_MAPPING = YES
+SWIFT_OTHER_PREFIX_MAPPINGS = $(WORKSPACE_DIR:dir:standardizepath:dir:standardizepath)=/^checkout
+SWIFT_COMPILATION_MODE[config=Release] = wholemodule
 ARCHS = arm64
 MACOSX_DEPLOYMENT_TARGET = 27.0
 SWIFT_OPTIMIZATION_LEVEL[config=Release] = -Osize
@@ -136,8 +140,12 @@ MTL_ENABLE_DEBUG_INFO[config=Debug] = INCLUDE_SOURCE
 - `SWIFT_PACKAGE_NAME` set to a package's identity joins an Xcode target to that package's `package` access, as SwiftPM passes it as `-package-name`
 - `PRODUCT_BUNDLE_IDENTIFIER = <prefix>.$(PRODUCT_NAME:rfc1034identifier:lower)` derives each app's identifier from its product name
 - SwiftPM gives package targets Debug `-Onone` and `-O0`, so the Debug optimization rows belong to the app xcconfig
-- `COMPILATION_CACHE_LIMIT_SIZE` wins over the `org.swift.swift-build` `CompilationCachingDiskSizeLimit` default, so the cap stays in the file
-- Xcode cache keys include the build folder path, so hits need one DerivedData path, and a workspace settings file turns no caching on
+- `-derivedDataPath` moves Xcode's default compilation cache into that folder, and `$(CCHROOT)` keeps one per user and Xcode version
+- Caches prune at half of free disk until `COMPILATION_CACHE_LIMIT_SIZE` or `COMPILATION_CACHE_LIMIT_PERCENT` states another limit
+- Test plans leave `codeCoverage` on, which instruments plain builds of their scheme too, so a plan nobody reads coverage from turns it off
+- Prefix mapping covers a target's own package and build folders, and `SWIFT_OTHER_PREFIX_MAPPINGS` maps the checkout, so checkouts share outputs
+- Workspace settings files turn no caching on
+- `CLANG_ANALYZER_OTHER_FLAGS = -analyzer-werror` fails `xcodebuild analyze` on a finding, which otherwise prints once and passes
 - Projects in the JSON `project.xcproj` format are formatted by `xcrun xcprojformatter` and read by `apple/xcode-project-format`
 
 ## [05]-[WORKSPACE]
