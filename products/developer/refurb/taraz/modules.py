@@ -71,8 +71,10 @@ class Module(msgspec.Struct, frozen=True, eq=False, dict=True):
 
     @cached_property
     def project(self) -> Project:
-        """Reads across every file of the run."""
-        return project(refurb.types.BUILTINS_MYPY_FILE, tuple(Path(os.path.abspath(root)) for root in self.roots), self.options)
+        """Reads across the folder of the run holding the file, or across the files named beside it, so no other folder of the run changes a finding."""
+        path, *roots = (Path(os.path.abspath(at)) for at in (self.tree.path, *self.roots))
+        folder = max((root for root in roots if root in path.parents), key=lambda root: len(root.parts), default=None)
+        return project(refurb.types.BUILTINS_MYPY_FILE, tuple(filter(Path.is_file, roots)) if folder is None else (folder,), self.options)
 
     @cached_property
     def _kinds(self) -> Mapping[type, tuple[Node, ...]]:
