@@ -2,62 +2,43 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Description>Storage operation contracts over files, object stores, PostgreSQL, Valkey, and remote stores</Description>
-    </PropertyGroup>
 
-    <PropertyGroup Label="Target Framework">
-        <TargetFramework>$(ToolTargetFramework)</TargetFramework> <!-- Rasm.Databases builds for this framework alone -->
+        <TargetFramework>$(ToolTargetFramework)</TargetFramework>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Functional Programming">
-        <PackageReference Include="LanguageExt.Core" />
-        <PackageReference Include="LanguageExt.Streaming" />
-    </ItemGroup>
-
-    <ItemGroup Label="Time">
-        <PackageReference Include="NodaTime" />
-    </ItemGroup>
-
-    <ItemGroup Label="Identifiers and Hashing">
-        <PackageReference Include="System.IO.Hashing" />
-    </ItemGroup>
-
-    <ItemGroup Label="Serialization">
-        <PackageReference Include="Nerdbank.MessagePack" />
-    </ItemGroup>
-
-    <ItemGroup Label="Data Storage">
-        <PackageReference Include="AWSSDK.Core" />
-        <PackageReference Include="AWSSDK.S3" />
-        <PackageReference Include="linq2db" />
-        <PackageReference Include="Npgsql" />
-    </ItemGroup>
-
-    <ItemGroup Label="Application Hosting">
+    <ItemGroup Label="Frameworks">
         <FrameworkReference Include="Microsoft.AspNetCore.App" />
     </ItemGroup>
 
-    <ItemGroup Label="Memory and Concurrency">
-        <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
-    </ItemGroup>
-
-    <ItemGroup Label="Testing">
+    <ItemGroup Label="Packages">
+        <PackageReference Include="AWSSDK.Core" />
+        <PackageReference Include="AWSSDK.S3" />
         <PackageReference Include="CsCheck" />
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="LanguageExt.Streaming" />
+        <PackageReference Include="linq2db" />
         <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+        <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
+        <PackageReference Include="Nerdbank.MessagePack" />
+        <PackageReference Include="NodaTime" />
+        <PackageReference Include="Npgsql" />
+        <PackageReference Include="System.IO.Hashing" />
         <PackageReference Include="Testcontainers" />
         <PackageReference Include="Testcontainers.PostgreSql" />
         <PackageReference Include="Testcontainers.Redis" />
     </ItemGroup>
 
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.S3/Rasm.S3.csproj" />
+    <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Databases/Rasm.Databases.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.S3/Rasm.S3.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Fixtures">

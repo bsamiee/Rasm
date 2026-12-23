@@ -1,10 +1,11 @@
 {
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
   "name": "sqlite-vec",
   "version-semver": "0.1.10-alpha.4",
-  "description": "Vector search extension for SQLite, built as the loadable vec0 module",
+  "description": "Loadable SQLite extension for vector search via vec0",
   "homepage": "https://github.com/asg017/sqlite-vec",
   "license": "MIT OR Apache-2.0",
-  "supports": "windows & arm64",
+  "supports": "windows & arm64 & !(static & staticcrt)",
   "dependencies": [
     {
       "name": "sqlite3",

@@ -2,46 +2,34 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Description>Rasm.RhinoCommon commands, display, input, rendering, viewports, and widgets inside the installed Rhino</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Time">
-        <PackageReference Include="NodaTime" />
-    </ItemGroup>
-
-    <ItemGroup Label="Memory and Concurrency">
+    <ItemGroup Label="Packages">
         <PackageReference Include="CommunityToolkit.HighPerformance" />
-    </ItemGroup>
-
-    <ItemGroup Label="Quantities">
+        <PackageReference Include="CsCheck" />
+        <PackageReference Include="NodaTime" />
+        <PackageReference Include="SkiaSharp" />
         <PackageReference Include="UnitsNet" />
-    </ItemGroup>
-
-    <ItemGroup Label="Color">
         <PackageReference Include="Wacton.Unicolour" />
         <PackageReference Include="Wacton.Unicolour.Datasets" />
     </ItemGroup>
 
-    <ItemGroup Label="User Interface">
-        <PackageReference Include="SkiaSharp" />
-    </ItemGroup>
-
-    <ItemGroup Label="Testing">
-        <PackageReference Include="CsCheck" />
-        <None Update="Render/Effects.3dm" CopyToOutputDirectory="PreserveNewest" />
-    </ItemGroup>
-
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../../../../libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Eto/Rasm.Eto.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Eto/Rasm.Eto.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Fixtures">
+        <None Update="Render/Effects.3dm" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 </Project>

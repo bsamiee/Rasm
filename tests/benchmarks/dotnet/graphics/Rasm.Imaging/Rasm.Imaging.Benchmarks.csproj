@@ -2,25 +2,19 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Description>Effect chains, image and LUT codecs, documents, and pixel frames</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Functional Programming">
+    <ItemGroup Label="Packages">
         <PackageReference Include="LanguageExt.Core" />
-    </ItemGroup>
-
-    <ItemGroup Label="Memory and Concurrency">
         <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" />
-    </ItemGroup>
-
-    <ItemGroup Label="Imaging">
         <PackageReference Include="TinyEXR.NET" />
     </ItemGroup>
 
-    <ItemGroup Label="Workspace Projects">
+    <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
     </ItemGroup>
 

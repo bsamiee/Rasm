@@ -2,59 +2,62 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Repository">
+    <PropertyGroup Label="Workspace Paths">
         <RepositoryRoot>$(MSBuildThisFileDirectory)</RepositoryRoot>
         <ArtifactsPath>$([MSBuild]::NormalizePath('$(RepositoryRoot)', '.artifacts', 'dotnet'))</ArtifactsPath>
+        <SixLaborsLicenseFile>$(RepositoryRoot).config/licenses/sixlabors.lic</SixLaborsLicenseFile>
     </PropertyGroup>
 
-    <PropertyGroup Label="Package Metadata">
-        <Authors>Bardia Samiee</Authors>
-        <PackageLicenseExpression>MIT</PackageLicenseExpression>
-        <PackageProjectUrl>https://github.com/bsamiee/Rasm</PackageProjectUrl>
-        <RepositoryUrl>$(PackageProjectUrl)</RepositoryUrl>
-        <RepositoryType>git</RepositoryType>
-        <IsPackable>false</IsPackable>
-        <IsPublishable>false</IsPublishable>
-        <DeterministicTimestamp>2000-01-01T00:00:00Z</DeterministicTimestamp> <!-- NuGet stamps each entry with its file time otherwise, so two packs of one input differ -->
-    </PropertyGroup>
-
-    <PropertyGroup Label="Source Control">
-        <SuppressImplicitGitSourceLink>true</SuppressImplicitGitSourceLink> <!-- Outputs follow their hashed inputs alone, so no assembly or package stamps a commit a cached output would hold from an older run -->
-        <EmbedAllSources>true</EmbedAllSources> <!-- Debuggers read sources from the PDB with no commit-pinned Source Link URL -->
-        <DebugType>embedded</DebugType> <!-- Hosts loading an assembly from an install folder bind breakpoints with no symbol file beside it -->
-        <DeterministicSourcePaths>true</DeterministicSourcePaths> <!-- Every build maps the repository root to /_/, so one cached output serves every machine -->
-    </PropertyGroup>
-
-    <PropertyGroup Label="Runtime Lines">
-        <DotNetRuntimeVersion>11.0.1</DotNetRuntimeVersion>
+    <PropertyGroup Label="Target Frameworks and Runtimes">
         <DotNetRuntimeLine>[10.0.16, 11)</DotNetRuntimeLine>
-        <DotNetRuntimeLineMinimum>$(DotNetRuntimeLine.TrimStart(`[`).Split(`,`)[0])</DotNetRuntimeLineMinimum> <!-- Runtime Line rows state a minimum, as a range would pass its upper bound to newer frameworks consuming the library -->
-    </PropertyGroup>
-
-    <PropertyGroup Label="Target Framework">
-        <RepoTargetFramework>net10.0</RepoTargetFramework> <!-- Runtime Rhino loads, which every library and plug-in targets -->
-        <ToolTargetFramework>net$([System.Version]::Parse($(DotNetRuntimeVersion.Split(`-`)[0])).ToString(2))</ToolTargetFramework> <!-- Newest released runtime, whose packages the catalog pins, which server libraries and tools target, as the released and daily SDKs both run it -->
+        <DotNetRuntimeLineMinimum>$(DotNetRuntimeLine.TrimStart(`[`).Split(`,`)[0])</DotNetRuntimeLineMinimum>
+        <DotNetRuntimeVersion>11.0.1</DotNetRuntimeVersion>
+        <RepoTargetFramework>net10.0</RepoTargetFramework>
         <TargetFramework>$(RepoTargetFramework)</TargetFramework>
-        <LangVersion>preview</LangVersion>
+        <ToolTargetFramework>net$([System.Version]::Parse($(DotNetRuntimeVersion.Split(`-`)[0])).ToString(2))</ToolTargetFramework>
+        <RhinoSdkLine>[9.4.26356.14001-daily, 9.5)</RhinoSdkLine>
+        <RhinoSdkBuild>$(RhinoSdkLine.TrimStart(`[`).Split(`,`)[0].Split(`-`)[0])</RhinoSdkBuild>
+        <RhinoSdkMajor>$(RhinoSdkBuild.Split(`.`)[0])</RhinoSdkMajor>
+        <MacOSRuntimeIdentifier>osx-arm64</MacOSRuntimeIdentifier>
+        <WindowsRuntimeIdentifiers>win-arm64;win-x64</WindowsRuntimeIdentifiers>
     </PropertyGroup>
 
-    <PropertyGroup Label="Apple Deployment">
+    <PropertyGroup Label="Native Build">
+        <NativeIncludeRoot>$(RepositoryRoot)libs/cpp/</NativeIncludeRoot>
+        <NativeOutputRoot>$(RepositoryRoot).artifacts/cmake/</NativeOutputRoot>
+        <NativeTreeRoot>$(RepositoryRoot).cache/.build/cmake/</NativeTreeRoot>
+        <MetalConfigFile>$(RepositoryRoot).config/metal.cfg</MetalConfigFile>
         <XcodeConfigFile>$(RepositoryRoot).config/xcode/xcode.xcconfig</XcodeConfigFile>
         <MacOSDeploymentTarget>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(XcodeConfigFile)')), '(?m)^MACOSX_DEPLOYMENT_TARGET *= *([^\s/]+)').Groups[1].Value)</MacOSDeploymentTarget>
-        <MetalConfigFile>$(RepositoryRoot).config/metal.cfg</MetalConfigFile>
     </PropertyGroup>
 
-    <PropertyGroup Label="Compiler">
-        <Nullable>enable</Nullable>
-        <ImplicitUsings>enable</ImplicitUsings>
+    <PropertyGroup Label="Build Output">
+        <Configuration>Release</Configuration>
+        <DebugType>embedded</DebugType>
+        <DeterministicSourcePaths>true</DeterministicSourcePaths>
+        <EmbedAllSources>true</EmbedAllSources>
+        <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+        <SuppressImplicitGitSourceLink>true</SuppressImplicitGitSourceLink>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Address Sanitizer" Condition="'$(Configuration)' == 'xcode-asan' and $([MSBuild]::IsOSPlatform(`OSX`))">
+        <NativePreset>$(Configuration)</NativePreset>
+        <DebugSymbols>true</DebugSymbols>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Compilation">
         <CheckForOverflowUnderflow>true</CheckForOverflowUnderflow>
+        <Features>$(Features);strict</Features>
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <LangVersion>preview</LangVersion>
+        <Nullable>enable</Nullable>
+        <WarningLevel>9999</WarningLevel>
     </PropertyGroup>
 
     <PropertyGroup Label="Diagnostics">
-        <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-        <MSBuildTreatWarningsAsErrors>true</MSBuildTreatWarningsAsErrors>
-        <AnalysisLevel>latest</AnalysisLevel> <!-- SDKs carry CA severity files up to the released level and none for preview -->
-        <AnalysisLevelDesign>latest-all</AnalysisLevelDesign> <!-- Categories turn on one by one, as a whole-level all enables Security rules its none file leaves off -->
+        <AnalysisLevel>latest</AnalysisLevel>
+        <AnalysisLevelDesign>latest-all</AnalysisLevelDesign>
         <AnalysisLevelDocumentation>latest-all</AnalysisLevelDocumentation>
         <AnalysisLevelGlobalization>latest-all</AnalysisLevelGlobalization>
         <AnalysisLevelInteroperability>latest-all</AnalysisLevelInteroperability>
@@ -63,66 +66,39 @@
         <AnalysisLevelPerformance>latest-all</AnalysisLevelPerformance>
         <AnalysisLevelReliability>latest-all</AnalysisLevelReliability>
         <AnalysisLevelSecurity>latest-none</AnalysisLevelSecurity>
-        <AnalysisLevelUsage>latest-all</AnalysisLevelUsage>
         <AnalysisLevelStyle>preview-all</AnalysisLevelStyle>
-        <WarningLevel>9999</WarningLevel> <!-- Every compiler warning wave, past the one the target framework selects -->
+        <AnalysisLevelUsage>latest-all</AnalysisLevelUsage>
+        <CustomAfterDirectoryBuildTargets>$(RepositoryRoot).config/dotnet/Analyzers.targets</CustomAfterDirectoryBuildTargets>
         <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
-        <Features>$(Features);strict</Features>
-        <GenerateDocumentationFile>true</GenerateDocumentationFile> <!-- Roslyn parses the comments IDE0005 reads only while it writes documentation -->
         <MeziantouAnalysisMode>all-errors</MeziantouAnalysisMode>
-        <CustomAfterDirectoryBuildTargets>$(RepositoryRoot).config/dotnet/Analyzers.targets</CustomAfterDirectoryBuildTargets> <!-- MSBuild imports it with or without Directory.Build.targets, so file-based apps load the workspace analyzers too -->
-        <NoWarn>$(NoWarn);NU5104</NoWarn> <!-- Packages below 1.0 depend on prerelease packages -->
-    </PropertyGroup>
-
-    <PropertyGroup Label="Configurations">
-        <Configuration>Release</Configuration>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Configurations" Condition="'$(Configuration)' == 'xcode-asan' and $([MSBuild]::IsOSPlatform(`OSX`))">
-        <NativePreset>$(Configuration)</NativePreset>
-        <DebugSymbols>true</DebugSymbols>
+        <MSBuildTreatWarningsAsErrors>true</MSBuildTreatWarningsAsErrors>
+        <NoWarn>$(NoWarn);NU5104</NoWarn>
+        <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     </PropertyGroup>
 
     <PropertyGroup Label="Restore">
-        <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
-        <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode> <!-- Local restores rewrite locks after catalog edits and SDK moves, and CI restores what the locks hold -->
-        <RestoreUseStaticGraphEvaluation>true</RestoreUseStaticGraphEvaluation>
         <DisableImplicitAssetTargetFallback>true</DisableImplicitAssetTargetFallback>
         <NuGetAudit>false</NuGetAudit>
+        <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
+        <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+        <RestoreUseStaticGraphEvaluation>true</RestoreUseStaticGraphEvaluation>
     </PropertyGroup>
 
-    <PropertyGroup Label="Rhino SDK">
-        <RhinoSdkLine>[9.4.26356.14001-daily, 9.5)</RhinoSdkLine>
-        <RhinoSdkBuild>$(RhinoSdkLine.TrimStart(`[`).Split(`,`)[0].Split(`-`)[0])</RhinoSdkBuild>
-        <RhinoSdkMajor>$(RhinoSdkBuild.Split(`.`)[0])</RhinoSdkMajor>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Runtime Identifiers">
-        <MacOSRuntimeIdentifier>osx-arm64</MacOSRuntimeIdentifier> <!-- Apple silicon, the one macOS runtime native presets build and Rhino for Mac runs -->
-        <WindowsRuntimeIdentifiers>win-arm64;win-x64</WindowsRuntimeIdentifiers>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Native Paths">
-        <NativeIncludeRoot>$(RepositoryRoot)libs/cpp/</NativeIncludeRoot>
-        <NativeOutputRoot>$(RepositoryRoot).artifacts/cmake/</NativeOutputRoot>
-        <NativeTreeRoot>$(RepositoryRoot).cache/.build/cmake/</NativeTreeRoot>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Package Licenses">
-        <SixLaborsLicenseFile>$(RepositoryRoot).config/licenses/sixlabors.lic</SixLaborsLicenseFile>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Build Output">
-        <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <PropertyGroup Label="Packaging and Publishing">
+        <Authors>Bardia Samiee</Authors>
+        <DeterministicTimestamp>2000-01-01T00:00:00Z</DeterministicTimestamp>
+        <IsPackable>false</IsPackable>
+        <IsPublishable>false</IsPublishable>
+        <PackageLicenseExpression>MIT</PackageLicenseExpression>
+        <PackageProjectUrl>https://github.com/bsamiee/Rasm</PackageProjectUrl>
+        <RepositoryType>git</RepositoryType>
+        <RepositoryUrl>$(PackageProjectUrl)</RepositoryUrl>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Source Control">
+    <ItemGroup>
         <SourceRoot Include="$(RepositoryRoot)" />
-    </ItemGroup>
-
-    <ItemGroup Label="Diagnostics">
         <GlobalAnalyzerConfigFiles Include="$(RepositoryRoot).config/dotnet/.globalconfig" />
     </ItemGroup>
 </Project>

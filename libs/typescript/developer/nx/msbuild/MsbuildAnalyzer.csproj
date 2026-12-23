@@ -2,26 +2,25 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Description>Evaluates the MSBuild projects of a workspace for Nx plugins, reads build outcomes from binary logs, and moves central package versions and workload manifest pins to their newest releases</Description>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Target Framework">
         <TargetFramework>$(ToolTargetFramework)</TargetFramework>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Application">
         <OutputType>Exe</OutputType>
-        <RollForward>LatestMajor</RollForward> <!-- MSBuild Locator loads the MSBuild of the newest SDK, which runs on that SDK's runtime -->
+        <RollForward>LatestMajor</RollForward>
         <ServerGarbageCollection>true</ServerGarbageCollection>
         <UseAppHost>false</UseAppHost>
         <IsPublishable>true</IsPublishable>
-        <PublishDir>$(MSBuildProjectDirectory)/dist/</PublishDir> <!-- The @rasm/nx package includes the published files -->
+        <PublishDir>$(MSBuildProjectDirectory)/dist/</PublishDir>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Package Management">
+    <ItemGroup>
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="Microsoft.Build" ExcludeAssets="runtime" />
+        <PackageReference Include="Microsoft.Build.Framework" ExcludeAssets="runtime" />
+        <PackageReference Include="Microsoft.Build.Locator" />
+        <PackageReference Include="Microsoft.Extensions.DependencyModel" ExcludeAssets="runtime" />
         <PackageReference Include="NuGet.Common" ExcludeAssets="runtime" />
         <PackageReference Include="NuGet.Configuration" ExcludeAssets="runtime" />
         <PackageReference Include="NuGet.Frameworks" ExcludeAssets="runtime" />
@@ -29,19 +28,5 @@
         <PackageReference Include="NuGet.ProjectModel" ExcludeAssets="runtime" />
         <PackageReference Include="NuGet.Protocol" ExcludeAssets="runtime" />
         <PackageReference Include="NuGet.Versioning" ExcludeAssets="runtime" />
-    </ItemGroup>
-
-    <ItemGroup Label="Build Engine">
-        <PackageReference Include="Microsoft.Build" ExcludeAssets="runtime" />
-        <PackageReference Include="Microsoft.Build.Framework" ExcludeAssets="runtime" />
-        <PackageReference Include="Microsoft.Build.Locator" />
-    </ItemGroup>
-
-    <ItemGroup Label="Functional Programming">
-        <PackageReference Include="LanguageExt.Core" />
-    </ItemGroup>
-
-    <ItemGroup Label="Runtime Diagnostics">
-        <PackageReference Include="Microsoft.Extensions.DependencyModel" ExcludeAssets="runtime" />
     </ItemGroup>
 </Project>

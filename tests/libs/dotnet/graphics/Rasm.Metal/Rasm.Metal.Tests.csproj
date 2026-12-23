@@ -2,89 +2,69 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Description>Rasm.Metal passes, pass graphs, denoising, and presentation on an Apple silicon GPU</Description>
-    </PropertyGroup>
 
-    <PropertyGroup Label="Compiler">
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    </PropertyGroup>
 
-    <PropertyGroup Label="Host">
         <TestHost>metal</TestHost>
-    </PropertyGroup>
 
-    <PropertyGroup Label="Stock Open Image Denoise">
-        <_StockOidnVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(RepositoryRoot).config/cmake/ports/oidn/vcpkg.json')), '"version": *"([^"]+)"').Groups[1].Value)</_StockOidnVersion>
+        <_StockOidnManifest>$(RepositoryRoot).config/cmake/ports/oidn/vcpkg.json</_StockOidnManifest>
+        <_StockOidnVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(_StockOidnManifest)')), '"version"\s*:\s*"([^"]+)"').Groups[1].Value)</_StockOidnVersion>
         <_StockOidnRelease>oidn-$(_StockOidnVersion).arm64.macos</_StockOidnRelease>
         <_StockOidnSha256>98e0aca8e7ab69e9f4f0191582a500fd8b0d9085d68662f18ab6469e934a6efd</_StockOidnSha256>
     </PropertyGroup>
+
+    <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
 
     <Import Project="../../../../support/dotnet/MacOSHost/MacOSHost.props" />
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Host">
-        <SupportedPlatform Remove="@(SupportedPlatform)" />
-        <SupportedPlatform Include="macOS" />
+    <ItemGroup Label="Platforms">
+        <SupportedPlatform Remove="@(SupportedPlatform->WithoutMetadataValue('Identity', 'macOS'))" />
     </ItemGroup>
 
-    <ItemGroup Label="Functional Programming" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
-        <PackageReference Include="LanguageExt.Core" />
-    </ItemGroup>
-
-    <ItemGroup Label="Time" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
-        <PackageReference Include="NodaTime" />
-    </ItemGroup>
-
-    <ItemGroup Label="Memory and Concurrency" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
+    <ItemGroup Label="Packages" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
         <PackageReference Include="CommunityToolkit.HighPerformance" />
-    </ItemGroup>
-
-    <ItemGroup Label="Quantities" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
+        <PackageReference Include="CsCheck" />
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="NodaTime" />
+        <PackageReference Include="TinyEXR.NET" />
         <PackageReference Include="UnitsNet" />
-    </ItemGroup>
-
-    <ItemGroup Label="Color" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
         <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>
 
-    <ItemGroup Label="Imaging" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
-        <PackageReference Include="TinyEXR.NET" />
-    </ItemGroup>
-
-    <ItemGroup Label="Testing" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
-        <PackageReference Include="CsCheck" />
-    </ItemGroup>
-
-    <ItemGroup Label="Workspace Projects" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
+    <ItemGroup Label="Projects" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
+        <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Fixtures" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
-        <Compile Include="../../../../support/dotnet/Imaging/EffectSamples.cs" Link="EffectSamples.cs" />
-        <Compile Include="../../../../support/dotnet/Imaging/TextureSamples.cs" Link="TextureSamples.cs" />
+        <Compile Include="../../../../support/dotnet/Imaging/EffectSamples.cs" />
+        <Compile Include="../../../../support/dotnet/Imaging/TextureSamples.cs" />
     </ItemGroup>
 
     <ItemGroup Label="Stock Open Image Denoise" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
-        <BindingHeader Include="$(IntermediateOutputPath)stock-oidn/include/OpenImageDenoise/oidn.h" IncludeDirectory="$(IntermediateOutputPath)stock-oidn/include/OpenImageDenoise" MethodClassName="StockOidnApi" LibraryPath="libOpenImageDenoise.2.dylib" Bundled="false" />
-        <_StockOidnFile Include="include/OpenImageDenoise/config.h;include/OpenImageDenoise/oidn.h" />
+        <UpToDateCheckInput Include="$(_StockOidnManifest)" />
         <FetchedFile Include="https://github.com/RenderKit/oidn/releases/download/v$(_StockOidnVersion)/$(_StockOidnRelease).tar.gz" Sha256="$(_StockOidnSha256)" />
         <_StockOidnLibrary Include="libOpenImageDenoise;libOpenImageDenoise_core;libOpenImageDenoise_device_metal" />
-        <BundleResource Include="@(_StockOidnLibrary->'$(IntermediateOutputPath)stock-oidn/lib/%(Identity).$(_StockOidnVersion).dylib')" LogicalName="stock-oidn/lib/%(Filename)%(Extension)" />
+        <_StockOidnArchiveMember Include="include/OpenImageDenoise/config.h;include/OpenImageDenoise/oidn.h;@(_StockOidnLibrary->'lib/%(Identity).$(_StockOidnVersion).dylib')" />
+        <_StockOidnExtractedFile Include="@(_StockOidnArchiveMember->'$(IntermediateOutputPath)stock-oidn/%(Identity)')" />
+        <BindingHeader Include="$(IntermediateOutputPath)stock-oidn/include/OpenImageDenoise/oidn.h" IncludeDirectory="$(IntermediateOutputPath)stock-oidn/include/OpenImageDenoise" MethodClassName="StockOidnApi" LibraryPath="libOpenImageDenoise.2.dylib" Bundled="false" />
+        <BundleResource Include="@(_StockOidnExtractedFile->WithMetadataValue('Extension', '.dylib'))" LogicalName="stock-oidn/lib/%(Filename)%(Extension)" />
         <BundleResource Update="$(IntermediateOutputPath)stock-oidn/lib/libOpenImageDenoise.$(_StockOidnVersion).dylib" LogicalName="stock-oidn/lib/libOpenImageDenoise.2.dylib" />
-        <FileWrites Include="@(_StockOidnFile->'$(IntermediateOutputPath)stock-oidn/%(Identity)');@(_StockOidnLibrary->'$(IntermediateOutputPath)stock-oidn/lib/%(Identity).$(_StockOidnVersion).dylib')" />
+        <FileWrites Include="@(_StockOidnExtractedFile)" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="ExtractStockOidn" BeforeTargets="ListBindingInputs;_CollectBundleResources" Condition="'$(TargetPlatformIdentifier)' == 'macOS' and '$(DesignTimeBuild)' != 'true'" DependsOnTargets="FetchFiles" Inputs="$(MSBuildProjectFullPath);$(_FetchedStore)$(_StockOidnSha256)" Outputs="@(_StockOidnFile->'$(IntermediateOutputPath)stock-oidn/%(Identity)');@(_StockOidnLibrary->'$(IntermediateOutputPath)stock-oidn/lib/%(Identity).$(_StockOidnVersion).dylib')">
+    <Target Name="ExtractStockOidn" BeforeTargets="ListBindingInputs;_CollectBundleResources" Condition="'$(TargetPlatformIdentifier)' == 'macOS' and '$(DesignTimeBuild)' != 'true'" DependsOnTargets="FetchFiles"
+        Inputs="$(MSBuildProjectFullPath);$(_StockOidnManifest);$(_FetchedStore)$(_StockOidnSha256)" Outputs="@(_StockOidnExtractedFile)">
         <MakeDir Directories="$(IntermediateOutputPath)stock-oidn" />
-        <Exec Command="tar -xf &quot;$(_FetchedStore)$(_StockOidnSha256)&quot; --strip-components 1 -C &quot;$(IntermediateOutputPath)stock-oidn&quot; @(_StockOidnFile->'$(_StockOidnRelease)/%(Identity)', ' ') @(_StockOidnLibrary->'$(_StockOidnRelease)/lib/%(Identity).$(_StockOidnVersion).dylib', ' ')" />
-        <Touch Files="@(_StockOidnFile->'$(IntermediateOutputPath)stock-oidn/%(Identity)');@(_StockOidnLibrary->'$(IntermediateOutputPath)stock-oidn/lib/%(Identity).$(_StockOidnVersion).dylib')" />
+        <Exec Command="tar -xmf &quot;$(_FetchedStore)$(_StockOidnSha256)&quot; --strip-components 1 -C &quot;$(IntermediateOutputPath)stock-oidn&quot; @(_StockOidnArchiveMember->'$(_StockOidnRelease)/%(Identity)', ' ')" />
     </Target>
 </Project>

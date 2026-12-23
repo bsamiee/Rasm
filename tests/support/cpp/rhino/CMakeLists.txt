@@ -6,6 +6,8 @@ project(rasm-rhino-bench LANGUAGES CXX OBJCXX)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
+# --- [DOCUMENTS]
+
 set(document_headers geometry_kernel.hpp headless_document.hpp library_session.hpp top_view.hpp)
 set_source_files_properties(${document_headers} evaluated_list.hpp PROPERTIES LANGUAGE OBJCXX)
 
@@ -14,10 +16,14 @@ target_sources(rasm-rhino-document-fixture PUBLIC FILE_SET HEADERS BASE_DIRS .. 
 target_link_libraries(rasm-rhino-document-fixture PUBLIC rasm-rhino-abi rhino_sdk_cpp::RhCore Boost::scope)
 target_frameworks(rasm-rhino-document-fixture PUBLIC CoreFoundation)
 
+# --- [SCENES]
+
 add_library(rasm-rhino-scene-fixture INTERFACE)
 target_sources(rasm-rhino-scene-fixture INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES evaluated_list.hpp)
 target_link_libraries(rasm-rhino-scene-fixture INTERFACE rasm-rhino-abi rhino_sdk_cpp::RhCore magic_enum::magic_enum unordered_dense::unordered_dense)
 target_frameworks(rasm-rhino-scene-fixture INTERFACE Foundation)
+
+# --- [RUNNERS]
 
 if(TARGET rasm-test-catch2)
     add_library(rasm-rhino-suite OBJECT geometry_kernel_run.mm)
@@ -42,7 +48,7 @@ if(TARGET rasm-bench AND TARGET rhino_sdk_cpp::OpenImageIO)
     )
 endif()
 
-# --- [FUNCTIONS] ------------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 function(add_rhino_suite)
     add_executable(${PROJECT_NAME} ${ARGN})

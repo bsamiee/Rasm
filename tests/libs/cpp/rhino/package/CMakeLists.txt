@@ -6,6 +6,8 @@ project(rasm-rhino-package-tests LANGUAGES NONE)
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
+# --- [RUNTIME]
+
 set(runtime_option "-Drhino_runtime_link_options=")
 if(TARGET rhino_sdk_cpp::OpenImageIO)
     get_target_property(rpaths rhino_sdk_cpp::Runtime INTERFACE_LINK_OPTIONS)
@@ -30,4 +32,7 @@ foreach(component IN ITEMS RhCore OpenNURBS RhMaterialEditor RhCommon)
     endforeach()
 endforeach()
 list(REMOVE_DUPLICATES host_dependencies)
+
+# --- [CONSUMER]
+
 test_package(rasm-rhino BUILD_OPTIONS "${runtime_option}" "-Drhino_host_dependencies=${host_dependencies}")

@@ -2,61 +2,37 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Geometric modeling over RhinoCommon: construction, booleans, fillets, sweeps, intersections, and repair</Description>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Compiler">
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Compiler">
-        <PackageReference Include="PolySharp" />
-    </ItemGroup>
-
-    <ItemGroup Label="Rhino SDK">
-        <PackageReference Include="RhinoCommon" />
-    </ItemGroup>
-
-    <ItemGroup Label="Functional Programming">
+    <ItemGroup Label="Packages">
+        <PackageReference Include="HyperJet" />
         <PackageReference Include="LanguageExt.Core" />
-    </ItemGroup>
-
-    <ItemGroup Label="Domain Modeling">
+        <PackageReference Include="MathNet.Numerics" />
+        <PackageReference Include="NetTopologySuite" />
+        <PackageReference Include="NodaTime" />
+        <PackageReference Include="PolySharp" />
         <PackageReference Include="PolyType" />
+        <PackageReference Include="QuikGraph" />
+        <PackageReference Include="RhinoCommon" />
+        <PackageReference Include="SuperLinq" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
     </ItemGroup>
 
-    <ItemGroup Label="Time">
-        <PackageReference Include="NodaTime" />
-    </ItemGroup>
-
-    <ItemGroup Label="Mathematics">
-        <PackageReference Include="HyperJet" />
-        <PackageReference Include="MathNet.Numerics" />
-    </ItemGroup>
-
-    <ItemGroup Label="Algorithms and Data Structures">
-        <PackageReference Include="QuikGraph" />
-        <PackageReference Include="SuperLinq" />
-    </ItemGroup>
-
-    <ItemGroup Label="Geospatial">
-        <PackageReference Include="NetTopologySuite" />
-    </ItemGroup>
-
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
-        <ProjectReference Include="../../mathematics/Rasm.Geometry/Rasm.Geometry.csproj" />
+    <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
-        <ProjectReference Include="../../ui/Rasm.Skia/Rasm.Skia.csproj" />
+        <ProjectReference Include="../../mathematics/Rasm.Geometry/Rasm.Geometry.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
+        <ProjectReference Include="../../ui/Rasm.Skia/Rasm.Skia.csproj" />
+        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 
-    <ItemGroup Label="Native Library">
+    <ItemGroup Label="Bindings">
         <BindingHeader Include="$(RhinoInterface)modeling/**/*.h" MethodClassName="ModelingNative" Using="Rasm.RhinoCommon.Documents" />
     </ItemGroup>
 </Project>

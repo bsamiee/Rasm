@@ -2,18 +2,15 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Stack-safe cancellable LanguageExt IO traversals, folds, and resource release combinators with QuikGraph components, cycles, layers, shortest paths, and bounded reachability</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Functional Programming">
+    <ItemGroup>
         <PackageReference Include="LanguageExt.Core" />
-    </ItemGroup>
-
-    <ItemGroup Label="Algorithms and Data Structures">
         <PackageReference Include="QuikGraph" />
     </ItemGroup>
 </Project>

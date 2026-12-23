@@ -3,7 +3,7 @@ cmake_policy(VERSION 4.5)
 
 # --- [TOOLCHAIN] ------------------------------------------------------------------------
 
-# --- [COMPILERS]
+# --- [COMPILER_TOOLS]
 
 block(SCOPE_FOR VARIABLES PROPAGATE CMAKE_C_COMPILER CMAKE_CXX_COMPILER CMAKE_AR CMAKE_RANLIB)
     function(resolve_stable_tool out_var driver tool)
@@ -38,29 +38,28 @@ block(SCOPE_FOR VARIABLES PROPAGATE CMAKE_C_COMPILER CMAKE_CXX_COMPILER CMAKE_AR
     endforeach()
 endblock()
 
-# --- [RUNTIME_FLAGS]
+# --- [RUNTIME_SELECTION]
 
 if(DEFINED CMAKE_SYSTEM_NAME AND CMAKE_SYSTEM_NAME)
-    set(llvm_target_system "${CMAKE_SYSTEM_NAME}")
+    set(toolchain_system "${CMAKE_SYSTEM_NAME}")
 else()
-    set(llvm_target_system "${CMAKE_HOST_SYSTEM_NAME}")
+    set(toolchain_system "${CMAKE_HOST_SYSTEM_NAME}")
 endif()
 if(NOT DEFINED llvm_standard_archives)
     set(llvm_standard_archives libc++experimental.a libc++.a)
     set(llvm_system_libraries -lc++abi)
-    if(NOT llvm_target_system STREQUAL "Darwin")
+    if(NOT toolchain_system STREQUAL "Darwin")
         list(APPEND llvm_standard_archives libc++abi.a)
         set(llvm_system_libraries "")
     endif()
 endif()
-if(llvm_target_system STREQUAL "Linux")
-    set(CMAKE_LINKER_TYPE LLD)
-    if(NOT CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT TOOLCHAIN_LTO)
-        find_program(llvm_mold NAMES mold NO_CACHE)
-        if(llvm_mold)
-            set(CMAKE_LINKER_TYPE MOLD)
-        endif()
-    endif()
+
+# --- [PLATFORM_FLAGS]
+
+if(toolchain_system STREQUAL "Linux" OR (toolchain_system STREQUAL "Darwin" AND NOT "address" IN_LIST TOOLCHAIN_SANITIZERS))
+    set(CMAKE_LINKER_TYPE LLD CACHE STRING "Linker for native targets")
+endif()
+if(toolchain_system STREQUAL "Linux")
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
     string(APPEND CMAKE_CXX_FLAGS_INIT " -stdlib=libc++")
     foreach(language IN ITEMS C CXX)
@@ -74,16 +73,14 @@ if(llvm_target_system STREQUAL "Linux")
             string(APPEND CMAKE_${kind}_LINKER_FLAGS_INIT " --rtlib=compiler-rt --unwindlib=libunwind -static-libgcc -Wl,--exclude-libs,${hidden}")
         endforeach()
     endblock()
-elseif(llvm_target_system STREQUAL "Darwin" AND NOT "address" IN_LIST TOOLCHAIN_SANITIZERS)
-    set(CMAKE_LINKER_TYPE LLD)
 endif()
 
 # --- [STANDARD_LIBRARIES]
 
-if(NOT llvm_target_system STREQUAL "Windows")
+if(NOT toolchain_system STREQUAL "Windows")
     string(APPEND CMAKE_CXX_FLAGS_INIT " -fexperimental-library")
     block(SCOPE_FOR VARIABLES PROPAGATE CMAKE_CXX_STANDARD_LIBRARIES_INIT)
-        if(llvm_target_system STREQUAL "Darwin")
+        if(toolchain_system STREQUAL "Darwin")
             set(loaded "-Wl,-load_hidden,")
         else()
             set(loaded "")
@@ -102,19 +99,6 @@ if(NOT llvm_target_system STREQUAL "Windows")
     endblock()
 endif()
 
-# --- [LIBRARY_HEADERS]
-
-if(llvm_target_system STREQUAL "Darwin")
-    block(SCOPE_FOR VARIABLES PROPAGATE CMAKE_CXX_FLAGS_INIT)
-        execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-resource-dir OUTPUT_VARIABLE resources OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-        cmake_path(SET headers NORMALIZE "${resources}/../../../include/c++/v1")
-        if(NOT EXISTS "${headers}/__config")
-            message(FATAL_ERROR "${CMAKE_CXX_COMPILER} could not locate libc++ headers at ${headers}")
-        endif()
-        string(APPEND CMAKE_CXX_FLAGS_INIT " \"-stdlib++-isystem${headers}\"")
-    endblock()
-endif()
-
-# --- [CLANG_SETTINGS]
+# --- [BASE_TOOLCHAIN]
 
 include("${CMAKE_CURRENT_LIST_DIR}/clang.cmake")

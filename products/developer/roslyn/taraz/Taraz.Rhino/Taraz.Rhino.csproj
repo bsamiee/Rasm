@@ -2,7 +2,7 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Roslyn analyzers and code fixes for wrong results, document ownership, undo, UI dispatch, geometry, and plug-in lifetimes in RhinoCommon, Grasshopper 2, and Eto</Description>
         <PackageTags>roslyn;analyzers;codefixes;bannedapi;rhino;rhinocommon;grasshopper;grasshopper2;eto</PackageTags>
@@ -10,7 +10,7 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Analyzer Dependency">
+    <ItemGroup>
         <ProjectReference Include="../Taraz.CSharp/Taraz.CSharp.csproj" ExcludeAssets="compile;runtime;contentFiles;native" PrivateAssets="none" Private="false" />
     </ItemGroup>
 

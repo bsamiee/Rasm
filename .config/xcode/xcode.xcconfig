@@ -1,45 +1,40 @@
-// --- [XCODE] ---------------------------------------------------------------------------
+// --- [PLATFORM] ------------------------------------------------------------------------
 
-// --- [COMPILATION_CACHE]
+ARCHS = arm64
+MACOSX_DEPLOYMENT_TARGET = 27.0
 
-CLANG_MODULES_PRUNE_AFTER = 172800
+// --- [COMPILATION_CACHE] ---------------------------------------------------------------
+
 CLANG_ENABLE_PREFIX_MAPPING = YES
 CLANG_ENABLE_PROJECT_PREFIX_MAPPING = YES
-COMPILATION_CACHE_CAS_PATH = $(DERIVED_DATA_DIR)/../CAS
+CLANG_MODULES_PRUNE_AFTER = 172800
+COMPILATION_CACHE_CAS_PATH = $(DERIVED_DATA_DIR:dir)CAS
 COMPILATION_CACHE_ENABLE_CACHING = YES
 COMPILATION_CACHE_LIMIT_SIZE = 4G
 SWIFT_ENABLE_PREFIX_MAPPING = YES
 SWIFT_ENABLE_PROJECT_PREFIX_MAPPING = YES
 
-// --- [BUILD]
+// --- [COMPILATION] ---------------------------------------------------------------------
 
 CLANG_DISABLE_CXX_MODULES = NO
 COMPILER_INDEX_STORE_ENABLE = NO
-ENABLE_CODE_COVERAGE = NO
-ENABLE_DEBUG_DYLIB = NO
-SWIFT_TESTING_RUNPATH_xctest = "$(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME)/testing"
-LD_RUNPATH_SEARCH_PATHS = $(inherited) $(SWIFT_TESTING_RUNPATH_$(WRAPPER_EXTENSION))
-LM_SKIP_METADATA_EXTRACTION = YES
-LM_SKIP_METADATA_EXTRACTION[target=WindowControl] = NO
-
-// --- [ARCHITECTURES]
-
-ARCHS = arm64
-
-// --- [OPTIMIZATION]
-
 SWIFT_OPTIMIZATION_LEVEL[config=Release] = -Osize
 
-// --- [DEPLOYMENT]
+// --- [METAL] ---------------------------------------------------------------------------
 
-MACOSX_DEPLOYMENT_TARGET = 27.0
-
-// --- [METAL]
-
-MTL_ENABLE_DEBUG_INFO = NO
 MTL_ENABLE_DEBUG_INFO[config=Debug] = INCLUDE_SOURCE
 MTL_MATH_FP32_FUNCTIONS = UseLanguageDefault
 MTL_MATH_FP32_FUNCTIONS[target=*_Effects] = PRECISE
 MTL_MATH_MODE = UseLanguageDefault
-MTL_OPTIMIZATION_LEVEL = default
 MTL_OPTIMIZATION_LEVEL[target=*_Effects] = s
+
+// --- [LINKING] -------------------------------------------------------------------------
+
+ENABLE_DEBUG_DYLIB = NO
+SWIFT_TESTING_RUNPATH_xctest = "$(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME)/testing"
+LD_RUNPATH_SEARCH_PATHS = $(inherited) $(SWIFT_TESTING_RUNPATH_$(WRAPPER_EXTENSION))
+
+// --- [APP_INTENTS] ---------------------------------------------------------------------
+
+LM_SKIP_METADATA_EXTRACTION = YES
+LM_SKIP_METADATA_EXTRACTION[target=WindowControl] = NO

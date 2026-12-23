@@ -2,16 +2,10 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Color-managed image processing in scene-linear light</Description>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Compiler">
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Tables">
         <BlenderColorManagement>https://raw.githubusercontent.com/blender/blender/6bff2767edae535dba25246e8176b774af499870/release/datafiles/colormanagement</BlenderColorManagement>
         <TonyMcMapface>https://raw.githubusercontent.com/h3r2tic/tony-mc-mapface/0f249d366c9e960aa9828818786a6d5900fd85d9</TonyMcMapface>
         <CieDatasets>https://files.cie.co.at/Publications-datasets</CieDatasets>
@@ -19,67 +13,34 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Compiler">
-        <PackageReference Include="PolySharp" />
-    </ItemGroup>
-
-    <ItemGroup Label="Functional Programming">
+    <ItemGroup Label="Packages">
+        <PackageReference Include="BitFaster.Caching" />
+        <PackageReference Include="BitMiracle.LibTiff.NET" />
+        <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Json" />
-    </ItemGroup>
-
-    <ItemGroup Label="Domain Modeling">
-        <PackageReference Include="PolyType" />
-        <PackageReference Include="Thinktecture.Runtime.Extensions" />
-        <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
-    </ItemGroup>
-
-    <ItemGroup Label="Time">
+        <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="NodaTime.Serialization.SystemTextJson" />
-    </ItemGroup>
-
-    <ItemGroup Label="Identifiers and Hashing">
+        <PackageReference Include="PolySharp" />
+        <PackageReference Include="PolyType" />
+        <PackageReference Include="Sep" />
+        <PackageReference Include="SixLabors.ImageSharp" />
         <PackageReference Include="System.IO.Hashing" />
-    </ItemGroup>
-
-    <ItemGroup Label="Memory and Concurrency">
-        <PackageReference Include="CommunityToolkit.HighPerformance" />
-    </ItemGroup>
-
-    <ItemGroup Label="Quantities">
+        <PackageReference Include="System.Numerics.Tensors" />
+        <PackageReference Include="Thinktecture.Runtime.Extensions" />
+        <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
+        <PackageReference Include="TinyEXR.NET" />
         <PackageReference Include="UnitsNet" />
         <PackageReference Include="UnitsNet.Serialization.SystemTextJson" />
-    </ItemGroup>
-
-    <ItemGroup Label="Mathematics">
-        <PackageReference Include="MathNet.Numerics" />
-        <PackageReference Include="System.Numerics.Tensors" />
-    </ItemGroup>
-
-    <ItemGroup Label="Algorithms and Data Structures">
-        <PackageReference Include="BitFaster.Caching" />
-    </ItemGroup>
-
-    <ItemGroup Label="Color">
         <PackageReference Include="Wacton.Unicolour" />
         <PackageReference Include="Wacton.Unicolour.Datasets" />
     </ItemGroup>
 
-    <ItemGroup Label="Imaging">
-        <PackageReference Include="BitMiracle.LibTiff.NET" />
-        <PackageReference Include="SixLabors.ImageSharp" />
-        <PackageReference Include="TinyEXR.NET" />
-    </ItemGroup>
-
-    <ItemGroup Label="Data Formats">
-        <PackageReference Include="Sep" />
-    </ItemGroup>
-
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+    <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../ui/Rasm.Skia/Rasm.Skia.csproj" />
+        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Bindings">

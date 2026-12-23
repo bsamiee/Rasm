@@ -2,23 +2,21 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Description>BenchmarkDotNet entry point, profiles, diagnosers, deterministic random numbers, and digest validation</Description>
-    </PropertyGroup>
 
-    <PropertyGroup Label="Compiler">
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Benchmark Configuration">
-        <PackageReference Include="BenchmarkDotNet;Perfolizer" />
-        <PackageReference Include="LanguageExt.Core;Thinktecture.Runtime.Extensions" />
-    </ItemGroup>
-
-    <ItemGroup Label="Runtime Diagnostics">
-        <PackageReference Include="Microsoft.Diagnostics.NETCore.Client;Microsoft.Diagnostics.Tracing.TraceEvent" />
+    <ItemGroup>
+        <PackageReference Include="BenchmarkDotNet" />
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="Microsoft.Diagnostics.NETCore.Client" />
+        <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" />
+        <PackageReference Include="Perfolizer" />
         <PackageReference Include="System.IO.Hashing" />
+        <PackageReference Include="Thinktecture.Runtime.Extensions" />
     </ItemGroup>
 </Project>

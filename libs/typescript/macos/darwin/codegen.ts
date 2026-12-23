@@ -3,24 +3,22 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { run } from '@rasm/process/child/run';
 import { Config, Effect, FileSystem, Path, Record, Schema, String, Unify } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const FRAMEWORKS = ['CoreFoundation', 'CoreGraphics', 'IOKit', 'Security'] as const;
-const HARDENING_FLAGS = ['-std=c++26', '-fno-exceptions', '-ftrap-function=abort', '-fstrict-flex-arrays=3', '-fstack-protector-strong'] as const;
+const HARDENING_FLAGS = ['-std=c++2d', '-fno-exceptions', '-ftrap-function=abort', '-fstrict-flex-arrays=3', '-fstack-protector-strong'] as const;
 const WARNING_FLAGS = ['-Weverything', '-Wno-c++98-compat-pedantic', '-Wno-pre-c23-compat', '-Wno-padded', '-Wno-switch-default', '-Wno-nullability-extension', '-Werror'] as const;
 const SANITIZED = { env: Record.fromIterableWith(['CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS', 'CPATH', 'CPLUS_INCLUDE_PATH', 'SDKROOT'], (name) => [name, undefined] as const) };
 const INHERITED = { ...SANITIZED, stdout: 'inherit', stderr: 'inherit' } as const;
 const ABI_FILES = ['darwin_exports.h', 'module.modulemap', 'ABI.md'] as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeCompileCommands = Schema.encodeEffect(Schema.Struct({ directory: Schema.String, file: Schema.String, arguments: Schema.Array(Schema.String) }).pipe(Schema.Array, Schema.fromJsonString));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const xcrun = (args: readonly string[]) => run(['xcrun', '--sdk', 'macosx', ...args], SANITIZED).pipe(Effect.map((ran) => String.trim(ran.stdout)));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 runMain(
     Effect.gen(function* () {

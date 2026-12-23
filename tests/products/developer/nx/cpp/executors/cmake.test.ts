@@ -4,12 +4,12 @@ import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
 import { describe, expect } from 'vitest';
 import { test } from '#/configured-tree';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const TREE = { 'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\nadd_subdirectory(core)\n', 'core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(core STATIC core.cpp)\nadd_library(extra STATIC core.cpp)\n', 'core/core.cpp': 'int *none() { return 0; }\n' };
 const LAUNCHER = 'clang-tidy;--checks=-*,modernize-use-nullptr;--warnings-as-errors=-*';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('cmake executor', () => {
     test.for([
@@ -30,7 +30,7 @@ describe('cmake executor', () => {
         const fixing = { CMAKE_CXX_CLANG_TIDY: LAUNCHER, CMAKE_CXX_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/fix/fixes' };
         const files = { ...TREE, 'core/CMakeLists.txt': 'project(core LANGUAGES C CXX)\nadd_library(core STATIC core.cpp none.c)\n', 'core/none.c': 'int *none_of_c(void) { return 0; }\n' };
         const graph = await configured(files, { presets: { fix: fixing } });
-        await configured({}, { presets: { fix: { ...fixing, CMAKE_C_CLANG_TIDY: `${LAUNCHER};--extra-arg=-std=c23`, CMAKE_C_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/fix/fixes-c' } } });
+        await configured({}, { presets: { fix: { ...fixing, CMAKE_C_CLANG_TIDY: `${LAUNCHER};--extra-arg=-std=c2y`, CMAKE_C_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/fix/fixes-c' } } });
 
         const { success } = await workspace.execute(runCmake, { graph, project: 'core', target: 'fix' });
 

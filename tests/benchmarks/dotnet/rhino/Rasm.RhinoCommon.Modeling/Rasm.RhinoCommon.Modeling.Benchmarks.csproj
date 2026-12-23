@@ -2,17 +2,17 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Description>Topology graphs, wall openings, scan normals, deformation, spatial queries, sections, and mesh generation in Rhino</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Mathematics">
+    <ItemGroup Label="Packages">
         <PackageReference Include="HyperJet" />
     </ItemGroup>
 
-    <ItemGroup Label="Workspace Projects">
+    <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../libs/dotnet/mathematics/Rasm.Geometry/Rasm.Geometry.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.csproj" />
     </ItemGroup>

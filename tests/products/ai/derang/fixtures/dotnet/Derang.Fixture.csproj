@@ -2,23 +2,19 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Description>Debuggee of the derang suites, printing an endless count or, with --paced, one count per line of standard input</Description>
-    </PropertyGroup>
 
-    <PropertyGroup Label="Target Framework">
         <TargetFramework>$(ToolTargetFramework)</TargetFramework>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Debuggee">
         <OutputType>Exe</OutputType>
+
         <DebugSymbols>true</DebugSymbols>
         <Optimize>false</Optimize>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Algorithms and Data Structures">
+    <ItemGroup>
         <PackageReference Include="SuperLinq" />
     </ItemGroup>
 </Project>

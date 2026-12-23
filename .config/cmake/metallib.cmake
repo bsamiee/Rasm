@@ -10,6 +10,9 @@ function(target_metallib target)
     if(NOT TARGET ${target})
         message(FATAL_ERROR "target_metallib(${target}) requires an existing consuming target")
     endif()
+
+    # --- [INPUTS]
+
     if(NOT library_SOURCES)
         foreach(provider IN LISTS library_INCLUDE_TARGETS)
             get_property(kernels TARGET ${provider} PROPERTY SOURCE_SET_kernels)
@@ -30,6 +33,8 @@ function(target_metallib target)
     endforeach()
     list(REMOVE_DUPLICATES include_directories)
     list(TRANSFORM include_directories PREPEND "-I" OUTPUT_VARIABLE include_flags)
+
+    # --- [COMPILER]
 
     find_program(xcrun xcrun REQUIRED)
     set(sdk "${CMAKE_OSX_SYSROOT}")
@@ -54,6 +59,9 @@ function(target_metallib target)
         ${library_OPTIONS}
         "$<${debug_info}:-gline-tables-only>"
     )
+
+    # --- [COMPILATION]
+
     set(metallib ${target}-metallib)
     get_property(runtime TARGET ${target} PROPERTY RUNTIME_OUTPUT_DIRECTORY)
     if(NOT runtime)
@@ -88,6 +96,8 @@ function(target_metallib target)
         list(APPEND units "${unit}")
         list(APPEND air_files "${air}")
     endforeach()
+
+    # --- [LINKING]
 
     set(link_inputs "${intermediates}.link")
     set(metal_link ${metal_target} ${air_files} -o "${output}")

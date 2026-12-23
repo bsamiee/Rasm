@@ -3,12 +3,9 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Description>Generates Rhino plug-in and skin entry points, Grasshopper registrations and isolated assembly loaders.</Description>
-        <IsPackable>false</IsPackable> <!-- Rasm.RhinoCommon packs this generator under analyzers/dotnet/cs -->
-    </PropertyGroup>
-
-    <PropertyGroup Label="Rhino Host">
-        <RhinoHost>false</RhinoHost> <!-- Loads into the compiler, never into Rhino -->
+        <IsPackable>false</IsPackable> <!-- Rasm.RhinoCommon packs the generator under analyzers/dotnet/cs -->
+        <RhinoHost>false</RhinoHost> <!-- The generator resolves Rhino symbols from the consuming compilation -->
     </PropertyGroup>
 </Project>

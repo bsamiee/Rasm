@@ -2,43 +2,29 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Blob and staged-set storage of Rasm.Storage on S3, R2, SeaweedFS, and RustFS buckets</Description>
-    </PropertyGroup>
+        <Description>Rasm.Storage backend for objects on Amazon S3, Cloudflare R2, SeaweedFS, and RustFS, with staged publication on buckets that support conditional reads, writes, and deletes</Description>
 
-    <PropertyGroup Label="Target Framework">
         <TargetFramework />
         <TargetFrameworks>$(RepoTargetFramework);$(ToolTargetFramework)</TargetFrameworks>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Compiler">
+    <ItemGroup Label="Packages">
+        <PackageReference Include="AWSSDK.Core" />
+        <PackageReference Include="AWSSDK.S3" />
+        <PackageReference Include="CommunityToolkit.HighPerformance" />
+        <PackageReference Include="DotNext.IO" />
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="NodaTime" />
         <PackageReference Include="PolySharp" />
     </ItemGroup>
 
-    <ItemGroup Label="Functional Programming">
-        <PackageReference Include="LanguageExt.Core" />
-    </ItemGroup>
-
-    <ItemGroup Label="Time">
-        <PackageReference Include="NodaTime" />
-    </ItemGroup>
-
-    <ItemGroup Label="Memory and Concurrency">
-        <PackageReference Include="CommunityToolkit.HighPerformance" />
-        <PackageReference Include="DotNext.IO" />
-    </ItemGroup>
-
-    <ItemGroup Label="Data Storage">
-        <PackageReference Include="AWSSDK.Core" />
-        <PackageReference Include="AWSSDK.S3" />
-    </ItemGroup>
-
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+    <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../Rasm.Storage/Rasm.Storage.csproj" />
+        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 </Project>

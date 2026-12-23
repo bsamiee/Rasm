@@ -2,29 +2,84 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>RhinoCommon as typed effects, with plug-ins declared as data</Description>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Compiler">
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Package Files">
         <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackPlugInShells</TargetsForTfmSpecificContentInPackage>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Compiler">
+    <ItemGroup Label="Packages">
+        <PackageReference Include="BitFaster.Caching" />
+        <PackageReference Include="CommunityToolkit.HighPerformance" />
+        <PackageReference Include="ini-parser-netstandard" />
         <PackageReference Include="Krafs.Publicizer" ExcludeAssets="contentFiles" PrivateAssets="all" /> <!-- Its attribute source fails the workspace style rules, so the compiled attribute of UltimateOrb stands in -->
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="LanguageExt.Streaming" />
+        <PackageReference Include="MathNet.Numerics" />
+        <PackageReference Include="Microsoft.Extensions.Configuration" />
+        <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" />
+        <PackageReference Include="Microsoft.Extensions.Configuration.EnvironmentVariables" />
+        <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+        <PackageReference Include="Microsoft.Extensions.Logging" />
+        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
+        <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
+        <PackageReference Include="NodaTime" />
+        <PackageReference Include="OpenTelemetry" />
+        <PackageReference Include="OpenTelemetry.Api.ProviderBuilderExtensions" />
+        <PackageReference Include="OpenTelemetry.Resources.OperatingSystem" />
+        <PackageReference Include="OpenTelemetry.Resources.Process" />
+        <PackageReference Include="OpenTelemetry.Resources.ProcessRuntime" />
         <PackageReference Include="PolySharp" />
+        <PackageReference Include="PolyType" />
+        <PackageReference Include="QuikGraph" />
+        <PackageReference Include="RhinoCommon" />
+        <PackageReference Include="Riok.Mapperly" />
+        <PackageReference Include="SkiaSharp" />
+        <PackageReference Include="SuperLinq" />
+        <PackageReference Include="System.IO.Hashing" />
+        <PackageReference Include="Thinktecture.Runtime.Extensions" />
+        <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
         <PackageReference Include="UltimateOrb.Private.IgnoresAccessChecksTo" PrivateAssets="compile" /> <!-- The attribute on this assembly loads its type at run time, and consumers compile against none of it -->
+        <PackageReference Include="UnitsNet" />
+        <PackageReference Include="UUIDNext" />
+        <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>
 
-    <ItemGroup Label="Rhino SDK">
-        <PackageReference Include="RhinoCommon" />
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
+        <ProjectReference Include="../../ui/Rasm.Eto/Rasm.Eto.csproj" />
+        <ProjectReference Include="../../graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
+        <ProjectReference Include="../../graphics/Rasm.Metal/Rasm.Metal.csproj" />
+        <ProjectReference Include="../Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
+        <ProjectReference Include="../Rasm.RhinoCommon.Shells/Rasm.RhinoCommon.Shells.csproj" ReferenceOutputAssembly="false" OutputItemType="PlugInShellGenerator" PrivateAssets="all" />
+        <ProjectReference Include="../../ui/Rasm.Skia/Rasm.Skia.csproj" />
+        <ProjectReference Include="../../data/Rasm.Storage/Rasm.Storage.csproj" />
+        <ProjectReference Include="../../observability/Rasm.Telemetry/Rasm.Telemetry.csproj" />
+        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Bindings">
+        <BindingHeader Include="$(RhinoInterface)render/**/*.h;$(RhinoInterface)viewport/**/*.h;$(RhinoInterface)interactive/**/*.h;$(RhinoInterface)session/display.h"
+            MethodClassName="HostNative" Using="Rasm.RhinoCommon.Documents" />
+        <BindingRemap Include="DimensionStyle.AngleDisplayFormat" Declaration="rhino_angle_format" Namespace="Rhino.DocObjects" />
+        <BindingRemap Include="DimensionStyle.ArrowType" Declaration="rhino_arrow_type" Namespace="Rhino.DocObjects" />
+        <BindingRemap Include="DisplayPipelineAttributes.LightingSchema" Declaration="rhino_lighting_schema" Namespace="Rhino.Display" />
+        <BindingRemap Include="Font.FontStretch" Declaration="rhino_font_stretch" Namespace="Rhino.DocObjects" />
+        <BindingRemap Include="Font.FontStyle" Declaration="rhino_font_style" Namespace="Rhino.DocObjects" />
+        <BindingRemap Include="Font.FontWeight" Declaration="rhino_font_weight" Namespace="Rhino.DocObjects" />
+        <BindingRemap Include="GumballMode;GumballScaleMode" Namespace="Rhino.UI.Gumball" />
+        <BindingRemap Include="PickStyle;PickMode" Namespace="Rhino.Input.Custom" />
+        <BindingRemap Include="PointStyle;GradientType" Namespace="Rhino.Display" />
+        <BindingRemap Include="TextHorizontalAlignment;TextVerticalAlignment;ActiveSpace" Namespace="Rhino.DocObjects" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino Icons">
+        <RhinoIcon Include="icons/*.svg" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino SDK Internals">
@@ -47,115 +102,6 @@
         <Publicize Include="RhinoCommon:Rhino.RhinoApp.remove_SettingsSaved" />
         <Publicize Include="RhinoCommon:Rhino.Runtime.CloudHostUtils.IsStartupDenied" />
         <Publicize Include="RhinoCommon:Rhino.SettingValue" />
-    </ItemGroup>
-
-    <ItemGroup Label="Platform References">
-        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
-    </ItemGroup>
-
-    <ItemGroup Label="Functional Programming">
-        <PackageReference Include="LanguageExt.Core" />
-        <PackageReference Include="LanguageExt.Streaming" />
-    </ItemGroup>
-
-    <ItemGroup Label="Domain Modeling">
-        <PackageReference Include="PolyType" />
-        <PackageReference Include="Riok.Mapperly" />
-        <PackageReference Include="Thinktecture.Runtime.Extensions" />
-        <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
-    </ItemGroup>
-
-    <ItemGroup Label="Time">
-        <PackageReference Include="NodaTime" />
-    </ItemGroup>
-
-    <ItemGroup Label="Identifiers and Hashing">
-        <PackageReference Include="System.IO.Hashing" />
-        <PackageReference Include="UUIDNext" />
-    </ItemGroup>
-
-    <ItemGroup Label="Memory and Concurrency">
-        <PackageReference Include="CommunityToolkit.HighPerformance" />
-        <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
-    </ItemGroup>
-
-    <ItemGroup Label="Quantities">
-        <PackageReference Include="UnitsNet" />
-    </ItemGroup>
-
-    <ItemGroup Label="Mathematics">
-        <PackageReference Include="MathNet.Numerics" />
-    </ItemGroup>
-
-    <ItemGroup Label="Algorithms and Data Structures">
-        <PackageReference Include="BitFaster.Caching" />
-        <PackageReference Include="QuikGraph" />
-        <PackageReference Include="SuperLinq" />
-    </ItemGroup>
-
-    <ItemGroup Label="Color">
-        <PackageReference Include="Wacton.Unicolour" />
-    </ItemGroup>
-
-    <ItemGroup Label="Parsing">
-        <PackageReference Include="ini-parser-netstandard" />
-    </ItemGroup>
-
-    <ItemGroup Label="Observability">
-        <PackageReference Include="OpenTelemetry" />
-        <PackageReference Include="OpenTelemetry.Api.ProviderBuilderExtensions" />
-        <PackageReference Include="OpenTelemetry.Resources.OperatingSystem" />
-        <PackageReference Include="OpenTelemetry.Resources.Process" />
-        <PackageReference Include="OpenTelemetry.Resources.ProcessRuntime" />
-    </ItemGroup>
-
-    <ItemGroup Label="Application Hosting">
-        <PackageReference Include="Microsoft.Extensions.Configuration" />
-        <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" />
-        <PackageReference Include="Microsoft.Extensions.Configuration.EnvironmentVariables" />
-        <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
-        <PackageReference Include="Microsoft.Extensions.Logging" />
-        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
-    </ItemGroup>
-
-    <ItemGroup Label="User Interface">
-        <PackageReference Include="SkiaSharp" />
-    </ItemGroup>
-
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
-        <ProjectReference Include="../../data/Rasm.Storage/Rasm.Storage.csproj" />
-        <ProjectReference Include="../../drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
-        <ProjectReference Include="../../graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
-        <ProjectReference Include="../../graphics/Rasm.Metal/Rasm.Metal.csproj" />
-        <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
-        <ProjectReference Include="../../observability/Rasm.Telemetry/Rasm.Telemetry.csproj" />
-        <ProjectReference Include="../../ui/Rasm.Eto/Rasm.Eto.csproj" />
-        <ProjectReference Include="../../ui/Rasm.Skia/Rasm.Skia.csproj" />
-        <ProjectReference Include="../Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
-    </ItemGroup>
-
-    <ItemGroup Label="Plug-In Shells">
-        <ProjectReference Include="../Rasm.RhinoCommon.Shells/Rasm.RhinoCommon.Shells.csproj" ReferenceOutputAssembly="false" OutputItemType="PlugInShellGenerator" PrivateAssets="all" />
-    </ItemGroup>
-
-    <ItemGroup Label="Native Library">
-        <BindingHeader Include="$(RhinoInterface)render/**/*.h;$(RhinoInterface)viewport/**/*.h;$(RhinoInterface)interactive/**/*.h;$(RhinoInterface)session/display.h"
-            MethodClassName="HostNative" Using="Rasm.RhinoCommon.Documents" />
-        <BindingRemap Include="PickStyle;PickMode" Namespace="Rhino.Input.Custom" />
-        <BindingRemap Include="TextHorizontalAlignment;TextVerticalAlignment;ActiveSpace" Namespace="Rhino.DocObjects" />
-        <BindingRemap Include="PointStyle;GradientType" Namespace="Rhino.Display" />
-        <BindingRemap Include="GumballMode;GumballScaleMode" Namespace="Rhino.UI.Gumball" />
-        <BindingRemap Include="DimensionStyle.ArrowType" Declaration="rhino_arrow_type" Namespace="Rhino.DocObjects" />
-        <BindingRemap Include="DimensionStyle.AngleDisplayFormat" Declaration="rhino_angle_format" Namespace="Rhino.DocObjects" />
-        <BindingRemap Include="Font.FontWeight" Declaration="rhino_font_weight" Namespace="Rhino.DocObjects" />
-        <BindingRemap Include="Font.FontStyle" Declaration="rhino_font_style" Namespace="Rhino.DocObjects" />
-        <BindingRemap Include="Font.FontStretch" Declaration="rhino_font_stretch" Namespace="Rhino.DocObjects" />
-        <BindingRemap Include="DisplayPipelineAttributes.LightingSchema" Declaration="rhino_lighting_schema" Namespace="Rhino.Display" />
-    </ItemGroup>
-
-    <ItemGroup Label="Rhino Icons">
-        <RhinoIcon Include="icons/*.svg" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->

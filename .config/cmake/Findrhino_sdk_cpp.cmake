@@ -1,23 +1,36 @@
 cmake_diagnostic(SET CMD_UNINITIALIZED SEND_ERROR)
 
-# --- [RESULTS] --------------------------------------------------------------------------
+# --- [DISCOVERY] ------------------------------------------------------------------------
+
+# --- [HEADERS]
 
 find_path(rhino_sdk_cpp_INCLUDE_DIR NAMES rhinoSdk.h PATHS ENV RHINO_SDK_CPP_ROOT PATH_SUFFIXES inc NO_DEFAULT_PATH NO_CACHE)
 find_path(rhino_sdk_cpp_OpenNURBS_INCLUDE_DIR NAMES opennurbs.h PATHS ENV RHINO_SDK_CPP_ROOT PATH_SUFFIXES openNURBS NO_DEFAULT_PATH NO_CACHE)
-find_file(rhino_sdk_cpp_VERSION_HEADER NAMES Version.h PATHS ENV RHINO_SDK_CPP_ROOT NO_DEFAULT_PATH NO_CACHE)
+
+# --- [LIBRARIES]
+
 foreach(library IN ITEMS RhCore OpenNURBS RhMaterialEditor RhCommon)
     find_file(rhino_sdk_cpp_${library}_IMPLIB NAMES ${library}.tbd PATHS ENV RHINO_SDK_CPP_ROOT PATH_SUFFIXES lib NO_DEFAULT_PATH NO_CACHE)
 endforeach()
+
+# --- [SETTINGS]
+
 foreach(settings IN ITEMS Base Debug Release)
     find_file(rhino_sdk_cpp_${settings}_XCCONFIG NAMES ${settings}.xcconfig PATHS ENV RHINO_SDK_CPP_ROOT PATH_SUFFIXES XCConfig NO_DEFAULT_PATH NO_CACHE)
 endforeach()
+
+# --- [VERSION]
+
+find_file(rhino_sdk_cpp_VERSION_HEADER NAMES Version.h PATHS ENV RHINO_SDK_CPP_ROOT NO_DEFAULT_PATH NO_CACHE)
 set(rhino_sdk_cpp_VERSION "")
 if(rhino_sdk_cpp_VERSION_HEADER)
     file(STRINGS "${rhino_sdk_cpp_VERSION_HEADER}" rhino_sdk_cpp_VERSION REGEX "^#define VERSION_WITH_PERIODS ")
     string(REGEX REPLACE "^#define VERSION_WITH_PERIODS +" "" rhino_sdk_cpp_VERSION "${rhino_sdk_cpp_VERSION}")
 endif()
 
-# --- [RUNTIME] --------------------------------------------------------------------------
+# --- [RUNTIME_DISCOVERY] ----------------------------------------------------------------
+
+# --- [COMPATIBILITY]
 
 function(rhino_sdk_cpp_validate_runtime valid contents)
     foreach(framework IN ITEMS RhCore OpenNURBS RhMaterialEditor RhCommon)
@@ -30,6 +43,8 @@ function(rhino_sdk_cpp_validate_runtime valid contents)
         set(${valid} FALSE PARENT_SCOPE)
     endif()
 endfunction()
+
+# --- [DISCOVERY]
 
 set(rhino_sdk_cpp_Runtime_FOUND FALSE)
 if(CMAKE_HOST_APPLE AND rhino_sdk_cpp_VERSION AND "Runtime" IN_LIST rhino_sdk_cpp_FIND_COMPONENTS)
@@ -56,6 +71,8 @@ if(CMAKE_HOST_APPLE AND rhino_sdk_cpp_VERSION AND "Runtime" IN_LIST rhino_sdk_cp
     endif()
 endif()
 
+# --- [COMPONENTS] -----------------------------------------------------------------------
+
 include(FindPackageHandleStandardArgs)
 find_package_handle_standard_args(
     rhino_sdk_cpp
@@ -77,6 +94,8 @@ find_package_handle_standard_args(
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
+# --- [RUNTIME]
+
 if(rhino_sdk_cpp_FOUND AND rhino_sdk_cpp_Runtime_FOUND AND NOT TARGET rhino_sdk_cpp::Runtime)
     set(frameworks "${rhino_sdk_cpp_Runtime_CONTENTS}/Frameworks")
     set(image_io "${frameworks}/libOpenImageIORH.dylib")
@@ -87,6 +106,8 @@ if(rhino_sdk_cpp_FOUND AND rhino_sdk_cpp_Runtime_FOUND AND NOT TARGET rhino_sdk_
     target_link_options(rhino_sdk_cpp::OpenImageIO INTERFACE "LINKER:-needed_library,${image_io}")
     set_property(TARGET rhino_sdk_cpp::OpenImageIO PROPERTY INTERFACE_LINK_DEPENDS "${image_io}")
 endif()
+
+# --- [SDK]
 
 set(rhino_sdk_cpp_PRECOMPILE_HEADERS rhinoSdkStdafxPreamble.h rhinoSdk.h RhRdkHeaders.h rhinoSdkChecks.h)
 if(NOT rhino_sdk_cpp_FOUND OR TARGET rhino_sdk_cpp::RhCore)

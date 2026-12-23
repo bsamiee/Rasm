@@ -2,42 +2,33 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Description>Records, queues, schemas, search, and transactions in SQLite databases</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Functional Programming">
-        <PackageReference Include="LanguageExt.Core" />
-    </ItemGroup>
-
-    <ItemGroup Label="Time">
-        <PackageReference Include="NodaTime" />
-    </ItemGroup>
-
-    <ItemGroup Label="Data Storage">
-        <PackageReference Include="linq2db" />
-        <PackageReference Include="Microsoft.Data.Sqlite.Core" />
-    </ItemGroup>
-
-    <ItemGroup Label="Application Hosting">
+    <ItemGroup Label="Frameworks">
         <FrameworkReference Include="Microsoft.AspNetCore.App" />
     </ItemGroup>
 
-    <ItemGroup Label="Testing">
+    <ItemGroup Label="Packages">
         <PackageReference Include="CsCheck" />
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="linq2db" />
+        <PackageReference Include="Microsoft.Data.Sqlite.Core" />
         <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+        <PackageReference Include="NodaTime" />
     </ItemGroup>
 
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Sqlite/Rasm.Sqlite.csproj" />
+    <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Sqlite/Rasm.Sqlite.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </ItemGroup>
 
-    <ItemGroup Label="Fixtures">
+    <ItemGroup Label="Storage Contracts">
         <Compile Include="../Rasm.Storage/Contracts/*.cs" Link="Contracts/%(Filename)%(Extension)" />
     </ItemGroup>
 </Project>

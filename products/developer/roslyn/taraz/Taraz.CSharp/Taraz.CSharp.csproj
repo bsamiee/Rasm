@@ -2,7 +2,7 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Roslyn analyzers, suppressors, and code fixes for wrong results, lost failures, and leaks in C# over LanguageExt, Thinktecture, Mapperly, NodaTime, SuperLinq, MathNet.Numerics, UnitsNet, HyperJet, QuikGraph, Supercluster.KDTree, SkiaSharp, System.Drawing, CommunityToolkit.HighPerformance, RecyclableMemoryStream, System.Numerics.Tensors, Roslyn, .NET spans and buffers, and Apple AppKit, Foundation, Metal, MetalFX, MetalPerformanceShaders, ModelIO, and CoreGraphics</Description>
         <PackageTags>roslyn;analyzers;suppressors;codefixes;bannedapi;languageext;thinktecture;mapperly;nodatime;superlinq;mathnet;unitsnet;hyperjet;quikgraph;kdtree;skiasharp;drawing;highperformance;recyclablememorystream;tensors;span;appkit;foundation;metal;metalfx;modelio;coregraphics</PackageTags>
@@ -10,11 +10,11 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Analyzer Authoring">
+    <ItemGroup Label="Packages">
         <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="none" />
     </ItemGroup>
 
-    <ItemGroup Label="Test Access">
-        <InternalsVisibleTo Include="Taraz.Tests" /> <!-- One suite tests both packages -->
+    <ItemGroup Label="Friend Assemblies">
+        <InternalsVisibleTo Include="Taraz.Tests" />
     </ItemGroup>
 </Project>

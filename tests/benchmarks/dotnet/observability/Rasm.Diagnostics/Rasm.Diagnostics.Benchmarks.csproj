@@ -2,17 +2,17 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Description>Error diagnostics on traced operations</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Functional Programming">
+    <ItemGroup Label="Packages">
         <PackageReference Include="LanguageExt.Core" />
     </ItemGroup>
 
-    <ItemGroup Label="Workspace Projects">
+    <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
     </ItemGroup>
 </Project>

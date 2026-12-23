@@ -2,92 +2,52 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Post-production from raw render to finished image</Description>
         <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Compiler">
-        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Rhino Plug-In">
         <PlugInId>b5bac151-510d-4dc3-9f2d-14526e39d793</PlugInId>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Rhino Plug-In">
-        <SupportedPlatform Remove="Windows" />
-    </ItemGroup>
-
-    <ItemGroup Label="Compiler">
-        <PackageReference Include="PolySharp" />
-    </ItemGroup>
-
-    <ItemGroup Label="Rhino SDK">
-        <PackageReference Include="RhinoCommon" />
-    </ItemGroup>
-
-    <ItemGroup Label="Platform References">
-        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
-    </ItemGroup>
-
-    <ItemGroup Label="Functional Programming">
+    <ItemGroup Label="Packages">
+        <PackageReference Include="BitFaster.Caching" />
+        <PackageReference Include="Humanizer.Core" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Streaming" />
-    </ItemGroup>
-
-    <ItemGroup Label="Domain Modeling">
+        <PackageReference Include="MathNet.Numerics" />
+        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+        <PackageReference Include="Microsoft.Extensions.Telemetry.Abstractions" /> <!-- Supplies the logging generator that replaces the default one removed by its transitive build targets -->
+        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
+        <PackageReference Include="NodaTime" />
+        <PackageReference Include="PolySharp" />
+        <PackageReference Include="RhinoCommon" />
+        <PackageReference Include="SkiaSharp" />
+        <PackageReference Include="SuperLinq" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
-    </ItemGroup>
-
-    <ItemGroup Label="Time">
-        <PackageReference Include="NodaTime" />
-    </ItemGroup>
-
-
-    <ItemGroup Label="Quantities">
         <PackageReference Include="UnitsNet" />
-    </ItemGroup>
-
-    <ItemGroup Label="Mathematics">
-        <PackageReference Include="MathNet.Numerics" />
-    </ItemGroup>
-
-    <ItemGroup Label="Algorithms and Data Structures">
-        <PackageReference Include="BitFaster.Caching" />
-        <PackageReference Include="SuperLinq" />
-    </ItemGroup>
-
-    <ItemGroup Label="Color">
         <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>
 
-    <ItemGroup Label="Application Hosting">
-        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
-        <PackageReference Include="Microsoft.Extensions.Telemetry.Abstractions" /> <!-- Its build files reach this project through Rasm.Diagnostics and remove the logging generator, so its own generator writes the log methods -->
-    </ItemGroup>
-
-    <ItemGroup Label="User Interface">
-        <PackageReference Include="Humanizer.Core" />
-        <PackageReference Include="SkiaSharp" />
-    </ItemGroup>
-
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../../../libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Sqlite/Rasm.Sqlite.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/system/Rasm.Hosting/Rasm.Hosting.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/system/Rasm.Hosting/Rasm.Hosting.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/observability/Rasm.Telemetry/Rasm.Telemetry.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Sqlite/Rasm.Sqlite.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/observability/Rasm.Telemetry/Rasm.Telemetry.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Platforms">
+        <SupportedPlatform Remove="Windows" />
     </ItemGroup>
 </Project>

@@ -10,8 +10,12 @@ project(rasm-denoising VERSION 0.1.0 DESCRIPTION "OpenImageDenoise and MetalFX n
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
+# --- [DISCOVERY]
+
 find_package(OpenImageDenoise CONFIG REQUIRED GLOBAL)
 include(GNUInstallDirs)
+
+# --- [PATHS]
 
 set(oidn_api OpenImageDenoise::OpenImageDenoise)
 get_target_property(oidn_library ${oidn_api} LOCATION)

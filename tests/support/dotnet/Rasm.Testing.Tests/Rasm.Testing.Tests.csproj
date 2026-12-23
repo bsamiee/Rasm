@@ -2,17 +2,18 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Description>Expectations and fixtures of Rasm.Testing</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Testing">
-        <PackageReference Include="CsCheck;LanguageExt.Core" />
+    <ItemGroup Label="Packages">
+        <PackageReference Include="CsCheck" />
+        <PackageReference Include="LanguageExt.Core" />
     </ItemGroup>
 
-    <ItemGroup Label="Workspace Projects">
+    <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../Rasm.Testing/Rasm.Testing.csproj" />
     </ItemGroup>

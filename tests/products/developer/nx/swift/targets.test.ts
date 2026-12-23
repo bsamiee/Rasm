@@ -16,12 +16,15 @@ import { collectEnabledTaskSyncGeneratorsFromTaskGraph } from 'nx/src/utils/sync
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/xcode-workspace';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Settings = Schema.Struct({ buildSettings: Schema.Struct({ DSTROOT: Schema.String, TARGET_BUILD_DIR: Schema.String, WRAPPER_NAME: Schema.String }) }).pipe(Schema.Array, Schema.fromJsonString);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decodeEntries = Schema.decodeUnknownSync(Schema.Array(executor.Step.Entry));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const it = test
     .extend('graph', { scope: 'file' }, ({ fileWorkspace, xcode, swiftpm, plist }) =>
@@ -57,6 +60,8 @@ const it = test
         onCleanup(() => workspace[Symbol.dispose]());
         return { workspace, graph: await workspace.write(benchmarks).graph(swiftPlugin) };
     });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('targets of SwiftPM products', () => {
     it('signs and versions an executable product named apart from its module by the entitlements and Info.plist that module holds', async ({ graph, fileWorkspace }) => {
@@ -188,7 +193,7 @@ describe('targets of native and shader modules', () => {
             .write({
                 ...swiftpm({
                     'Package.swift':
-                        'let package = Package(name: "Bridge", platforms: [.macOS(.v27)], targets: [.target(name: "Native", path: "Sources/Native", cSettings: [.define("NATIVE"), .unsafeFlags(["-std=c23"])], cxxSettings: [.unsafeFlags(["-std=c++26"])]), .target(name: "StandardCpp"), .systemLibrary(name: "StandaloneABI", path: "Sources/Projection/include")], cLanguageStandard: .c2x, cxxLanguageStandard: .cxx20)\n',
+                        'let package = Package(name: "Bridge", platforms: [.macOS(.v27)], targets: [.target(name: "Native", path: "Sources/Native", cSettings: [.define("NATIVE"), .unsafeFlags(["-std=c2y"])], cxxSettings: [.unsafeFlags(["-std=c++2d"])]), .target(name: "StandardCpp"), .systemLibrary(name: "StandaloneABI", path: "Sources/Projection/include")], cLanguageStandard: .c2x, cxxLanguageStandard: .cxx2b)\n',
                 }),
                 'Sources/Native/include/native.h': 'int native_value(void);\n',
                 'Sources/Native/src/anchor.c': 'typedef int native_anchor;\n',
@@ -207,11 +212,11 @@ describe('targets of native and shader modules', () => {
 
         expect({ flags: checked.flatMap(({ checks = [] }) => checks.map((argv) => argv.slice(argv.indexOf('--') - 1))), success, located: located.map((folders) => folders.map((folder) => folder !== undefined && existsSync(folder))) }).toStrictEqual({
             flags: [
-                ['Sources/Native/src/anchor.c', '--', '-ISources/Native/include', '-DNATIVE', '-std=c23', '-mmacosx-version-min=27.0'],
-                ['Sources/Native/src/bridge.m', '--', '-fobjc-arc', '-fmodules', '-ISources/Native/include', '-DNATIVE', '-std=c23', '-mmacosx-version-min=27.0'],
-                ['Sources/Native/src/bridge.mm', '--', '-fobjc-arc', '-fmodules', '-fno-cxx-modules', '-ISources/Native/include', '-DNATIVE', '-std=c++26', '-mmacosx-version-min=27.0'],
-                ['Sources/Native/include/native.h', '--', '-x', 'c-header', '-ISources/Native/include', '-DNATIVE', '-std=c23', '-mmacosx-version-min=27.0'],
-                expect.arrayContaining(['Sources/StandardCpp/standard.cpp', '-std=c++20']),
+                ['Sources/Native/src/anchor.c', '--', '-ISources/Native/include', '-DNATIVE', '-std=c2y', '-mmacosx-version-min=27.0'],
+                ['Sources/Native/src/bridge.m', '--', '-fobjc-arc', '-fmodules', '-ISources/Native/include', '-DNATIVE', '-std=c2y', '-mmacosx-version-min=27.0'],
+                ['Sources/Native/src/bridge.mm', '--', '-fobjc-arc', '-fmodules', '-fno-cxx-modules', '-ISources/Native/include', '-DNATIVE', '-std=c++2d', '-mmacosx-version-min=27.0'],
+                ['Sources/Native/include/native.h', '--', '-x', 'c-header', '-ISources/Native/include', '-DNATIVE', '-std=c2y', '-mmacosx-version-min=27.0'],
+                expect.arrayContaining(['Sources/StandardCpp/standard.cpp', '-std=c++2b']),
                 expect.arrayContaining(['Sources/StandardCpp/include/standard.h', '-std=c2x']),
                 ['Sources/Projection/include/standalone.h', '--', '-x', 'c-header', '-ISources/Projection/include', '-std=c2x', '-mmacosx-version-min=27.0'],
             ],

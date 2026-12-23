@@ -4,14 +4,17 @@ endif()
 
 project(rasm-rhino-values-tests LANGUAGES CXX)
 
-# --- [TARGETS] --------------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [STATUS]
 
 add_executable(rasm-rhino-status-tests arguments_test.cpp)
 target_link_libraries(rasm-rhino-status-tests PRIVATE rasm-rhino-abi magic_enum::magic_enum)
 catch2_suite(rasm-rhino-status-tests)
 
+# --- [BOUNDARY]
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    enable_language(OBJCXX)
     add_executable(rasm-rhino-boundary-tests boundary_test.mm callbacks_test.mm)
     if(TARGET rasm-rhino-values)
         target_sources(rasm-rhino-boundary-tests PRIVATE $<TARGET_OBJECTS:rasm-rhino-values>)
@@ -23,6 +26,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     target_frameworks(rasm-rhino-boundary-tests PRIVATE Foundation CoreFoundation)
     catch2_suite(rasm-rhino-boundary-tests TIMEOUT 30)
 endif()
+
+# --- [VALUES]
 
 if(TARGET rasm-rhino-values AND TARGET rhino_sdk_cpp::Runtime)
     add_executable(rasm-rhino-values-tests values_test.mm)

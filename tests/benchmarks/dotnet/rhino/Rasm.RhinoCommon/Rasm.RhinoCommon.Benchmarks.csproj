@@ -2,23 +2,23 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Description>Viewport depth readback, widget redraw and drag frames, render channel packing, and scene edits in Rhino</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Memory and Concurrency">
+    <ItemGroup Label="Packages">
         <PackageReference Include="CommunityToolkit.HighPerformance" />
     </ItemGroup>
 
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../../../../libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+    <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 
-    <ItemGroup Label="Viewport Host">
-        <Compile Include="$(RepositoryRoot)tests/support/dotnet/RhinoHost/DisplayBenchHarness.cs" Link="Host/DisplayBenchHarness.cs" />
+    <ItemGroup Label="Display Harness">
+        <Compile Include="$(RepositoryRoot)tests/support/dotnet/RhinoHost/DisplayBenchHarness.cs" Link="Host/%(Filename)%(Extension)" />
     </ItemGroup>
 </Project>

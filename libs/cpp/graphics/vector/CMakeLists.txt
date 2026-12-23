@@ -1,10 +1,12 @@
 project(rasm-vector-shaders VERSION 0.1.0 DESCRIPTION "Quadratic path geometry, ordered tile binning, and vector compositing" LANGUAGES C)
 
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+set(package_dependencies rasm-shading)
+
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_library(rasm-vector-shaders INTERFACE)
-set(package_dependencies rasm-shading)
-target_link_libraries(rasm-vector-shaders INTERFACE ${package_dependencies})
 target_sources(
     rasm-vector-shaders
     INTERFACE
@@ -13,3 +15,4 @@ target_sources(
         FILE_SET msl_headers TYPE HEADERS BASE_DIRS ../.. FILES bezier.h
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap VectorLayout.apinotes
 )
+target_link_libraries(rasm-vector-shaders INTERFACE ${package_dependencies})

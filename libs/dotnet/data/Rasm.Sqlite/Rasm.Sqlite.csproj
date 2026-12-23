@@ -2,51 +2,42 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>SQLite stores for Rasm.Storage operations, with FTS5 and vector search</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Functional Programming">
+    <ItemGroup Label="Packages">
+        <PackageReference Include="HiraokaHyperTools.sqlite-vec"
+            ExcludeAssets="contentFiles;build" /> <!-- The wrapper is unused, and package targets reject executables with PlatformTarget=arm64 -->
         <PackageReference Include="LanguageExt.Core" />
-    </ItemGroup>
-
-    <ItemGroup Label="Domain Modeling">
-        <PackageReference Include="Thinktecture.Runtime.Extensions" />
-    </ItemGroup>
-
-    <ItemGroup Label="Time">
-        <PackageReference Include="NodaTime" />
-    </ItemGroup>
-
-    <ItemGroup Label="Memory and Concurrency">
-        <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
-    </ItemGroup>
-
-    <ItemGroup Label="Data Storage">
-        <PackageReference Include="HiraokaHyperTools.sqlite-vec" ExcludeAssets="contentFiles;build" /> <!-- Its content file compiles a Vector class into each consumer, and its build targets refuse platform targets other than x64 and x86 -->
         <PackageReference Include="linq2db" />
         <PackageReference Include="Microsoft.Data.Sqlite.Core" />
+        <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
+        <PackageReference Include="NodaTime" />
         <PackageReference Include="SQLite" />
         <PackageReference Include="SQLitePCLRaw.core" />
         <PackageReference Include="SQLitePCLRaw.provider.dynamic_cdecl" />
+        <PackageReference Include="Thinktecture.Runtime.Extensions" />
     </ItemGroup>
 
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+    <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../Rasm.Storage/Rasm.Storage.csproj" />
+        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Native Assets" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'win-arm64'">
-        <NativeAsset Include="$(NativeTreeRoot)llvm/vcpkg_installed/llvm/bin/vec0.dll" RuntimeIdentifier="win-arm64" NxImplicitDependency="sqlite-vec" /> <!-- Overlay port sqlite-vec builds vec0 for the one runtime the vec0 package omits -->
+        <NativeAsset Include="$(NativeTreeRoot)llvm/vcpkg_installed/llvm/bin/vec0.dll"
+            RuntimeIdentifier="win-arm64" NxImplicitDependency="sqlite-vec" /> <!-- The vcpkg port supplies vec0 for Windows Arm64 -->
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="StampSqliteWindowsLibrary" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="ResolvePackageAssets;ResolveSqliteWindowsLibrary">
+    <Target Name="StampSqliteWindowsLibrary" BeforeTargets="GetAssemblyAttributes"
+        DependsOnTargets="ResolvePackageAssets;ResolveSqliteWindowsLibrary">
         <ItemGroup>
             <AssemblyMetadata Include="SqliteWindowsLibrary" Value="$(_SqliteWindowsLibrary)" />
         </ItemGroup>

@@ -4,7 +4,7 @@ endif()
 
 project(rasm-rhino-viewport-tests LANGUAGES CXX OBJCXX)
 
-# --- [TARGETS] --------------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 add_rhino_suite(depth_test.mm frames_test.mm views_test.mm)
 target_link_libraries(${PROJECT_NAME} PRIVATE rasm-rhino magic_enum::magic_enum Boost::scope rhino_sdk_cpp::RhCore)

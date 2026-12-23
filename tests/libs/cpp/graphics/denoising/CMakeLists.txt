@@ -4,7 +4,7 @@ endif()
 
 project(rasm-denoising-tests LANGUAGES CXX OBJCXX)
 
-# --- [TARGETS] --------------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 add_executable(${PROJECT_NAME} denoiser_test.mm metalfx_test.mm)
 target_link_libraries(${PROJECT_NAME} PRIVATE rasm-denoising rasm-test-metal OpenImageDenoise::OpenImageDenoise)

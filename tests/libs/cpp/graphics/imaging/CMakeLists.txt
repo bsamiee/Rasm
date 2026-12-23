@@ -4,7 +4,7 @@ endif()
 
 project(rasm-imaging-shader-tests LANGUAGES CXX OBJCXX)
 
-# --- [TARGETS] --------------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 add_executable(
     rasm-imaging-shader-tests

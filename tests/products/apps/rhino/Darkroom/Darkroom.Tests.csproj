@@ -2,55 +2,38 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Description>Looks, pictures, queues, output, and panels of the Darkroom plug-in inside the installed Rhino</Description>
-    </PropertyGroup>
 
-    <PropertyGroup Label="Target Framework">
-        <TargetFrameworks>$(RepoTargetFramework)</TargetFrameworks> <!-- Darkroom loads into Rhino for Mac alone -->
+        <TargetFrameworks>$(RepoTargetFramework)</TargetFrameworks>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Host">
-        <SupportedPlatform Remove="Windows" />
-    </ItemGroup>
-
-    <ItemGroup Label="Time">
-        <PackageReference Include="NodaTime" />
-    </ItemGroup>
-
-    <ItemGroup Label="Memory and Concurrency">
+    <ItemGroup Label="Packages">
         <PackageReference Include="CommunityToolkit.HighPerformance" />
-    </ItemGroup>
-
-    <ItemGroup Label="Imaging">
+        <PackageReference Include="CsCheck" />
+        <PackageReference Include="NodaTime" />
+        <PackageReference Include="SkiaSharp" />
         <PackageReference Include="TinyEXR.NET" />
     </ItemGroup>
 
-    <ItemGroup Label="User Interface">
-        <PackageReference Include="SkiaSharp" />
-    </ItemGroup>
-
-    <ItemGroup Label="Testing">
-        <PackageReference Include="CsCheck" />
-    </ItemGroup>
-
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../../../../../products/apps/rhino/Darkroom/Darkroom.csproj" ReferenceOutputAssembly="false" OutputItemType="RhinoPlugIn" Private="false" ResolvePlugInBody="true" />
+        <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Platforms">
+        <SupportedPlatform Remove="Windows" />
     </ItemGroup>
 
     <ItemGroup Label="Fixtures">
-        <Compile Include="../../../../support/dotnet/Imaging/EffectSamples.cs" Link="EffectSamples.cs" />
-    </ItemGroup>
-
-    <ItemGroup Label="Rhino Plug-In">
-        <ProjectReference Include="../../../../../products/apps/rhino/Darkroom/Darkroom.csproj" ReferenceOutputAssembly="false" OutputItemType="RhinoPlugIn" Private="false" ResolvePlugInBody="true" />
+        <Compile Include="../../../../support/dotnet/Imaging/EffectSamples.cs" />
     </ItemGroup>
 </Project>

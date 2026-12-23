@@ -4,7 +4,7 @@ endif()
 
 project(rasm-rhino-document-tests LANGUAGES CXX OBJCXX)
 
-# --- [TARGETS] --------------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 add_rhino_suite(
     annotation_test.mm

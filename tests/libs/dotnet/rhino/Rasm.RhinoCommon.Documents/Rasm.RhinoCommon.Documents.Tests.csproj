@@ -2,34 +2,29 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Description>Rasm.RhinoCommon.Documents annotations, blocks, edits, events, files, objects, and tables inside the installed Rhino</Description>
-    </PropertyGroup>
 
-    <PropertyGroup Label="Rhino Host">
         <IncludeRhinoHostTests>true</IncludeRhinoHostTests>
         <IncludeRhinoPythonEngine>true</IncludeRhinoPythonEngine>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Time">
+    <ItemGroup Label="Packages">
+        <PackageReference Include="CsCheck" />
         <PackageReference Include="NodaTime" />
-    </ItemGroup>
-
-    <ItemGroup Label="Quantities">
         <PackageReference Include="UnitsNet" />
     </ItemGroup>
 
-    <ItemGroup Label="Testing">
-        <PackageReference Include="CsCheck" />
-        <Compile Include="../../../../support/dotnet/Rasm.Benchmarking/DeterministicLcg.cs" Link="Host/DeterministicLcg.cs" />
-        <Compile Include="../../../../support/dotnet/RhinoHost/DeterministicFixtures.cs" Link="Host/DeterministicFixtures.cs" />
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
     </ItemGroup>
 
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+    <ItemGroup Label="Fixtures">
+        <Compile Include="../../../../support/dotnet/Rasm.Benchmarking/DeterministicLcg.cs;../../../../support/dotnet/RhinoHost/DeterministicFixtures.cs"
+            Link="Host/%(Filename)%(Extension)" />
     </ItemGroup>
 </Project>

@@ -7,17 +7,19 @@ import { Effect, FileSystem, Path, Schema, Stream } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CONFIG = fileURLToPath(new URL('../../../.clang-tidy', import.meta.url));
 
 const runtimeBinding = process.platform === 'win32' ? { header: 'windows.h', lookup: 'GetProcAddress', handle: 'HMODULE' } : { header: 'dlfcn.h', lookup: 'dlsym', handle: 'void*' };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeFixes = Schema.decodeUnknownEffect(Schema.Struct({ Diagnostics: Schema.Array(Schema.Struct({ DiagnosticName: Schema.String, DiagnosticMessage: Schema.Struct({ FileOffset: Schema.Int }) })) }));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [CASES]
 
 const CHECKS = [
     {
@@ -873,6 +875,8 @@ auto upcast(Circle& circle) -> Shape& { return static_cast<Shape&>(circle); }
     },
 ];
 
+// --- [ANALYSIS]
+
 const MACOS_SDK = Effect.gen(function* () {
     const xcrun = yield* (yield* ChildProcessSpawner.ChildProcessSpawner).spawn(ChildProcess.make('xcrun', ['--sdk', 'macosx', '--show-sdk-path']));
     const { status, root } = yield* Effect.all({ status: xcrun.exitCode, root: xcrun.stdout.pipe(Stream.decodeText, Stream.mkString) }, { concurrency: 'unbounded' });
@@ -885,7 +889,7 @@ const reports = Effect.fnUntraced(function* ({ rule, unit, source }: (typeof CHE
     const folder = yield* temporaryFolder({ [unit]: source });
     const sdk = unit.endsWith('.mm') ? yield* MACOS_SDK : [];
     const fixes = path.join(folder, `${unit}.yaml`);
-    const status = yield* spawner.exitCode(ChildProcess.make('clang-tidy', ['--experimental-custom-checks', `--config-file=${CONFIG}`, `--checks=-*,custom-${rule}`, `--export-fixes=${fixes}`, unit, '--', '-std=c++26', ...sdk], { cwd: folder }));
+    const status = yield* spawner.exitCode(ChildProcess.make('clang-tidy', ['--experimental-custom-checks', `--config-file=${CONFIG}`, `--checks=-*,custom-${rule}`, `--export-fixes=${fixes}`, unit, '--', '-std=c++2d', ...sdk], { cwd: folder }));
     const diagnostics = yield* fs.readFileString(fixes).pipe(
         Effect.flatMap((text) => Effect.fromResult(Yaml.parse(text))),
         Effect.flatMap(decodeFixes),
@@ -902,7 +906,7 @@ const reports = Effect.fnUntraced(function* ({ rule, unit, source }: (typeof CHE
     assert.strictEqual(status, ChildProcessSpawner.ExitCode(Math.min(expected.length, 1)));
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer, { excludeTestServices: true })('custom clang-tidy checks', (methods) => {
     methods.effect.each(CHECKS.filter(({ unit }) => process.platform === 'darwin' || !unit.endsWith('.mm')))('reports the $rule violations in $unit', reports);

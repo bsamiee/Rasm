@@ -1,10 +1,12 @@
 <Solution>
     <Configurations>
-        <BuildType Name="Release" />
-        <BuildType Name="Debug" />
+        <ProjectType Name="Rhino Benchmarks" BasedOn="C#">
+            <BuildType Solution="Release|*" Project="Headless" />
+        </ProjectType>
+        <ProjectType Name="Rhino Tests" BasedOn="C#">
+            <BuildType Solution="Release|*" Project="Interface" />
+        </ProjectType>
     </Configurations>
-    <Folder Name="/libs/" />
-    <Folder Name="/libs/dotnet/" />
     <Folder Name="/libs/dotnet/collections/">
         <Project Path="libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
     </Folder>
@@ -42,19 +44,13 @@
         <Project Path="libs/dotnet/ui/Rasm.Eto/Rasm.Eto.csproj" />
         <Project Path="libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
     </Folder>
-    <Folder Name="/libs/typescript/" />
-    <Folder Name="/libs/typescript/developer/" />
-    <Folder Name="/libs/typescript/developer/nx/" />
     <Folder Name="/libs/typescript/developer/nx/msbuild/">
         <Project Path="libs/typescript/developer/nx/msbuild/MsbuildAnalyzer.csproj" />
     </Folder>
-    <Folder Name="/products/" />
-    <Folder Name="/products/apps/" />
     <Folder Name="/products/apps/rhino/">
         <Project Path="products/apps/rhino/Arches/Arches.csproj" />
         <Project Path="products/apps/rhino/Darkroom/Darkroom.csproj" />
     </Folder>
-    <Folder Name="/products/developer/" />
     <Folder Name="/products/developer/rhino/">
         <Project Path="products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.csproj" />
     </Folder>
@@ -62,9 +58,6 @@
         <Project Path="products/developer/roslyn/taraz/Taraz.CSharp/Taraz.CSharp.csproj" />
         <Project Path="products/developer/roslyn/taraz/Taraz.Rhino/Taraz.Rhino.csproj" />
     </Folder>
-    <Folder Name="/tests/" />
-    <Folder Name="/tests/benchmarks/" />
-    <Folder Name="/tests/benchmarks/dotnet/" />
     <Folder Name="/tests/benchmarks/dotnet/drawing/">
         <Project Path="tests/benchmarks/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.Benchmarks.csproj" />
     </Folder>
@@ -79,32 +72,17 @@
         <Project Path="tests/benchmarks/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.Benchmarks.csproj" />
     </Folder>
     <Folder Name="/tests/benchmarks/dotnet/rhino/">
-        <Project Path="tests/benchmarks/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.Benchmarks.csproj">
-            <BuildType Solution="Debug|*" Project="Debug" />
-            <BuildType Solution="Release|*" Project="Headless" />
-        </Project>
-        <Project Path="tests/benchmarks/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.Benchmarks.csproj">
-            <BuildType Solution="Debug|*" Project="Debug" />
-            <BuildType Solution="Release|*" Project="Headless" />
-        </Project>
-        <Project Path="tests/benchmarks/dotnet/rhino/Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.Benchmarks.csproj">
-            <BuildType Solution="Debug|*" Project="Debug" />
-            <BuildType Solution="Release|*" Project="Headless" />
-        </Project>
-        <Project Path="tests/benchmarks/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.Benchmarks.csproj">
-            <BuildType Solution="Debug|*" Project="Debug" />
-            <BuildType Solution="Release|*" Project="Headless" />
-        </Project>
+        <Project Path="tests/benchmarks/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.Benchmarks.csproj" Type="Rhino Benchmarks" />
+        <Project Path="tests/benchmarks/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.Benchmarks.csproj" Type="Rhino Benchmarks" />
+        <Project Path="tests/benchmarks/dotnet/rhino/Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.Benchmarks.csproj" Type="Rhino Benchmarks" />
+        <Project Path="tests/benchmarks/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.Benchmarks.csproj" Type="Rhino Benchmarks" />
     </Folder>
     <Folder Name="/tests/benchmarks/dotnet/ui/">
         <Project Path="tests/benchmarks/dotnet/ui/Rasm.Skia/Rasm.Skia.Benchmarks.csproj" />
     </Folder>
-    <Folder Name="/tests/e2e/" />
     <Folder Name="/tests/e2e/rhino/">
         <Project Path="tests/e2e/rhino/Darkroom/Darkroom.Installed.Tests.csproj" />
     </Folder>
-    <Folder Name="/tests/libs/" />
-    <Folder Name="/tests/libs/dotnet/" />
     <Folder Name="/tests/libs/dotnet/data/">
         <Project Path="tests/libs/dotnet/data/Rasm.Databases/Rasm.Databases.Tests.csproj" />
         <Project Path="tests/libs/dotnet/data/Rasm.S3/Rasm.S3.Tests.csproj" />
@@ -126,24 +104,12 @@
         <Project Path="tests/libs/dotnet/observability/Rasm.Telemetry/Rasm.Telemetry.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/rhino/">
-        <Project Path="tests/libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.Tests.csproj">
-            <BuildType Solution="Debug|*" Project="Debug" />
-            <BuildType Solution="Release|*" Project="Interface" />
-        </Project>
-        <Project Path="tests/libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.Tests.csproj">
-            <BuildType Solution="Debug|*" Project="Debug" />
-            <BuildType Solution="Release|*" Project="Interface" />
-        </Project>
-        <Project Path="tests/libs/dotnet/rhino/Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.Tests.csproj">
-            <BuildType Solution="Debug|*" Project="Debug" />
-            <BuildType Solution="Release|*" Project="Interface" />
-        </Project>
+        <Project Path="tests/libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.Tests.csproj" Type="Rhino Tests" />
+        <Project Path="tests/libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.Tests.csproj" Type="Rhino Tests" />
+        <Project Path="tests/libs/dotnet/rhino/Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.Tests.csproj" Type="Rhino Tests" />
         <Project Path="tests/libs/dotnet/rhino/Rasm.RhinoCommon.Pure/Rasm.RhinoCommon.Pure.Tests.csproj" />
         <Project Path="tests/libs/dotnet/rhino/Rasm.RhinoCommon.Shells/Rasm.RhinoCommon.Shells.Tests.csproj" />
-        <Project Path="tests/libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.Tests.csproj">
-            <BuildType Solution="Debug|*" Project="Debug" />
-            <BuildType Solution="Release|*" Project="Interface" />
-        </Project>
+        <Project Path="tests/libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.Tests.csproj" Type="Rhino Tests" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/system/">
         <Project Path="tests/libs/dotnet/system/Rasm.Hosting/Rasm.Hosting.Tests.csproj" />
@@ -152,37 +118,22 @@
         <Project Path="tests/libs/dotnet/ui/Rasm.Eto/Rasm.Eto.Tests.csproj" />
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia/Rasm.Skia.Tests.csproj" />
     </Folder>
-    <Folder Name="/tests/libs/typescript/" />
-    <Folder Name="/tests/libs/typescript/developer/" />
     <Folder Name="/tests/libs/typescript/developer/nx/">
         <Project Path="tests/libs/typescript/developer/nx/MsbuildAnalyzer.Tests/MsbuildAnalyzer.Tests.csproj" />
     </Folder>
-    <Folder Name="/tests/products/" />
-    <Folder Name="/tests/products/ai/" />
-    <Folder Name="/tests/products/ai/derang/" />
-    <Folder Name="/tests/products/ai/derang/fixtures/" />
     <Folder Name="/tests/products/ai/derang/fixtures/dotnet/">
         <Project Path="tests/products/ai/derang/fixtures/dotnet/Derang.Fixture.csproj" />
     </Folder>
-    <Folder Name="/tests/products/apps/" />
     <Folder Name="/tests/products/apps/rhino/">
-        <Project Path="tests/products/apps/rhino/Arches/Arches.Tests.csproj">
-            <BuildType Solution="Debug|*" Project="Debug" />
-            <BuildType Solution="Release|*" Project="Interface" />
-        </Project>
-        <Project Path="tests/products/apps/rhino/Darkroom/Darkroom.Tests.csproj">
-            <BuildType Solution="Debug|*" Project="Debug" />
-            <BuildType Solution="Release|*" Project="Interface" />
-        </Project>
+        <Project Path="tests/products/apps/rhino/Arches/Arches.Tests.csproj" Type="Rhino Tests" />
+        <Project Path="tests/products/apps/rhino/Darkroom/Darkroom.Tests.csproj" Type="Rhino Tests" />
     </Folder>
-    <Folder Name="/tests/products/developer/" />
     <Folder Name="/tests/products/developer/rhino/">
         <Project Path="tests/products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/products/developer/roslyn/taraz/">
         <Project Path="tests/products/developer/roslyn/taraz/Taraz.Tests.csproj" />
     </Folder>
-    <Folder Name="/tests/support/" />
     <Folder Name="/tests/support/dotnet/">
         <Project Path="tests/support/dotnet/Rasm.Benchmarking/Rasm.Benchmarking.csproj" />
         <Project Path="tests/support/dotnet/Rasm.Testing.Tests/Rasm.Testing.Tests.csproj" />

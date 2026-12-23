@@ -2,83 +2,44 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Rasm.Imaging pixel passes encoded on Metal, MetalFX, Metal Performance Shaders, MPSGraph, Core Image, and ImageIO</Description>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Compiler">
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Metal">
         <EmbedMetalLibrary>true</EmbedMetalLibrary>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Native Library">
         <_NativeLibrary>rasm-denoising</_NativeLibrary>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Compiler">
-        <PackageReference Include="PolySharp" />
-    </ItemGroup>
-
-    <ItemGroup Label="Platform References">
-        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
-    </ItemGroup>
-
-    <ItemGroup Label="Functional Programming">
-        <PackageReference Include="LanguageExt.Core" />
-    </ItemGroup>
-
-    <ItemGroup Label="Domain Modeling">
-        <PackageReference Include="Riok.Mapperly" />
-        <PackageReference Include="Thinktecture.Runtime.Extensions" />
-    </ItemGroup>
-
-    <ItemGroup Label="Identifiers and Hashing">
-        <PackageReference Include="System.IO.Hashing" />
-    </ItemGroup>
-
-    <ItemGroup Label="Memory and Concurrency">
-        <PackageReference Include="CommunityToolkit.HighPerformance" />
-    </ItemGroup>
-
-    <ItemGroup Label="Quantities">
-        <PackageReference Include="UnitsNet" />
-    </ItemGroup>
-
-    <ItemGroup Label="Mathematics">
-        <PackageReference Include="MathNet.Numerics" />
-        <PackageReference Include="System.Numerics.Tensors" />
-    </ItemGroup>
-
-    <ItemGroup Label="Algorithms and Data Structures">
+    <ItemGroup Label="Packages">
         <PackageReference Include="BitFaster.Caching" />
-    </ItemGroup>
-
-    <ItemGroup Label="Color">
+        <PackageReference Include="CommunityToolkit.HighPerformance" />
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="MathNet.Numerics" />
+        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
+        <PackageReference Include="PolySharp" />
+        <PackageReference Include="Riok.Mapperly" />
+        <PackageReference Include="System.IO.Hashing" />
+        <PackageReference Include="System.Numerics.Tensors" />
+        <PackageReference Include="Thinktecture.Runtime.Extensions" />
+        <PackageReference Include="TinyEXR.NET" />
+        <PackageReference Include="UnitsNet" />
         <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>
 
-    <ItemGroup Label="Imaging">
-        <PackageReference Include="TinyEXR.NET" />
-    </ItemGroup>
-
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+    <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../ui/Rasm.Skia/Rasm.Skia.csproj" />
+        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Metal">
         <MetalSource Include="$(NativeIncludeRoot)graphics/imaging/**/*.metal" />
         <MetalHeader Include="$(NativeIncludeRoot)graphics/imaging/**/*.h" />
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/shading/*.h" MethodClassName="MetalTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" />
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/effects/material.h" MethodClassName="MetalTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" />
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/shading/*.h;$(NativeIncludeRoot)graphics/effects/material.h"
+            MethodClassName="MetalTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" />
         <BindingHeader Include="@(MetalHeader)" MethodClassName="InternalMetalTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(NativeIncludeRoot)" />
     </ItemGroup>
 

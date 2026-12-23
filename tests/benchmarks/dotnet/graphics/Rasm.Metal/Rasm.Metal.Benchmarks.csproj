@@ -2,15 +2,11 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Description>Metal pass encoding, pass graphs, filter, Fourier, sorting, statistics, and quantization passes on an Apple silicon GPU</Description>
-    </PropertyGroup>
 
-    <PropertyGroup Label="Compiler">
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    </PropertyGroup>
 
-    <PropertyGroup Label="Host">
         <BenchHost>metal</BenchHost>
     </PropertyGroup>
 
@@ -18,36 +14,27 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Host">
-        <SupportedPlatform Remove="@(SupportedPlatform)" />
-        <SupportedPlatform Include="macOS" />
-    </ItemGroup>
-
-    <ItemGroup Label="Platform References" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
-        <PackageReference Include="System.Drawing.Common" IncludeAssets="runtime" />
-    </ItemGroup>
-
-    <ItemGroup Label="Functional Programming" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
+    <ItemGroup Label="Packages" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
         <PackageReference Include="LanguageExt.Core" />
-    </ItemGroup>
-
-    <ItemGroup Label="Runtime Diagnostics" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
         <PackageReference Include="Microsoft.Bcl.HashCode" IncludeAssets="runtime" />
-    </ItemGroup>
-
-    <ItemGroup Label="Runtime Compatibility" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
+        <PackageReference Include="System.Drawing.Common" IncludeAssets="runtime" />
         <PackageReference Include="System.Formats.Nrbf" IncludeAssets="runtime" />
         <PackageReference Include="System.Security.Permissions" IncludeAssets="runtime" />
     </ItemGroup>
 
-    <ItemGroup Label="Workspace Projects" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
+    <ItemGroup Label="Projects" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
     </ItemGroup>
 
+    <ItemGroup Label="Platforms">
+        <SupportedPlatform Remove="@(SupportedPlatform)" />
+        <SupportedPlatform Include="macOS" />
+    </ItemGroup>
+
     <ItemGroup Label="Fixtures" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
-        <Compile Include="../../../../support/dotnet/Imaging/Plates.cs" Link="Plates.cs" />
-        <Compile Include="../../../../support/dotnet/Rasm.Testing/PixelSamples.cs" Link="PixelSamples.cs" />
+        <Compile Include="../../../../support/dotnet/Imaging/Plates.cs" />
+        <Compile Include="../../../../support/dotnet/Rasm.Testing/PixelSamples.cs" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->

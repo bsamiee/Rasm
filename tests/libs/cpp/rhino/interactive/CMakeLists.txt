@@ -8,7 +8,7 @@ project(rasm-rhino-interactive-tests LANGUAGES CXX OBJCXX)
 
 find_package(compiler-rt REQUIRED COMPONENTS fuzzer)
 
-# --- [TARGETS] --------------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 add_library(rasm-rhino-interactive-model OBJECT scene/lists_fuzzer.mm)
 target_sources(rasm-rhino-interactive-model PRIVATE FILE_SET HEADERS FILES scene/lists_fuzzer.hpp)
@@ -19,6 +19,10 @@ target_link_libraries(
 )
 target_compile_definitions(rasm-rhino-interactive-model PUBLIC "$<TARGET_PROPERTY:rasm-rhino,INTERFACE_COMPILE_DEFINITIONS>")
 reuse_rhino_headers(rasm-rhino-interactive-model)
+
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [CATCH2]
 
 add_rhino_suite(
     gestures/edge_slides_test.mm
@@ -40,5 +44,7 @@ add_rhino_suite(
 target_compile_definitions(${PROJECT_NAME} PRIVATE DISPLAY_LIST_CORPUS="${CMAKE_CURRENT_SOURCE_DIR}/scene/lists_fuzzer_seed_corpus")
 target_link_libraries(${PROJECT_NAME} PRIVATE rasm-rhino-scene-fixture rasm-rhino-interactive-model rasm-rhino-objects)
 catch2_suite(${PROJECT_NAME} TIMEOUT 30)
+
+# --- [FUZZING]
 
 fuzz_suite(rasm-rhino-interactive-fuzzer SEEDS "${CMAKE_CURRENT_SOURCE_DIR}/scene/lists_fuzzer_seed_corpus" LIBRARIES rasm-rhino-interactive-model rasm-rhino-objects rhino_sdk_cpp::OpenImageIO)

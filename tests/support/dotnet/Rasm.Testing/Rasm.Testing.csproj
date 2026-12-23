@@ -2,22 +2,24 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Description>xUnit v3 test fixtures with resource lifetimes and shared container image pins</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Testing">
+    <ItemGroup Label="Packages">
         <PackageReference Include="LanguageExt.Core" />
-        <PackageReference Include="xunit.v3.assert;xunit.v3.extensibility.core" />
+        <PackageReference Include="xunit.v3.assert" />
+        <PackageReference Include="xunit.v3.common" />
+        <PackageReference Include="xunit.v3.extensibility.core" />
+    </ItemGroup>
+
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Container Images">
         <EmbeddedResource Include="../../typescript/testing/package.json" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
-    </ItemGroup>
-
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
     </ItemGroup>
 </Project>

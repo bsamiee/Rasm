@@ -2,37 +2,16 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>JSON Lines logging, per-user folders, OpenTelemetry exporters chosen by configuration, and trace context passed to child processes</Description>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Compiler">
+        <Description>JSON Lines logging, per-user folders, OpenTelemetry exporter configuration, operation metrics, and subprocess trace propagation</Description>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Functional Programming">
+    <ItemGroup Label="Packages">
         <PackageReference Include="LanguageExt.Core" />
-    </ItemGroup>
-
-    <ItemGroup Label="Domain Modeling">
-        <PackageReference Include="Thinktecture.Runtime.Extensions" />
-    </ItemGroup>
-
-    <ItemGroup Label="Observability">
-        <PackageReference Include="NLog" />
-        <PackageReference Include="NLog.Extensions.Logging" />
-        <PackageReference Include="NLog.Targets.AtomicFile" />
-        <PackageReference Include="OpenTelemetry" />
-        <PackageReference Include="OpenTelemetry.Api" />
-        <PackageReference Include="OpenTelemetry.Api.ProviderBuilderExtensions" />
-        <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
-        <PackageReference Include="OpenTelemetry.Resources.Process" />
-    </ItemGroup>
-
-    <ItemGroup Label="Application Hosting">
         <PackageReference Include="Microsoft.Extensions.Compliance.Redaction" />
         <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" />
         <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
@@ -41,9 +20,18 @@
         <PackageReference Include="Microsoft.Extensions.Options" />
         <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
         <PackageReference Include="Microsoft.Extensions.Telemetry" />
+        <PackageReference Include="NLog" />
+        <PackageReference Include="NLog.Extensions.Logging" />
+        <PackageReference Include="NLog.Targets.AtomicFile" />
+        <PackageReference Include="OpenTelemetry" />
+        <PackageReference Include="OpenTelemetry.Api" />
+        <PackageReference Include="OpenTelemetry.Api.ProviderBuilderExtensions" />
+        <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
+        <PackageReference Include="OpenTelemetry.Resources.Process" />
+        <PackageReference Include="Thinktecture.Runtime.Extensions" />
     </ItemGroup>
 
-    <ItemGroup Label="Workspace Projects">
+    <ItemGroup Label="Projects">
         <ProjectReference Include="../Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
     </ItemGroup>
 </Project>

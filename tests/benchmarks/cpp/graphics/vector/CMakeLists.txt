@@ -4,7 +4,7 @@ endif()
 
 project(rasm-vector-shaders-bench LANGUAGES CXX OBJCXX)
 
-# --- [TARGETS] --------------------------------------------------------------------------
+# --- [BENCHMARKS] -----------------------------------------------------------------------
 
 add_executable(rasm-vector-shaders-bench raster.mm)
 target_link_libraries(rasm-vector-shaders-bench PRIVATE rasm-vector-shaders rasm-shading rasm-bench rasm-bench-metal)

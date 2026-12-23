@@ -8,7 +8,7 @@ if(APPLE)
 endif()
 project(rasm-bench LANGUAGES ${languages})
 
-# --- [COUNTING] -------------------------------------------------------------------------
+# --- [COUNTER_SUPPORT] ------------------------------------------------------------------
 
 set(counting_available FALSE)
 set(allocator_sanitizers "${TOOLCHAIN_SANITIZERS}")
@@ -70,6 +70,8 @@ find_package(xxHash CONFIG REQUIRED GLOBAL)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
+# --- [LEDGER]
+
 if(WIN32)
     set(ledger_kind STATIC)
 else()
@@ -79,13 +81,17 @@ add_library(rasm-bench-ledger ${ledger_kind} ledger.cpp)
 target_sources(rasm-bench-ledger PRIVATE FILE_SET private_headers TYPE HEADERS FILES trace.hpp PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES ledger.h)
 target_link_libraries(rasm-bench-ledger PRIVATE xxHash::xxhash)
 
+# --- [RUNNER]
+
 add_library(rasm-bench STATIC runner.cpp)
+target_sources(rasm-bench PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS .. FILES host.hpp PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES deterministic_lcg.hpp metric.hpp oracle.hpp runner.hpp)
 target_link_libraries(
     rasm-bench
     PUBLIC benchmark::benchmark
     PRIVATE rasm-bench-ledger cpptrace::cpptrace glaze::glaze magic_enum::magic_enum xxHash::xxhash
 )
-target_sources(rasm-bench PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS .. FILES host.hpp PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES deterministic_lcg.hpp metric.hpp oracle.hpp runner.hpp)
+
+# --- [INSTRUMENTATION]
 
 set(counting_value "")
 if(APPLE)

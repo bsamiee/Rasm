@@ -2,34 +2,32 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Description>Arch geometry, profiles, setting out, commands, and interface of the Arches plug-in inside the installed Rhino</Description>
-    </PropertyGroup>
 
-    <PropertyGroup Label="Target Framework">
-        <TargetFrameworks>$(RepoTargetFramework)</TargetFrameworks> <!-- Arches loads into Rhino for Mac alone -->
+        <TargetFrameworks>$(RepoTargetFramework)</TargetFrameworks>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Host">
-        <SupportedPlatform Remove="Windows" />
-    </ItemGroup>
-
-    <ItemGroup Label="Testing">
+    <ItemGroup Label="Packages">
         <PackageReference Include="CsCheck" />
     </ItemGroup>
 
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/mathematics/Rasm.Geometry/Rasm.Geometry.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Plug-In">
         <ProjectReference Include="../../../../../products/apps/rhino/Arches/Arches.csproj" ReferenceOutputAssembly="false" OutputItemType="RhinoPlugIn" Private="false" ResolvePlugInBody="true" />
+    </ItemGroup>
+
+    <ItemGroup Label="Platforms">
+        <SupportedPlatform Remove="Windows" />
     </ItemGroup>
 </Project>

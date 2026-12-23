@@ -2,57 +2,38 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Writes localized Rhino toolbar and menu files from plug-in definitions and embedded icons during the build.</Description>
         <PackageTags>rhino;rhinocommon;toolbar;menu;rui;msbuild</PackageTags>
-    </PropertyGroup>
 
-    <PropertyGroup Label="Application">
         <OutputType>Exe</OutputType>
-        <RollForward>Major</RollForward> <!-- The writer runs on the dotnet host of the SDK building the plug-in -->
+        <RollForward>Major</RollForward>
         <UseAppHost>false</UseAppHost>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Rhino Host">
         <RhinoHost>true</RhinoHost>
-    </PropertyGroup>
 
-    <PropertyGroup Label="Package Files">
         <IsPackable>true</IsPackable>
         <DevelopmentDependency>true</DevelopmentDependency>
         <IncludeBuildOutput>false</IncludeBuildOutput>
-        <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking> <!-- The writer loads its dependencies from the references of the plug-in it reads -->
+        <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
         <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackToolbarWriter</TargetsForTfmSpecificContentInPackage>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Rhino SDK">
-        <PackageReference Include="RhinoCommon" />
-    </ItemGroup>
-
-    <ItemGroup Label="Functional Programming">
+    <ItemGroup Label="Packages">
         <PackageReference Include="LanguageExt.Core" />
-    </ItemGroup>
-
-    <ItemGroup Label="Domain Modeling">
+        <PackageReference Include="RhinoCommon" />
+        <PackageReference Include="SuperLinq" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
-    </ItemGroup>
-
-    <ItemGroup Label="Identifiers and Hashing">
         <PackageReference Include="UUIDNext" />
     </ItemGroup>
 
-    <ItemGroup Label="Algorithms and Data Structures">
-        <PackageReference Include="SuperLinq" />
-    </ItemGroup>
-
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
+    <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->

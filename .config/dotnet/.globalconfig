@@ -1,10 +1,13 @@
 is_global = true
 
-# --- [DIAGNOSTIC_SEVERITY] --------------------------------------------------------------
+# --- [ANALYZER_DEFAULTS] ----------------------------------------------------------------
 
 dotnet_analyzer_diagnostic.severity = error
-dotnet_diagnostic.CS1591.severity = none # Code files hold no comments, so public members carry no XML documentation
-dotnet_diagnostic.CS8524.severity = none # `TNET0201` removes a fallback only for proven declared inputs so `CS8509` can catch new members
+
+# --- [CSHARP_COMPILER] ------------------------------------------------------------------
+
+dotnet_diagnostic.CS1591.severity = none # Code files omit XML documentation
+dotnet_diagnostic.CS8524.severity = none # `TNET0201` removes catch-all arms for proven declared enum inputs so `CS8509` can report new members
 dotnet_diagnostic.CS9236.severity = error
 
 # --- [DOTNET_ANALYZERS] -----------------------------------------------------------------
@@ -20,9 +23,9 @@ dotnet_diagnostic.CA1502.severity = none # Cyclomatic complexity scores push met
 dotnet_diagnostic.CA1505.severity = none # Maintainability index scores push method extraction and type splits
 dotnet_diagnostic.CA1506.severity = none # Class coupling scores push method extraction and type splits
 dotnet_diagnostic.CA1516.severity = error
-dotnet_diagnostic.CA1517.severity = none # Counts foreach over a Span parameter as a read whatever the loop variable's ref kind, so a foreach (ref T x in span) writer gets a ReadOnlySpan fix that fails to compile
+dotnet_diagnostic.CA1517.severity = none # Originally disabled because the analyzer treated writable `foreach (ref …)` loops as reads
 dotnet_diagnostic.CA1715.severity = none # `IDE1006` owns interface and type parameter prefixes
-dotnet_diagnostic.CA1716.severity = none # Cross-language keyword checks target consumers outside the C# solution
+dotnet_diagnostic.CA1716.severity = none # C# domain names may be keywords in other .NET languages
 dotnet_diagnostic.CA1720.severity = none # Reports correct code, as a member named for the domain term a type keyword spells keeps that term
 dotnet_diagnostic.CA1724.severity = none # Keep domain type names that coincide with dependency namespaces
 dotnet_diagnostic.CA1812.severity = none # `MA0182` owns unused internal types
@@ -32,14 +35,17 @@ dotnet_diagnostic.CA1826.severity = none # `MA0098` owns LINQ calls an indexer r
 dotnet_diagnostic.CA1827.severity = none # `MA0031` owns `Count` calls, a superset of the rule
 dotnet_diagnostic.CA1829.severity = none # `MA0020` owns LINQ calls a direct member replaces, a superset of the rule
 dotnet_diagnostic.CA1849.severity = none # `MA0042` owns blocking calls in async methods
-dotnet_diagnostic.CA1852.severity = none # `MA0053` with `public_class_should_be_sealed` seals every type, a superset of the rule
-dotnet_diagnostic.CA1865.severity = none # `MA0089` owns single-character string arguments
-dotnet_diagnostic.CA1866.severity = none # `MA0089` owns single-character string arguments
-dotnet_diagnostic.CA1867.severity = none # `MA0089` owns single-character string arguments
+dotnet_diagnostic.CA1852.severity = none # `MA0053` owns sealing eligible classes and records, including public types
+
+# `MA0089` owns single-character string arguments
+dotnet_diagnostic.CA1865.severity = none
+dotnet_diagnostic.CA1866.severity = none
+dotnet_diagnostic.CA1867.severity = none
+
 dotnet_diagnostic.CA2007.severity = none # `MA0004` owns `ConfigureAwait`
 dotnet_diagnostic.CA2016.severity = none # `MA0040` owns `CancellationToken` forwarding
 dotnet_diagnostic.CA2208.severity = none # `MA0015` owns argument exception parameter names
-dotnet_diagnostic.CA2213.severity = none # Reads disposal only through a call on each field, so an owner disposing its fields through a collection of them reports every field
+dotnet_diagnostic.CA2213.severity = none # Reports fields disposed through a collection because it follows calls on individual fields
 dotnet_diagnostic.CA2214.severity = none # `MA0056` owns overridable calls in constructors
 dotnet_diagnostic.CA2225.severity = none # Operators of expression records state their operation, a named alternate restates it
 
@@ -61,12 +67,20 @@ dotnet_diagnostic.IDE0043.severity = none # `CA2241` owns format string argument
 dotnet_diagnostic.IDE0055.severity = error
 dotnet_diagnostic.IDE0058.severity = none # Keep expression statements with unused values free of discard assignments
 dotnet_diagnostic.IDE0072.severity = none # `TNET0201` and `TNET0202` own discard arms of enum switches, and the rule asks for every member such an arm covers
-dotnet_diagnostic.IDE0100.severity = none # `RCS1033` and `RCS1049` own comparisons with `bool` literals, a superset of the rule
-dotnet_diagnostic.IDE0120.severity = none # `RCS1077` owns LINQ chains one call replaces, a superset of the rule
-dotnet_diagnostic.IDE0121.severity = none # `RCS1077` owns LINQ chains one call replaces, a superset of the rule
+dotnet_diagnostic.IDE0100.severity = none # `RCS1033` and `RCS1049` own comparisons with `bool` literals
+
+# `RCS1077` owns LINQ chains that can use one call
+dotnet_diagnostic.IDE0120.severity = none
+dotnet_diagnostic.IDE0121.severity = none
+
 dotnet_diagnostic.IDE1006.severity = error
 
-# --- [ERRORPRONE_ANALYZERS] -------------------------------------------------------------
+# --- [LOGGING_GENERATOR] ----------------------------------------------------------------
+
+dotnet_diagnostic.SYSLIB1006.severity = error
+dotnet_diagnostic.SYSLIB1027.severity = error
+
+# --- [ERRORPRONE_NET_ANALYZERS] ---------------------------------------------------------
 
 dotnet_diagnostic.EPC13.severity = none # `MA0134` owns unobserved awaitables, and `CS4014` inside async methods
 dotnet_diagnostic.EPC17.severity = none # `MA0147` owns async void delegates
@@ -78,18 +92,16 @@ dotnet_diagnostic.EPC26.severity = none # `MA0129` owns tasks in `using` stateme
 dotnet_diagnostic.EPC27.severity = none # `MA0155` owns async void methods
 dotnet_diagnostic.EPC29.severity = none # Reports only in xUnit-generated files under `obj/`
 dotnet_diagnostic.EPC31.severity = none # `MA0022` owns null returns of awaitable types
-dotnet_diagnostic.EPC33.severity = none # `MA0042` owns blocking calls in async methods
-dotnet_diagnostic.EPC35.severity = none # `MA0042` owns blocking calls in async methods
+
+# `MA0042` owns blocking calls in async methods
+dotnet_diagnostic.EPC33.severity = none
+dotnet_diagnostic.EPC35.severity = none
+
 dotnet_diagnostic.EPC38.severity = error
 dotnet_diagnostic.EPC41.severity = none # `CA2241` owns format string arguments
 dotnet_diagnostic.ERP021.severity = none # `CA2200` owns the rule
 
-# --- [LOGGING_ANALYZERS] ----------------------------------------------------------------
-
-dotnet_diagnostic.SYSLIB1006.severity = error
-dotnet_diagnostic.SYSLIB1027.severity = error
-
-# --- [MAPPERLY_ANALYZERS] ---------------------------------------------------------------
+# --- [MAPPERLY_GENERATOR] ---------------------------------------------------------------
 
 dotnet_diagnostic.RMG009.severity = error
 dotnet_diagnostic.RMG010.severity = error
@@ -102,15 +114,15 @@ dotnet_diagnostic.RMG089.severity = error
 dotnet_diagnostic.RMG090.severity = error
 dotnet_diagnostic.RMG096.severity = error
 
-# --- [MEZIANTOU_ANALYZERS] --------------------------------------------------------------
+# --- [MEZIANTOU_ANALYZER] ---------------------------------------------------------------
 
-# --- [SEVERITY]
+# --- [CODE_SEVERITY]
 
 dotnet_diagnostic.MA0001.severity = none # `CA1307` and `CA1310` own the rule
 dotnet_diagnostic.MA0005.severity = none # `CA1825` owns the rule
 dotnet_diagnostic.MA0007.severity = none # A multiline receiver does not make its `with` initializer multiline
 dotnet_diagnostic.MA0008.severity = none # Reports each struct of more than one blittable field that lacks a layout attribute, though C# lays out every struct sequentially
-dotnet_diagnostic.MA0009.severity = none # Security analysis gates nothing, as `AnalysisLevelSecurity` turns its rules off
+dotnet_diagnostic.MA0009.severity = none # Meziantou's `all-errors` profile enables regex timeout diagnostics independently of `AnalysisLevelSecurity`
 dotnet_diagnostic.MA0010.severity = none # `CA1018` owns the rule
 dotnet_diagnostic.MA0011.severity = none # `CA1304`, `CA1305`, and `CA1311` own the rule
 dotnet_diagnostic.MA0012.severity = none # `CA2201` owns the rule
@@ -124,16 +136,19 @@ dotnet_diagnostic.MA0033.severity = none # `CA2259` owns the rule
 dotnet_diagnostic.MA0036.severity = none # `CA1052` owns the rule
 dotnet_diagnostic.MA0037.severity = none # `RCS1259` owns empty syntax, a superset of the rule
 dotnet_diagnostic.MA0038.severity = none # `CA1822` supersedes the deprecated rule
-dotnet_diagnostic.MA0039.severity = none # Security analysis gates nothing, as `AnalysisLevelSecurity` turns its rules off
+dotnet_diagnostic.MA0039.severity = none # Meziantou's `all-errors` profile enables certificate validation diagnostics independently of `AnalysisLevelSecurity`
 dotnet_diagnostic.MA0041.severity = none # `CA1822` supersedes the deprecated rule
 dotnet_diagnostic.MA0043.severity = none # `CA1507` owns the rule
 dotnet_diagnostic.MA0045.severity = none # Roslyn and Rhino require synchronous callbacks. `MA0042` checks blocking calls in async methods
 dotnet_diagnostic.MA0047.severity = none # `CA1050` owns the rule
 dotnet_diagnostic.MA0048.severity = none # One file holds a closed hierarchy and its cases
 dotnet_diagnostic.MA0051.severity = none # Length limits push one-caller method extraction
-dotnet_diagnostic.MA0057.severity = none # `CA1710` owns the rule
-dotnet_diagnostic.MA0058.severity = none # `CA1710` owns the rule
-dotnet_diagnostic.MA0059.severity = none # `CA1710` owns the rule
+
+# `CA1710` owns identifier suffixes
+dotnet_diagnostic.MA0057.severity = none
+dotnet_diagnostic.MA0058.severity = none
+dotnet_diagnostic.MA0059.severity = none
+
 dotnet_diagnostic.MA0062.severity = none # `CA2217` owns the rule
 dotnet_diagnostic.MA0069.severity = none # `CA2211` owns the rule
 dotnet_diagnostic.MA0070.severity = none # `CA1041` owns the rule
@@ -152,8 +167,12 @@ dotnet_diagnostic.MA0112.severity = none # `CA1860` owns the rule
 dotnet_diagnostic.MA0127.severity = none # String constants compare by ordinal through the type
 dotnet_diagnostic.MA0131.severity = none # `CA2264` owns the rule
 dotnet_diagnostic.MA0136.severity = none # `.editorconfig` fixes raw string line endings at `lf`
-dotnet_diagnostic.MA0141.severity = none # `RCS1248` owns null checks, a superset of the rule
-dotnet_diagnostic.MA0142.severity = none # `RCS1248` owns null checks, a superset of the rule
+
+# `RCS1248` owns null check syntax
+dotnet_diagnostic.MA0141.severity = none
+dotnet_diagnostic.MA0142.severity = none
+
+dotnet_diagnostic.MA0157.severity = none # `MA0156` owns the `Async` suffix of async streams, as `ReadAllAsync` takes it
 dotnet_diagnostic.MA0168.severity = none # HyperJet passes non-`readonly` `Vector3D<T>` values with `in`
 dotnet_diagnostic.MA0174.severity = none # `all-errors` enables `MA0175`, which omits `class` in record declarations
 dotnet_diagnostic.MA0181.severity = none # Reports correct code, as it refuses every explicit cast, numeric narrowing included
@@ -161,13 +180,15 @@ dotnet_diagnostic.MA0181.severity = none # Reports correct code, as it refuses e
 # `all-errors` enables both opposing task rules. The `FixAllProvider.Create` callback returns its task directly
 dotnet_diagnostic.MA0214.severity = none
 dotnet_diagnostic.MA0215.severity = none
+
 dotnet_diagnostic.MA0217.severity = none # `IDE0320` owns `static` lambdas
 dotnet_diagnostic.MA0245.severity = none # Every remedy the rule names is a suppression, as it reports each non-constant double to decimal conversion
+
+# --- [DOCUMENTATION_SEVERITY]
 
 # Comments belong to the prose checker, and code files hold no XML documentation
 dotnet_diagnostic.MA0026.severity = none
 dotnet_diagnostic.MA0154.severity = none
-dotnet_diagnostic.MA0157.severity = none # `MA0156` owns the `Async` suffix of async streams, as `ReadAllAsync` takes it
 dotnet_diagnostic.MA0177.severity = none
 dotnet_diagnostic.MA0196.severity = none
 dotnet_diagnostic.MA0197.severity = none
@@ -185,15 +206,15 @@ MA0053.exceptions_should_be_sealed = true
 MA0053.public_class_should_be_sealed = true
 MA0185.treat_opaque_runtime_types_as_culture_sensitive = true
 
-# --- [ROSLYN_ANALYZERS] -----------------------------------------------------------------
+# --- [ROSLYN_ANALYZER_AUTHORING] --------------------------------------------------------
 
-roslyn_correctness.assembly_reference_validation = relaxed # Each analyzer assembly compiles its code fix provider, so Workspaces references report as RS1022 on analyzer types alone
+roslyn_correctness.assembly_reference_validation = relaxed # Analyzer assemblies also contain their code fixes. `RS1022` checks Workspaces references from analyzer types
 
 # --- [ROSLYNATOR_ANALYZERS] -------------------------------------------------------------
 
-# --- [SEVERITY]
+# --- [CODE_SEVERITY]
 
-# `RCS1001` and `RCS1003` conflict with `csharp_prefer_braces = false` in `.editorconfig`
+# `.editorconfig` prefers omitting braces for embedded statements, which conflicts with `RCS1001` and `RCS1003`
 dotnet_diagnostic.RCS1001.severity = none
 dotnet_diagnostic.RCS1002.severity = error
 dotnet_diagnostic.RCS1003.severity = none
@@ -223,7 +244,7 @@ dotnet_diagnostic.RCS1104.severity = none # `IDE0075` owns the rule
 dotnet_diagnostic.RCS1110.severity = none # `CA1050` owns the rule
 dotnet_diagnostic.RCS1123.severity = none # `IDE0048` owns clarifying parentheses, and this rule wraps each product inside a sum, which `IDE0047` unwraps
 dotnet_diagnostic.RCS1129.severity = none # `CA1805` owns the rule
-dotnet_diagnostic.RCS1130.severity = none # Vendor bitmask enums omit [Flags] (SkiaSharp SKCanvasSaveLayerRecFlags), and CA1027 already flags repo enums of power-of-two members
+dotnet_diagnostic.RCS1130.severity = none # Vendor bitmasks such as `SKCanvasSaveLayerRecFlags` omit `[Flags]`. `CA1027` owns the repository's flag enum declarations
 dotnet_diagnostic.RCS1151.severity = none # `IDE0004` owns the rule
 dotnet_diagnostic.RCS1155.severity = none # `CA1862` owns the rule
 dotnet_diagnostic.RCS1156.severity = none # `CA1820` owns the rule
@@ -262,6 +283,8 @@ dotnet_diagnostic.RCS1251.severity = none # `MA0206` owns empty type bodies, a s
 dotnet_diagnostic.RCS1252.severity = error
 dotnet_diagnostic.ROS0003.severity = error
 
+# --- [DOCUMENTATION_SEVERITY]
+
 # Comments belong to the prose checker, and code files hold no XML documentation
 dotnet_diagnostic.RCS1138.severity = none
 dotnet_diagnostic.RCS1139.severity = none
@@ -288,9 +311,9 @@ roslynator_use_collection_expression = true
 
 # --- [THINKTECTURE_ANALYZERS] -----------------------------------------------------------
 
-dotnet_diagnostic.TTRESG1000.severity = none # `MetadataLookup` and the `Metadata` union state smart enum items, key types, and key conversions that generic shape readers consume, and no public member states them
+dotnet_diagnostic.TTRESG1000.severity = none # Generic shape readers use `IMetadataOwner` and its `Metadata` union for Thinktecture items, key types, and conversions
 
-# --- [VS_THREADING_ANALYZERS] -----------------------------------------------------------
+# --- [VISUAL_STUDIO_THREADING_ANALYZERS] ------------------------------------------------
 
 dotnet_diagnostic.VSTHRD012.severity = none # Reads the value constructor of `Lazy<JoinableTaskContext>` as an overload taking a context
 dotnet_diagnostic.VSTHRD100.severity = none # `MA0155` owns async void methods

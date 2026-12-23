@@ -2,37 +2,26 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Roslyn Components">
-        <TargetFramework>netstandard2.0</TargetFramework>
+    <PropertyGroup>
         <IsRoslynComponent>true</IsRoslynComponent>
+        <TargetFramework>netstandard2.0</TargetFramework>
         <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
         <ProduceReferenceAssembly>true</ProduceReferenceAssembly>
+        <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
     </PropertyGroup>
 
-    <PropertyGroup Label="Central Package Management">
-        <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled> <!-- Pinned transitive versions exceed the ones Roslyn hosts load -->
-    </PropertyGroup>
+    <!-- [PACKAGES] ────────────────────────────────────────────────────────────────── -->
 
-    <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
-
-    <ItemDefinitionGroup Label="Roslyn Components">
+    <ItemDefinitionGroup>
         <PackageReference PrivateAssets="all" />
     </ItemDefinitionGroup>
 
-    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
-
-    <ItemGroup Label="Compiler">
-        <PackageReference Include="PolySharp" />
-    </ItemGroup>
-
-    <ItemGroup Label="Analyzer Authoring">
+    <ItemGroup>
         <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" />
         <PackageReference Include="Microsoft.CodeAnalysis.Common" />
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+        <PackageReference Include="PolySharp" />
         <PackageReference Include="Roslynator.CodeAnalysis.Analyzers" />
-    </ItemGroup>
-
-    <ItemGroup Label="Collections">
         <PackageReference Include="System.Collections.Immutable" />
     </ItemGroup>
 </Project>

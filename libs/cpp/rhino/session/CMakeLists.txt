@@ -6,6 +6,8 @@ project(rasm-rhino VERSION 0.1.0 DESCRIPTION "Rhino SDK capabilities RhinoCommon
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
+# --- [OBJECTS]
+
 set(subsystems
     rasm-rhino-values
     rasm-rhino-modeling
@@ -31,9 +33,18 @@ target_link_libraries(
     PRIVATE ${subsystems} rasm-rhino-abi rhino_sdk_cpp::RhCommon rhino_sdk_cpp::RhMaterialEditor magic_enum::magic_enum Boost::scope unordered_dense::unordered_dense
 )
 reuse_rhino_headers(rasm-rhino-objects)
-target_frameworks(rasm-rhino-objects INTERFACE Accelerate AppKit CoreFoundation CoreGraphics CoreText Foundation)
+target_frameworks(
+    rasm-rhino-objects
+    INTERFACE
+    Accelerate
+    AppKit
+    CoreFoundation
+    CoreGraphics
+    CoreText
+    Foundation
+)
 
-# --- [PUBLIC_C_ABI] ---------------------------------------------------------------------
+# --- [SHARED_LIBRARY]
 
 add_library(rasm-rhino SHARED)
 set_target_properties(rasm-rhino PROPERTIES LINKER_LANGUAGE OBJCXX)

@@ -2,46 +2,32 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Description>Transactions, replicas, notices, search, workers, and upkeep on PostgreSQL, Valkey, and ClickHouse servers</Description>
-    </PropertyGroup>
 
-    <PropertyGroup Label="Target Framework">
         <TargetFramework>$(ToolTargetFramework)</TargetFramework>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Functional Programming">
-        <PackageReference Include="LanguageExt.Core" />
-        <PackageReference Include="LanguageExt.Streaming" />
-    </ItemGroup>
-
-    <ItemGroup Label="Time">
-        <PackageReference Include="NodaTime" />
-    </ItemGroup>
-
-    <ItemGroup Label="Data Storage">
-        <PackageReference Include="ClickHouse.Driver" />
-        <PackageReference Include="JasperFx.Events" />
-        <PackageReference Include="linq2db" />
-        <PackageReference Include="Marten" />
-        <PackageReference Include="Npgsql" />
-        <PackageReference Include="StackExchange.Redis" />
-    </ItemGroup>
-
-    <ItemGroup Label="Observability">
-        <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
-    </ItemGroup>
-
-    <ItemGroup Label="Application Hosting">
+    <ItemGroup Label="Frameworks">
         <FrameworkReference Include="Microsoft.AspNetCore.App" />
     </ItemGroup>
 
-    <ItemGroup Label="Testing">
+    <ItemGroup Label="Packages">
+        <PackageReference Include="ClickHouse.Driver" />
         <PackageReference Include="CsCheck" />
+        <PackageReference Include="JasperFx.Events" />
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="LanguageExt.Streaming" />
+        <PackageReference Include="linq2db" />
+        <PackageReference Include="Marten" />
         <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+        <PackageReference Include="NodaTime" />
         <PackageReference Include="NodaTime.Testing" />
+        <PackageReference Include="Npgsql" />
+        <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
+        <PackageReference Include="StackExchange.Redis" />
         <PackageReference Include="Testcontainers" />
         <PackageReference Include="Testcontainers.ClickHouse" />
         <PackageReference Include="Testcontainers.PostgreSql" />
@@ -49,10 +35,10 @@
         <PackageReference Include="Testcontainers.XunitV3" />
     </ItemGroup>
 
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
+    <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Databases/Rasm.Databases.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </ItemGroup>
 </Project>

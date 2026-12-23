@@ -6,20 +6,20 @@
         <Configurations>$(Configurations);xcode-asan</Configurations> <!-- Nx passes the configuration by name to the CMake preset of the native library, so one name instruments the library and each project loading it -->
     </PropertyGroup>
 
-    <PropertyGroup Label="Package Output">
+    <PropertyGroup Label="Packaging">
+        <_PackageBuildFiles>build/**;buildTransitive/**</_PackageBuildFiles>
+        <DefaultItemExcludes Condition="'$(IsPackable)' == 'true'">$(DefaultItemExcludes);$(_PackageBuildFiles)</DefaultItemExcludes>
         <PackageOutputPath>$([MSBuild]::NormalizeDirectory('$(ArtifactsPath)', 'package', '$(MSBuildProjectName)', '$(Version)'))</PackageOutputPath>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Package Files" Condition="'$(IsPackable)' == 'true'">
-        <DefaultItemExcludes>$(DefaultItemExcludes);build/**;buildTransitive/**</DefaultItemExcludes>
+        <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackNativeAssets</TargetsForTfmSpecificContentInPackage>
     </PropertyGroup>
 
     <PropertyGroup Label="Fetched Files">
         <_FetchedStore>$([MSBuild]::NormalizeDirectory($([System.Environment]::GetFolderPath(SpecialFolder.LocalApplicationData)), 'dotnet', 'fetched'))</_FetchedStore>
     </PropertyGroup>
 
-    <PropertyGroup Label="Apple Deployment" Condition="'$(EmbedMetalLibrary)' == 'true' or '$(NeedsMacOSDeploymentTarget)' == 'true' or '$(RhinoHost)' == 'true'">
-        <SupportedOSPlatformVersion Condition="'$(EmbedMetalLibrary)' == 'true' or '$(TargetPlatformIdentifier)' == 'macOS'">$(MacOSDeploymentTarget)</SupportedOSPlatformVersion>
+    <PropertyGroup Label="Apple Deployment" Condition="'$(EmbedMetalLibrary)' == 'true'
+        or ('$(TargetPlatformIdentifier)' == 'macOS' and ('$(NeedsMacOSDeploymentTarget)' == 'true' or '$(RhinoHost)' == 'true'))">
+        <SupportedOSPlatformVersion>$(MacOSDeploymentTarget)</SupportedOSPlatformVersion>
     </PropertyGroup>
 
     <PropertyGroup Label="Platform References">
@@ -28,7 +28,6 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Native Assets">
-        <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackNativeAssets</TargetsForTfmSpecificContentInPackage>
         <_NativeRuntimeIdentifier>$([MSBuild]::ValueOrDefault('$(RuntimeIdentifier)', '$(NETCoreSdkRuntimeIdentifier)'))</_NativeRuntimeIdentifier> <!-- Native rows follow the runtime a build selects, which a Rhino host takes from Rhino's process -->
     </PropertyGroup>
 
@@ -56,24 +55,21 @@
         <Using Include="Rasm.Storage" Condition="@(ProjectReference->AnyHaveMetadataValue('Filename', 'Rasm.Storage'))" />
     </ItemGroup>
 
-    <ItemGroup Label="Test Access" Condition="!$(AssemblyName.EndsWith('.Tests')) and !$(AssemblyName.EndsWith('.Benchmarks'))">
+    <ItemGroup Label="Friend Assemblies" Condition="!$(AssemblyName.EndsWith('.Tests')) and !$(AssemblyName.EndsWith('.Benchmarks'))">
         <InternalsVisibleTo Include="$(AssemblyName).Tests" />
         <InternalsVisibleTo Include="$(AssemblyName).Pure.Tests" Condition="Exists('$(MSBuildThisFileDirectory)tests/$([MSBuild]::MakeRelative($(MSBuildThisFileDirectory), $(MSBuildProjectDirectory))).Pure')" />
         <InternalsVisibleTo Include="$(AssemblyName).Benchmarks" />
     </ItemGroup>
 
-    <ItemGroup Label="Package Files" Condition="'$(IsPackable)' == 'true'">
-        <None Include="build/**;buildTransitive/**" Pack="true" PackagePath="%(Identity)" />
+    <ItemGroup Label="Packaging" Condition="'$(IsPackable)' == 'true'">
+        <None Include="$(_PackageBuildFiles)" Pack="true" PackagePath="%(Identity)" />
         <None Include="$(RepositoryRoot).config/dotnet/MemberRoles.props" Pack="true" PackagePath="buildTransitive/$(MSBuildProjectName).props"
             Condition="Exists('buildTransitive/MemberRoles.$(MSBuildProjectName).txt') and !Exists('buildTransitive/$(MSBuildProjectName).props')" />
     </ItemGroup>
 
-    <ItemGroup Label="Apple Deployment" Condition="('$(NeedsMacOSDeploymentTarget)' == 'true' or '$(RhinoHost)' == 'true') and '$(EmbedMetalLibrary)' != 'true'">
-        <UpToDateCheckInput Include="$(XcodeConfigFile)" />
-    </ItemGroup>
-
-    <ItemGroup Label="Package Licenses" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'SixLabors.ImageSharp'))">
-        <UpToDateCheckInput Include="$(SixLaborsLicenseFile)" />
+    <ItemGroup Label="Build Inputs">
+        <UpToDateCheckInput Include="$(XcodeConfigFile)" Condition="'$(EmbedMetalLibrary)' != 'true' and ('$(NeedsMacOSDeploymentTarget)' == 'true' or '$(RhinoHost)' == 'true')" />
+        <UpToDateCheckInput Include="$(SixLaborsLicenseFile)" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'SixLabors.ImageSharp'))" />
     </ItemGroup>
 
     <ItemGroup Label="Fetched Files">
@@ -86,22 +82,25 @@
         <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" /> <!-- Rasm.RhinoCommon compiles against WindowsBase 10, which collides with the WindowsBase 4 facade of net10.0 in Rhino projects downstream (MSB3277) -->
         <PackageReference Include="System.Drawing.Common" ExcludeAssets="runtime" PrivateAssets="all" />
         <PackageReference Update="Grasshopper2;RhinoCommon" ExcludeAssets="runtime" PrivateAssets="all" />
-        <_NonRhinoPlatform Include="@(SupportedPlatform)" Exclude="macOS;Windows" />
-        <SupportedPlatform Remove="@(_NonRhinoPlatform)" />
+        <SupportedPlatform Remove="@(SupportedPlatform->WithoutMetadataValue('Identity', 'macOS')->WithoutMetadataValue('Identity', 'Windows'))" />
         <Using Include="Rhino.Geometry" />
     </ItemGroup>
 
     <ItemGroup Label="Platform Attributes" Condition="('$(RhinoHost)' == 'true' or '$(NeedsMacOSDeploymentTarget)' == 'true') and '$(TargetPlatformIdentifier)' == '' and '$(EmbedMetalLibrary)' != 'true'">
-        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute" Condition="@(SupportedPlatform->AnyHaveMetadataValue('Identity', 'macOS'))"><_Parameter1>macos$(MacOSDeploymentTarget)</_Parameter1></AssemblyAttribute>
-        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute" Condition="@(SupportedPlatform->AnyHaveMetadataValue('Identity', 'Windows'))"><_Parameter1>windows</_Parameter1></AssemblyAttribute>
+        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute" Condition="@(SupportedPlatform->AnyHaveMetadataValue('Identity', 'macOS'))">
+            <_Parameter1>macos$(MacOSDeploymentTarget)</_Parameter1>
+        </AssemblyAttribute>
+        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute" Condition="@(SupportedPlatform->AnyHaveMetadataValue('Identity', 'Windows'))">
+            <_Parameter1>windows</_Parameter1>
+        </AssemblyAttribute>
     </ItemGroup>
 
     <ItemGroup Label="Platform References">
-        <_DirectMacOSRef Include="@(PackageReference->WithMetadataValue('Identity', 'Microsoft.macOS.Ref.net10.0_26.0'))" />
-        <_DirectMacOSRef Remove="@(_DirectMacOSRef->WithMetadataValue('AdditionalReference', 'true'))" />
+        <_DirectMacOSRef Include="@(PackageReference->WithMetadataValue('Identity', 'Microsoft.macOS.Ref.net10.0_26.0'))"
+            Exclude="@(PackageReference->WithMetadataValue('AdditionalReference', 'true'))" />
         <Reference Include="$(PkgMicrosoft_macOS_Ref_net10_0_26_0)/ref/$(_PlatformReferenceFramework)/Microsoft.macOS.dll" Private="false" Condition="'@(_DirectMacOSRef)' != '' and '$(PkgMicrosoft_macOS_Ref_net10_0_26_0)' != ''" />
-        <_DirectWindowsDesktopRef Include="@(PackageReference->WithMetadataValue('Identity', 'Microsoft.WindowsDesktop.App.Ref'))" />
-        <_DirectWindowsDesktopRef Remove="@(_DirectWindowsDesktopRef->WithMetadataValue('AdditionalReference', 'true'))" />
+        <_DirectWindowsDesktopRef Include="@(PackageReference->WithMetadataValue('Identity', 'Microsoft.WindowsDesktop.App.Ref'))"
+            Exclude="@(PackageReference->WithMetadataValue('AdditionalReference', 'true'))" />
         <WindowsDesktopReference Include="PresentationCore;PresentationFramework;System.Windows.Forms;WindowsBase" Exclude="@(Reference->'%(Filename)')" />
         <Reference Include="@(WindowsDesktopReference->'$(_WindowsDesktopReferenceDirectory)%(Identity).dll')" Private="false" Condition="'@(_DirectWindowsDesktopRef)' != '' and '$(_WindowsDesktopReferenceDirectory)' != ''" />
     </ItemGroup>
@@ -116,10 +115,12 @@
     <ItemGroup Label="Native Assets">
         <NativeLibrary Update="@(NativeLibrary)" NxImplicitDependency="%(Identity)" />
         <NativeLibrary Update="@(NativeLibrary->HasMetadata('Port'))" NxImplicitDependency="%(Port)" />
+
         <NativeAsset Include="@(NativeLibrary->WithMetadataValue('Port', '')->'$(NativeOutputRoot)xcode/lib/lib%(Identity).dylib')" RuntimeIdentifier="$(MacOSRuntimeIdentifier)" />
         <NativeAsset Include="@(NativeLibrary->WithMetadataValue('Port', '')->'$(NativeOutputRoot)xcode-asan/lib/lib%(Identity).dylib')" RuntimeIdentifier="$(MacOSRuntimeIdentifier)" Preset="xcode-asan" />
         <NativeAsset Include="@(NativeLibrary->HasMetadata('Port')->'$(NativeTreeRoot)xcode/vcpkg_installed/xcode/lib/lib%(Identity).dylib')" RuntimeIdentifier="$(MacOSRuntimeIdentifier)" />
         <NativeAsset Include="@(NativeLibrary->HasMetadata('Port')->'$(NativeTreeRoot)xcode-asan/vcpkg_installed/xcode-asan/lib/lib%(Identity).dylib')" RuntimeIdentifier="$(MacOSRuntimeIdentifier)" Preset="xcode-asan" />
+
         <NxImplicitDependency Include="@(NativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->'%(NxImplicitDependency)')" />
         <ProjectReferenceTargets Include="Build;Publish;GetNativeAssets" Targets="GetNativeAssets" SkipNonexistentTargets="true" />
         <ProjectReferenceTargets Include="Build" Targets="GetSupportedPlatforms" OuterBuild="true" SkipNonexistentTargets="true" />
@@ -166,17 +167,20 @@
     </Target>
 
     <Target Name="GetNativeAssets" DependsOnTargets="PrepareProjectReferences" Returns="@(NativeAsset);@(_ReferencedNativeAsset)">
-        <MSBuild Projects="@(_MSBuildProjectReferenceExistent)" Targets="GetNativeAssets" BuildInParallel="$(BuildInParallel)" Properties="%(_MSBuildProjectReferenceExistent.SetConfiguration); %(_MSBuildProjectReferenceExistent.SetPlatform); %(_MSBuildProjectReferenceExistent.SetTargetFramework)" RemoveProperties="%(_MSBuildProjectReferenceExistent.GlobalPropertiesToRemove)$(_GlobalPropertiesToRemoveFromProjectReferences)" SkipNonexistentTargets="true" Condition="'%(_MSBuildProjectReferenceExistent.BuildReference)' == 'true' and '%(_MSBuildProjectReferenceExistent.ReferenceOutputAssembly)' == 'true' and '%(_MSBuildProjectReferenceExistent.Private)' != 'false'">
+        <MSBuild Projects="@(_MSBuildProjectReferenceExistent)" Targets="GetNativeAssets" BuildInParallel="$(BuildInParallel)" SkipNonexistentTargets="true"
+            Properties="%(_MSBuildProjectReferenceExistent.SetConfiguration); %(_MSBuildProjectReferenceExistent.SetPlatform); %(_MSBuildProjectReferenceExistent.SetTargetFramework)"
+            RemoveProperties="%(_MSBuildProjectReferenceExistent.GlobalPropertiesToRemove)$(_GlobalPropertiesToRemoveFromProjectReferences)"
+            Condition="'%(_MSBuildProjectReferenceExistent.BuildReference)' == 'true' and '%(_MSBuildProjectReferenceExistent.ReferenceOutputAssembly)' == 'true' and '%(_MSBuildProjectReferenceExistent.Private)' != 'false'">
             <Output TaskParameter="TargetOutputs" ItemName="_ReferencedNativeAsset" />
         </MSBuild>
     </Target>
 
     <Target Name="ResolveNativeAssets" AfterTargets="ResolveProjectReferences" DependsOnTargets="GetNativeAssets" Condition="'$(BuildingProject)' == 'true' and '$(CopyLocalLockFileAssemblies)' == 'true'">
         <ItemGroup>
-            <_LoadedNativeAsset Include="@(NativeAsset);@(_ReferencedNativeAsset)" />
-            <_RuntimeNativeAsset Include="@(_LoadedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->WithMetadataValue('Preset', '')->Distinct())" Library="%(Filename)%(Extension)" />
-            <_PresetNativeAsset Include="@(_LoadedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->WithMetadataValue('Preset', '$(NativePreset)')->Distinct())" Library="%(Filename)%(Extension)" Switch=" -c $(NativePreset)" Condition="'$(NativePreset)' != ''" />
-            <_RuntimeNativeAsset Remove="@(_PresetNativeAsset)" MatchOnMetadata="Library" />
+            <_LoadedNativeAsset Include="@(NativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)'));@(_ReferencedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)'))" />
+            <_RuntimeNativeAsset Include="@(_LoadedNativeAsset->WithMetadataValue('Preset', '')->Distinct())" />
+            <_PresetNativeAsset Include="@(_LoadedNativeAsset->WithMetadataValue('Preset', '$(NativePreset)')->Distinct())" Switch=" -c $(NativePreset)" Condition="'$(NativePreset)' != ''" />
+            <_RuntimeNativeAsset Remove="@(_PresetNativeAsset)" MatchOnMetadata="Filename;Extension" />
             <_RuntimeNativeAsset Include="@(_PresetNativeAsset)" />
         </ItemGroup>
         <Error Condition="'@(_RuntimeNativeAsset)' != '' and !Exists('%(_RuntimeNativeAsset.FullPath)')" Text="$(MSBuildProjectName) lacks %(_RuntimeNativeAsset.FullPath), which nx build %(_RuntimeNativeAsset.NxImplicitDependency)%(_RuntimeNativeAsset.Switch) writes" />

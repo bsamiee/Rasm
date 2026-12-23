@@ -2,46 +2,32 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Description>Color, file formats, effects, filtering, quantization, and transfer functions of Rasm.Imaging</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Functional Programming">
+    <ItemGroup Label="Packages">
+        <PackageReference Include="BitMiracle.LibTiff.NET" />
+        <PackageReference Include="CsCheck" />
         <PackageReference Include="LanguageExt.Core" />
-    </ItemGroup>
-
-    <ItemGroup Label="Time">
         <PackageReference Include="NodaTime" />
-    </ItemGroup>
-
-    <ItemGroup Label="Quantities">
+        <PackageReference Include="SixLabors.ImageSharp" />
+        <PackageReference Include="TinyEXR.NET" />
         <PackageReference Include="UnitsNet" />
-    </ItemGroup>
-
-    <ItemGroup Label="Color">
         <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>
 
-    <ItemGroup Label="Imaging">
-        <PackageReference Include="BitMiracle.LibTiff.NET" />
-        <PackageReference Include="TinyEXR.NET" />
-    </ItemGroup>
-
-    <ItemGroup Label="Testing">
-        <PackageReference Include="CsCheck" />
-    </ItemGroup>
-
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
+    <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Fixtures">
-        <Compile Include="../../../../support/dotnet/Imaging/EffectSamples.cs" Link="EffectSamples.cs" />
+        <Compile Include="../../../../support/dotnet/Imaging/EffectSamples.cs" />
         <None Update="image_probe.py;image_probe.py.lock" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 </Project>

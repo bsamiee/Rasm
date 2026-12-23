@@ -2,17 +2,17 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
-        <Description>Canvas arrangement, component solving, and live document baking in Grasshopper 2</Description>
+    <PropertyGroup>
+        <Description>Grasshopper 2 canvas arrangement, component solving, and baking into headless Rhino documents</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Rhino SDK">
+    <ItemGroup Label="Packages">
         <PackageReference Include="Grasshopper2" />
     </ItemGroup>
 
-    <ItemGroup Label="Workspace Projects">
+    <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
     </ItemGroup>

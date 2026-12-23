@@ -10,10 +10,14 @@ include("${CMAKE_SOURCE_DIR}/.config/cmake/metallib.cmake")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
+# --- [COMPUTE]
+
 add_library(rasm-test-metal-compute STATIC compute.mm)
 target_sources(rasm-test-metal-compute PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES buffer.hpp compute.hpp)
 target_link_libraries(rasm-test-metal-compute PRIVATE rasm-imaging-shaders)
 target_frameworks(rasm-test-metal-compute PUBLIC Metal Foundation)
+
+# --- [BENCHMARKS]
 
 if(TARGET rasm-bench)
     add_library(rasm-bench-metal STATIC pipeline_metrics.mm runner.mm)
@@ -26,10 +30,14 @@ if(NOT TARGET rasm-test-catch2)
     return()
 endif()
 
+# --- [HARNESS]
+
 add_library(rasm-test-metal INTERFACE)
 target_sources(rasm-test-metal INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES compute_harness.hpp)
 set_source_files_properties(compute_harness.hpp PROPERTIES LANGUAGE OBJCXX)
 target_link_libraries(rasm-test-metal INTERFACE rasm-test-metal-compute rasm-test-catch2)
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 add_executable(rasm-test-metal-tests compute_test.mm)
 target_link_libraries(rasm-test-metal-tests PRIVATE rasm-test-metal)

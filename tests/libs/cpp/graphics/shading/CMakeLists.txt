@@ -4,7 +4,7 @@ endif()
 
 project(rasm-shading-math-tests LANGUAGES C CXX OBJCXX)
 
-# --- [TARGETS] --------------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 set_source_files_properties(math.metal PROPERTIES LANGUAGE C)
 set(rasm-shading-math-tests_options "")

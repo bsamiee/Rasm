@@ -10,7 +10,8 @@ set(CMAKE_CXX_FLAGS_INIT "${CMAKE_C_FLAGS_INIT} -fno-rtti")
 
 # --- [PLATFORM_SDKS]
 
-if(CMAKE_HOST_APPLE)
+set(toolchain_system "${CMAKE_HOST_SYSTEM_NAME}")
+if(toolchain_system STREQUAL "Darwin")
     block(SCOPE_FOR VARIABLES PROPAGATE CMAKE_OSX_DEPLOYMENT_TARGET)
         file(READ "$ENV{UNREAL_ENGINE_ROOT}/Engine/Config/Mac/Mac_SDK.json" sdk)
         string(JSON CMAKE_OSX_DEPLOYMENT_TARGET GET "${sdk}" DeploymentTarget)
@@ -44,6 +45,6 @@ else()
     set(CMAKE_CXX_STANDARD_LIBRARIES_INIT "-nostdlib++ \"${CMAKE_SYSROOT}/lib64/libc++.a\" \"${CMAKE_SYSROOT}/lib64/libc++abi.a\"")
 endif()
 
-# --- [CLANG_SETTINGS]
+# --- [BASE_TOOLCHAIN]
 
 include("${CMAKE_CURRENT_LIST_DIR}/clang.cmake")

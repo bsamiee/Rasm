@@ -2,7 +2,7 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Description>Document preflight, 3DM reference indexing, archive comparison, and batch object commits in Rhino</Description>
     </PropertyGroup>
 </Project>

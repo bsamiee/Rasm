@@ -4,7 +4,7 @@ endif()
 
 project(rasm-rhino-modeling-tests LANGUAGES CXX OBJCXX)
 
-# --- [TARGETS] --------------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 add_rhino_suite(
     breps_test.mm

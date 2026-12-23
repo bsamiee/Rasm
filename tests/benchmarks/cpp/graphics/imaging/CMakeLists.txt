@@ -4,7 +4,7 @@ endif()
 
 project(rasm-imaging-shaders-bench LANGUAGES CXX OBJCXX)
 
-# --- [TARGETS] --------------------------------------------------------------------------
+# --- [BENCHMARKS] -----------------------------------------------------------------------
 
 add_executable(
     rasm-imaging-shaders-bench

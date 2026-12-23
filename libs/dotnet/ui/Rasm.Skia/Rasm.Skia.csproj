@@ -2,102 +2,62 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Interfaces as pure state transitions, drawn and driven by any host</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Compiler">
-        <PackageReference Include="PolySharp" />
-    </ItemGroup>
-
-    <ItemGroup Label="Functional Programming">
-        <PackageReference Include="LanguageExt.Core" />
-        <PackageReference Include="LanguageExt.Streaming" />
-    </ItemGroup>
-
-    <ItemGroup Label="Domain Modeling">
-        <PackageReference Include="PolyType" />
-        <PackageReference Include="Thinktecture.Runtime.Extensions" />
-        <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
-    </ItemGroup>
-
-    <ItemGroup Label="Time">
-        <PackageReference Include="NodaTime" />
-    </ItemGroup>
-
-    <ItemGroup Label="Memory and Concurrency">
-        <PackageReference Include="CommunityToolkit.HighPerformance" />
-        <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
-        <PackageReference Include="System.Reactive" />
-    </ItemGroup>
-
-    <ItemGroup Label="Quantities">
-        <PackageReference Include="UnitsNet" />
-    </ItemGroup>
-
-    <ItemGroup Label="Mathematics">
-        <PackageReference Include="MathNet.Numerics" />
-        <PackageReference Include="System.Numerics.Tensors" />
-    </ItemGroup>
-
-    <ItemGroup Label="Algorithms and Data Structures">
+    <ItemGroup Label="Packages">
+        <PackageReference Include="AngleSharp" />
         <PackageReference Include="BitFaster.Caching" />
+        <PackageReference Include="CommunityToolkit.HighPerformance" />
+        <PackageReference Include="DiffPlex" />
         <PackageReference Include="GraphShape" />
-        <PackageReference Include="QuikGraph" />
-        <PackageReference Include="Singulink.Collections.Weak" />
-        <PackageReference Include="Sugiyama" />
-        <PackageReference Include="SuperLinq" />
-    </ItemGroup>
-
-    <ItemGroup Label="Geospatial">
-        <PackageReference Include="NetTopologySuite" />
-        <PackageReference Include="ProjNET" />
-    </ItemGroup>
-
-    <ItemGroup Label="Color">
-        <PackageReference Include="Wacton.Unicolour" />
-        <PackageReference Include="Wacton.Unicolour.Datasets" />
-    </ItemGroup>
-
-    <ItemGroup Label="Typography">
         <PackageReference Include="HarfBuzzSharp" />
         <PackageReference Include="HarfBuzzSharp.NativeAssets.Linux" />
-        <PackageReference Include="ICU4N" />
-        <PackageReference Include="Meziantou.Framework.Unicode" />
-        <PackageReference Include="SkiaSharp.HarfBuzz" />
-        <PackageReference Include="Topten.RichTextKit" />
-        <PackageReference Include="UnicodeInformation" />
-    </ItemGroup>
-
-    <ItemGroup Label="Documents">
-        <PackageReference Include="AngleSharp" />
-        <PackageReference Include="DiffPlex" />
-        <PackageReference Include="Markdig" />
-    </ItemGroup>
-
-    <ItemGroup Label="Parsing">
-        <PackageReference Include="NCalc.Core" />
-    </ItemGroup>
-
-    <ItemGroup Label="User Interface">
         <PackageReference Include="IconPacks.Lucide" />
+        <PackageReference Include="ICU4N" />
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="LanguageExt.Streaming" />
+        <PackageReference Include="Markdig" />
+        <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="MessageFormat" />
+        <PackageReference Include="Meziantou.Framework.Unicode" />
+        <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
+        <PackageReference Include="NCalc.Core" />
+        <PackageReference Include="NetTopologySuite" />
+        <PackageReference Include="NodaTime" />
+        <PackageReference Include="PolySharp" />
+        <PackageReference Include="PolyType" />
+        <PackageReference Include="ProjNET" />
+        <PackageReference Include="QuikGraph" />
+        <PackageReference Include="Singulink.Collections.Weak" />
         <PackageReference Include="SkiaSharp" />
+        <PackageReference Include="SkiaSharp.HarfBuzz" />
         <PackageReference Include="SkiaSharp.NativeAssets.Linux" />
         <PackageReference Include="SkiaSharp.Resources" />
         <PackageReference Include="SkiaSharp.Skottie" />
+        <PackageReference Include="Sugiyama" />
+        <PackageReference Include="SuperLinq" />
         <PackageReference Include="Svg.Animation" />
         <PackageReference Include="Svg.Custom" />
         <PackageReference Include="Svg.Model" />
         <PackageReference Include="Svg.Skia" />
+        <PackageReference Include="System.Numerics.Tensors" />
+        <PackageReference Include="System.Reactive" />
+        <PackageReference Include="Thinktecture.Runtime.Extensions" />
+        <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
+        <PackageReference Include="Topten.RichTextKit" />
+        <PackageReference Include="UnitsNet" />
+        <PackageReference Include="Wacton.Unicolour" />
+        <PackageReference Include="Wacton.Unicolour.Datasets" />
     </ItemGroup>
 
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+    <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Messages">

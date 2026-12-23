@@ -4,6 +4,6 @@ endif()
 
 project(rasm-rhino-render-bench LANGUAGES CXX OBJCXX)
 
-# --- [TARGETS] --------------------------------------------------------------------------
+# --- [BENCHMARKS] -----------------------------------------------------------------------
 
 add_rhino_benchmark(main.mm)

@@ -2,36 +2,26 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
-        <TarazRoot>$(RepositoryRoot)products/developer/roslyn/taraz/</TarazRoot>
+    <PropertyGroup>
         <Description>Taraz rules, suppressors, and code fixes over inline sources</Description>
+
+        <TarazRoot>$(RepositoryRoot)products/developer/roslyn/taraz/</TarazRoot>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Analyzer Authoring">
-        <PackageReference Include="Microsoft.CodeAnalysis.Common" />
-        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
-        <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.Common" />
-    </ItemGroup>
-
-    <ItemGroup Label="Testing">
-        <PackageReference Include="Microsoft.CodeAnalysis.Analyzer.Testing" />
-        <PackageReference Include="Microsoft.CodeAnalysis.CodeFix.Testing" />
-        <PackageReference Include="Microsoft.CodeAnalysis.CSharp.CodeFix.Testing" />
-    </ItemGroup>
-
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="$(TarazRoot)Taraz.CSharp/Taraz.CSharp.csproj" />
-        <ProjectReference Include="$(TarazRoot)Taraz.Rhino/Taraz.Rhino.csproj" />
-    </ItemGroup>
-
-    <ItemGroup Label="Compiler Fixtures">
+    <ItemGroup Label="Packages">
         <PackageReference Include="CommunityToolkit.HighPerformance" AdditionalReference="true" />
         <PackageReference Include="Grasshopper2" IncludeAssets="compile" AdditionalReference="true" />
         <PackageReference Include="HyperJet" AdditionalReference="true" />
         <PackageReference Include="LanguageExt.Core" AdditionalReference="true" />
         <PackageReference Include="MathNet.Numerics" AdditionalReference="true" />
+        <PackageReference Include="Microsoft.CodeAnalysis.Analyzer.Testing" />
+        <PackageReference Include="Microsoft.CodeAnalysis.CodeFix.Testing" />
+        <PackageReference Include="Microsoft.CodeAnalysis.Common" />
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp.CodeFix.Testing" />
+        <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.Common" />
         <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" AdditionalReference="true" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="NodaTime" AdditionalReference="true" />
@@ -46,10 +36,22 @@
         <PackageReference Include="System.IO.Hashing" AdditionalReference="true" />
         <PackageReference Include="System.Numerics.Tensors" AdditionalReference="true" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" AdditionalReference="true" />
-        <PackageReference Include="Thinktecture.Runtime.Extensions.SourceGenerator" PrivateAssets="all" ExcludeAssets="analyzers" GeneratePathProperty="true" />
+        <PackageReference Include="Thinktecture.Runtime.Extensions.SourceGenerator" ExcludeAssets="analyzers" GeneratePathProperty="true" PrivateAssets="all" />
         <PackageReference Include="UnitsNet" AdditionalReference="true" />
+    </ItemGroup>
+
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="$(TarazRoot)Taraz.CSharp/Taraz.CSharp.csproj" />
+        <ProjectReference Include="$(TarazRoot)Taraz.Rhino/Taraz.Rhino.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Compiler Fixtures">
+        <_FixturePack Include="Microsoft.NETCore.App.Ref" NuGetPackageId="%(Identity)" NuGetPackageVersion="$(DotNetRuntimeVersion)" Folder="ref/$(ToolTargetFramework)" Group="Runtime" />
+        <_FixturePack Include="NETStandard.Library" NuGetPackageId="%(Identity)" NuGetPackageVersion="2.0.3" Folder="build/netstandard2.0/ref" Group="Standard" />
+
         <Reference Include="$(PkgRiok_Mapperly)/analyzers/roslyn5.0/dotnet/cs/Riok.Mapperly.dll" Condition="'$(PkgRiok_Mapperly)' != ''" />
         <Reference Include="$(PkgThinktecture_Runtime_Extensions_SourceGenerator)/analyzers/dotnet/cs/Thinktecture.Runtime.Extensions.SourceGenerator.dll" Condition="'$(PkgThinktecture_Runtime_Extensions_SourceGenerator)' != ''" />
+
         <AdditionalAnalyzer Include="Microsoft.CodeAnalysis.NetAnalyzers" />
         <AdditionalAnalyzer Include="Microsoft.CodeAnalysis.CSharp.NetAnalyzers" />
     </ItemGroup>
@@ -58,8 +60,6 @@
         <None Include="$(TarazRoot)*/buildTransitive/*.txt;$(TarazRoot)*/rules/**/*.md" Link="$([MSBuild]::MakeRelative('$(RepositoryRoot)', '%(FullPath)'))" CopyToOutputDirectory="PreserveNewest" />
         <AssemblyMetadata Include="TarazRoot" Value="$([MSBuild]::MakeRelative('$(RepositoryRoot)', '$(TarazRoot)'))" />
         <AssemblyMetadata Include="TargetFramework" Value="$(TargetFramework)" />
-        <_FixturePack Include="Microsoft.NETCore.App.Ref" NuGetPackageId="%(Identity)" NuGetPackageVersion="$(DotNetRuntimeVersion)" Folder="ref/$(ToolTargetFramework)" Group="Runtime" />
-        <_FixturePack Include="NETStandard.Library" NuGetPackageId="%(Identity)" NuGetPackageVersion="2.0.3" Folder="build/netstandard2.0/ref" Group="Standard" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->

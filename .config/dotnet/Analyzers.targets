@@ -1,22 +1,33 @@
 <Project>
-    <Import Project="$(RepositoryRoot)products/developer/roslyn/taraz/Taraz.CSharp/buildTransitive/Taraz.CSharp.targets" Condition="'$(IsRoslynComponent)' != 'true'" />
-    <Import Project="$(RepositoryRoot)products/developer/roslyn/taraz/Taraz.Rhino/buildTransitive/Taraz.Rhino.targets" Condition="'$(IsRoslynComponent)' != 'true'" />
+    <ImportGroup Condition="'$(IsRoslynComponent)' != 'true'">
+        <Import Project="$(RepositoryRoot)products/developer/roslyn/taraz/Taraz.CSharp/buildTransitive/Taraz.CSharp.targets" />
+        <Import Project="$(RepositoryRoot)products/developer/roslyn/taraz/Taraz.Rhino/buildTransitive/Taraz.Rhino.targets" />
+    </ImportGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Banned Members" Condition="'$(IsRoslynComponent)' != 'true' and '@(ProjectReference->AnyHaveMetadataValue('Filename', 'Taraz.CSharp'))' != 'true'">
+    <ItemGroup Label="Banned APIs"
+        Condition="'$(IsRoslynComponent)' != 'true' and !@(ProjectReference->AnyHaveMetadataValue('Filename', 'Taraz.CSharp'))">
         <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="all" Condition="'$(ManagePackageVersionsCentrally)' == 'true'" />
-        <PackageReference Include="@(PackageVersion->WithMetadataValue('Identity', 'Microsoft.CodeAnalysis.BannedApiAnalyzers'))" PrivateAssets="all" Condition="'$(ManagePackageVersionsCentrally)' != 'true'" /> <!-- Projects without central management take the catalog row with its version -->
+        <PackageReference Include="@(PackageVersion->WithMetadataValue('Identity', 'Microsoft.CodeAnalysis.BannedApiAnalyzers'))" PrivateAssets="all"
+            Condition="'$(ManagePackageVersionsCentrally)' != 'true'" />
     </ItemGroup>
 
-    <ItemGroup Label="Workspace Analyzers" Condition="'$(RunAnalyzers)' != 'false' and '$(IsRoslynComponent)' != 'true' and '@(ProjectReference->AnyHaveMetadataValue('Filename', 'Taraz.CSharp'))' != 'true'"> <!-- Taraz.CSharp loads from source until README Delivery replaces it with a GlobalPackageReference at its first release, and its suite references it as a library -->
+    <ItemGroup Label="Source Analyzers"
+        Condition="'$(RunAnalyzers)' != 'false' and '$(IsRoslynComponent)' != 'true' and !@(ProjectReference->AnyHaveMetadataValue('Filename', 'Taraz.CSharp'))">
         <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/taraz/Taraz.CSharp/Taraz.CSharp.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" />
-        <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/taraz/Taraz.Rhino/Taraz.Rhino.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" Condition="'$(RhinoHost)' == 'true' or @(PackageReference->AnyHaveMetadataValue('Identity', 'RhinoCommon')) or @(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2')) or @(PackageReference->AnyHaveMetadataValue('Identity', 'Eto.Forms'))" />
+        <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/taraz/Taraz.Rhino/Taraz.Rhino.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all"
+            Condition="'$(RhinoHost)' == 'true'
+                or @(PackageReference->AnyHaveMetadataValue('Identity', 'RhinoCommon'))
+                or @(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))
+                or @(PackageReference->AnyHaveMetadataValue('Identity', 'Eto.Forms'))" />
         <AdditionalFiles Include="$(RepositoryRoot)libs/dotnet/*/*/buildTransitive/MemberRoles.*.txt" Exclude="@(AdditionalFiles)" Visible="false" />
     </ItemGroup>
 
     <ItemGroup Label="Symbol Lists" Condition="'$(IsRoslynComponent)' != 'true'">
-        <AdditionalFiles Remove="@(AdditionalFiles->WithMetadataValue('DefiningProjectName', 'Taraz.CSharp'))" Condition="'@(ProjectReference->WithMetadataValue('OutputItemType', 'Analyzer')->AnyHaveMetadataValue('Filename', 'Taraz.CSharp'))' != 'true'" />
-        <AdditionalFiles Remove="@(AdditionalFiles->WithMetadataValue('DefiningProjectName', 'Taraz.Rhino'))" Condition="'@(ProjectReference->WithMetadataValue('OutputItemType', 'Analyzer')->AnyHaveMetadataValue('Filename', 'Taraz.Rhino'))' != 'true'" />
+        <AdditionalFiles Remove="@(AdditionalFiles->WithMetadataValue('DefiningProjectName', 'Taraz.CSharp'))"
+            Condition="!@(ProjectReference->WithMetadataValue('OutputItemType', 'Analyzer')->AnyHaveMetadataValue('Filename', 'Taraz.CSharp'))" />
+        <AdditionalFiles Remove="@(AdditionalFiles->WithMetadataValue('DefiningProjectName', 'Taraz.Rhino'))"
+            Condition="!@(ProjectReference->WithMetadataValue('OutputItemType', 'Analyzer')->AnyHaveMetadataValue('Filename', 'Taraz.Rhino'))" />
     </ItemGroup>
 </Project>

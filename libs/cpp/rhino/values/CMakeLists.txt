@@ -29,6 +29,8 @@ find_package(magic_enum CONFIG REQUIRED GLOBAL)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
+# --- [ABI]
+
 add_library(rasm-rhino-abi INTERFACE)
 target_sources(rasm-rhino-abi INTERFACE FILE_SET HEADERS BASE_DIRS ../.. FILES errors.hpp)
 target_link_libraries(rasm-rhino-abi INTERFACE rasm-handles magic_enum::magic_enum)
@@ -37,13 +39,9 @@ if(NOT build_sdk)
     return()
 endif()
 
-enable_language(C OBJCXX)
-
-# --- [DEPENDENCIES] ---------------------------------------------------------------------
+# --- [SDK]
 
 find_package(unordered_dense CONFIG REQUIRED GLOBAL)
-
-# --- [TARGETS] --------------------------------------------------------------------------
 
 add_library(rasm-rhino-values OBJECT callbacks.mm pixels.mm)
 set_target_properties(rasm-rhino-values PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -58,7 +56,7 @@ foreach(header IN LISTS rhino_sdk_cpp_PRECOMPILE_HEADERS)
     target_precompile_headers(rasm-rhino-values PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:<${header}$<ANGLE-R>>")
 endforeach()
 
-# --- [FUNCTIONS] ------------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 function(reuse_rhino_headers target)
     get_target_property(disabled rasm-rhino-values DISABLE_PRECOMPILE_HEADERS)

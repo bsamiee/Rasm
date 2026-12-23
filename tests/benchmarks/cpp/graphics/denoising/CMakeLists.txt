@@ -4,7 +4,7 @@ endif()
 
 project(rasm-denoising-bench LANGUAGES CXX OBJCXX)
 
-# --- [TARGETS] --------------------------------------------------------------------------
+# --- [BENCHMARKS] -----------------------------------------------------------------------
 
 add_executable(${PROJECT_NAME} denoiser.mm)
 target_link_libraries(${PROJECT_NAME} PRIVATE rasm-denoising rasm-bench rasm-bench-metal)

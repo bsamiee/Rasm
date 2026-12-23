@@ -4,7 +4,7 @@ endif()
 
 project(rasm-vector-raster-tests LANGUAGES CXX OBJCXX)
 
-# --- [TARGETS] --------------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 add_executable(rasm-vector-raster-tests vector_raster_test.mm)
 target_link_libraries(rasm-vector-raster-tests PRIVATE rasm-vector-shaders rasm-shading rasm-test-metal)

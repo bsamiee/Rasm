@@ -2,21 +2,19 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Package Metadata">
+    <PropertyGroup>
         <Description>Project facts, inputs, output paths, and test detection MsbuildAnalyzer reads from temporary workspaces</Description>
-    </PropertyGroup>
 
-    <PropertyGroup Label="Target Framework">
         <TargetFramework>$(ToolTargetFramework)</TargetFramework>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Processes and Platform">
+    <ItemGroup Label="Packages">
         <PackageReference Include="CliWrap" />
     </ItemGroup>
 
-    <ItemGroup Label="Workspace Projects">
+    <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../../libs/typescript/developer/nx/msbuild/MsbuildAnalyzer.csproj" />
     </ItemGroup>
 </Project>

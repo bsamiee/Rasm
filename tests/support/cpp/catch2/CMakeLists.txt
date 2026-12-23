@@ -16,7 +16,9 @@ add_library(rasm-test-catch2 INTERFACE)
 target_sources(rasm-test-catch2 INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES corpus.hpp string_makers.hpp tolerance.hpp)
 target_link_libraries(rasm-test-catch2 INTERFACE Catch2::Catch2 magic_enum::magic_enum)
 
-# --- [DISCOVERY] ------------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [CATCH2]
 
 function(catch2_suite target)
     cmake_parse_arguments(PARSE_ARGN test "GPU" "TIMEOUT" "")
@@ -44,6 +46,8 @@ function(catch2_suite target)
         PROPERTIES ENVIRONMENT "${environment}" ${properties}
     )
 endfunction()
+
+# --- [FUZZING]
 
 function(fuzz_suite target)
     cmake_parse_arguments(PARSE_ARGN fuzz "" "SEEDS" "LIBRARIES;OPTIONS")

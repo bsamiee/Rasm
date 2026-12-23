@@ -1,5 +1,8 @@
 <Project>
-    <ItemGroup Label="Analyzer Options">
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup>
         <AdditionalFiles Include="$(MSBuildThisFileDirectory)MemberRoles.$(MSBuildThisFileName).txt" Visible="false" />
     </ItemGroup>
 </Project>

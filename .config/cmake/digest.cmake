@@ -36,7 +36,7 @@ function(interface_digest_macro output target)
     set(${output} "${macro}" PARENT_SCOPE)
 endfunction()
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 if(CMAKE_SCRIPT_MODE_FILE)
     interface_digest(digest "${interface_root}" ${interface_headers})

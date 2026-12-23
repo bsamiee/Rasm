@@ -1,13 +1,15 @@
 project(rasm-effects-layouts VERSION 0.1.0 DESCRIPTION "Dual C23/MSL effect, transition, and luma shader layouts" LANGUAGES C)
 
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+set(package_dependencies rasm-shading)
+cmake_path(GET CMAKE_CURRENT_SOURCE_DIR PARENT_PATH graphics)
+
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_library(rasm-effects-layouts INTERFACE)
-set(package_dependencies rasm-shading)
-target_link_libraries(rasm-effects-layouts INTERFACE ${package_dependencies})
 target_compile_features(rasm-effects-layouts INTERFACE c_std_23)
-target_compile_options(rasm-effects-layouts INTERFACE "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-Xcc -std=c23>")
-cmake_path(GET CMAKE_CURRENT_SOURCE_DIR PARENT_PATH graphics)
+target_compile_options(rasm-effects-layouts INTERFACE "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-Xcc -std=c2y>")
 target_sources(
     rasm-effects-layouts
     INTERFACE
@@ -80,3 +82,4 @@ target_sources(
                 ../materials/timber.h
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap EffectsLayout.apinotes
 )
+target_link_libraries(rasm-effects-layouts INTERFACE ${package_dependencies})

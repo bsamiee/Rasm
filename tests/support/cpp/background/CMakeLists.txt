@@ -6,6 +6,8 @@ project(rasm-background LANGUAGES C OBJC OBJCXX)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
+# --- [LIBRARY]
+
 set(background_source "${CMAKE_SOURCE_DIR}/plugins/shared/rhino/skills/testing/templates/background.m")
 add_library(rasm-background SHARED "${background_source}")
 target_compile_definitions(rasm-background PRIVATE BACKGROUND_EMBEDDED)
@@ -13,6 +15,8 @@ target_compile_options(rasm-background PRIVATE "$<$<COMPILE_LANGUAGE:OBJC>:-fobj
 target_sources(rasm-background PUBLIC FILE_SET HEADERS FILES background.h PRIVATE FILE_SET private_headers TYPE HEADERS FILES background_spi.h)
 set_source_files_properties(background_spi.h PROPERTIES LANGUAGE OBJCXX)
 target_frameworks(rasm-background PRIVATE AppKit ApplicationServices CoreFoundation Foundation)
+
+# --- [SANITIZER_METADATA]
 
 if(address IN_LIST TOOLCHAIN_SANITIZERS)
     execute_process(COMMAND "${CMAKE_OBJCXX_COMPILER}" -print-file-name=libclang_rt.asan_osx_dynamic.dylib OUTPUT_VARIABLE asan_runtime OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
@@ -35,6 +39,8 @@ if(address IN_LIST TOOLCHAIN_SANITIZERS)
     )
     target_sources(rasm-background PRIVATE FILE_SET generated_artifacts TYPE SOURCES BASE_DIRS "${library_directory}" FILES "${runtime_metadata}")
 endif()
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 if(TARGET rasm-test-catch2)
     add_executable(rasm-background-tests background_test.mm)

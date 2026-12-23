@@ -448,10 +448,9 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
                             const apply = Array.make('vcpkg', 'x-update-baseline', `--x-manifest-root=${locate(root, posix.dirname(manifest))}`, `--x-install-root=${locate(root, installed)}`, '--x-wait-for-lock');
                             return { apply, preview: [...apply, '--dry-run'] };
                         }),
-                        cacheFolders: [{ variable: 'VCPKG_DEFAULT_BINARY_CACHE' }, { variable: 'X_VCPKG_REGISTRIES_CACHE', directory: 'git-trees' }],
                     },
                     inputs: held.map(({ manifest }) => NxWorkspace.fileset(posix.dirname(manifest), '{vcpkg,vcpkg-configuration}.json')),
-                    description: `Moves the baselines of ${held.map(Struct.get('manifest')).join(', ')} to the newest commit of each registry, then empties the binary cache and the extracted registry port trees, whose ABIs and versions the moved baselines leave stale`,
+                    description: `Moves the baselines of ${held.map(Struct.get('manifest')).join(', ')} to the newest commit of each registry`,
                     help: 'vcpkg help x-update-baseline',
                 }),
             ),

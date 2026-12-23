@@ -2,7 +2,7 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Restore">
-        <RestoreUseStaticGraphEvaluation>true</RestoreUseStaticGraphEvaluation> <!-- Solution restores read this file in place of Directory.Build.props -->
+    <PropertyGroup>
+        <RestoreUseStaticGraphEvaluation>true</RestoreUseStaticGraphEvaluation>
     </PropertyGroup>
 </Project>

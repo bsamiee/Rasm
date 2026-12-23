@@ -7,7 +7,7 @@ import { Formatter, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/configured-tree';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const report = (counted: boolean, ...rows: readonly object[]) => ({
     [counted ? 'counted.json' : 'report.json']: Formatter.formatJson({
@@ -16,14 +16,12 @@ const report = (counted: boolean, ...rows: readonly object[]) => ({
     }),
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const it = test.extend('measured', async ({ workspace, configured }) => {
     const graph = await configured(
         {
             '.gitignore': '.cache/\nbuild/\n',
             'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\nadd_library(benchmark::benchmark INTERFACE IMPORTED)\nadd_subdirectory(benchmarks/kernels)\n',
-            'benchmarks/kernels/CMakeLists.txt': 'project(kernels LANGUAGES CXX)\nset(CMAKE_CXX_STANDARD 20)\nadd_executable(kernels main.cpp)\ntarget_link_libraries(kernels PRIVATE benchmark::benchmark)\n',
+            'benchmarks/kernels/CMakeLists.txt': 'project(kernels LANGUAGES CXX)\nset(CMAKE_CXX_STANDARD 26)\nadd_executable(kernels main.cpp)\ntarget_link_libraries(kernels PRIVATE benchmark::benchmark)\n',
             'benchmarks/kernels/main.cpp': `#include <cstddef>
 #include <cstdlib>
 #include <filesystem>
@@ -59,6 +57,8 @@ int main(int count, char** words) {
         published: () => Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(readFileSync(join(workspace.root, outputDir, 'kernels.suite.json'), 'utf-8')),
     };
 });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('bench executor', () => {
     it('builds the merge base through the bench task graph and lets a head matching it pass', async ({ measured }) => {

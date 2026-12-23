@@ -8,7 +8,12 @@ include(consumer)
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
+# --- [INTERFACE]
+
 test_consumer(rasm-denoising SYMBOLS metal_)
+
+# --- [RUNTIME]
+
 find_package(OpenImageDenoise CONFIG REQUIRED PATHS "${CMAKE_PREFIX_PATH}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
 
 set(runtime OpenImageDenoise::OpenImageDenoise OpenImageDenoise::OpenImageDenoise_core OpenImageDenoise::OpenImageDenoise_device_metal)

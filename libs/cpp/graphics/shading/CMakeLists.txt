@@ -4,7 +4,7 @@ project(rasm-shading VERSION 0.1.0 DESCRIPTION "Dual C23/MSL shading primitives,
 
 add_library(rasm-shading INTERFACE)
 target_compile_features(rasm-shading INTERFACE c_std_23)
-target_compile_options(rasm-shading INTERFACE "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-Xcc -std=c23>")
+target_compile_options(rasm-shading INTERFACE "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-Xcc -std=c2y>")
 target_sources(
     rasm-shading
     INTERFACE

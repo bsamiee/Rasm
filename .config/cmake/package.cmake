@@ -1,7 +1,10 @@
-# --- [EXPORTS] --------------------------------------------------------------------------
+# --- [SYMBOLS] --------------------------------------------------------------------------
 
 if(CMAKE_SCRIPT_MODE_FILE)
     cmake_minimum_required(VERSION 4.5)
+
+    # --- [DECLARATIONS]
+
     file(READ "${graph}" api)
     string(JSON symbols ARRAY_SPLIT "${api}" symbols)
     set(functions "")
@@ -26,6 +29,9 @@ if(CMAKE_SCRIPT_MODE_FILE)
         message(FATAL_ERROR "No external C functions in the public headers for ${exports}")
     endif()
     list(SORT functions)
+
+    # --- [EXPORT_LIST]
+
     if(macho)
         list(TRANSFORM functions PREPEND _)
         list(JOIN functions "\n" listed)
@@ -39,7 +45,18 @@ endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/digest.cmake")
 
-# --- [FRAMEWORKS] -----------------------------------------------------------------------
+# --- [LANGUAGE_MODES] -------------------------------------------------------------------
+
+foreach(language IN ITEMS C OBJC)
+    set(CMAKE_${language}23_STANDARD_COMPILE_OPTION -std=c2y)
+    if(CMAKE_${language}XX_COMPILER_VERSION VERSION_GREATER_EQUAL 23)
+        set(CMAKE_${language}XX26_STANDARD_COMPILE_OPTION -std=c++2d)
+    endif()
+endforeach()
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [FRAMEWORKS]
 
 function(target_frameworks target scope)
     foreach(framework IN LISTS ARGN)
@@ -48,10 +65,13 @@ function(target_frameworks target scope)
     endforeach()
 endfunction()
 
-# --- [OPTIONS] --------------------------------------------------------------------------
+# --- [MEMBERS]
 
 function(set_member_options)
     cmake_diagnostic(SET CMD_UNINITIALIZED SEND_ERROR)
+
+    # --- [COMPILATION]
+
     set(compile
         -Weverything
         -Wno-c++98-compat-pedantic
@@ -67,10 +87,10 @@ function(set_member_options)
         -ferror-limit=0
         "$<$<COMPILE_LANGUAGE:OBJC,OBJCXX>:-fobjc-arc>"
     )
+
+    # --- [LINKING]
+
     set(link "$<$<LINK_LANGUAGE:OBJC,OBJCXX>:-fobjc-link-runtime>")
-    set(header_mode "$<$<COMPILE_LANGUAGE:C>:-xc-header>" "$<$<COMPILE_LANGUAGE:CXX>:-xc++-header>" "$<$<COMPILE_LANGUAGE:OBJCXX>:-xobjective-c++-header>" "SHELL:-Xclang -emit-obj")
-    set(tidy "")
-    set(dsymutil "")
     set(lto_cache "")
     if(DEFINED TOOLCHAIN_LTO_CACHE_DIR AND TOOLCHAIN_LTO_CACHE_DIR AND NOT TOOLCHAIN_SANITIZERS)
         if(APPLE AND NOT CMAKE_LINKER_TYPE STREQUAL "LLD")
@@ -90,32 +110,25 @@ function(set_member_options)
             endif()
         endif()
     endif()
+
+    # --- [TOOLS]
+
+    set(header_mode "$<$<COMPILE_LANGUAGE:C>:-xc-header>" "$<$<COMPILE_LANGUAGE:CXX>:-xc++-header>" "$<$<COMPILE_LANGUAGE:OBJCXX>:-xobjective-c++-header>" "SHELL:-Xclang -emit-obj")
+    set(dsymutil "")
+    set(tidy "")
     if(DEFINED CMAKE_CXX_CLANG_TIDY AND CMAKE_CXX_CLANG_TIDY)
         list(GET CMAKE_CXX_CLANG_TIDY 0 program)
         find_program(tidy NAMES "${program}" NO_CACHE REQUIRED)
         file(REAL_PATH "${tidy}" tidy)
-        execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-resource-dir OUTPUT_VARIABLE resource_dir OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-        cmake_path(NORMAL_PATH resource_dir)
-        foreach(lang IN ITEMS C CXX OBJC OBJCXX)
-            set(tidy_includes_${lang} "")
-            if(DEFINED CMAKE_${lang}_IMPLICIT_INCLUDE_DIRECTORIES)
-                foreach(dir IN LISTS CMAKE_${lang}_IMPLICIT_INCLUDE_DIRECTORIES)
-                    cmake_path(NORMAL_PATH dir)
-                    cmake_path(IS_PREFIX resource_dir "${dir}" in_resource)
-                    if(in_resource)
-                        list(APPEND tidy_includes_${lang} "--extra-arg=-idirafter${dir}")
-                    else()
-                        list(APPEND tidy_includes_${lang} "--extra-arg=-isystem${dir}")
-                    endif()
-                endforeach()
-            endif()
-        endforeach()
         set(configuration ${CMAKE_CXX_CLANG_TIDY})
         list(FILTER configuration INCLUDE REGEX "^--config-file=")
         list(TRANSFORM configuration REPLACE "^--config-file=" "")
     elseif(APPLE AND (CMAKE_CONFIGURATION_TYPES OR (DEFINED CMAKE_BUILD_TYPE AND CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo)$")))
         execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-prog-name=dsymutil OUTPUT_VARIABLE dsymutil OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
     endif()
+
+    # --- [TARGETS]
+
     get_directory_property(targets BUILDSYSTEM_TARGETS)
     set(packaged "")
     foreach(target IN LISTS targets)
@@ -213,11 +226,14 @@ function(set_member_options)
             set_property(FILE_SET units_${set} TARGET ${unit} PROPERTY COMPILE_OPTIONS ${header_mode})
             list(APPEND sources ${headers})
         endforeach()
-        foreach(lang IN ITEMS C CXX OBJC OBJCXX)
-            if(DEFINED CMAKE_${lang}_CLANG_TIDY AND CMAKE_${lang}_CLANG_TIDY AND tidy_includes_${lang})
-                set_property(TARGET ${unit} APPEND PROPERTY ${lang}_CLANG_TIDY ${tidy_includes_${lang}})
-            endif()
-        endforeach()
+        if(LINUX)
+            foreach(lang IN ITEMS C CXX)
+                if(DEFINED CMAKE_${lang}_CLANG_TIDY AND CMAKE_${lang}_CLANG_TIDY)
+                    list(TRANSFORM CMAKE_${lang}_IMPLICIT_INCLUDE_DIRECTORIES PREPEND "--extra-arg=-idirafter" OUTPUT_VARIABLE includes)
+                    set_property(TARGET ${unit} APPEND PROPERTY ${lang}_CLANG_TIDY ${includes})
+                endif()
+            endforeach()
+        endif()
         set_property(SOURCE ${sources} APPEND PROPERTY OBJECT_DEPENDS "${tidy}" ${configuration})
     endforeach()
     if(NOT packaged)
@@ -356,8 +372,6 @@ include("${CMAKE_CURRENT_LIST_DIR}/@targets@")
     endif()
     install(SBOM ${PROJECT_NAME} EXPORTS ${PROJECT_NAME})
 
-    # --- [PACKAGE_GENERATION]
-
     set(CPACK_PACKAGE_NAME "${PROJECT_NAME}")
     set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
     set(CPACK_SYSTEM_NAME "${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}")
@@ -368,4 +382,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/@targets@")
     set(CPACK_SOURCE_OUTPUT_CONFIG_FILE "${PROJECT_BINARY_DIR}/CPackSourceConfig.cmake")
     include(CPack)
 endfunction()
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 cmake_language(DEFER CALL set_member_options)

@@ -11,7 +11,7 @@
   "builtin-baseline": "025f64ff187b985db8d04905c2f9528845697ff5",
   "features": {
     "benchmark": {
-      "description": "Microbenchmark runner, call sites by name, result digests, and JSON records of the C++ benchmark harness",
+      "description": "C++ microbenchmark harness with allocation call sites, result digests, and JSON metrics",
       "dependencies": [
         "benchmark",
         "cpptrace",
@@ -27,7 +27,7 @@
       ]
     },
     "boost-scope": {
-      "description": "Scope guards running a release on every exit of a scope, which no family's standard library holds",
+      "description": "Scope guards for cleanup and rollback, and ownership of resources with custom release operations",
       "dependencies": [
         "boost-scope"
       ]
@@ -57,25 +57,25 @@
       ]
     },
     "glaze": {
-      "description": "Compile-time reflected zero-copy codecs for JSON, BEVE, CBOR, TOML, YAML, and MessagePack",
+      "description": "Reflection-based C++ serialization in structured text and binary formats",
       "dependencies": [
         "glaze"
       ]
     },
     "magic-enum": {
-      "description": "Enumerators and flag bits of each enumeration, read from its declaration",
+      "description": "Compile-time enumeration names, values, conversions, and flag operations",
       "dependencies": [
         "magic-enum"
       ]
     },
     "mimalloc": {
-      "description": "Per-thread arenas, first-class heaps, and bulk page teardown without global override",
+      "description": "Explicit memory allocation with thread-local heaps, shared heaps, and bulk release of heap allocations",
       "dependencies": [
         "mimalloc"
       ]
     },
     "oidn": {
-      "description": "Ray tracing denoise on a Metal device, as Apple ships no single-frame denoiser of that operation",
+      "description": "Single-frame denoising of ray-traced images through the Open Image Denoise Metal device",
       "dependencies": [
         {
           "name": "oidn",
@@ -84,7 +84,7 @@
       ]
     },
     "sqlite-vec": {
-      "description": "Vector tables for SQLite on win-arm64, which the vec0 package omits",
+      "description": "SQLite vector search through the loadable vec0 extension on Windows arm64",
       "dependencies": [
         {
           "name": "sqlite-vec",
@@ -99,7 +99,7 @@
       ]
     },
     "xxhash": {
-      "description": "Canonical 64-bit and 128-bit non-cryptographic hashing matching XxHash128",
+      "description": "XXH3 64-bit and 128-bit non-cryptographic hashing with canonical byte encoding",
       "dependencies": [
         "xxhash"
       ]
