@@ -4,12 +4,18 @@ shopt -s globstar inherit_errexit lastpipe nullglob
 enable mktemp
 trap 'printf "defect: %s exited %s (pipeline %s) at %s:%s\n" "${BASH_COMMAND}" "$?" "${PIPESTATUS[*]}" "${BASH_SOURCE[0]}" "${LINENO}" >&2' ERR
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 readonly CRATE=icu_capi
 declare -ar BAKED_MARKERS=(
+
+    # --- [CASE_MAPPING]
+
     CaseMapUnfoldV1
     CaseMapV1
+
+    # --- [LOCALES]
+
     LocaleAliasesV1
     LocaleExemplarCharactersAuxiliaryV1
     LocaleExemplarCharactersIndexV1
@@ -21,6 +27,9 @@ declare -ar BAKED_MARKERS=(
     LocaleLikelySubtagsScriptRegionV1
     LocaleParentsV1
     LocaleScriptDirectionV1
+
+    # --- [BINARY_PROPERTIES]
+
     PropertyBinaryAlnumV1
     PropertyBinaryAlphabeticV1
     PropertyBinaryAsciiHexDigitV1
@@ -91,6 +100,9 @@ declare -ar BAKED_MARKERS=(
     PropertyBinaryXdigitV1
     PropertyBinaryXidContinueV1
     PropertyBinaryXidStartV1
+
+    # --- [ENUMERATED_PROPERTIES]
+
     PropertyEnumBidiClassV1
     PropertyEnumBidiMirroringGlyphV1
     PropertyEnumBlockV1
@@ -109,6 +121,9 @@ declare -ar BAKED_MARKERS=(
     PropertyEnumSentenceBreakV1
     PropertyEnumVerticalOrientationV1
     PropertyEnumWordBreakV1
+
+    # --- [PROPERTY_NAMES]
+
     PropertyNameLongBidiClassV1
     PropertyNameLongBlockV1
     PropertyNameLongCanonicalCombiningClassV1
@@ -161,7 +176,13 @@ declare -ar BAKED_MARKERS=(
     PropertyNameShortSentenceBreakV1
     PropertyNameShortVerticalOrientationV1
     PropertyNameShortWordBreakV1
+
+    # --- [SCRIPT_EXTENSIONS]
+
     PropertyScriptWithExtensionsV1
+
+    # --- [SEGMENTATION]
+
     SegmenterBreakGraphemeClusterV1
     SegmenterBreakGraphemeClusterV2
     SegmenterBreakLineOverrideV2
@@ -181,7 +202,9 @@ declare -ar BAKED_MARKERS=(
     SegmenterUnihanRadicalV1
 )
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
+
+# --- [WORKSPACE]
 
 work=${ mktemp -d;} staging='' crate_stage=''
 trap 'rm -rf -- "${work}" ${staging:+"${staging}"} ${crate_stage:+"${crate_stage}"}' EXIT
@@ -194,6 +217,9 @@ staging=${ mktemp -d "${cache}/dist.XXXXXXXX";}
 output=${staging}/dist
 mkdir "${output}"
 cd "${work}"
+
+# --- [SOURCES]
+
 icu4x-datagen --version | read -r _ version
 cached_crate=${cache}/crates/${CRATE}-${version}.crate
 [[ -f ${cached_crate} ]] || {
@@ -218,6 +244,9 @@ rule:
 constraints:
     SYMBOL: { regex: '^(${booleans})\$' }
 fix: return result === 1;" src bindings/js
+
+# --- [LOCALE_DATA]
+
 icu4x-datagen --format baked --markers "${BAKED_MARKERS[@]}" --locales full --segmenter-models cjdict --out data
 icu4x-datagen \
     --format blob \
@@ -228,6 +257,9 @@ icu4x-datagen \
     --out "${output}/dictionaries.postcard"
 icu4x-datagen --format fs --markers SegmenterBreakWordOverrideV1 --locales full --out overrides
 jq -nc '$ARGS.positional | map(split("/")[-1] | rtrimstr(".json"))' --args overrides/*/**/*.json >"${output}/word-overrides.json"
+
+# --- [COMPILATION]
+
 CARGO_TARGET_DIR="${cache}/target" ICU4X_DATA_DIR="${work}/data" RUSTFLAGS='-Zunstable-options -Cpanic=immediate-abort -Clink-args=-zstack-size=100000' cargo rustc \
     --locked \
     --crate-type=cdylib \
@@ -242,6 +274,9 @@ CARGO_TARGET_DIR="${cache}/target" ICU4X_DATA_DIR="${work}/data" RUSTFLAGS='-Zun
     --target=wasm32-unknown-unknown \
     -- --emit "link=${output}/${CRATE}.wasm"
 "${binaryen}/bin/wasm-opt" -Oz --all-features --strip-debug "${output}/${CRATE}.wasm" -o "${output}/${CRATE}.wasm"
+
+# --- [BINDINGS]
+
 printf '%s\n' "export default { wasm_path: new URL('${CRATE}.wasm', import.meta.url) };" >"${output}/diplomat.config.mjs"
 printf '%s\n' "import { DataProvider } from './lib/index.mjs';
 const blob = new URL('dictionaries.postcard', import.meta.url);
@@ -250,6 +285,9 @@ printf '%s\n' "import type { DataProvider } from './lib/DataProvider.mjs';
 export declare const dictionaries: DataProvider;" >"${output}/dictionaries.d.mts"
 cd bindings/js
 fd -e d.ts -x mv -- '{}' '{.}.mts'
+
+# --- [PRUNING]
+
 "${binaryen}/bin/wasm-dis" "${output}/${CRATE}.wasm" | rg --no-config -o '^\s*\(export "(\w+)"' -r '$1' >"${work}/exports"
 rg --no-config -o -r '$1' 'wasm\.(icu4x_\w+)' -g '*.mjs' . >"${work}/calls"
 rg --no-config -o -r '$1' "from [\"']\./([\w-]+)\.mjs[\"']" -g '!index.*' . >"${work}/imports"
@@ -280,6 +318,9 @@ id: dead-declarations
 language: TypeScript
 rule: ${dead_statement}
 fix: ''" index.mjs index.d.mts
+
+# --- [INSTALLATION]
+
 mv -- "${work}/bindings/js" "${output}/lib"
 mkdir -p "${root}/dist"
 mv --exchange --no-copy -T -- "${output}" "${root}/dist"

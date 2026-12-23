@@ -1,24 +1,17 @@
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 def engines: {
     exa: {weight: 2, url: "https://api.exa.ai", header: "x-api-key: \($ENV.EXA_API_KEY)"},
     tavily: {weight: 1, url: "https://api.tavily.com", header: "Authorization: Bearer \($ENV.TAVILY_API_KEY)"}
 };
 
-def transfer: {compressed: true, "remove-on-error": true, "max-time": 60, retry: 1};
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [URLS]
 
 def canonical: sub("^https?://(www\\.)?"; "") | sub("(/index)?(\\.(md|html?))?/*(#.*)?$"; "");
 
-def request: [to_entries[] | .key as $key | [.value] | flatten[] | [$key, (select(. != true) | tojson)] | join(" = ")] | join("\n");
-
 # --- [REQUESTS]
-
-def section:
-    canonical as $path
-    | {name: "exa-section", body: {query: $path, includeDomains: [$path], numResults: 100, contents: {text: true}}},
-    {name: "tavily-section", path: "crawl", body: {url: ., max_depth: 2, limit: 100, allow_external: false}};
 
 def question:
     .[0] as $question
@@ -34,6 +27,20 @@ def question:
         {name: "tavily-\($key)", body: {
             $query, search_depth: "advanced", include_domains: $includeDomains, include_raw_content: "markdown", include_published_date: true
         }});
+
+def section:
+    canonical as $path
+    | {name: "exa-section", body: {query: $path, includeDomains: [$path], numResults: 100, contents: {text: true}}},
+    {name: "tavily-section", path: "crawl", body: {url: ., max_depth: 2, limit: 100, allow_external: false}};
+
+def request: [to_entries[] | .key as $key | [.value] | flatten[] | [$key, (select(. != true) | tojson)] | join(" = ")] | join("\n");
+
+def transfer: {compressed: true, "remove-on-error": true, "max-time": 60, retry: 1};
+
+def config:
+    [$ARGS.positional | (.[0] | select(test("^https?://")) | section) // question | engines[.name | split("-")[0]] as {$url, $header}
+        | transfer + {url: "\($url)/\(.path // "search")", $header, output: "\(.name).json", json: (.body | del(.[] | select(. == [])) | tojson)} | request]
+    | join("\nnext\n");
 
 # --- [PAGES]
 
@@ -59,7 +66,7 @@ def pages($cited):
         | (.key | split("/") | [.[0], (.[1:] | last // empty)] | join("-") | gsub("[^A-Za-z0-9.]+"; "-") | .[:60]) as $name
         | .file = "\("0" * ($width - ($place | tostring | length)))\($place)-\($name).md");
 
-# --- [DIGEST]
+# --- [REPORTS]
 
 def excerpt: (select(length > 600) | .[:600] | sub("\\s+\\S*$"; " …")) // .;
 
@@ -70,13 +77,6 @@ def digest($pages; $cited):
     "# Pages in \($ENV.PWD)",
     ($pages[] | ([.file, .engines, .date, .title[:120], "<\(.url)>"] - [""] | join(" ")), (select(.place <= 12 and .passage != "") | (.passage | excerpt), "")),
     ([.[] | "\(.engine): \(.notices[]?.message, (.error // .detail | values | .error? // .))"] | unique[]);
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-def config:
-    [$ARGS.positional | (.[0] | select(test("^https?://")) | section) // question | engines[.name | split("-")[0]] as {$url, $header}
-        | transfer + {url: "\($url)/\(.path // "search")", $header, output: "\(.name).json", json: (.body | del(.[] | select(. == [])) | tojson)} | request]
-    | join("\nnext\n");
 
 def files:
     [inputs | .engine = (input_filename | split("-")[0])]

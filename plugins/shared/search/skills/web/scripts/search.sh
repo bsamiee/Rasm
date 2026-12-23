@@ -2,7 +2,7 @@
 set -euo pipefail
 shopt -s inherit_errexit lastpipe
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 self=${ realpath "${BASH_SOURCE[0]}";}
 readonly self
@@ -11,7 +11,7 @@ readonly self
 
 Page.write() { printf '%s\n' "$2" >"${round[$1 - 1]}"; }
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 : "${1:?usage: search.sh <question> [<angle>...] [<domain>...] | <section-url>}"
 folder=${ mktemp -d;}

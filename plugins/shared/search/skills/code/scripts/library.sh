@@ -2,7 +2,7 @@
 set -euo pipefail
 shopt -s extglob inherit_errexit
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 self=${ realpath "${BASH_SOURCE[0]}";}
 question=${1:?usage: library.sh <question> <pkg:type/name[@version]|owner/repo[@version]> [<symbol>...]}
@@ -16,8 +16,6 @@ readonly self question package version symbols
 
 Library.jq() { jq -L "${self%/*}" "include \"library\"; $1" "${@:2}"; }
 
-Registry.read() { Library.jq endpoint -nr --args -- "$1" | curl --fail --silent --show-error --compressed --max-time 30 --config -; }
-
 Registry.release() {
     local listing default
     listing=${ Registry.read "${package}";}
@@ -26,7 +24,9 @@ Registry.release() {
     Registry.read "${package}${version:-@${default}}"
 }
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+Registry.read() { Library.jq endpoint -nr --args -- "$1" | curl --fail --silent --show-error --compressed --max-time 30 --config -; }
+
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 library=${ case ${package} in
     pkg:*) Registry.release ;;

@@ -1,6 +1,8 @@
 import "nx" as $nx {search: "./.."};
 
-# --- [TEXT] -----------------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [FORMATTING]
 
 def count($noun): "\(.) \($noun)\({"1": ""}[tostring] // "s")";
 
@@ -10,17 +12,19 @@ def duration:
     | join(" ")
     | select(. != "") // "0s" end;
 
-def size: [., 0] | until(.[0] < 1000 or .[1] == 3; [.[0] / 1000, .[1] + 1]) | "\(.[0] * 10 | round / 10) \(["B", "KB", "MB", "GB"][.[1]])";
+def fold($label; $answer; $open; body): "<details\({"true": " open"}[$open | tostring] // "")>", "<summary><b>\($label)</b> &nbsp; \($answer)</summary>", "", body, "</details>", "";
+
+def html_code: "<code>\(@html)</code>";
 
 def names($most): (.[:$most] | join(", ")) + ((length - $most | select(. > 0) | " and \(.) more") // "");
+
+def outcome: "### \(.)", "";
 
 def repository_url: "\($ENV.GITHUB_SERVER_URL)/\($ENV.GITHUB_REPOSITORY)";
 
 def release_link: "[`\(.)`](\(repository_url)/releases/tag/\(@uri))";
 
-def html_code: "<code>\(@html)</code>";
-
-def outcome: "### \(.)", "";
+def size: [., 0] | until(.[0] < 1000 or .[1] == 3; [.[0] / 1000, .[1] + 1]) | "\(.[0] * 10 | round / 10) \(["B", "KB", "MB", "GB"][.[1]])";
 
 def table($right; rows):
     [rows] | select(. != [])
@@ -30,9 +34,7 @@ def table($right; rows):
         (.[] | "| \([.[$columns[]] | tostring | gsub("\\|"; "\\|") | gsub("\n"; " ")] | join(" | ")) |"),
         "";
 
-def fold($label; $answer; $open; body): "<details\({"true": " open"}[$open | tostring] // "")>", "<summary><b>\($label)</b> &nbsp; \($answer)</summary>", "", body, "</details>", "";
-
-# --- [DEPLOY] ---------------------------------------------------------------------------
+# --- [DEPLOYMENT]
 
 def disable_for($nx_plugins): [$nx::nx[0].plugins[] | (strings // .plugin) | scan("^(?:@[^/]+/)?nx-(.+)$")[]] | unique - ["workspace"] - $nx_plugins | join(",");
 
@@ -55,7 +57,7 @@ def stack_summary($projects):
         }), (($projects - $reached)[] | {Stack: "", Project: ., Checkout: "", Platform: "", Result: "No stack result", Changes: "", Time: "", Pulumi: ""}))
     end;
 
-# --- [RELEASE] --------------------------------------------------------------------------
+# --- [RELEASES]
 
 def version_summary($commit):
     if $commit == "" then
@@ -74,6 +76,17 @@ def version_summary($commit):
                 })))
     end;
 
+def retained_packages($name):
+    .artifacts
+    | (arrays // error("Missing artifact list"))
+    | (select(length == 0) | "status=missing")
+        // (select(length == 1 and .[0].expired == false and .[0].name == $name) | "status=found")
+        // error("Expected one unexpired archive of retained packages");
+
+def credentials: [$ENV.CREDENTIALS | fromjson | .[] | select($ENV[.] | length == 0)] | select(. != []) | error("Publishing requires \(join(", "))");
+
+def checksums: .[].assets[] | select(.digest | strings | startswith("sha256:")) | "\(.digest | ltrimstr("sha256:"))  \(.name)";
+
 def release_summary($attestation):
     [.[].assets[]] as $assets
     | ([(length | count("release")) + " published", ($assets | length | count("asset")), ($assets | select(. != []) | map(.size) | add | size)] | join(" · ") | outcome),
@@ -84,14 +97,3 @@ def release_summary($attestation):
                 Size: ((.size | values | size) // ""),
                 "SHA-256": ((.digest | values | ltrimstr("sha256:") | "`\(.[:12])`") // "")
             }));
-
-def checksums: .[].assets[] | select(.digest | strings | startswith("sha256:")) | "\(.digest | ltrimstr("sha256:"))  \(.name)";
-
-def retained_packages($name):
-    .artifacts
-    | (arrays // error("Missing artifact list"))
-    | (select(length == 0) | "status=missing")
-        // (select(length == 1 and .[0].expired == false and .[0].name == $name) | "status=found")
-        // error("Expected one unexpired archive of retained packages");
-
-def credentials: [$ENV.CREDENTIALS | fromjson | .[] | select($ENV[.] | length == 0)] | select(. != []) | error("Publishing requires \(join(", "))");

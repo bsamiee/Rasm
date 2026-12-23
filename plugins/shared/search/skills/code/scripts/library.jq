@@ -1,29 +1,6 @@
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-def lookup: "query($owner: String!, $name: String!, $version: String!, $issues: String!) {
-    repository(owner: $owner, name: $name) {
-        url homepageUrl isArchived primaryLanguage { name } defaultBranchRef { name }
-        languages(first: 4, orderBy: {field: SIZE, direction: DESC}) { nodes { name } }
-        refs(refPrefix: \"refs/tags/\", query: $version, first: 100) { nodes { name } }
-        releases(first: 100, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { tagName publishedAt description } }
-    }
-    search(query: $issues, type: ISSUE_ADVANCED, first: 10) { nodes {
-        ... on Issue { state title url updatedAt }
-        ... on PullRequest { state title url updatedAt }
-    } }
-}";
-
-def post: "curl --silent --show-error --compressed --header 'Accept: application/json, text/event-stream'";
-
-def sites: "-g '**/*test*/**' -g '**/*test*' -g '**/*spec*' -g '**/*example*/**' -g '**/*sample*/**'";
-
-def answer: {type: "deep", numResults: 10, outputSchema: {
-    type: "text", description: "Direct answer for the version asked, with exact signatures, defaults, and a short code example from its sources, each claim followed by its source number as [n], stating where versions differ or sources leave a part open"
-}};
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [LIBRARY]
+# --- [REGISTRY]
 
 def endpoint: "url = \("https://api.deps.dev/v3alpha/purl/\($ARGS.positional[0] | @uri)" | tojson)";
 
@@ -41,6 +18,21 @@ def library:
             | capture("github\\.com[/:](?<owner>[^/]+)/(?<name>[^/#?]+?)(?:\\.git)?(?:[/#?]|$)")) // error("\($package) links no GitHub repository"))
     };
 
+# --- [REPOSITORY]
+
+def lookup: "query($owner: String!, $name: String!, $version: String!, $issues: String!) {
+    repository(owner: $owner, name: $name) {
+        url homepageUrl isArchived primaryLanguage { name } defaultBranchRef { name }
+        languages(first: 4, orderBy: {field: SIZE, direction: DESC}) { nodes { name } }
+        refs(refPrefix: \"refs/tags/\", query: $version, first: 100) { nodes { name } }
+        releases(first: 100, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { tagName publishedAt description } }
+    }
+    search(query: $issues, type: ISSUE_ADVANCED, first: 10) { nodes {
+        ... on Issue { state title url updatedAt }
+        ... on PullRequest { state title url updatedAt }
+    } }
+}";
+
 def request:
     $ARGS.named.library | {query: lookup, variables: (.repository + {
         version, issues: "repo:\(.repository.owner)/\(.repository.name) (\($ARGS.positional | map(tojson) | join(" OR ")))"
@@ -55,7 +47,7 @@ def domains($library):
     [.url, .homepageUrl, $library.links[] | values | sub("^https?://(www\\.)?"; "") | sub("/([^/]*\\.[^/]*)?$"; "") | select(. != "")]
     | [.[0], (.[1:][] | select(startswith("github.com") | not))] | unique;
 
-# --- [REPORT]
+# --- [REPORTS]
 
 def heading($library; $tag):
     "# \([$library.package, $library.version] - [""] | join(" "))",
@@ -69,7 +61,7 @@ def changes($symbols):
     .repository.releases.nodes[] | "\(.tagName) \(.publishedAt[:10])" as $release
     | .description // "" | splits("\\r?\\n") | select([contains($symbols[])] | any) | "\($release) \(.[:400])";
 
-# --- [PARTS]
+# --- [SEARCH_RESULTS]
 
 def answered: .error // (.output.content, "", ([.output.grounding[].citations[].url] | (to_entries[] | "[\(.key + 1)] <\(.value)>")), (select(.output.grounding == []).results[] | "<\(.url)>"));
 
@@ -85,23 +77,29 @@ def member($name):
         | "call site <\(.url)>\n\([.before[]?.text, .text, .after[]?.text] | join("\n"))\n"),
     ($search | select(.matches == []).notes[]?);
 
-def passages($id): select(test("(^|\\n)Library: ") | not), select(test("(^|\\n)Library: \\Q\($id)\\E(/|\\n)"; "i"));
-
 def public:
     ltrimstr("data: ") | fromjson? | .error.message // (
         [.result.content[]?.text | capture("^Repository: (?<repository>.+)\\n(?:.*\\n)*?URL: (?<url>.+)\\n(?:License: (?<license>.+)\\n)?(?:.*\\n)*?--- Snippet 1 \\(Line (?<line>\\d+)\\) ---\\n(?<code>(?:.|\\n)*?)\\s*(?:\\n--- Snippet|\\z)")]
         | to_entries | group_by(.value.repository) | map(.[0]) | sort_by(.key)[:5][].value | "<\(.url)#L\(.line)> \(.license)\n\(.code)\n"
     );
 
+def passages($id): select(test("(^|\\n)Library: ") | not), select(test("(^|\\n)Library: \\Q\($id)\\E(/|\\n)"; "i"));
+
 # --- [COMMANDS]
 
-def text($title; g): [g] | select(. != []) | "printf '%s\\n' \(["", "# \($title)", "", .[]] | map(@sh) | join(" "))";
+def answer: {type: "deep", numResults: 10, outputSchema: {
+    type: "text", description: "Direct answer for the version asked, with exact signatures, defaults, and a short code example from its sources, each claim followed by its source number as [n], stating where versions differ or sources leave a part open"
+}};
 
-def run($title; $command): "found=$({ \($command); } 2>&1); [ -z \"$found\" ] || printf '\\n# %s\\n\\n%s\\n' \($title | @sh) \"$found\"";
+def sites: "-g '**/*test*/**' -g '**/*test*' -g '**/*spec*' -g '**/*example*/**' -g '**/*sample*/**'";
+
+def post: "curl --silent --show-error --compressed --header 'Accept: application/json, text/event-stream'";
 
 def part($flags; $filter): "jq \($flags) -L \(get_search_list[0] | @sh) \("include \"library\"; \($filter)" | @sh)";
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+def run($title; $command): "found=$({ \($command); } 2>&1); [ -z \"$found\" ] || printf '\\n# %s\\n\\n%s\\n' \($title | @sh) \"$found\"";
+
+def text($title; g): [g] | select(. != []) | "printf '%s\\n' \(["", "# \($title)", "", .[]] | map(@sh) | join(" "))";
 
 def commands:
     $ARGS.named as {$library, $question} | $ARGS.positional as $symbols
