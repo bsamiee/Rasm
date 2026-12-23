@@ -152,6 +152,8 @@ class _Record(msgspec.Struct, frozen=True):
             case event, answer if event != "ui.render" and (own or (answer is not None and links)):
                 label = event.removeprefix("ui.")
                 yield _Fact(_labeled(label if own else f"answer {label}", chain(_leaves(self.args), () if answer is None else _leaves({"answer": answer}))))
+            case _:
+                pass
         yield from (
             _Fact(_labeled(f"fault {self.site}", filter(None, (link.outcome, link.reason))), fault=True) for link in links if link.outcome in {"caught", "expired", "kept", "rejected", "skipped"}
         )

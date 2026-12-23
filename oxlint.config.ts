@@ -171,6 +171,7 @@ export default defineConfig({
         'no-undef': 'off',
         'no-undefined': 'off',
         'no-underscore-dangle': ['error', { allow: ['__error', '__unparsed__', '_meta', '_path', '_tag'] }],
+        'no-unused-private-class-members': 'off',
         'no-unused-vars': ['error', { args: 'all', argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
         'no-use-before-define': ['error', { functions: false, classes: false, variables: false }],
         'no-useless-backreference': 'off',

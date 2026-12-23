@@ -507,12 +507,12 @@ async def _run_fping(targets: Sequence[str], /, *, count: int | None, interval_m
         async with proc, AsyncExitStack() as cleanup:
             cleanup.callback(catch(proc.terminate, exception=ProcessLookupError))
             match started:
-                case float():
+                case None:
+                    pass
+                case _:
                     group = await cleanup.enter_async_context(anyio.create_task_group())
                     signals = cleanup.enter_context(anyio.open_signal_receiver(signal.SIGINT, signal.SIGTERM))
                     cleanup.callback(group.start_soon(interrupt, proc, aiter(signals)).cancel)
-                case None:
-                    pass
             events = [entry async for raw in _lines(proc.stdout) if (entry := await sample(raw)) is not None]
             await proc.wait()
             return events
@@ -644,7 +644,8 @@ def _classify_latency(lat: Sequence[_Obj], gateway: str | None, /, *, busy: bool
             return local + _finding("ipv4_v6_gap", f"icmp p50 v4={p4} ms vs v6={b} ms (loss {x}% vs {y}%)")
         case {"received": int(count), "p50_ms": a}, {"sent": int(sent), "received": 0, "loss_pct": y} if count > 0 and sent > 0:
             return local + _finding("ipv6_unreachable", f"v4_p50={a} ms, v6_loss={y}%")
-    return local
+        case _:
+            return local
 
 
 def _classify_tailscale(ts: _Obj, /, *, probes: Sequence[_Obj] = (), api: _Obj | None = None) -> tuple[_Finding, ...]:

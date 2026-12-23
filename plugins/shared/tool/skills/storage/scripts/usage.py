@@ -518,6 +518,8 @@ def _discard_stage(directory: int, created: os.stat_result, /) -> None:
     match catch(os.stat, exception=FileNotFoundError)("file", dir_fd=directory, follow_symlinks=False):
         case Ok(current) if (current.st_dev, current.st_ino) == (created.st_dev, created.st_ino):
             os.unlink("file", dir_fd=directory)
+        case _:
+            pass
 
 
 @catch(exception=OSError)

@@ -65,6 +65,8 @@ class _Frontmatter(msgspec.Struct, frozen=True, gc=False):
                 raise ValueError("missing type or metadata.type")
             case str(top), _Metadata(type=str(meta)) if top != meta:
                 raise ValueError(f"conflicting type ({top}) and metadata.type ({meta})")
+            case _:
+                pass
 
     @property
     def kind(self) -> _Kind | None:
@@ -364,6 +366,8 @@ def commit(
                 match committed:
                     case [_, *_] if (tree_id := _staged(repo.index, [*committed])) != _tree(repo, parent).id:
                         _commit(repo, parent, tree_id, f"Update {next(iter(topics), _INDEX_NAME) if len(topics) < 2 else f'{len(topics)} files'}", source=source, reverts=reverts.lower())
+                    case _:
+                        pass
                 return (*graded, *changes, *_head(repo))
 
 

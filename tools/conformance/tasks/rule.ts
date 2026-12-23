@@ -6,7 +6,7 @@ import { escapeGlob, getOutputsForTargetAndConfiguration, normalizePath, readNxJ
 import { createProjectRootMappings, createTaskId, findProjectForPath, getExecutorNameForTask, getTargetInputs, getWorkspacePackagesFromGraph, isCacheableTask, parseExecutor, resolveNxTokensInOptions } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Config, ConfigProvider, Effect, Filter, Formatter, Function, Graph, Match, Option, Order, Predicate, pipe, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
-import { HashPlanInspector, HashPlanner, matchOutputPaths } from 'nx/src/native';
+import { HashPlanInspector, HashPlanner, matchOutputPaths, taskGraphReference } from 'nx/src/native';
 import { transformProjectGraphForRust } from 'nx/src/native/transform-objects';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { createAncestorAwareIgnoreChecker, createIgnoreChainResolver } from 'nx/src/utils/ignore';
@@ -45,8 +45,7 @@ const literalFolder = (pattern: string) => {
 const rule = createConformanceRule({
     name: 'tasks',
     category: 'reliability',
-    description:
-        'Checks cacheable tasks for clean dependencies, untracked or overlapping outputs, .gitignore/.nxignore output consistency, workspace containment, executor input hashing, self-output contamination, and machine-specific paths, runtime commands, or environment variables.',
+    description: 'Checks cacheable tasks for clean dependencies, untracked or overlapping outputs, .gitignore/.nxignore output consistency, workspace containment, executor input hashing, self-output contamination, and machine-specific paths, runtime commands, or environment variables.',
     implementation: ({ tree, projectGraph }) =>
         Effect.gen(function* () {
             const { root } = tree;
@@ -110,7 +109,7 @@ const rule = createConformanceRule({
             const cacheable = tasks.filter(isCacheableTask);
             const roots = createProjectRootMappings(projectGraph.nodes);
             const { allWorkspaceFiles, projectFiles, ignoredIndex } = yield* Effect.promise(() => getNxWorkspaceFilesFromContext(root, Object.fromEntries(roots), false)).pipe(Effect.flatMap(({ externalReferences }) => Effect.fromNullishOr(externalReferences)));
-            const plans = new HashPlanInspector(allWorkspaceFiles, projectFiles, ignoredIndex, root).inspectInputs(new HashPlanner(nxJson, transformProjectGraphForRust(projectGraph)).getPlansReference(cacheable.map(Struct.get('id')), graph));
+            const plans = new HashPlanInspector(allWorkspaceFiles, projectFiles, ignoredIndex, root).inspectInputs(new HashPlanner(nxJson, transformProjectGraphForRust(projectGraph)).getPlansReference(cacheable.map(Struct.get('id')), taskGraphReference(graph)));
             const inspected = yield* Effect.forEach(cacheable, (task) => Effect.map(Effect.fromNullishOr(plans[task.id]), ({ files, environment, runtime }) => ({ task, files, environment, runtime })));
             const owners = new Map(new Set(inspected.flatMap(({ files }) => files)).values().map((file) => [file, findProjectForPath(file, roots)] as const));
             const filesByDir = Array.groupBy(
