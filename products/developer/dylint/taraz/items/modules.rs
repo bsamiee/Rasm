@@ -1,8 +1,5 @@
-use core::cell::LazyCell;
 use core::iter;
-use std::rc::Rc;
 
-use cargo_metadata::Metadata;
 use clippy_utils::res::MaybeQPath as _;
 use itertools::{Either, Itertools as _};
 use rustc_attr_ir::find_attr;
@@ -63,7 +60,6 @@ lint!(|_, shared| Pass {
     orphan: bool = shared.active(ORPHAN_MODULE),
     readers: bool = shared.active(SINGLE_READER),
     forwarding: bool = shared.active(FORWARDING_FUNCTION),
-    metadata: Rc<LazyCell<cargo_metadata::Result<Metadata>>> = shared.metadata.clone(),
 
     sites: FxIndexMap<LocalDefId, Option<(LocalDefId, HirId)>>,
     forwards: FxHashSet<HirId>,
@@ -155,7 +151,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         let tcx = cx.tcx;
         let symbols = self.sites.iter().filter_map(|(&target, site)| site.map(|_| tcx.item_name(target))).collect::<FxHashSet<_>>();
         let names = symbols.iter().map(|name| (name.as_str(), *name)).collect();
-        let sources = (self.orphan || !symbols.is_empty()).then(|| Sources::read(cx, &self.metadata, &names)).flatten();
+        let sources = (self.orphan || !symbols.is_empty()).then(|| Sources::read(cx, &names)).flatten();
 
         sources.iter().filter(|_| self.orphan).flat_map(Sources::undeclared).for_each(|(span, found)| {
             let message =

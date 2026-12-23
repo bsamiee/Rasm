@@ -1,7 +1,5 @@
-use core::cell::LazyCell;
 use std::rc::Rc;
 
-use cargo_metadata::Metadata;
 use clippy_utils::macros::FormatArgsStorage;
 use rustc_attr_ir::RustcVersion;
 use rustc_data_structures::unord::UnordSet;
@@ -19,7 +17,6 @@ pub(crate) struct Shared<'tcx> {
     pub(crate) format_args: FormatArgsStorage,
     pub(crate) renderings: Renderings,
     pub(crate) bodies: Rc<Bodies<'tcx>>,
-    pub(crate) metadata: Rc<LazyCell<cargo_metadata::Result<Metadata>>>,
 }
 
 impl Shared<'_> {

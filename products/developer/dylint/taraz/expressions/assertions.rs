@@ -1,10 +1,8 @@
-use core::cell::LazyCell;
 use core::fmt::Display;
 use core::iter;
 use std::path;
-use std::rc::Rc;
 
-use cargo_metadata::{DependencyKind, Metadata};
+use cargo_metadata::DependencyKind;
 use clippy_utils::macros::{MacroCall, find_assert_args, find_assert_eq_args, first_node_macro_backtrace};
 use clippy_utils::res::MaybeResPath as _;
 use clippy_utils::{is_in_cfg_test, is_in_test_function, is_inside_always_const_context, sym};
@@ -16,12 +14,12 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
 use rustc_span::{FileName, Symbol};
 
-use crate::origins::{assertions, cargo_test_target, expanded_externally};
+use crate::origins::{METADATA, assertions, cargo_test_target, expanded_externally};
 use crate::report::emit;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn development_target(cx: &LateContext<'_>, metadata: &cargo_metadata::Result<Metadata>) -> bool {
+fn development_target(cx: &LateContext<'_>) -> bool {
     let root = cx.tcx.sess.source_map().lookup_source_file(cx.tcx.def_span(CRATE_DEF_ID).lo());
     let local = match &root.name {
         FileName::Real(file) => file.local_path(),
@@ -31,7 +29,7 @@ fn development_target(cx: &LateContext<'_>, metadata: &cargo_metadata::Result<Me
         emit(cx, ASSERTIONS_OUTSIDE_TESTS, CRATE_HIR_ID, cx.tcx.def_span(CRATE_DEF_ID), error.to_string(), |_| ());
         true
     };
-    match local.map(path::absolute).transpose().map(|absolute| (metadata, absolute)) {
+    match local.map(path::absolute).transpose().map(|absolute| (METADATA.as_ref(), absolute)) {
         Err(error) => failed(&error),
         Ok((Err(error), _)) => failed(&error),
         Ok((Ok(metadata), absolute)) => {
@@ -68,8 +66,7 @@ fn reflexive<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, call: &MacroC
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-lint!(|tcx, shared| Pass {
-    metadata: Rc<LazyCell<cargo_metadata::Result<Metadata>>> = shared.metadata.clone(),
+lint!(|tcx, _| Pass {
     assertions: FxHashSet<DefId> = assertions(tcx),
     test_target: Option<bool> = cargo_test_target(tcx).then_some(true),
 };
@@ -105,7 +102,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                         inputs.is_empty() || inputs.iter().any(|input| !matches!(input.kind(), ty::Ref(region, ..) if region.is_static()))
                     }
                 })
-                .filter(|_| !*self.test_target.get_or_insert_with(|| development_target(cx, &self.metadata)))
+                .filter(|_| !*self.test_target.get_or_insert_with(|| development_target(cx)))
                 .into_iter()
                 .for_each(|assertion| {
                     emit(cx, ASSERTIONS_OUTSIDE_TESTS, expr.hir_id, assertion.span, format!("`{}!` asserts at run time outside a test", tcx.item_name(assertion.def_id)), |diag| {
