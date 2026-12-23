@@ -1108,7 +1108,7 @@ const plugin = Plugin({
                       environment: [...SwiftPackage.environment, 'XCODE_XCCONFIG_FILE'],
                       warnings: warningsFor(file),
                   }
-                : { warnings: warningsFor(file) };
+                : { sources: native ? [] : [escapeGlob(file)], warnings: warningsFor(file) };
         const containerEntryFor = (file: string) => {
             const container = analyzedContainers.find((e) => e.file === file);
             const referred = container?.schemes.flatMap(({ actions }) => Record.values(actions).flatMap((bs) => bs.map(Struct.get('container')))) ?? [];
