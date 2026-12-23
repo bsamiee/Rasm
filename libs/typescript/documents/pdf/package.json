@@ -10,13 +10,13 @@
     ],
     "type": "module",
     "sideEffects": [
-        "./conformance/page-validation/*.js",
+        "./conformance/page-validation/dist/*.js",
         "./viewer/*.css",
         "./worker/runner.worker.ts",
         "./dist/worker/runner.worker.js"
     ],
     "imports": {
-        "#/conformance/page-validation": "./conformance/page-validation/index.js",
+        "#/conformance/page-validation": "./conformance/page-validation/dist/index.js",
         "#/*": "./*.ts"
     },
     "exports": {
