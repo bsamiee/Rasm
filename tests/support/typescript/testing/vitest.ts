@@ -1,5 +1,5 @@
 import { existsSync, globSync, readFileSync } from 'node:fs';
-import { dirname, join, matchesGlob, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { playwright } from '@vitest/browser-playwright';
 import { Duration, Record, Schema } from 'effect';
@@ -27,7 +27,7 @@ const browserOutputs = (artifacts: string, declared: TestProjectInlineConfigurat
 const vitestConfig = (
     folder: string,
     suites:
-        | { readonly packages: string; readonly sequential?: string; readonly benchmarks?: (member: ReturnType<typeof locate>) => readonly TestProjectInlineConfiguration[] }
+        | { readonly packages: string; readonly benchmarks?: (member: ReturnType<typeof locate>) => readonly TestProjectInlineConfiguration[] }
         | { readonly browser?: Omit<TestProjectInlineConfiguration, 'test'>; readonly workers?: Plugin; readonly parts?: Record.ReadonlyRecord<string, TestProjectInlineConfiguration> },
 ): ViteUserConfig => {
     const workspace = searchForWorkspaceRoot(folder);
@@ -51,14 +51,13 @@ const vitestConfig = (
     const projects =
         'packages' in suites
             ? globSync(suites.packages, { cwd: folder, exclude: DISCOVERY_EXCLUDE })
-                  .map((file) => ({ file, root: join(folder, dirname(file)) }))
-                  .filter(({ root }) => globSync('{vitest,vite}.config.{ts,js,mts,mjs,cts,cjs}', { cwd: root }).length === 0 && globSync(benchmarks === undefined ? '**/*.test.ts' : '**/*.bench.ts', { cwd: root, exclude: DISCOVERY_EXCLUDE }).length > 0)
-                  .flatMap(({ root, file }) => {
+                  .map((file) => join(folder, dirname(file)))
+                  .filter((root) => globSync('{vitest,vite}.config.{ts,js,mts,mjs,cts,cjs}', { cwd: root }).length === 0 && globSync(benchmarks === undefined ? '**/*.test.ts' : '**/*.bench.ts', { cwd: root, exclude: DISCOVERY_EXCLUDE }).length > 0)
+                  .flatMap((root) => {
                       const member = locate(root, cache);
                       const globalSetup = join(root, 'global-setup.ts');
                       const setupFiles = join(root, 'setup.ts');
-                      const sequential = suites.sequential !== undefined && matchesGlob(file, suites.sequential);
-                      const test = { name: member.name, dir: root, ...(existsSync(globalSetup) && { globalSetup }), ...(existsSync(setupFiles) && { setupFiles: [setupFiles] }), ...(sequential && { fileParallelism: false, sequence: { groupOrder: 1 } }) };
+                      const test = { name: member.name, dir: root, ...(existsSync(globalSetup) && { globalSetup }), ...(existsSync(setupFiles) && { setupFiles: [setupFiles] }) };
                       return (benchmarks?.(member) ?? [{ test }]).map((declared) => browserOutputs(join(artifacts, member.name), declared));
                   })
             : Record.collect(parts, (label, declared) => browserOutputs(output, mergeConfig(declared, { test: { name: `${suite.name} ${label}`, ...(declared.test?.include === undefined && { exclude: owned }) } })));

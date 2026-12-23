@@ -16,8 +16,8 @@ const report = (counted: boolean, ...rows: readonly object[]) => ({
     }),
 });
 
-const it = test.extend('measured', async ({ workspace, configured }) => {
-    const graph = await configured(
+const it = test.extend('measured', { scope: 'file' }, async ({ fileWorkspace, fileConfigured }) => {
+    const graph = await fileConfigured(
         {
             '.gitignore': '.cache/\nbuild/\n',
             'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\nadd_library(benchmark::benchmark INTERFACE IMPORTED)\nadd_subdirectory(benchmarks/kernels)\n',
@@ -43,18 +43,22 @@ int main(int count, char** words) {
         },
         { presets: { release: { CMAKE_BUILD_TYPE: 'Release' } } },
     );
-    const restored = join(workspace.root, 'restored.txt');
-    workspace.write({ 'restored.txt': '' }).commands({ npm: 'exit 0', npx: `printf '%s\\n' "$*" >> '${restored}'\ncase "$*" in "nx run-many --targets=build --projects=kernels --configuration=release") exec cmake --build build/release ;; esac` });
-    workspace.committed();
-    await workspace.execute(runCmake, { graph, project: 'kernels', target: 'build', configuration: 'release' });
-    const { outputDir } = await workspace.targetOptions(runBench.options, { graph, project: 'kernels', target: 'bench', configuration: 'release' });
+    const task = { graph, project: 'kernels', target: 'bench', configuration: 'release' };
+    const log = join(fileWorkspace.root, 'restored.txt');
+    fileWorkspace.committed();
+    await fileWorkspace.execute(runCmake, { ...task, target: 'build' });
+    const { outputDir } = await fileWorkspace.targetOptions(runBench.options, task);
     return {
-        run: (configuration: string) => workspace.execute(runBench, { graph, project: 'kernels', target: 'bench', configuration }),
+        run: (files: Readonly<Record<string, string>> = {}) =>
+            fileWorkspace
+                .write({ 'restored.txt': '', ...report(false, {}), ...report(true, {}), ...files })
+                .nested(task, `printf '%s\\n' "$*" >> '${log}'\ncase "$*" in *run-many*) exec cmake --build build/release ;; esac`)
+                .execute(runBench, task),
         restored: () =>
-            readFileSync(restored, 'utf-8')
+            readFileSync(log, 'utf-8')
                 .split('\n')
-                .filter((line) => line !== ''),
-        published: () => Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(readFileSync(join(workspace.root, outputDir, 'kernels.suite.json'), 'utf-8')),
+                .filter((line) => line.includes('run-many')),
+        published: () => Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(readFileSync(join(fileWorkspace.root, outputDir, 'kernels.suite.json'), 'utf-8')),
     };
 });
 
@@ -67,7 +71,7 @@ describe('bench executor', () => {
             expect.objectContaining({ benchmark: 'BM_Kernel', metric: 'alloc_count', baselineMedian: 0, candidateMedian: 0, status: 'unchanged' }),
         ]);
 
-        await expect(measured.run('release')).resolves.toStrictEqual({ success: true });
+        await expect(measured.run()).resolves.toStrictEqual({ success: true });
 
         expect(measured.restored()).toStrictEqual(['nx run-many --targets=build --projects=kernels --configuration=release']);
         expect(measured.published()).toMatchObject({ comparisons });
@@ -81,15 +85,13 @@ describe('bench executor', () => {
         { case: 'a counting process skips a case', files: report(true, { skipped: true, skip_message: 'counting fixture unavailable' }), refusal: /counting fixture unavailable/v },
         { case: 'a counting process that reports no active benchmark hooks', files: { 'counted.json': Formatter.formatJson({ benchmarks: [{ name: 'BM_Kernel', cpu_time: 1000 }] }) }, refusal: /requires active benchmark allocation hooks/v },
         { case: 'a report without cases', files: report(false), refusal: /benchmark entries/v },
-    ])('refuses $case', async ({ files, refusal }, { workspace, measured }) => {
-        workspace.write(files);
-
-        await expect(measured.run('release')).rejects.toSatisfy(matchError(refusal));
+    ])('refuses $case', async ({ files, refusal }, { measured }) => {
+        await expect(measured.run(files)).rejects.toSatisfy(matchError(refusal));
     });
 
     it('refuses to measure under Metal validation', async ({ measured }) => {
         vi.stubEnv('MTL_DEBUG_LAYER', '1');
 
-        await expect(measured.run('release')).rejects.toSatisfy(matchError(/MTL_DEBUG_LAYER/v));
+        await expect(measured.run()).rejects.toSatisfy(matchError(/MTL_DEBUG_LAYER/v));
     });
 });

@@ -90,7 +90,7 @@ it('checks and fixes each project with the checkers its files call for, leaving 
         })
         .install(pathToFileURL(join(workspace.root, 'libs/stylelint-plugin/package.json')).href)
         .graph(plugin, { stylelintConfig: '.config/stylelint.config.ts' });
-    const nested: unknown = expect.arrayContaining(['--ignore-pattern', 'child/**']);
+    const nested: unknown = expect.stringContaining("--ignore-pattern 'child/**'");
 
     expect(
         Record.map({ ui: '@test/ui', stylesOnly: '@test/styles-only', plain: '@test/plain' }, (project) =>
@@ -99,7 +99,7 @@ it('checks and fixes each project with the checkers its files call for, leaving 
                 .toSorted(),
         ),
     ).toStrictEqual({ ui: ['check', 'check--oxlint', 'check--publint', 'check--stylelint', 'fix', 'fix--oxlint', 'fix--stylelint'], stylesOnly: ['check', 'check--publint', 'check--stylelint', 'fix', 'fix--stylelint'], plain: ['check', 'check--oxlint', 'check--typescript', 'fix'] });
-    expect(graph.nodes['@test/app']?.data.targets?.['check--stylelint']?.options).toMatchObject({ commands: [nested], cwd: 'libs/app' });
+    expect(graph.nodes['@test/app']?.data.targets?.['check--stylelint']?.options).toMatchObject({ command: nested, cwd: 'libs/app' });
 });
 
 it('fixes with oxlint the scripts of the workspace root that no project owns', async ({ workspace }) => {

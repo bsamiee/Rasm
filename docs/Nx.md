@@ -22,7 +22,7 @@ Workspace configuration and operations for Nx plugins.
 - Track files a plugin reads while inferring targets. Use glob listings when the target depends on which paths exist
 - Deleting a project marker can affect every task. Keep plugin globs scoped to the markers they read
 - `@rasm/nx-dotnet` reads paths, configurations, and project kinds from MSBuild evaluation, and settings every build needs stay in MSBuild files
-- .NET builds use SDK scheduling and keep failed batch logs in `<ArtifactsPath>/logs/<task>.binlog`
+- .NET builds use SDK scheduling
 - CMake configuration writes File API replies. Nx uses those replies to find projects and infer their `check` targets
 - Changes to CMake configuration inputs and project membership require `nx configure rasm` to refresh the File API graph
 - Plugin `include` and `exclude` rows in `nx.json` filter graph creation, and root `.gitignore` filters `nx affected`
@@ -75,7 +75,7 @@ Workspace configuration and operations for Nx plugins.
 - Tasks that fit can start while a heavier one waits
 - Plugins use `context.cores` for tools that use every available CPU and the configured worker count for smaller pools. Only the local inference cache depends on host capacity
 - Vitest and Playwright targets weigh the workers their matched files can fill, up to the configured count
-- Batched Vitest suites share the CPUs, each suite running on as many workers as its weight. `fileParallelism: false` orders files of one suite alone
+- Batched Vitest suites share the CPUs, each suite running on as many workers as its weight
 - Vitest projects with a browser provider run in a task apart from their Node siblings under one `test`
 - Playwright targets set `parallelism: false` where Playwright starts the `webServer` itself, as its address belongs to the whole machine
 - SwiftPM locks its scratch directory, and Swift executors lock the DerivedData of each `xcodebuild` run
@@ -127,7 +127,7 @@ export default {
 
 - Forge configures the workstation cache with `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`
 - GitHub Actions reads its cache server from repository variables
-- Vitest, Playwright, Cargo and Python targets hash platform. Browser runs also hash fonts and Playwright’s package, patch and native runtime
+- Vitest, Playwright, Cargo and Python targets hash platform. Browser runs also hash the font configuration, Playwright’s patched package and, off Linux, the OS release
 - Swift targets hash compiler version, SDK build, and platform rather than `swift --version` macOS build strings
 - Xcode targets add `xcodebuild -version`, `XCODE_XCCONFIG_FILE`, and only linked SwiftPM package targets
 

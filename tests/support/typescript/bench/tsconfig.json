@@ -1,5 +1,1 @@
-{
-    "extends": "../../../../tsconfig.base.json",
-    "compilerOptions": { "emitDeclarationOnly": true, "types": ["node", "@vitest/browser-playwright"] },
-    "references": [{ "path": "../testing" }, { "path": "../../../../libs/typescript/system/process" }, { "path": "../../../../libs/typescript/developer/benchmark" }, { "path": "../../../../libs/typescript/developer/nx" }]
-}
+{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "emitDeclarationOnly": true, "types": ["node", "@vitest/browser-playwright"] }, "references": [{ "path": "../testing" }, { "path": "../../../../libs/typescript/system/process" }, { "path": "../../../../libs/typescript/developer/benchmark" }] }

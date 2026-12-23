@@ -20,6 +20,7 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./checkouts": "./checkouts.ts",
         "./command": "./command.ts",
         "./delivery/install": "./delivery/install.ts",
         "./delivery/zip-archive": "./delivery/zip-archive.ts",
@@ -34,10 +35,10 @@
         "./generators/*/generator": "./generators/*/generator.ts",
         "./launch": "./launch.ts",
         "./msbuild": "./msbuild.ts",
+        "./msbuild-analyzer": "./msbuild-analyzer.ts",
         "./plugin": "./plugin.ts",
         "./reach": "./reach.ts",
         "./release": "./release.ts",
-        "./restore": "./restore.ts",
         "./runtime": "./runtime.ts",
         "./version-actions": "./version-actions.ts",
         "./workspace": "./workspace.ts",

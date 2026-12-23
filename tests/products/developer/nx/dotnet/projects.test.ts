@@ -22,6 +22,7 @@ const Properties = Schema.Struct({
     TargetPlatformIdentifier: Schema.String,
     OutputPath: Schema.String,
     IntermediateOutputPath: Schema.String,
+    TargetRefPath: Schema.String,
     PublishDir: Schema.String,
 });
 const Evaluated = Schema.fromJsonString(Schema.Struct({ properties: Properties, items: Schema.Struct({ ProjectReference: Schema.Struct({ FullPath: Schema.String }).pipe(Schema.Array, Schema.optionalKey) }) }).pipe(Schema.encodeKeys({ properties: 'Properties', items: 'Items' })));
@@ -34,7 +35,7 @@ const evaluated = (workspace: Workspace, file: string, configuration: string) =>
 const folders = (workspace: Workspace, configuration: string) => {
     const file = 'apps/Tool/Tool.csproj';
     const { properties } = evaluated(workspace, file, configuration);
-    return new Set(Record.values(Struct.pick(properties, ['OutputPath', 'IntermediateOutputPath', 'PublishDir'])).map((path) => posix.normalize(relative(workspace.root, posix.resolve(workspace.root, posix.dirname(file), path.replaceAll('\\', '/')))).replace(/\/$/v, '')));
+    return new Set([...Record.values(Struct.pick(properties, ['OutputPath', 'TargetRefPath', 'PublishDir'])), `${properties.IntermediateOutputPath}apphost`].map((path) => posix.normalize(relative(workspace.root, posix.resolve(workspace.root, posix.dirname(file), path.replaceAll('\\', '/')))).replace(/\/$/v, '')));
 };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -100,7 +101,7 @@ describe('MsbuildAnalyzer evaluation of a workspace', () => {
         });
     });
 
-    it('declares the output, intermediate and publish folders MSBuild evaluates per configuration', ({ analyzed: { workspace, graph } }) => {
+    it('declares the output and publish folders, reference assembly and application host MSBuild evaluates per configuration', ({ analyzed: { workspace, graph } }) => {
         const evaluations = [folders(workspace, 'Debug'), folders(workspace, 'Release')];
 
         expect([new Set(Workspace.outputs({ graph, project: 'Tool', target: 'build' })), new Set(Workspace.outputs({ graph, project: 'Tool', target: 'build', configuration: 'release' }))]).toStrictEqual(evaluations);

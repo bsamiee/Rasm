@@ -17,7 +17,6 @@ const BENCHED = {
         'from library import one\n\n\ndef test_bench(benchmark, bench_probe) -> None:\n    result = benchmark.pedantic(bytes, args=(one() + bench_probe,), rounds=12, warmup_rounds=3, iterations=100)\n    assert result == bytes(18)\n    benchmark.extra_info["payload_bytes"] = len(result)\n',
 };
 const SUPPORT = [{ project: { 'entry-points': { pytest11: { bench_support: 'bench_support' } } } }, 'import pytest\n\n\n@pytest.fixture\ndef bench_probe() -> int:\n    return 17\n'] as const;
-const RESTORED = { npm: 'exit 0', npx: 'exit 0' };
 const GROUPS = { test: ['pytest>=9', 'pytest-timeout'], bench: [{ 'include-group': 'test' }, 'pytest-benchmark==5.3.1', 'bench-support'] };
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -37,10 +36,11 @@ test.for([
     );
     const graph = await workspace.graph(python, OPTIONS);
     const transcript = join(workspace.root, 'environment.txt');
-    workspace.commands({ ...RESTORED, uv: `printf '%s\t%s|%s|%s|%s|%s\n' "$PWD" "$VECLIB_MAXIMUM_THREADS" "$OMP_NUM_THREADS" "$OPENBLAS_NUM_THREADS" "$PYTHONHASHSEED" "$CUSTOM" >> '${transcript}'\nPATH="\${PATH#*:}" exec uv "$@"` });
+    const task = { graph, project: 'library', target: 'bench' };
+    workspace.nested(task).commands({ uv: `printf '%s\t%s|%s|%s|%s|%s\n' "$PWD" "$VECLIB_MAXIMUM_THREADS" "$OMP_NUM_THREADS" "$OPENBLAS_NUM_THREADS" "$PYTHONHASHSEED" "$CUSTOM" >> '${transcript}'\nPATH="\${PATH#*:}" exec uv "$@"` });
     workspace.committed();
 
-    await expect(workspace.execute(bench, { graph, project: 'library', target: 'bench' }, overrides)).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(bench, task, { alpha: 0.5, tailRatio: 0, ...overrides })).resolves.toMatchObject({ success: true });
 
     const { base, head } = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Suite })))(readFileSync(join(workspace.root, '.artifacts/pytest-benchmark/library/library.suite.json'), 'utf-8'));
 

@@ -29,7 +29,7 @@ internal sealed record Pin(ProjectElement Element, string Written, VersionRange 
     public Seq<string> Ids => Packages.Map(static package => package.Id);
 
     public bool Admits(NuGetVersion version)
-        => Range.Satisfies(version)
+        => new VersionRange(version, includeMinVersion: true, Range.MaxVersion, Range.IsMaxInclusive).Satisfies(version)
             && !(version.IsPrerelease && Range is { IsMaxInclusive: false, MaxVersion: { IsPrerelease: false } bound } && version.Version == bound.Version);
 
     public string Spelled(NuGetVersion version) => new VersionRange(version, Range.IsMinInclusive, Range.MaxVersion, Range.IsMaxInclusive).ToShortString();
@@ -61,7 +61,7 @@ internal static partial class Catalog {
            from released in Released(root, (pins.Bind(static pin => pin.Ids) + manifests.Map(static manifest => manifest.Package)).Distinct())
            let ranked = pins.Map(pin => (Pin: pin, Candidates: Ranked(pin, released))).Strict()
            from settled in IO.lift(() => Settled(ranked, released))
-           from moved in IO.lift(() => Written(ranked.Choose(held => settled.Find(held.Pin.Element).Filter(version => held.Candidates.Last.Exists(current => version > current)).Map(version => (held.Pin, Spelled: held.Pin.Spelled(version)))), dry))
+           from moved in IO.lift(() => Written(ranked.Choose(held => settled.Find(held.Pin.Element).Filter(version => held.Candidates.Last.Exists(current => version != current)).Map(version => (held.Pin, Spelled: held.Pin.Spelled(version)))), dry))
            from rolled in IO.lift(() => workloads.Map(file => Rolled(file, manifests.Choose(manifest => Newest(manifest, released).Map(version => (Manifest: manifest, Spelled: manifest.Spelled(version)))), dry)).IfNone(0))
            select moved | rolled;
 
@@ -94,7 +94,7 @@ internal static partial class Catalog {
     }
 
     private static bool Admitted(IPackageSearchMetadata found, Option<DateTimeOffset> prior)
-        => !found.Identity.Version.IsPrerelease || (!found.Identity.Version.ReleaseLabels.Any(Commit.IsMatch) && prior.ForAll(published => found.Published >= published));
+        => found.IsListed && (!found.Identity.Version.IsPrerelease || (!found.Identity.Version.ReleaseLabels.Any(Commit.IsMatch) && prior.ForAll(published => found.Published >= published)));
 
     private static Seq<Pin> Pinned(string solution) {
         EvaluationContext context = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared);
@@ -165,7 +165,7 @@ internal static partial class Catalog {
                 .Choose(static feed => feed.Resource.Map(resource => (feed.Name, resource)));
             (string Id, Seq<IPackageSearchMetadata> Found)[] found = await Task.WhenAll(ids.Map(async id => (id, toSeq((await Task.WhenAll(feeds
                 .Filter(feed => !mapping.IsEnabled || mapping.GetConfiguredPackageSources(id).Contains(feed.Name, StringComparer.OrdinalIgnoreCase))
-                .Map(feed => feed.Resource.GetMetadataAsync(id, includePrerelease: true, includeUnlisted: false, cache, NullLogger.Instance, env.Token))).ConfigureAwait(false)).SelectMany(static releases => releases)).Strict()))).ConfigureAwait(false);
+                .Map(feed => feed.Resource.GetMetadataAsync(id, includePrerelease: true, includeUnlisted: true, cache, NullLogger.Instance, env.Token))).ConfigureAwait(false)).SelectMany(static releases => releases)).Strict()))).ConfigureAwait(false);
             return toHashMap(found.Select(static held => (held.Id, toHashMap(held.Found.AsEnumerable().DistinctBy(static release => release.Identity.Version).Select(static release => (release.Identity.Version, release))))));
         });
 
@@ -190,7 +190,7 @@ internal static partial class Catalog {
                     Admitted(found, prior) && package.Consumers.ForAll(consumer => Dependencies(found, consumer.Framework).IsSome && consumer.Supplied.Find(package.Id).ForAll(supplied => (version.Major, version.Minor).CompareTo((supplied.Major, supplied.Minor)) <= 0))))
             .ForAll(identity);
         return Optional(pin.Range.MinVersion).ToSeq().Bind(current => toSeq(pin.Ids.Bind(id => released.Find(id).ToSeq()).Bind(static versions => versions.Keys.ToSeq()).Distinct().OrderDescending())
-            .Filter(version => version > current && pin.Admits(version) && Usable(current, version))
+            .Filter(version => (version > current || !pin.Ids.ForAll(id => Release(released, id, current).IsSome)) && version != current && pin.Admits(version) && Usable(current, version))
             .Add(current));
     }
 

@@ -291,6 +291,7 @@ const plugin = Plugin({
                         const workspace = Array.dedupe([...held.flatMap(Struct.get('workspace')), ...activeOverrides.flatMap(Struct.get('workspace'))]);
                         return {
                             options: {
+                                args: '--threads=4',
                                 ...(context.options.oxlintConfig !== undefined && { config: context.options.oxlintConfig }),
                                 ...(closest?.denyWarnings === true && { denyWarnings: true }),
                                 ...(closest?.maxWarnings !== undefined && { maxWarnings: closest.maxWarnings }),
@@ -315,8 +316,8 @@ const plugin = Plugin({
             data: { readonly options: Record.ReadonlyRecord<string, unknown>; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly help: ReturnType<typeof help> },
             spec: { readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']>; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly fixDescription: string; readonly fixesShared: boolean },
         ): readonly Plugin['TargetRow'][] => [
-            { verb: 'check', merge: true, technology: 'oxlint', target: { executor: '@nx/oxlint:lint', weight: context.cores, options: data.options, dependsOn: spec.dependsOn, cache: true, inputs: spec.inputs, metadata: { description: 'Checks Oxlint rules', help: data.help } } },
-            { verb: 'fix', merge: spec.fixesShared, technology: 'oxlint', target: { executor: '@nx/oxlint:lint', weight: context.cores, options: { fix: true, ...data.options }, dependsOn: spec.dependsOn, inputs: spec.inputs, metadata: { description: spec.fixDescription, help: data.help } } },
+            { verb: 'check', merge: true, technology: 'oxlint', target: { executor: '@nx/oxlint:lint', options: data.options, dependsOn: spec.dependsOn, cache: true, inputs: spec.inputs, metadata: { description: 'Checks Oxlint rules', help: data.help } } },
+            { verb: 'fix', merge: spec.fixesShared, technology: 'oxlint', target: { executor: '@nx/oxlint:lint', options: { fix: true, ...data.options }, dependsOn: spec.dependsOn, inputs: spec.inputs, metadata: { description: spec.fixDescription, help: data.help } } },
         ];
 
         const tarball = (root: string, { name = posix.basename(root) }: Partial<PackageJson>) => posix.join(context.options.outputPath === undefined ? root : resolveOutput(context.options.outputPath, root), `${NxWorkspace.slug(name)}.tgz`);
@@ -637,13 +638,7 @@ const plugin = Plugin({
                     ...Option.toArray(stylelint.fix),
                     ...generated.map(Struct.get('row')),
                     ...Option.toArray(harness).map(({ entry, modes }) =>
-                        Plugin.bench(context, {
-                            executor: context.nxExecutor('run'),
-                            description: `Measures the suites of benchmark harness ${entry} against the merge base`,
-                            help: `node ${entry} --help`,
-                            options: { commands: [['node', entry]], cwd: root },
-                            configurations: Record.fromIterableWith(modes, (mode) => [mode, { commands: [['node', entry, `--mode=${mode}`]] }]),
-                        }),
+                        Plugin.bench(context, { description: `Measures the suites of benchmark harness ${entry} against the merge base`, help: `node ${entry} --help`, options: { entry, cwd: root }, configurations: Record.fromIterableWith(modes, (mode) => [mode, { mode }]) }),
                     ),
                 ];
                 const technologies = [...(hasTs && manifest !== undefined ? ['typescript'] : []), ...(publishable ? ['npm'] : []), ...(serverless ? ['cloudflare'] : [])];
