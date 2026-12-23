@@ -119,7 +119,7 @@ public closed record ObjectTarget {
 
     public IO<Seq<RhinoObject>> In(RhinoDoc doc)
         => (this switch {
-            All or Selected or Bounded => Project<Seq<RhinoObject>>(doc, Conversions.Rows),
+            All or Selected or Bounded => Project(doc, Conversions.Rows),
             Ids ids => IO.lift(() => Located(ids.Values, doc.Objects.FindId)),
             Serials serials => IO.lift(() => Located(serials.Values, doc.Objects.Find)),
             On on => on.Layers.MapM(address => Layers.Table.Find(doc, address))
@@ -173,10 +173,10 @@ public closed record ObjectTarget {
     // --- [QUERIES]
 
     public IO<int> Count(RhinoDoc doc)
-        => Project<int>(doc, Enumerable.Count, static (table, settings) => table.ObjectCount(settings)).OnMainThread;
+        => Project(doc, Enumerable.Count, static (table, settings) => table.ObjectCount(settings)).OnMainThread;
 
     public IO<bool> Any(RhinoDoc doc)
-        => Project<bool>(doc, Enumerable.Any).OnMainThread;
+        => Project(doc, Enumerable.Any).OnMainThread;
 
     public IO<Option<RhinoObject>> First(RhinoDoc doc)
         => Project(doc, static rows => Optional(rows.FirstOrDefault())).OnMainThread;

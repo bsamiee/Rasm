@@ -66,16 +66,16 @@ public static class Commits {
                 : outcome.Map(static value => new Committed<T>(value, new Recording.Empty()));
 
         static Fin<Committed<T>> Complete(RhinoDoc open, uint serial, Fin<T> outcome) {
-            Fin<Unit> ended = Try.lift<Unit>(() => Fault.Unless(
+            Fin<Unit> ended = Try.lift(() => Fault.Unless(
                 open.CurrentUndoRecordSerialNumber != serial || open.EndUndoRecord(serial), RhinoReason.Declined, serial)).Run();
             return ended.MapFail(failure => outcome.Match(_ => failure, original => Error.Many(Seq(original, failure))))
-                .Bind(_ => outcome.Match<Fin<Committed<T>>>(
+                .Bind(_ => outcome.Match(
                     Succ: value => new Committed<T>(value,
                         !open.IsClosing && open.GetUndoRecords().Any(record => record.SerialNumber == serial) ? new Recording.Own(serial) : new Recording.Empty()),
                     Fail: Rejected));
 
             Fin<Committed<T>> Rejected(Error original)
-                => Try.lift<Unit>(() => Rollback(open, serial)).Run()
+                => Try.lift(() => Rollback(open, serial)).Run()
                     .MapFail(failure => Error.Many(Seq(original, failure)))
                     .Bind(_ => Fin.Fail<Committed<T>>(original));
         }

@@ -15,11 +15,9 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 
 ## [02]-[LOCAL_CONTAINERS]
 
-`nx install @rasm/infra` uses Doppler config `dev`. Every Mac targeting Derby shares the Pulumi Cloud stack `bsamiee/rasm-infra/local.derby.rasm.localhost` and its per-app stacks. Supply Pulumi Cloud access in that config or the invoking session. A dedicated local engine uses `$XDG_STATE_HOME/pulumi`.
+`nx install @rasm/infra` uses Doppler config `dev`. Machines sharing one Docker engine share the Pulumi Cloud stack `local.<engine host>.<local domain>` and its per-app stacks. Supply Pulumi Cloud access in that config or the invoking session. A dedicated local engine uses `$XDG_STATE_HOME/pulumi`. Local buckets, lifecycle rules, credentials and bindings use the engine and workspace name, and preview retention still applies.
 
-Before the first shared apply, transfer the current engine's network, containers and volumes to the shared stacks. Keep the existing preview bucket in the Worker stack and detach its duplicate state entry from the old local stack without deleting the bucket. Local buckets, lifecycle rules, credentials and bindings use the engine and workspace name. Preview retention still applies.
-
-- Forge forwards `/var/run/docker.sock` to Derby over SSH. A separate launchd service forwards HTTP and HTTPS to the IPv4 loopback ports published there. Testcontainers reaches other published ports through the engine's MagicDNS name
+- Forge sets `DOCKER_HOST` on the Mac to the engine of the host its `dockerHost` names, over the tailnet. Testcontainers reaches published ports at that host's MagicDNS name, and T3 Code tunnels previews from the engine host's loopback
 - Pulumi places the development CA certificate in 1Password. Forge installs it in the Mac system keychain. Doppler `dev` carries the wildcard leaf and key. Docker uploads both files and the TLS configuration to Traefik
 - Authelia supplies `Remote-User` and `Remote-Email`. Gotenberg answers at `https://gotenberg.rasm.localhost`. Run `nx install <project>` to add an app to the same network
 - `nx codegen @rasm/infra` generates the Doppler and 1Password providers. `nx upgrade @rasm/infra` updates provider and image pins
@@ -30,7 +28,7 @@ Before the first shared apply, transfer the current engine's network, containers
 
 - `nix run .#install -- <host>` provisions a new identity. Connection errors on existing hosts stop the install. Replacement with `--force-wipe` erases the disk, including Atuin records. No backup is made
 - To recover Derby without its builder, extract the Forge CI artifact `install-x86_64-linux-<sha>` from the exact revision containing the final SSH identities. Run `nix run .#install -- --force-wipe --from file:///absolute/path/to/store derby` there. The store supplies both disko and the system closure
-- Apply the tailnet policy before enrollment. The installer retires the previous node by ID before reboot. The new machine removes its short-lived enrollment key after login
+- Apply the tailnet policy before enrollment. The installer retires the previous node by ID before reboot. The installer empties the one-time enrollment key once the new machine is online
 - `redeploy switch` activates the calling host and managed peers. `redeploy switch <host>` selects one. Compare the path each switch prints with `nix eval --json .#lib.deployment`. Host telemetry records the running revision. An error during cleanup can follow a successful switch
 - Unreal jobs mount the runner group's cache directory at the same path in the container. The Nix profile lives under the selected runner's temporary work directory until the job ends
 

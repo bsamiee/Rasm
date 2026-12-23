@@ -104,7 +104,9 @@ class BindingSignatures(FixMissingImports, RewritePybind11EnumValueRepr, Extract
             match signature:
                 case Function(returns=None) if path[-2:] == ("ValueElement", "getValue"):
                     return replace(signature, returns=ResolvedType(name=self.handle_type(object)))
-                case Function(returns=ResolvedType(name=name, parameters=None) as result, doc=doc) if doc and isinstance(getattr(self._module, name[-1], None), type) and _NULLABLE_RETURN.search(doc):
+                case Function(returns=ResolvedType(name=name, parameters=None) as result, doc=doc) if (
+                    doc is not None and isinstance(getattr(self._module, name[-1], None), type) and _NULLABLE_RETURN.search(doc)
+                ):
                     return replace(signature, returns=ResolvedType(name=QualifiedName.from_str("typing.Optional"), parameters=[result]))
                 case _:
                     return signature

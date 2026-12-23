@@ -197,7 +197,7 @@ pub(super) async fn adapter<'places>(
             Language::Swift => (Invocation::new("xcrun", ["lldb-dap"]), None, None),
             Language::Rust => (direct(environment.program("codelldb").await?), None, None),
             Language::Extendscript => {
-                let helper = cfg_select! {
+                let helper: Utf8PathBuf = cfg_select! {
                     target_os = "macos" => extendscript()?,
                     _ => None,
                 }

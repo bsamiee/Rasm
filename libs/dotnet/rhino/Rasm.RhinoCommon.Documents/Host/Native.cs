@@ -299,7 +299,7 @@ public static unsafe class Native {
         rhino_status Receive(void* rows, nuint count, void* batch, delegate* unmanaged[Cdecl]<void*, nuint, void*> take) {
             Fin<Seq<T>> answer = received.IsSome
                 ? Fault.Of(RhinoReason.Mismatched, subject)
-                : Try.lift<Seq<T>>(() => AdoptRows((TRow*)rows, checked((int)count), batch, take)).Run();
+                : Try.lift(() => AdoptRows((TRow*)rows, checked((int)count), batch, take)).Run();
             received = Some(answer);
             return answer.IsSucc ? rhino_status.done : rhino_status.failed;
         }

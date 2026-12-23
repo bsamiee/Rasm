@@ -249,7 +249,7 @@ public static unsafe class Grips {
         private GCHandle<Func<uint, rhino_status>> _context;
 
         public GripPreparation(Func<uint, Fin<Unit>> prepare)
-            => _context = new(owner => Try.lift<Unit>(() => prepare(owner)).Run().Match(
+            => _context = new(owner => Try.lift(() => prepare(owner)).Run().Match(
                 Succ: static _ => rhino_status.done,
                 Fail: error => {
                     Refusal = Some(error);
@@ -284,7 +284,7 @@ public static unsafe class Grips {
             };
 
         GripPublication Install(GripPublication result, (ObjectRevision Owner, uint Grip) target)
-            => Try.lift<ObjectRevision>(() =>
+            => Try.lift(() =>
                 from ready in prepare?.Invoke(target.Owner.RuntimeSerialNumber) ?? unit
                 from active in Active()
                 from owner in Live(target)
@@ -292,7 +292,7 @@ public static unsafe class Grips {
                 select ObjectRevision.Of(installed)).Run().Match(
                     Succ: installed => result with {
                         Revisions = result.Revisions.Add((target.Owner, Some(installed))),
-                        Refusal = Try.lift<Unit>(() =>
+                        Refusal = Try.lift(() =>
                             from present in Fault.Unless(doc.Objects.FindId(installed.Id)?.RuntimeSerialNumber == installed.RuntimeSerialNumber,
                                 RhinoReason.Missing, installed)
                             from disposition in Fault.Unless((commit is GripCommit.InPlace) == (installed.Id == target.Owner.Id)
@@ -381,7 +381,7 @@ public static unsafe class Grips {
     }
 
     private static Fin<GripEdit> PlanEdit(GripReference.Installed address, GripPose before, Point3d target, GripMotion motion, bool current, int index)
-        => Fault.Unless(target.IsValid, RhinoReason.Invalid, target, index).Bind<GripEdit>(_ => motion switch {
+        => Fault.Unless(target.IsValid, RhinoReason.Invalid, target, index).Bind(_ => motion switch {
             Transform transform => Fault.Ensure(current ? transform * before.Full.IfNone(() => Transform.Translation(before.Current - before.Original)) : transform,
                 static value => value.IsValid && value.IsAffine, RhinoReason.Invalid)
                 .Map(next => new GripEdit(address, before, grip => grip.Move(next),
@@ -427,13 +427,13 @@ public static unsafe class Grips {
                    select unit)
                select published;
 
-        Fin<GripPublication> outcome = Try.lift<GripPublication>(Publish).Run();
+        Fin<GripPublication> outcome = Try.lift(Publish).Run();
         FrozenSet<uint> installed = outcome.Match(
             Succ: result => result.Revisions.Filter(static row => row.Installed.IsSome).Map(static row => row.Owner.RuntimeSerialNumber).ToFrozenSet(),
             Fail: static _ => []);
         Seq<Error> failures = toSeq(Enumerable.Reverse(applied))
             .Filter(row => commit is not GripCommit.InPlace || !installed.Contains(row.Edit.Address.OwnerSerial))
-            .Choose(row => Try.lift<Unit>(() => Restore(doc, row.Edit, row.After, installed.Contains(row.Edit.Address.OwnerSerial)))
+            .Choose(row => Try.lift(() => Restore(doc, row.Edit, row.After, installed.Contains(row.Edit.Address.OwnerSerial)))
                 .Run().Match(Succ: static _ => Option<Error>.None, Fail: static error => Some(error))).Strict();
         return failures.IsEmpty ? outcome : outcome.Match(
             Succ: result => result with { Refusal = Some(Error.Many(result.Refusal.ToSeq() + failures)) },

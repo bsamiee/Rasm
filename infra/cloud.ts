@@ -70,9 +70,9 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
     });
     const organization = getZeroTrustOrganizationOutput({ accountId });
     const createLoginItem = ({ accessKeyId, secretAccessKey, endpoint }: Pick<ReturnType<typeof createR2Credentials>, 'accessKeyId' | 'secretAccessKey' | 'endpoint'>) => ({ category: 'login', username: accessKeyId, password: secretAccessKey, url: endpoint.origin });
-    const authority = new PrivateKey(`${localDomain}-ca`, { algorithm: 'ECDSA' });
+    const authority = new PrivateKey(`${localDomain}-ca`, { algorithm: 'ECDSA', ecdsaCurve: 'P256' });
     const root = new SelfSignedCert(localDomain, { privateKeyPem: authority.privateKeyPem, isCaCertificate: true, subject: { commonName: localDomain }, allowedUses: ['cert_signing', 'crl_signing'], validityPeriodHours: Duration.toHours(Duration.days(3650)) });
-    const leaf = new PrivateKey(localDomain, { algorithm: 'ECDSA' });
+    const leaf = new PrivateKey(localDomain, { algorithm: 'ECDSA', ecdsaCurve: 'P256' });
     const request = new CertRequest(localDomain, { privateKeyPem: leaf.privateKeyPem, dnsNames: [localDomain, `*.${localDomain}`] });
     const certificate = new LocallySignedCert(localDomain, {
         caCertPem: root.certPem,

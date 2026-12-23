@@ -394,7 +394,7 @@ public static class Session {
                 : Forked(Task.Run(() => RanAsync(body, scope)).WaitAsync))));
 
         async Task<Fin<T>> RunOwnedAsync(HostSession owner) {
-            await using CancellationTokenRegistration stopping = owner.Scope.Token.Register(scope.Source.Cancel);
+            await using ConfiguredAsyncDisposable stopping = owner.Scope.Token.Register(scope.Source.Cancel).ConfigureAwait(false);
             return await RanAsync(Tracking(owner, body), scope).ConfigureAwait(false);
         }
 

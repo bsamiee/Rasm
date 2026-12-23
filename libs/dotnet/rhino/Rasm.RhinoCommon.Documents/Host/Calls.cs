@@ -36,7 +36,7 @@ public static class Calls {
             from source in Conversions.Required(made.Values, subject: (member, line))
             let rows = toSeq(source).Strict()
             from values in Fault.Unless(rows.Count >= minimum, RhinoReason.Missing, (member, line, minimum, rows.Count))
-                .Bind(_ => Each<T?, T>(rows, (row, index) => Validated<T>(row, (member, line), index)))
+                .Bind(_ => Each(rows, (row, index) => Validated<T>(row, (member, line), index)))
                 .MapFail(error => Disposed(rows).Return(error))
             select (values, made.Out));
 

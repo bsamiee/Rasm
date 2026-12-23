@@ -126,13 +126,15 @@ const Queries = { 'codemodel-v2': Codemodel, 'cmakeFiles-v1': CMakeFiles, 'toolc
 const Index = Schema.fromJsonString(Schema.Struct({ reply: Schema.Struct({ [CLIENT]: Schema.Struct(Struct.Record(Struct.keys(Queries), Schema.Struct({ jsonFile: Schema.String }))).pipe(Schema.optionalKey) }) }));
 const Overlays = Schema.Struct(Record.map(OVERLAYS, () => Schema.String.pipe(Schema.Array, Schema.optionalKey)));
 const Dependencies = Schema.Array(Schema.Union([Schema.String, Schema.Struct({ name: Schema.String })])).pipe(Schema.optionalKey);
-const Registries = Schema.fromJsonString(Schema.Struct({
-    ...Overlays.fields,
-    ...Struct.Record(['configuration', 'vcpkg-configuration'], Schema.optionalKey(Overlays)),
-    dependencies: Dependencies,
-    'default-features': Schema.Array(Schema.String).pipe(Schema.optionalKey),
-    features: Schema.Record(Schema.String, Schema.Struct({ dependencies: Dependencies })).pipe(Schema.optionalKey),
-}));
+const Registries = Schema.fromJsonString(
+    Schema.Struct({
+        ...Overlays.fields,
+        ...Struct.Record(['configuration', 'vcpkg-configuration'], Schema.optionalKey(Overlays)),
+        dependencies: Dependencies,
+        'default-features': Schema.Array(Schema.String).pipe(Schema.optionalKey),
+        features: Schema.Record(Schema.String, Schema.Struct({ dependencies: Dependencies })).pipe(Schema.optionalKey),
+    }),
+);
 const Port = Schema.fromJsonString(Schema.Struct({ name: Schema.String }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -233,25 +235,32 @@ const traceTriplets = Effect.fnUntraced(function* (seeds: readonly string[]) {
     return Array.dedupe((yield* Effect.forEach(seeds, (seed) => walk(seed, new Set()), UNBOUNDED)).flat());
 });
 
-const vcpkgLayout = Effect.fnUntraced(function* (manifest: string, cwd: string, variable: (name: string) => Option.Option<string>, environment = (name: string) => process.env[name]) {
-    const manifests = Array.getSomes(yield* Effect.forEach(['vcpkg.json', 'vcpkg-configuration.json'], (name) => {
-        const file = join(manifest, name);
-        return NxWorkspace.decodeOptionalFile(Registries, file).pipe(Effect.map(Option.map((document) => ({ file, document }))));
-    }, UNBOUNDED));
+const vcpkgLayout = Effect.fnUntraced(function* (manifest: string, cwd: string, variable: (name: string) => Option.Option<string>, environment: (name: string) => string | undefined = (name) => process.env[name]) {
+    const manifests = Array.getSomes(
+        yield* Effect.forEach(
+            ['vcpkg.json', 'vcpkg-configuration.json'],
+            (name) => {
+                const file = join(manifest, name);
+                return NxWorkspace.decodeOptionalFile(Registries, file).pipe(Effect.map(Option.map((document) => ({ file, document }))));
+            },
+            UNBOUNDED,
+        ),
+    );
     const declared = manifests.flatMap(({ document }) => [document.configuration, document['vcpkg-configuration'], document]).filter(Predicate.isNotUndefined);
     const overlay = Record.map(OVERLAYS, (name, key) =>
-        Array.dedupe([
-            ...[...Option.toArray(variable(name)).flatMap(String.split(';')), ...(environment(name) ?? '').split(delimiter)]
-                .filter(String.isNonEmpty).map((at) => resolve(cwd, at)),
-            ...declared.flatMap((held) => (held[key] ?? []).map((at) => resolve(manifest, at))),
-        ]),
+        Array.dedupe([...[...Option.toArray(variable(name)).flatMap(String.split(';')), ...(environment(name) ?? '').split(delimiter)].filter(String.isNonEmpty).map((at) => resolve(cwd, at)), ...declared.flatMap((held) => (held[key] ?? []).map((at) => resolve(manifest, at)))]),
     );
     return { manifests, overlay };
 });
 
 const overlayPort = (directories: readonly string[], name: string) =>
-    Effect.findFirst(directories.flatMap((directory) => [directory, join(directory, name)]), (directory) =>
-        Effect.map(NxWorkspace.decodeOptionalFile(Port, join(directory, 'vcpkg.json')), Option.exists((port) => port.name === name)),
+    Effect.findFirst(
+        directories.flatMap((directory) => [directory, join(directory, name)]),
+        (directory) =>
+            Effect.map(
+                NxWorkspace.decodeOptionalFile(Port, join(directory, 'vcpkg.json')),
+                Option.exists((port) => port.name === name),
+            ),
     );
 
 const readVcpkg = Effect.fnUntraced(function* (stated: { readonly manifest: string; readonly installed: string; readonly triplet: string }, hostTriplet: Option.Option<string>, cwd: string, source: (at: string) => string, variable: (name: string) => Option.Option<string>) {
@@ -366,39 +375,35 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
         return (text: string) => expandMacros(text, macros, values);
     };
     const cacheVariable = (name: string, key: string) =>
-        Array.findFirst(presetLineage(kinds.configure, name), (entry) =>
-            Option.map(Option.fromUndefinedOr(entry.preset.cacheVariables?.[key]), (value) => ({ entry, value })),
-        ).pipe(
-            Option.flatMap(({ entry, value }) => Option.fromNullishOr(value).pipe(
-                Option.map((held) => Predicate.isObject(held) ? held.value : held),
-                Option.map((held) => Predicate.isBoolean(held) ? (held ? 'TRUE' : 'FALSE') : expandFor('configure', name, entry)(held)),
-            )),
+        Array.findFirst(presetLineage(kinds.configure, name), (entry) => Option.map(Option.fromUndefinedOr(entry.preset.cacheVariables?.[key]), (value) => ({ entry, value }))).pipe(
+            Option.flatMap(({ entry, value }) =>
+                Option.fromNullishOr(value).pipe(
+                    Option.map((held) => (Predicate.isObject(held) ? held.value : held)),
+                    Option.map((held) => (Predicate.isBoolean(held) ? `${held}`.toUpperCase() : expandFor('configure', name, entry)(held))),
+                ),
+            ),
         );
-    const configuredEnvironment = (name: string, key: string) => {
-        const origin = kinds.configure.get(name);
-        const value = mergedEnv('configure', name)[key];
-        return value === undefined || origin === undefined ? process.env[key] : value === null ? undefined : expandFor('configure', name, origin)(value);
-    };
+    const configuredEnvironment = (name: string, key: string) =>
+        Option.match(Option.all([Option.fromUndefinedOr(kinds.configure.get(name)), Option.fromUndefinedOr(mergedEnv('configure', name)[key])]), { onNone: () => process.env[key], onSome: ([origin, value]) => (value === null ? undefined : expandFor('configure', name, origin)(value)) });
     const ports = Effect.fnUntraced(function* (name: string) {
         const variable = (key: string) => cacheVariable(name, key);
-        const environment = (key: string) => configuredEnvironment(name, key);
         const directory = Option.getOrElse(variable('VCPKG_MANIFEST_DIR'), () => sourceDir);
-        const { manifests, overlay } = yield* vcpkgLayout(resolve(sourceDir, directory), sourceDir, variable, environment);
+        const { manifests, overlay } = yield* vcpkgLayout(resolve(sourceDir, directory), sourceDir, variable, (key) => configuredEnvironment(name, key));
         const features = Option.toArray(variable('VCPKG_MANIFEST_FEATURES')).flatMap(String.split(';'));
-        const defaults = !Option.exists(variable('VCPKG_MANIFEST_NO_DEFAULT_FEATURES'), (held) => /^(?:1|ON|TRUE|YES|Y)$/iv.test(held));
-        const dependencies = Array.dedupe(manifests.flatMap(({ document }) => [
-            ...(document.dependencies ?? []),
-            ...[...features, ...(defaults ? (document['default-features'] ?? []) : [])]
-                .flatMap((feature) => document.features?.[feature]?.dependencies ?? []),
-        ]).map((dependency) => typeof dependency === 'string' ? dependency : dependency.name));
-        const held = yield* Effect.forEach(dependencies, (port) => Effect.map(overlayPort(overlay['overlay-ports'], port), Option.map((folder) => ({
-            name: port,
-            root: NxWorkspace.relativize(workspaceRoot, folder),
-        }))), UNBOUNDED);
-        return {
-            sources: manifests.map(({ file }) => NxWorkspace.relativize(workspaceRoot, file)),
-            members: Array.getSomes(held).filter(({ root }) => NxWorkspace.isWorkspacePath(root)),
-        };
+        const defaults = !Option.exists(variable('VCPKG_MANIFEST_NO_DEFAULT_FEATURES'), (held) => /^(?:1|on|true|y|yes)$/iv.test(held));
+        const dependencies = Array.dedupe(
+            manifests.flatMap(({ document }) => [...(document.dependencies ?? []), ...[...features, ...(defaults ? (document['default-features'] ?? []) : [])].flatMap((feature) => document.features?.[feature]?.dependencies ?? [])]).map((dependency) => (typeof dependency === 'string' ? dependency : dependency.name)),
+        );
+        const held = yield* Effect.forEach(
+            dependencies,
+            (port) =>
+                Effect.map(
+                    overlayPort(overlay['overlay-ports'], port),
+                    Option.map((folder) => ({ name: port, root: NxWorkspace.relativize(workspaceRoot, folder) })),
+                ),
+            UNBOUNDED,
+        );
+        return { sources: manifests.map(({ file }) => NxWorkspace.relativize(workspaceRoot, file)), members: Array.getSomes(held).filter(({ root }) => NxWorkspace.isWorkspacePath(root)) };
     });
     const visibleEntries = (kind: Step, configures?: ReadonlySet<string>) =>
         new Map(
@@ -451,8 +456,10 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
         binaryDir,
         ports,
         toolchain: (name: string) => [
-            Option.map(stated('configure', name, 'toolchainFile'), ({ entry, value }) => expandFor('configure', name, entry)(value))
-                .pipe(Option.orElse(() => cacheVariable(name, 'CMAKE_TOOLCHAIN_FILE')), Option.getOrUndefined),
+            Option.map(stated('configure', name, 'toolchainFile'), ({ entry, value }) => expandFor('configure', name, entry)(value)).pipe(
+                Option.orElse(() => cacheVariable(name, 'CMAKE_TOOLCHAIN_FILE')),
+                Option.getOrUndefined,
+            ),
             Option.getOrUndefined(cacheVariable(name, 'VCPKG_CHAINLOAD_TOOLCHAIN_FILE')),
             Option.getOrUndefined(cacheVariable(name, 'CMAKE_SYSTEM_NAME')),
         ],
@@ -708,11 +715,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                     Effect.andThen(Effect.addFinalizer(() => Effect.sync(() => lock.unlock()))),
                 ),
             );
-            yield* Effect.forEach(
-                VCPKG_CACHES.flatMap((name) => Array.fromNullishOr(configuration.environmentValue(preset, name))).filter(String.isNonEmpty),
-                (directory) => fs.makeDirectory(resolve(cwd, directory), { recursive: true }),
-                { ...UNBOUNDED, discard: true },
-            );
+            yield* Effect.forEach(VCPKG_CACHES.flatMap((name) => Array.fromNullishOr(configuration.environmentValue(preset, name))).filter(String.isNonEmpty), (directory) => fs.makeDirectory(resolve(cwd, directory), { recursive: true }), { ...UNBOUNDED, discard: true });
             const stamp =
                 words.length === 0
                     ? hashArray([

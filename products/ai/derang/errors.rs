@@ -20,7 +20,7 @@ use tokio::time::error::Elapsed;
 use crate::adapter::attach::{DebugpyFailure, InspectorFailure};
 use crate::adapter::configuration::CODE;
 use crate::adapter::target::Target;
-use crate::adapter::{self, Invocation, Language};
+use crate::adapter::{Invocation, Language};
 use crate::session::inspection::{Read, Subject};
 use crate::session::shutdown::{DetachOutcome, Ending};
 use crate::session::stops::{Action, Resume};
@@ -132,7 +132,7 @@ pub(crate) enum Fault {
     Object { program: Utf8PathBuf, source: object::Error },
     #[cfg(target_os = "macos")]
     #[error("{program} {signing}; debug an own build, or a copy signed ad hoc with codesign --force --sign - <copy>")]
-    Signed { program: Utf8PathBuf, signing: adapter::configuration::Signing },
+    Signed { program: Utf8PathBuf, signing: crate::adapter::configuration::Signing },
     #[error("process {pid} absent")]
     Gone { pid: u32 },
     #[cfg(unix)]

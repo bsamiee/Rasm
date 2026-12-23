@@ -105,7 +105,7 @@ class DockerHost extends Data.Class<{ readonly site: Effect.Success<ReturnType<t
         program: Effect.gen(function* () {
             const {
                 domain,
-                preview: { address, ports },
+                preview: { address, ports, socket },
             } = site;
             const secrets = yield* autheliaSecrets;
             const { tlsFile, ...defaultCertificate } = Record.map({ tlsFile: 'tls.yml', certFile: 'preview.crt', keyFile: 'preview.key' }, (file) => `/etc/traefik/${file}`);
@@ -131,7 +131,7 @@ class DockerHost extends Data.Class<{ readonly site: Effect.Success<ReturnType<t
                     { file: defaultCertificate.certFile, content: yield* Config.NonEmptyString('PREVIEW_CERTIFICATE') },
                     { file: defaultCertificate.keyFile, content: secret(Redacted.value(yield* Config.Redacted('PREVIEW_PRIVATE_KEY'))) },
                 ],
-                mounts: [{ type: 'bind', source: '/var/run/docker.sock', target: '/var/run/docker.sock', readOnly: true }],
+                mounts: [{ type: 'bind', source: socket, target: socket, readOnly: true }],
             });
             const afterProxy = { dependsOn: [proxy] };
             const authRoute = dockerHost.route(authService, AUTH_PORT, {

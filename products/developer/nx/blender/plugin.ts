@@ -123,7 +123,7 @@ const plugin = Plugin({
                                 target: {
                                     executor: executor('pack'),
                                     ...(owner !== undefined && { weight: context.cores }),
-                                    cache: true,
+                                    cache: false,
                                     ...(nameOf(root) !== undefined && { dependsOn: [`^${targetName('build')}`] }),
                                     inputs: [{ dependentTasksOutputFiles: '**/*.whl', transitive: true }, source, `^${source}`, ...Array.fromNullishOr(owner).flatMap(locked), { runtime: 'uv --color never --project . self version --short' }, NxWorkspace.fileset('LICENSE'), { env: 'MACOSX_DEPLOYMENT_TARGET' }],
                                     outputs: [NxWorkspace.fileset(outputPath, '{options.platform ?? .}', '*.zip')],

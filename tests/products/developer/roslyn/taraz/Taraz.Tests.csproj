@@ -60,10 +60,18 @@
         <AssemblyMetadata Include="TargetFramework" Value="$(TargetFramework)" />
         <_FixturePack Include="Microsoft.NETCore.App.Ref" NuGetPackageId="%(Identity)" NuGetPackageVersion="$(DotNetRuntimeVersion)" Folder="ref/$(ToolTargetFramework)" Group="Runtime" />
         <_FixturePack Include="NETStandard.Library" NuGetPackageId="%(Identity)" NuGetPackageVersion="2.0.3" Folder="build/netstandard2.0/ref" Group="Standard" />
-        <PackageDownload Include="@(_FixturePack)" Version="[%(NuGetPackageVersion)]" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="CollectCompilerFixtureDownloads" BeforeTargets="CollectPackageDownloads" DependsOnTargets="ProcessFrameworkReferences">
+        <ItemGroup>
+            <_FixtureDownload Include="@(PackageDownload)" />
+            <_FixtureDownload Include="@(_FixturePack)" Version="[%(_FixturePack.NuGetPackageVersion)]" />
+            <PackageDownload Remove="@(PackageDownload)" />
+            <PackageDownload Include="%(_FixtureDownload.Identity)" Version="@(_FixtureDownload->'%(Version)')" />
+        </ItemGroup>
+    </Target>
 
     <Target Name="ResolveCompilerFixtures" BeforeTargets="AssignTargetPaths" DependsOnTargets="ResolveTargetingPackAssets">
         <GetPackageDirectory Items="@(_FixturePack)" PackageFolders="@(AssetsFilePackageFolder)">
