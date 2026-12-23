@@ -301,7 +301,7 @@ where
     .then(|| differences.take())
 }
 
-fn desugared_syntax<'tcx>(tcx: TyCtxt<'tcx>, function: LocalDefId) -> Option<Vec<Syntax<'tcx>>> {
+fn desugared_syntax(tcx: TyCtxt<'_>, function: LocalDefId) -> Option<Vec<Syntax<'_>>> {
     struct Outline<'tcx> {
         tcx: TyCtxt<'tcx>,
         typeck: &'tcx TypeckResults<'tcx>,
@@ -404,7 +404,6 @@ where
     };
     let same = |locals: &HirIdMap<HirId>, left: &Expr<'_>, right: &Expr<'_>| same_expansion(left, right) && same_kind(locals, left, right);
 
-    let mut locals = HirIdMap::default();
     let mut differences = Vec::new();
     let mut agree = |locals: &HirIdMap<HirId>, left: &Expr<'_>, right: &Expr<'_>| {
         same(locals, left, right)
@@ -413,6 +412,7 @@ where
                 true
             }
     };
+    let mut locals = HirIdMap::default();
     over(left_syntax, right_syntax, |left_node, right_node| match (left_node, right_node) {
         (Syntax::Open(left), Syntax::Open(right)) => match (commuted(left_typeck, left), commuted(right_typeck, right)) {
             (Some((left_swapped, [left_first, left_last])), Some((_, [right_first, right_last]))) =>
