@@ -74,30 +74,28 @@ const released = (pattern: RegExp) => (text: string) => Option.fromNullishOr(pat
 const toolchain = Effect.fnUntraced(function* (workspaceRoot: string) {
     const fs = yield* FileSystem.FileSystem;
     const selection = yield* Config.all(Record.map(Struct.Record(TOOLCHAIN_ENVIRONMENT, Config.NonEmptyString), (read, name) => Config.option(read(name))));
-    const [developer, swift] = yield* Effect.all(
-        [
-            Effect.firstSuccessOf([Effect.fromOption(selection.DEVELOPER_DIR), fs.readLink('/var/db/xcode_select_link'), Effect.map(runSanitized(['xcode-select', '--print-path']), ({ stdout }) => stdout.trim())]).pipe(Effect.tap(fs.access), Effect.option),
-            Effect.tryPromise({ try: () => which('swift', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate swift') }).pipe(Effect.flatMap(Effect.fromNullishOr), Effect.option),
-        ],
-        { concurrency: 'unbounded' },
-    );
+    const swift = yield* Effect.tryPromise({ try: () => which('swift', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate swift') }).pipe(Effect.flatMap(Effect.fromNullishOr), Effect.option);
+    const developer = yield* Effect.fromOption(swift).pipe(Effect.andThen(Effect.firstSuccessOf([Effect.fromOption(selection.DEVELOPER_DIR), fs.readLink('/var/db/xcode_select_link'), Effect.map(runSanitized(['xcode-select', '--print-path']), ({ stdout }) => stdout.trim())])), Effect.tap(fs.access), Effect.option);
     const located = Option.match(Option.all([developer, swift]), { onNone: Array.empty<string>, onSome: ([dev, bin]) => [join(dev, '..', 'version.plist'), bin] });
-    const selected = yield* NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-toolchain', schema: Selected })
-        .read(
-            Record.map(selection, Option.getOrNull),
-            hashObject(located.map((at) => [at, hashFile(at)])),
-            Effect.all(
-                {
-                    swift: Effect.map(runSanitized(['xcrun', '--sdk', 'macosx', '--find', 'swift']), ({ stdout }) => stdout.trim()).pipe(Effect.tap(fs.access)),
-                    compilerVersion: runSanitized(['xcrun', '--sdk', 'macosx', 'swift-frontend', '-print-target-info']).pipe(
-                        Effect.flatMap(({ stdout }) => decodeTargetInfo(stdout)),
-                        Effect.map(Struct.get('compilerVersion')),
-                    ),
-                },
-                { concurrency: 'unbounded' },
+    const selected = yield* Effect.liftPredicate(located, Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError('Swift toolchain')).pipe(
+        Effect.flatMap((files) =>
+            NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-toolchain', schema: Selected }).read(
+                Record.map(selection, Option.getOrNull),
+                hashObject(files.map((at) => [at, hashFile(at)])),
+                Effect.all(
+                    {
+                        swift: Effect.map(runSanitized(['xcrun', '--sdk', 'macosx', '--find', 'swift']), ({ stdout }) => stdout.trim()).pipe(Effect.tap(fs.access)),
+                        compilerVersion: runSanitized(['xcrun', '--sdk', 'macosx', 'swift-frontend', '-print-target-info']).pipe(
+                            Effect.flatMap(({ stdout }) => decodeTargetInfo(stdout)),
+                            Effect.map(Struct.get('compilerVersion')),
+                        ),
+                    },
+                    { concurrency: 'unbounded' },
+                ),
             ),
-        )
-        .pipe(Effect.option);
+        ),
+        Effect.option,
+    );
     const installed = located.length === 0 ? [] : Array.dedupe([...located, ...Option.toArray(selected).map(Struct.get('swift'))]);
     const compiler = Option.map(selected, Struct.get('compilerVersion'));
     return { developer, installed, compiler: Option.flatMap(compiler, released(COMPILER_RELEASE)), stamp: hashObject([...installed.map((at) => [at, hashFile(at)]), ['compilerVersion', Option.getOrNull(compiler)], ...Record.toEntries(Record.map(selection, Option.getOrNull))]) };
