@@ -56,9 +56,12 @@ typedef enum [[clang::enum_extensibility(open)]] tcc_service_identifier : int32_
     TCC_SERVICE_IDENTIFIERS(TCC_SERVICE_SYMBOL)
 #undef TCC_SERVICE_SYMBOL
 
-#define TCC_SERVICE_NAME(identifier, symbol) service == tcc_service_identifier_##identifier ? (&kTCCService##symbol != nullptr ? kTCCService##symbol : nullptr):
-    return TCC_SERVICE_IDENTIFIERS(TCC_SERVICE_NAME) nullptr;
+#define TCC_SERVICE_NAME(identifier, symbol) [tcc_service_identifier_##identifier] = &kTCCService##symbol,
+    const CFStringRef* const _Nullable names[] = {TCC_SERVICE_IDENTIFIERS(TCC_SERVICE_NAME)};
 #undef TCC_SERVICE_NAME
+
+    const CFStringRef* const name = (size_t)service < sizeof(names) / sizeof(*names) ? names[service] : nullptr;
+    return name != nullptr ? *name : nullptr;
 }
 
 #undef TCC_SERVICE_IDENTIFIERS

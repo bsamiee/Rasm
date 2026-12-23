@@ -60,9 +60,9 @@ __attribute__((objc_runtime_visible))
 
 [[gnu::nothrow]] static inline bool ca_layer_has_corner_radii() {
     const Class layer = CALayer.class;
-    const Method getter = class_getInstanceMethod(layer, @selector(cornerRadii));
+    Method getter = class_getInstanceMethod(layer, @selector(cornerRadii));
     const char* const encoding = getter != nullptr ? method_getTypeEncoding(getter) : nullptr;
-    const Method setter = class_getInstanceMethod(layer, @selector(setCornerRadii:));
+    Method setter = class_getInstanceMethod(layer, @selector(setCornerRadii:));
     char* const argument = setter != nullptr ? method_copyArgumentType(setter, 2U) : nullptr;
     const bool matches = argument != nullptr && strcmp(argument, @encode(struct CACornerRadii)) == 0;
     free(argument);
