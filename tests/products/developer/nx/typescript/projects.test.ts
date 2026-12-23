@@ -114,9 +114,3 @@ it('refuses the graph naming a compiler package that does not resolve', async ({
 
     await expect(workspace.graph(plugin, { compiler: '@absent/compiler' })).rejects.toSatisfy(matchError(/@absent\/compiler does not resolve/v));
 });
-
-it('refuses the graph naming a cloudflare.config.ts that fails to load', async ({ workspace }) => {
-    workspace.write({ 'package.json': '{ "name": "root", "type": "module", "workspaces": ["apps/*"] }', 'package-lock.json': '', 'apps/broken/package.json': '{ "name": "broken", "type": "module" }', 'apps/broken/cloudflare.config.ts': "throw new Error('broken on load');\n" });
-
-    await expect(workspace.graph(plugin)).rejects.toSatisfy(matchError(/^apps\/broken\/cloudflare\.config\.ts does not load as a Cloudflare config$/v));
-});

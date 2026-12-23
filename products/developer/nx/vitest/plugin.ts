@@ -40,7 +40,7 @@ const plugin = Plugin({
     glob: '**/{vite,vitest}.config.{js,mjs,ts,cjs,mts,cts}',
     options: Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) }),
     nodes: (_missed, context) => {
-        const { workspaceRoot, configFiles, pluginName, nxJsonConfiguration, options, exec, executor, targetName, isProject, input, readJson, relativize, resolveOutput, glob, generated, platformInput, readDeclaredTargets } = context;
+        const { workspaceRoot, configFiles, pluginName, nxJsonConfiguration, options, exec, executor, targetName, isProject, input, readJson, relativize, resolveOutput, glob, platformInput, readDeclaredTargets } = context;
         const codegen = targetName('codegen');
         const testRootInput = 'test' in (nxJsonConfiguration.namedInputs ?? {}) ? 'test' : 'default';
         return (file: string) => {
@@ -134,16 +134,14 @@ const plugin = Plugin({
                                   const builtProjects = implicitDependencies.filter((name) => !name.startsWith('!'));
                                   const benchExecutor = decodeTarget(readDeclaredTargets(root)[targetName('bench')]).pipe(Option.map(Struct.get('executor')));
                                   const benchmarkProviders = Array.dedupe(group.flatMap(({ benchmark }) => Array.fromNullishOr(benchmark.provider).flatMap((at) => Option.toArray(Option.liftPredicate(relativize(at), NxWorkspace.isContained)))));
-                                  const readsOf = (files: readonly string[]) => generated(files.length > 0 ? [file, ...files, ...setup] : []);
-                                  const benchReads = readsOf([...benched.flatMap(filesOf), ...benchmarkProviders]);
                                   const step = (selected: readonly string[], at = output) => ({ config: file, projects: selected, ...(at !== undefined && { attachmentsDir: posix.join(at, 'attachments') }) });
                                   const pools = Record.toEntries(Array.groupBy(group, ({ providers }): string => (providers.length > 0 ? 'browser' : 'node'))).flatMap(([pool, held]) => {
                                       const names = new Set(held.map(Struct.get('project')));
                                       const run = tests.filter((patterns) => names.has(patterns.project) && patterns.rawPatterns.length > 0 && (filesOf(patterns).length > 0 || (benched.length === 0 && Option.isNone(benchExecutor))));
-                                      return run.length > 0 ? [{ pool, held, projects: Array.dedupe(run.map(Struct.get('project'))), files: new Set(run.flatMap(filesOf)), reads: readsOf(run.flatMap(filesOf)) }] : [];
+                                      return run.length > 0 ? [{ pool, held, projects: Array.dedupe(run.map(Struct.get('project'))), files: new Set(run.flatMap(filesOf)) }] : [];
                                   });
                                   const targets = [
-                                      ...pools.map(({ pool, held, projects: selected, files, reads }) => {
+                                      ...pools.map(({ pool, held, projects: selected, files }) => {
                                           const mixed = pools.length > 1;
                                           const providers = Array.dedupe(held.flatMap(Struct.get('providers')));
                                           const stated = step(selected, mixed && output !== undefined ? posix.join(output, pool) : output);
@@ -162,7 +160,7 @@ const plugin = Plugin({
                                                   weight: Number.clamp(files.size, { minimum: 1, maximum: Array.max(Array.map(held, Struct.get('maxWorkers')), Number.Order) }),
                                                   options: stated,
                                                   cache: true,
-                                                  dependsOn: [...configInput.dependsOn, ...reads.dependsOn, ...(builtProjects.length > 0 ? [{ projects: builtProjects, target: targetName('build') }] : [])],
+                                                  dependsOn: [...configInput.dependsOn, ...(builtProjects.length > 0 ? [{ projects: builtProjects, target: targetName('build') }] : [])],
                                                   inputs: Array.dedupe([
                                                       testRootInput,
                                                       ...sharedInputs,
@@ -184,7 +182,7 @@ const plugin = Plugin({
                                                     ...Plugin.bench(context, {
                                                         technology: 'vitest',
                                                         help: `${exec()} vitest bench --help`,
-                                                        dependsOn: [...configInput.dependsOn, ...benchReads.dependsOn],
+                                                        dependsOn: configInput.dependsOn,
                                                         inputs: Array.dedupe(['default', ...sharedInputs, runtimeInput(group.flatMap(Struct.get('providers'))), ...benchmarkProviders.map((at) => NxWorkspace.fileset(at)), ...benched.flatMap(Struct.get('positive')).map((at) => posix.join('{workspaceRoot}', at))]),
                                                         options: { ...step(Array.dedupe(benched.map(Struct.get('project')))), ...(output !== undefined && { outputDir: posix.join(output, 'bench') }), ...(host !== undefined && { ecosystem: host }) },
                                                     }),
@@ -192,7 +190,7 @@ const plugin = Plugin({
                                             ]
                                           : []),
                                   ];
-                                  return { root, node: { metadata: { technologies: Array.dedupe(['vitest', ...group.flatMap(Struct.get('providers'))]) }, targets }, sources: [...configInput.tsconfigs.map(escapeGlob), ...benchReads.sources, ...pools.flatMap(({ reads }) => reads.sources)] };
+                                  return { root, node: { metadata: { technologies: Array.dedupe(['vitest', ...group.flatMap(Struct.get('providers'))]) }, targets }, tsconfigs: configInput.tsconfigs };
                               });
                               const nodes = Record.fromIterableWith(evaluatedSuites, ({ root, node }) => [root, node]);
                               const patternListings = suite.listed
@@ -230,7 +228,7 @@ const plugin = Plugin({
                                       }),
                                   }),
                                   installed: config.installed,
-                                  sources: Array.dedupe([...config.sources, ...evaluatedSuites.flatMap(Struct.get('sources')), ...NxWorkspace.MANIFESTS]),
+                                  sources: Array.dedupe([...config.sources, ...evaluatedSuites.flatMap(Struct.get('tsconfigs')).map(escapeGlob), ...NxWorkspace.MANIFESTS]),
                                   listings: Array.dedupe([
                                       ...siblingListings,
                                       ...patternListings,

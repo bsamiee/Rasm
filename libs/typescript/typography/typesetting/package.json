@@ -64,55 +64,11 @@
         "woff2-codec": "catalog:"
     },
     "devDependencies": {
-        "@effect/platform-node": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "parse5": "catalog:"
     },
     "peerDependencies": {
         "effect": "catalog:peers"
-    },
-    "nx": {
-        "targets": {
-            "codegen": {
-                "executor": "@rasm/nx:codegen",
-                "options": {
-                    "package": "typography-data",
-                    "commands": [
-                        [
-                            "node",
-                            "codegen/hyphenation.ts"
-                        ],
-                        [
-                            "node",
-                            "codegen/unicode.ts"
-                        ]
-                    ]
-                },
-                "cache": true,
-                "inputs": [
-                    "...",
-                    "{projectRoot}/codegen/{hyphenation,unicode}.ts",
-                    "{projectRoot}/typography-data.nix",
-                    "{workspaceRoot}/flake.{nix,lock}",
-                    {
-                        "externalDependencies": [
-                            "@effect/platform-node",
-                            "effect",
-                            "parse5"
-                        ]
-                    }
-                ],
-                "outputs": [
-                    "{projectRoot}/hyphenation",
-                    "{projectRoot}/composition/operator-dictionary.ts",
-                    "{projectRoot}/text/italic-mappings.ts",
-                    "{projectRoot}/font/mac-encodings.ts"
-                ],
-                "metadata": {
-                    "description": "Writes hyphenation tables with their language index, the MathML Core operator dictionary, math-auto italic mappings, and Mac OS script encodings from the typography-data flake package"
-                }
-            }
-        }
     }
 }

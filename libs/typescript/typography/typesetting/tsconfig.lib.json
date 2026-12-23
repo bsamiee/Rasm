@@ -2,6 +2,6 @@
     "extends": "../../../../tsconfig.base.json",
     "compilerOptions": { "lib": ["esnext", "dom"] },
     "include": ["**/*.ts", "hyphenation/tables/*.json"],
-    "exclude": ["dist", "codegen/**"],
+    "exclude": ["dist", "codegen.ts"],
     "references": [{ "path": "../../graphics/vector" }, { "path": "../../data/search" }, { "path": "../../data/format" }, { "path": "../../data/errors" }, { "path": "../../graphics/color" }]
 }

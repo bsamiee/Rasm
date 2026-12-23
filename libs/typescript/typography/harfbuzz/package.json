@@ -42,50 +42,5 @@
     },
     "peerDependencies": {
         "effect": "catalog:peers"
-    },
-    "nx": {
-        "targets": {
-            "codegen": {
-                "executor": "@rasm/nx:codegen",
-                "options": {
-                    "package": "packages.x86_64-linux.harfbuzz",
-                    "commands": [
-                        [
-                            "bash",
-                            "codegen.sh"
-                        ]
-                    ]
-                },
-                "cache": true,
-                "inputs": [
-                    "...",
-                    "{projectRoot}/codegen.sh",
-                    "{projectRoot}/*.ts",
-                    "{projectRoot}/harfbuzz.nix",
-                    "{workspaceRoot}/.config/patches/git/harfbuzzjs-native.patch",
-                    "{workspaceRoot}/flake.{nix,lock}",
-                    {
-                        "input": "production",
-                        "projects": [
-                            "@rasm/process"
-                        ]
-                    },
-                    {
-                        "externalDependencies": [
-                            "@types/emscripten",
-                            "@types/node",
-                            "tsdown",
-                            "typescript"
-                        ]
-                    }
-                ],
-                "outputs": [
-                    "{projectRoot}/engine"
-                ],
-                "metadata": {
-                    "description": "Compiles the harfbuzzjs TypeScript with tsdown beside the WebAssembly modules of the harfbuzz flake package"
-                }
-            }
-        }
     }
 }
