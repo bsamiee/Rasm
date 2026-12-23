@@ -23,6 +23,7 @@ dotnet_diagnostic.CA1502.severity = none # Cyclomatic complexity scores push met
 dotnet_diagnostic.CA1505.severity = none # Maintainability index scores push method extraction and type splits
 dotnet_diagnostic.CA1506.severity = none # Class coupling scores push method extraction and type splits
 dotnet_diagnostic.CA1516.severity = error
+dotnet_diagnostic.CA1517.severity = none # Reports a parameter whose type the delegate taking the method fixes
 dotnet_diagnostic.CA1715.severity = none # `IDE1006` owns interface and type parameter prefixes
 dotnet_diagnostic.CA1716.severity = none # C# domain names may be keywords in other .NET languages
 dotnet_diagnostic.CA1720.severity = none # Reports correct code, as a member named for the domain term a type keyword spells keeps that term
