@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-dotnet';
 import { bench } from '@rasm/nx-dotnet/executors/bench/executor';
@@ -52,14 +52,15 @@ const bdnReport = ({ ns = 1000, alloc = 0, exceptions = 0 }: { readonly ns?: num
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('@rasm/nx-dotnet:bench executor', () => {
-    const it = test.extend('benchmarks', async ({ workspace, report }) => {
+    const it = test.extend('benchmarks', async ({ workspace, report, scratch }) => {
         const project = 'Rhino';
         const folder = join('benchmarks', project);
         const runReport = `${folder}/report.json`;
         const series = Record.fromIterableWith(['gc_pause_ns', 'jit_ns', 'jit_methods', 'instructions', 'cycles'], (metric) => [metric, Array.replicate(1, 10)]);
         const processOrder = join(workspace.root, 'order.txt');
-        const prepared = join(workspace.root, 'prepared.txt');
-        const graph = await workspace.write({ ...report({ [`${folder}/${project}.csproj`]: RHINO }), [runReport]: bdnReport({ alloc: 128 }), [`${folder}/samples.json`]: Formatter.formatJson({ [KERNEL]: { series, host: {} } }), 'order.txt': '', 'prepared.txt': '' }).graph(plugin);
+        const prepared = join(scratch('bench-prepared-'), 'prepared.txt');
+        writeFileSync(prepared, '');
+        const graph = await workspace.write({ ...report({ [`${folder}/${project}.csproj`]: RHINO }), [runReport]: bdnReport({ alloc: 128 }), [`${folder}/samples.json`]: Formatter.formatJson({ [KERNEL]: { series, host: {} } }), 'order.txt': '' }).graph(plugin);
         workspace.commands({
             caffeinate: '[ "$1" = "-dims" ] || exit 17\nshift\nexec "$@"',
             dotnet: [
