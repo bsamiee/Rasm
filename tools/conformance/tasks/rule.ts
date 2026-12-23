@@ -58,7 +58,6 @@ const automaton = (pattern: string) => {
 
 const isExclusion = (pattern: string) => pattern.startsWith('!');
 
-// Path both pattern lists hold once each applies its exclusions
 const shared = (left: readonly string[], right: readonly string[]): Option.Option<string> =>
     Array.findFirst(Array.cartesian(Array.filter(left, Predicate.not(isExclusion)), Array.filter(right, Predicate.not(isExclusion))), ([first, second]) =>
         Array.findFirst(Iterable.take(getIntersectionWordSets(automaton(first), automaton(second)), CANDIDATES), (set) => Option.liftPredicate(Words.fromUnicodeToString(Words.pickMostReadableWord(set)), (path) => [left, right].every((patterns) => matchOutputPaths([...patterns], [path])[0] === true))),
@@ -92,7 +91,6 @@ const rule = createConformanceRule({
             const nxJson = readNxJson(tree) ?? {};
             const nodes = Record.values(projectGraph.nodes);
             const realRoot = realpathSync(root);
-            // Pattern below the folder its links lead to, an exclusion of every descendant naming their folder
             const located = (pattern: string): string => {
                 const plain = posix.normalize(pattern.replace(/^!/v, '')).replace(isExclusion(pattern) ? /(?<=.)\/(?:\*\*)?$/v : /(?<=.)\/$/v, '');
                 const held = NxWorkspace.ancestorsOrSelf(literalFolder(plain)).find((at) => at !== '.' && NxWorkspace.isContained(at) && existsSync(join(root, at)));
@@ -150,7 +148,6 @@ const rule = createConformanceRule({
             const { allWorkspaceFiles, projectFiles, ignoredIndex } = yield* Effect.promise(() => getNxWorkspaceFilesFromContext(root, Object.fromEntries(roots), false)).pipe(Effect.flatMap(({ externalReferences }) => Effect.fromNullishOr(externalReferences)));
             const planner = new HashPlanner(nxJson, transformProjectGraphForRust(projectGraph));
             const inspector = new HashPlanInspector(allWorkspaceFiles, projectFiles, ignoredIndex, root);
-            // Inputs belong to a target, so every configuration of one shares its plan
             const plans = inspector.inspectInputs(planner.getPlansReference(Record.values(unconfigured.tasks).filter(isCacheableTask).map(Struct.get('id')), taskGraphReference(unconfigured)));
             const planned = new Map(Record.toEntries(plans).flatMap(([id, plan]) => Array.fromNullishOr(unconfigured.tasks[id]).map(({ target }) => [ownerOf(target), plan] as const)));
             const inspected = cacheable.flatMap((task) => Array.fromNullishOr(planned.get(ownerOf(task.target))).map((plan) => ({ ...plan, task, owner: ownerOf(task.target) })));
@@ -186,7 +183,6 @@ const rule = createConformanceRule({
                     return missing.length === 0 ? [] : [{ sourceProject: task.target.project, message: `${task.id} runs ${name} and hashes no ${missing.join(', ')}, state every module and package it loads in its inputs` }];
                 });
             });
-            // Generated files each script reaches through its imports, whichever task writes them
             const { edges } = Plugin.imports({ workspaceRoot: root, files: [...owners.keys()].filter((file) => SCRIPT.test(file)), follow: true });
             const importers = Map.groupBy(
                 edges.map(([from, to]) => ({ from: NxWorkspace.relativize(realRoot, realpathSync(from)), to: NxWorkspace.relativize(realRoot, to) })),
@@ -201,7 +197,6 @@ const rule = createConformanceRule({
             const unproduced = Array.dedupeWith(
                 inspected.flatMap(({ task, owner, files }) => {
                     const hashed = new Set(files);
-                    // Tasks load modules of other projects where `^` or `projects` inputs state it, as an archive and a text scan hash files alone
                     const { read: declaredReads = [], loads = false } = inputsByTask.get(owner) ?? {};
                     const imported = files
                         .filter((file) => owners.get(file) === task.target.project)

@@ -18,7 +18,6 @@ class ExecutorCommand extends Schema.Opaque<ExecutorCommand>()(
     Schema.Struct({ command: Schema.NonEmptyArray(Schema.String), cwd: Schema.optionalKey(Schema.String), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)), forwardAllArgs: Schema.optionalKey(Schema.Boolean), when: Schema.String.pipe(Schema.NonEmptyArray, Schema.optionalKey) }),
 ) {
     static readonly Entry = Schema.Union([Schema.NonEmptyArray(Schema.String), ExecutorCommand]).pipe(Schema.decodeTo(ExecutorCommand, SchemaTransformation.transform({ decode: (entry) => (Predicate.hasProperty(entry, 'command') ? entry : { command: entry }), encode: Function.identity })));
-    // One command per dependency output for each holding {args.file}, that word taking its absolute path
     static readonly expand = Effect.fnUntraced(function* <E extends object, X, R>(entries: readonly (E | ExecutorCommand)[], { root, files }: { readonly root: string; readonly files: Effect.Effect<readonly string[], X, R> }) {
         const readsFile = (entry: E | ExecutorCommand): entry is ExecutorCommand => 'command' in entry && Array.isArray(entry.command) && entry.command.some((word) => Predicate.isString(word) && word.includes(FILE_TOKEN));
         const held = entries.some(readsFile) ? yield* files : [];

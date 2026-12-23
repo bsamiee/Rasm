@@ -136,7 +136,7 @@ describe('Plugin.configInputs', () => {
             '{workspaceRoot}/extra/settings.ts',
             { json: '{workspaceRoot}/app/sub/tsconfig.json', fields: ['compilerOptions'], excludeFields: ['compilerOptions.plugins'] },
             { json: '{workspaceRoot}/shared/tsconfig.shared.json', fields: ['compilerOptions'], excludeFields: ['compilerOptions.plugins'] },
-            { dependentTasksOutputFiles: '**/*', transitive: true },
+            { dependentTasksOutputFiles: '**/!(*.tsbuildinfo)', transitive: true },
             { externalDependencies: ['vite'] },
         ]);
     });
@@ -448,11 +448,11 @@ describe('pack target', () => {
     it.for([
         { case: 'the project states production inputs', namedInputs: { default: ['{projectRoot}/**/*'], production: ['{projectRoot}/src/**'] }, input: 'production' },
         { case: 'no production inputs are stated', namedInputs: { default: ['{projectRoot}/**/*'] }, input: 'default' },
-    ])('hashes $input inputs where $case', async ({ namedInputs, input }, { workspace }) => {
+    ])('hashes $input inputs of the project alone where $case', async ({ namedInputs, input }, { workspace }) => {
         workspace.write({ 'apps/web/project.json': Formatter.formatJson({ name: 'web', namedInputs }) });
 
         const web = await inferred(packing('dist'), workspace.root, 'apps/web/manifest.json');
 
-        expect(web?.targets?.['pack']?.inputs?.filter(Predicate.isString)).toStrictEqual([input, `^${input}`]);
+        expect(web?.targets?.['pack']?.inputs?.filter(Predicate.isString)).toStrictEqual([input]);
     });
 });

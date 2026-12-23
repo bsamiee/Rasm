@@ -107,7 +107,6 @@ const NxWorkspace = {
             Effect.asSome,
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Option.none<string>())),
         ),
-    // Nx's lock of a file, held until the scope closes
     hold: Effect.fnUntraced(function* (path: string) {
         yield* FileSystem.FileSystem.use((fs) => fs.makeDirectory(dirname(path), { recursive: true }));
         const lock = new FileLock(path);
