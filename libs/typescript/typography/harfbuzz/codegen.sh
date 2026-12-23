@@ -3,9 +3,8 @@ set -euo pipefail
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
-cp -R -- "$2/." "$1"
-chmod -R u+w "$1"
+rsync --recursive --chmod=u+w "$2/" "$1"
+ln -s "${PWD}/node_modules" "$1"
 cd "$1"
-ln -s "${OLDPWD}/node_modules" node_modules
 node_modules/.bin/tsdown --unbundle src/index.ts src/helpers.ts
 mv dist engine
