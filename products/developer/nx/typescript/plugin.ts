@@ -94,14 +94,8 @@ const plugin = Plugin({
                         return Array.fromNullishOr(byName.get(name)).map((target) => ({ target, renamed: key !== name }));
                     });
                 const required = [...linked(manifest.dependencies), ...linked(manifest.devDependencies)];
-                return [root, {
-                    versioned: Array.dedupe([...required, ...optional, ...linked(manifest.peerDependencies)].map(Struct.get('target'))),
-                required: required.map(Struct.get('target')),
-                sources: [posix.join(root, NxWorkspace.MANIFESTS[0]), ...optional.flatMap(({ target }) => [root, target].map((at) => posix.join(at, Tsconfig.file)))].map(escapeGlob),
-                manifest,
-                names,
-                links: [...required, ...linked(manifest.optionalDependencies)],
-                }] as const;
+                const links = [...required, ...linked(manifest.optionalDependencies)];
+                return [root, { manifest, names, links, required: required.map(Struct.get('target')), versioned: Array.dedupe([...links, ...linked(manifest.peerDependencies)].map(Struct.get('target'))) }] as const;
             }),
         );
         const catalogFiles = catalogs?.getCatalogDefinitionFilePaths() ?? [];
