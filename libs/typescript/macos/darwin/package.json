@@ -5,8 +5,7 @@
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
-        "*.dylib",
-        "include"
+        "sdk/*.dylib"
     ],
     "os": [
         "darwin"
@@ -26,7 +25,7 @@
         "./launchd": "./launchd.ts",
         "./notifications": "./notifications.ts",
         "./processes": "./processes.ts",
-        "./sdk": "./sdk.ts",
+        "./sdk": "./sdk/bindings.ts",
         "./telemetry/kernel-statistics": "./telemetry/kernel-statistics.ts",
         "./telemetry/unified-log": "./telemetry/unified-log.ts",
         "./package.json": "./package.json"
@@ -70,7 +69,7 @@
         "namedInputs": {
             "probe": [
                 "{projectRoot}/sdk.cpp",
-                "{projectRoot}/codegen.ts",
+                "{projectRoot}/compile_flags.txt",
                 "{workspaceRoot}/.clang-tidy"
             ]
         },
@@ -88,10 +87,7 @@
                 ]
             },
             "check--clang-tidy": {
-                "command": "clang-tidy -p .artifacts/darwin --experimental-custom-checks --allow-enabling-analyzer-alpha-checkers '--checks=custom-*' --quiet {projectRoot}/sdk.cpp",
-                "dependsOn": [
-                    "codegen"
-                ],
+                "command": "clang-tidy --experimental-custom-checks --allow-enabling-analyzer-alpha-checkers '--checks=custom-*' --quiet {projectRoot}/sdk.cpp",
                 "cache": true,
                 "inputs": [
                     "probe",
@@ -114,13 +110,19 @@
                     "technologies": [
                         "clang-tidy"
                     ],
-                    "description": "Checks sdk.cpp with clang-tidy over the compilation database codegen writes"
+                    "description": "Checks sdk.cpp with clang-tidy under the arguments of compile_flags.txt"
                 }
             },
             "codegen": {
-                "command": "node codegen.ts",
+                "executor": "@rasm/nx:codegen",
                 "options": {
-                    "cwd": "{projectRoot}"
+                    "commands": [
+                        [
+                            "node",
+                            "codegen.ts",
+                            "{args.file}"
+                        ]
+                    ]
                 },
                 "dependsOn": [
                     {
@@ -132,10 +134,12 @@
                 ],
                 "cache": true,
                 "inputs": [
+                    "...",
                     "{projectRoot}/codegen.ts",
                     "{projectRoot}/sdk.cpp",
+                    "{projectRoot}/compile_flags.txt",
                     {
-                        "dependentTasksOutputFiles": "**/*.dylib"
+                        "dependentTasksOutputFiles": "**/libDarwinExports.dylib"
                     },
                     {
                         "input": "production",
@@ -155,6 +159,9 @@
                     {
                         "runtime": "xcrun clang --version"
                     },
+                    {
+                        "runtime": "uname -v"
+                    },
                     "xcode",
                     "platform",
                     {
@@ -165,14 +172,27 @@
                     }
                 ],
                 "outputs": [
-                    "{projectRoot}/sdk.ts",
-                    "{projectRoot}/libDarwinExports.dylib",
-                    "{projectRoot}/include",
-                    "{workspaceRoot}/.artifacts/darwin/compile_commands.json"
+                    "{projectRoot}/sdk"
                 ],
                 "metadata": {
-                    "description": "Compiles sdk.cpp against the macOS SDK and the release DarwinExports dynamic library, writes the layouts, constants, names, node:ffi signatures, and image install names it prints to sdk.ts, writes the clangd compilation database, and copies the library and its C headers beside it"
+                    "description": "Compiles sdk.cpp against the macOS SDK and the release DarwinExports library, writes the layouts, constants, names, node:ffi signatures, and image install names it prints to sdk/bindings.ts, and copies the stripped library beside them"
                 }
+            },
+            "pack": {
+                "options": {
+                    "assets": {
+                        "include": "libs/swift/macos/DarwinExports/include"
+                    }
+                },
+                "inputs": [
+                    "...",
+                    {
+                        "input": "default",
+                        "projects": [
+                            "DarwinExportsABI"
+                        ]
+                    }
+                ]
             }
         }
     }

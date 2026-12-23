@@ -1,57 +1,32 @@
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { run } from '@rasm/process/child/run';
-import { Config, Effect, FileSystem, Path, Record, Schema, String, Unify } from 'effect';
+import { Effect, FileSystem, Path, Record, Schema, Stdio } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const FRAMEWORKS = ['CoreFoundation', 'CoreGraphics', 'IOKit', 'Security'] as const;
-const HARDENING_FLAGS = ['-std=c++2d', '-fno-exceptions', '-ftrap-function=abort', '-fstrict-flex-arrays=3', '-fstack-protector-strong'] as const;
-const WARNING_FLAGS = ['-Weverything', '-Wno-c++98-compat-pedantic', '-Wno-pre-c23-compat', '-Wno-padded', '-Wno-switch-default', '-Wno-nullability-extension', '-Werror'] as const;
 const SANITIZED = { env: Record.fromIterableWith(['CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS', 'CPATH', 'CPLUS_INCLUDE_PATH', 'SDKROOT'], (name) => [name, undefined] as const) };
 const INHERITED = { ...SANITIZED, stdout: 'inherit', stderr: 'inherit' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encodeCompileCommands = Schema.encodeEffect(Schema.Struct({ directory: Schema.String, file: Schema.String, arguments: Schema.Array(Schema.String) }).pipe(Schema.Array, Schema.fromJsonString));
-
-const xcrun = (args: readonly string[]) => run(['xcrun', '--sdk', 'macosx', ...args], SANITIZED).pipe(Effect.map((ran) => String.trim(ran.stdout)));
+const decodeArguments = Schema.decodeUnknownEffect(Schema.Tuple([Schema.NonEmptyString, Schema.NonEmptyString]));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 runMain(
     Effect.gen(function* () {
-        const [fs, path, workspace, cache, artifactsRoot] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.NonEmptyString('NX_WORKSPACE_ROOT'), Config.NonEmptyString('CACHE_DIR'), Config.NonEmptyString('ARTIFACTS_DIR')]).pipe(Effect.orDie);
-        const artifacts = path.join(artifactsRoot, 'darwin');
-        const staging = path.join(cache, 'darwin');
-        const packageRoot = path.join(workspace, 'libs/swift/macos/DarwinExports');
-        const product = path.basename(packageRoot);
-        const products = path.join(cache, 'swiftpm', path.relative(workspace, packageRoot), '.build', 'out', 'Products', 'Release');
-        yield* Effect.forEach([staging, artifacts], (folder) => fs.makeDirectory(folder, { recursive: true }), { concurrency: 'unbounded', discard: true });
-        const scratch = yield* fs.makeTempDirectoryScoped({ directory: staging, prefix: 'sdk.' });
-        const { clangxx, sdkPath } = yield* Effect.all({ clangxx: xcrun(['--find', 'clang++']), sdkPath: xcrun(['--show-sdk-path']) }, { concurrency: 'unbounded' });
-        const headers = path.join(packageRoot, 'include');
-        const compiler = [clangxx, ...HARDENING_FLAGS, '-isysroot', sdkPath, `-I${headers}`, ...WARNING_FLAGS] as const;
-        const binary = path.join(scratch, 'sdk');
-        const source = path.resolve('sdk.cpp');
-        yield* run([...compiler, ...FRAMEWORKS.flatMap((name) => ['-framework', name]), `-L${products}`, `-l${product}`, `-Wl,-rpath,${products}`, '-o', binary, path.basename(source)], INHERITED);
-        const dylib = `lib${product}.dylib`;
-        const outputs = {
-            'sdk.ts': (at: string) => run([binary], SANITIZED).pipe(Effect.flatMap(({ stdout }) => fs.writeFileString(at, stdout))),
-            [path.join(artifacts, 'compile_commands.json')]: (at: string) => encodeCompileCommands([{ directory: path.dirname(source), file: source, arguments: [...compiler, path.basename(source)] }]).pipe(Effect.flatMap((json) => fs.writeFileString(at, `${json}\n`))),
-            [dylib]: (at: string) => fs.copyFile(path.join(products, dylib), at).pipe(Effect.andThen(run(['strip', '-x', at], INHERITED)), Effect.andThen(run(['codesign', '--force', '--sign', '-', at], INHERITED))),
-            include: (at: string) => fs.copy(headers, at),
-        };
-        const staged = Record.collect(outputs, (file, write) => {
-            const at = path.join(scratch, path.basename(file));
-            return { publish: fs.rename(at, file), stage: Unify.unify(write(at)) };
-        });
-        yield* Effect.forEach(staged, ({ stage }) => stage, { concurrency: 'unbounded', discard: true });
-        const previous = path.join(scratch, 'include.previous');
-        const moved = yield* fs.rename('include', previous).pipe(
-            Effect.as(true),
-            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
-        );
-        yield* Effect.forEach(staged, ({ publish }) => publish, { concurrency: 'unbounded', discard: true }).pipe(Effect.onError(() => (moved ? fs.rename(previous, 'include').pipe(Effect.ignore) : Effect.void)));
+        const [fs, path, [release, folder]] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Stdio.Stdio.use(({ args }) => Effect.flatMap(args, decodeArguments))]);
+        const probe = path.join(yield* fs.makeTempDirectoryScoped(), 'sdk');
+        const generated = path.join(folder, 'sdk');
+        const library = path.join(generated, path.basename(release));
+        yield* fs.makeDirectory(generated, { recursive: true });
+        yield* run(['xcrun', '--sdk', 'macosx', 'clang++', '@compile_flags.txt', ...FRAMEWORKS.flatMap((name) => ['-framework', name]), release, `-Wl,-rpath,${path.dirname(release)}`, '-o', probe, 'sdk.cpp'], INHERITED);
+        const { stdout } = yield* run([probe], SANITIZED);
+        yield* fs.writeFileString(path.join(generated, 'bindings.ts'), stdout);
+        yield* fs.copyFile(release, library);
+        yield* run(['strip', '-x', library], INHERITED);
+        yield* run(['codesign', '--force', '--sign', '-', library], INHERITED);
     }).pipe(Effect.scoped, Effect.provide(layer)),
 );
