@@ -1,13 +1,12 @@
 import { platform } from 'node:process';
 import { BenchGate } from '@rasm/benchmark/gate';
+import { checkouts } from '@rasm/nx/checkouts';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { restore } from '@rasm/nx/restore';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Config, Effect, FileSystem, Option, Path, Predicate, Record, Schema, Stream, UndefinedOr } from 'effect';
 import { Toml, Xml } from 'effect/encoding';
-import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { decodeBlenderBenchmark } from '#/executors/test-host/decode';
 import { Manifest } from '#/manifest';
 import { Pyproject } from '#/pyproject';
@@ -42,11 +41,11 @@ const testHost = executor(
         gpuBackend: Schema.optionalKey(Schema.Literals(['auto', 'metal', 'vulkan', 'opengl']).annotate({ description: 'Explicit GPU backend passed to Blender via --gpu-backend (auto resolves metal on macOS and vulkan on Linux)' })),
         timeout: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0)).annotate({ description: 'Session timeout in seconds passed to the script of the support package' })),
         debugCycles: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Capture Blender Cycles timing and render progress logs' })),
-        base: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Ref whose merge base with HEAD a benchmark comparison measures as its base, defaulting to the nx.json base' })),
+        ...checkouts.options,
         ...BenchGate.options({ instructionMinDeltaRatio: 0.01, allocTolerance: 0.05 }),
     }).annotate({ description: 'Runs native in-Blender pytest suites against the packed extension archive via the script of the support package and verifies session verdict and JUnit XML, or measures benchmark sessions of the workspace and of its merge base in interleaved rounds' }),
     function* ({ manifest, workspace, mode, testSupport, testDependencies, environmentPath, suitePackage, blenderBin, artifactsPath, gpuBackend, timeout, debugCycles, base, __unparsed__: words, ...thresholds }, context) {
-        const { files, project, root, targetName = 'test-host', nxJsonConfiguration } = context;
+        const { files, project, root, targetName = 'test-host' } = context;
         const [fs, path, environment, workspaceArtifacts] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.option(Config.NonEmptyString('BLENDER_TEST_ARTIFACTS')), Config.NonEmptyString('ARTIFACTS_DIR').pipe(Config.withDefault('.artifacts'))]);
         const subject = `${project.name}:${targetName}`;
         const group = MODES[mode];
@@ -141,16 +140,15 @@ const testHost = executor(
         yield* benchmark
             ? Effect.gen(function* () {
                   const gate = yield* BenchGate.open({ ecosystem: 'blender', suite: suiteName, gpu, artifact: path.join(directory, 'suite.json'), ...floors, ...thresholds });
-                  const { sha, tree } = yield* BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), prepare: restore(context) });
+                  const { base: prior } = yield* checkouts(context, { base });
                   const listed = yield* Effect.forEach(Array.dedupe(built.map((file) => path.dirname(file))), (folder) =>
                       Effect.map(
-                          NxWorkspace.list(path.join(tree, folder)),
+                          NxWorkspace.list(path.join(prior.root, folder)),
                           Array.map((name) => path.join(folder, name)),
                       ),
                   );
-                  const prior = yield* (yield* NxWorkspace.decodeFile(Manifest, manifest, { root: tree, ...Manifest.decoding })).archive(tree, listed.flat(), subject);
-                  const baseline = yield* launcher(tree, prior);
-                  return yield* gate.paired({ base: baseline.measure, head: head.measure, baseCommit: sha });
+                  const packed = yield* (yield* NxWorkspace.decodeFile(Manifest, manifest, { root: prior.root, ...Manifest.decoding })).archive(prior.root, listed.flat(), subject);
+                  return yield* gate.paired({ base: { ...(yield* launcher(prior.root, packed)), sha: prior.sha }, head, measure: ({ measure }) => measure() });
               })
             : head.test();
     },

@@ -66,7 +66,7 @@ Rhino cases reaching documents, render windows, or geometry a running Rhino inst
 
 `@rasm/nx-cpp` infers `bench` from executables linking `benchmark::benchmark` in presets of build type `Release` (`release`, `xcode`), each preset a configuration and the first the default:
 - `bench` depends on `build` of its preset, and `build` of a benchmark member defaults to that preset
-- Merge-base checkouts configure the preset before Nx restores their dependency tasks
+- Base checkouts configure the preset before Nx reads their graph and runs their dependency tasks
 - Regressions print the workspace's allocation call sites by function name
 - Measured runs refuse Metal debug, validation, capture, and HUD variables, battery power, Low Power Mode, and raised thermal state
 - Repetitions on an efficiency core, across a thermal change, or without counters lose their time and keep their counts

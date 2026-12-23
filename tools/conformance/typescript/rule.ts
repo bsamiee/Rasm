@@ -8,7 +8,7 @@ import { matchOutputPaths } from 'nx/src/native';
 const exportTargets = (value: unknown): readonly string[] =>
     Match.value(value).pipe(
         Match.when(Predicate.isObjectOrArray, (entries) => Object.values(entries).flatMap(exportTargets)),
-        Match.when(Predicate.isString, (target) => (target.startsWith('./') && !target.includes('*') ? [target] : [])),
+        Match.when(Predicate.isString, (target) => (target.startsWith('./') ? [target] : [])),
         Match.orElse(Array.empty<string>),
     );
 
@@ -34,7 +34,11 @@ const rule = createConformanceRule({
                         Option.map((manifest) => exportTargets(manifest.exports)),
                         Option.getOrElse(Array.empty<string>),
                     );
-                    const missing = Array.dedupe(exports.map((target) => joinPathFragments(root, target))).filter((target) => !tree.isFile(target));
+                    const missing = Array.dedupe(exports.map((target) => joinPathFragments(root, target))).filter((target) => {
+                        const [prefix = '', suffix] = target.split('*');
+                        const holds = (at: string): boolean => (tree.isFile(at) ? at.startsWith(prefix) && at.endsWith(suffix ?? '') : tree.children(at).some((child) => child !== 'node_modules' && holds(joinPathFragments(at, child))));
+                        return suffix === undefined ? !tree.isFile(target) : !holds(prefix.slice(0, prefix.lastIndexOf('/')));
+                    });
                     return Array.match(missing, {
                         onEmpty: Array.empty,
                         onNonEmpty: (files) => {

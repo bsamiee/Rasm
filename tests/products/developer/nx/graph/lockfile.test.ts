@@ -37,6 +37,7 @@ describe('lock file selection', () => {
         ['a package redirected to a version already installed', { app: [direct('tool', '2.0.0'), direct('ui', '1.0.0(peer@1.0.0)')] }, ['npm:tool', 'npm:tool@2.0.0']],
         ['a package redirected to another peer variant', { app: [direct('tool', '1.0.0'), direct('ui', '1.0.0(peer@2.0.0)')] }, ['npm:ui']],
         ['a package reading another installed version of its dependency', { helper: '2.0.0' }, ['npm:consumer']],
+        ['a package its importer drops', { app: [direct('tool', '1.0.0')] }, ['npm:ui']],
         ['a package its importer adds', { app: [direct('tool', '1.0.0'), direct('ui', '1.0.0(peer@1.0.0)'), direct('peer', '1.0.0')] }, ['npm:peer@1.0.0', 'npm:peer@2.0.0']],
     ])('names %s', ([, head, externals], { workspace }) => {
         const selected = select(workspace, lockFile(head));
@@ -44,12 +45,12 @@ describe('lock file selection', () => {
         expect({ ...selected, externals: selected.externals.toSorted() }).toStrictEqual({ externals, changedExternalTypes: [], projects: [] });
     });
 
-    it('selects every npm reader once an importer drops a package or a revision is unreadable', ({ workspace }) => {
-        const dropped = select(workspace, lockFile({ app: [direct('tool', '1.0.0')] }));
+    it('selects every npm reader once a package leaves the lock file or a revision is unreadable', ({ workspace }) => {
+        const removed = select(workspace, lockFile(), (_, revision) => (revision === 'base' ? lockFile().replaceAll('extra', 'gone') : lockFile()));
         const unreadable = select(workspace, lockFile(), () => {
             throw new Error('unknown revision');
         });
 
-        expect({ dropped, unreadable }).toStrictEqual({ dropped: ALL, unreadable: ALL });
+        expect({ removed, unreadable }).toStrictEqual({ removed: ALL, unreadable: ALL });
     });
 });
