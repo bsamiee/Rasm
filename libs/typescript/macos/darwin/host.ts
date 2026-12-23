@@ -3,7 +3,7 @@ import { SecureRandom } from 'effect/crypto';
 import { Ffi } from '#/ffi';
 import { CoreFoundation } from '#/frameworks/core-foundation';
 import { Notifications } from '#/notifications';
-import { sdk } from '#/sdk';
+import { sdk } from '#/sdk/bindings';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

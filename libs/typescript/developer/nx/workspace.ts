@@ -43,7 +43,7 @@ const MACHINE_VARIABLES: ReadonlySet<string> = new Set([
     'GITHUB_RUN_ATTEMPT',
     'RUNNER_TEMP',
 ]);
-const PLATFORMS: Record.ReadonlyRecord<string, 'darwin' | 'linux' | 'win32'> = { darwin: 'darwin', macos: 'darwin', maccatalyst: 'darwin', ios: 'darwin', tvos: 'darwin', linux: 'linux', windows: 'win32' };
+const PLATFORMS = { darwin: /(?<!\p{L})(?:apple|darwin|ios|mac(?:catalyst|osx?)?|osx|tvos)(?!\p{L})/iv, linux: /(?<!\p{L})(?:many|musl)?linux/iv, win32: /(?<!\p{L})win(?:dows)?(?!\p{L})/iv } as const;
 const STORE_PATH = /^\/nix\/store\/[0-9a-df-np-sv-z]{32}-[^\/]+(?:\/|$)/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -63,6 +63,13 @@ const findManifest = (specifier: string, base?: string | URL) =>
         Option.filter((f) => basename(f) === 'package.json'),
         Option.getOrUndefined,
     );
+const spelled =
+    <Name extends string>(spellings: Record.ReadonlyRecord<Name, RegExp>) =>
+    (text: string): Option.Option<Name> =>
+        Option.map(
+            Record.findFirst(spellings, (spelling) => spelling.test(text)),
+            ([name]) => name,
+        );
 const isContained = (rel: string): boolean => win32.parse(rel).root === '' && isContainedRelativePath(rel);
 const normalizeRoot = (root: string): string => posix.normalize(normalizePath(root)).replace(/\/$/v, '') || '.';
 const ancestors = (at: string): readonly string[] => Array.unfold(isAbsolute(at) ? at : normalizeRoot(at), (p) => Option.liftPredicate((isAbsolute(p) ? dirname : posix.dirname)(p), (parent) => parent !== p).pipe(Option.map((parent) => [parent, parent] as const)));
@@ -100,8 +107,9 @@ const NxWorkspace = {
     projectAt: (root: string): string => `directory:${escapeGlob(root)}`,
     slug: (name: string): string => name.replace(/^@/v, '').replaceAll('/', '-'),
     Root: Schema.NonEmptyString.pipe(Schema.decodeTo(Schema.NonEmptyString, SchemaTransformation.transform({ decode: normalizeRoot, encode: Function.identity }))),
-    Platform: Schema.Literals(['darwin', 'linux', 'win32'] as const satisfies readonly NodeJS.Platform[]),
-    platform: (system: string) => Record.get(PLATFORMS, system.toLowerCase()),
+    Platform: Schema.Literals(Struct.keys(PLATFORMS) satisfies readonly NodeJS.Platform[]),
+    platform: spelled(PLATFORMS),
+    architecture: spelled({ arm64: /a(?:arch|rm)64/iv, x64: /(?:amd|x|x86[\-_])64/iv }),
     read: (at: string) =>
         FileSystem.FileSystem.use((fs) => fs.readFileString(at)).pipe(
             Effect.asSome,
