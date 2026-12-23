@@ -212,6 +212,7 @@ Presets:
 - Test preset `report` prints output on failure, runs tests on every processor, and fails a run finding no tests
 - Test preset `asan` alone sets `LSAN_OPTIONS` `detect_leaks`, which Apple's ASan aborts under, and `xcode-tsan` inherits test preset `tsan`
 - Package preset `release` packs members on Linux and Windows, and `xcode` on macOS
+- Sanitizer presets build with `-Og`, so a debugger reads their locals, and `xcode-asan` is the build to debug native code in on macOS
 - `lint` and `xcode-lint` inherit `tidy`, which builds `Debug` without precompiled headers, and `fix` and `xcode-fix` inherit `tidy-fix`
 - Both lint presets build in `.cache/.build/cmake/lint`, and both fix presets in `.cache/.build/cmake/fix`, as one host runs one family
 - `tidy-fix` turns findings into warnings. CMake resolves `fixes` relative to each target’s binary directory
@@ -323,7 +324,8 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` under `project(<member>-tes
 - Test registration `(<target> [GPU] [TIMEOUT <seconds>] [SPEC <tests>])` adds each Catch2 case at test time as `<target>::<case>`, tags as labels
 - Registered cases that assert nothing fail
 - Test registration runs each Catch2 case as its own CTest process in the suite's source folder, and `SKIP_IS_FAILURE` fails a skipped case
-- Rhino suites run their cases in one process. Tag a case `[isolated]` where it opens a document or can crash the host
+- Rhino suites run their cases in one process. Cases on `test::Headless_document` take its `tags`, which give each a process of its own
+- Tag any other case `[isolated]` where it can crash the host
 - Suites running GPU work take `GPU`, which runs them one at a time under Metal API and shader validation, where a validation error ends the case
 - Shader library compilation writes `<target>.metallib` beside `<target>` through `.config/metal.cfg`
 - `INCLUDE_TARGETS` adds member header roots and compiles their `kernels` file sets when `SOURCES` names no file
