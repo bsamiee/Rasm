@@ -33,11 +33,11 @@ Each host form, its build owner, and files it writes:
 
 | [INDEX] | [HOST]        | [OWNER]                                              | [WRITES]                                               |
 | :-----: | :------------ | :--------------------------------------------------- | :----------------------------------------------------- |
-|  [01]   | Apple         | `@rasm/nx-swift:codegen`, `actool`                   | `AppIcon.icon`, `Assets.car`, `.icns`, `ImageResource` |
+|  [01]   | Apple         | `@rasm/nx-swift/icons`, `actool`                     | `AppIcon.icon`, `Assets.car`, `.icns`, `ImageResource` |
 |  [02]   | Adobe UXP     | `@rasm/uxp/vite.node`                                | Plugin and panel PNGs per theme and scale              |
 |  [03]   | Rhino         | `Rasm.RhinoCommon.targets`, `Rasm.Rhino.Rui.targets` | Theme pairs, `PlugIn.ico`, `icon.png`, `.rui`          |
 |  [04]   | Grasshopper 2 | `Rasm.Grasshopper.targets`                           | Embedded `<TypeName>.ghicon` and `mark.ghicon`         |
-|  [05]   | Blender       | `rasm.editors.resources.icons`                   | Previews tinted per place, turned variants             |
+|  [05]   | Blender       | `rasm.editors.resources.icons`                       | Previews tinted per place, turned variants             |
 |  [06]   | Chrome        | `@rasm/web-extension/vite.node`                      | Manifest PNG sizes                                     |
 |  [07]   | Web           | `@rasm/web-hosting/vite/site-assets.node`            | ICO, adaptive SVG, touch and manifest PNGs, links      |
 
@@ -49,7 +49,7 @@ Apple targets compile asset catalogs at their target root, where Xcode's app tem
 - `IconComposer.build` (`@rasm/iconography/platforms/apple`) writes the ink as filled layer `Assets/mark.svg`, as `actool` reads plain fills
 - Layers stroke at `stroke` of their canvas, every stroke scaled from the master's one width, and a master of mixed widths fails
 - Layers span `extent` of the document's 1024 points with the ink centroid on the canvas center, and each theme tone fills its own layer
-- `codegen` options default `stroke` and `extent` to repository rules no Apple source states
+- `@rasm/nx-swift/icons` defaults `stroke` and `extent` to repository rules no Apple source states
 - `Assets.xcassets` holds glyphs views draw, each imageset read through its generated `ImageResource` member
 - Imagesets reading a mark hold a relative Git symlink to its master, and imagesets of a brand glyph hold its file
 - Xcode resources phases and SwiftPM `.process` run `actool`
