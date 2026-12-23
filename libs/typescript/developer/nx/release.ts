@@ -1,17 +1,27 @@
 import type { ExecutorContext, ProjectGraph, Tree } from '@nx/devkit';
 import { run } from '@rasm/process/child/run';
-import { Array, DateTime, Effect, Function, Option, Order, Predicate, Record, SemVer } from 'effect';
+import { Array, DateTime, Effect, Function, Option, Order, Predicate, Record, Schema, SemVer, Struct } from 'effect';
 import type { VersionActions } from 'nx/release';
 import { createNxReleaseConfig, DEFAULT_VERSION_ACTIONS_PATH, handleNxReleaseConfigError, type NxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { getLatestGitTagForPattern, sanitizeProjectNameForGitTag } from 'nx/src/command-line/release/utils/git';
 import { createReleaseGraph } from 'nx/src/command-line/release/utils/release-graph';
 import { GithubRemoteReleaseClient } from 'nx/src/command-line/release/utils/remote-release-clients/github';
 import { ReleaseVersion } from 'nx/src/command-line/release/utils/shared';
+import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
+import { findCycle } from 'nx/src/tasks-runner/task-graph-utils';
 import { NxError } from '#/errors';
+import { Reach } from '#/reach';
+import { NxWorkspace } from '#/workspace';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const COMMIT = /^g?[\da-f]{7,40}$/v;
+const DELIVERY = ['attach', 'nx-release-publish'] as const;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const names = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
+const Needs = Schema.Struct({ platforms: Schema.Array(NxWorkspace.Platform).pipe(Schema.withDecodingDefaultKey(Effect.succeed(NxWorkspace.Platform.literals))), credentials: names, technologies: names });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -35,6 +45,26 @@ const Release = {
             { concurrency: 'unbounded' },
         );
         return Array.findFirst(found, Predicate.isNotNull);
+    }),
+    deliveries: Effect.fnUntraced(function* (projectGraph: ProjectGraph, projects: readonly string[]) {
+        const { tasks, dependencies } = createTaskGraph(projectGraph, {}, [...projects], [...DELIVERY], 'release', {});
+        const cycle = findCycle({ dependencies });
+        yield* cycle === null ? Effect.void : NxError.of({ _tag: 'Refused', detail: `delivery tasks wait on each other: ${cycle.join(' -> ')}` }, projects.join(', '));
+        return yield* Effect.forEach(
+            projects,
+            Effect.fnUntraced(function* (project) {
+                const own = Record.values(tasks).filter(({ target }) => target.project === project && DELIVERY.some((name) => name === target.target));
+                const reached = Reach.from(own, ({ id }) => (dependencies[id] ?? []).flatMap((dependency) => Array.fromNullishOr(tasks[dependency.id])).filter(({ target }) => target.project === project || target.target !== DELIVERY[1]));
+                const needs = yield* Effect.forEach(reached, ({ id, target }) => NxWorkspace.decode(Needs, id)(projectGraph.nodes[target.project]?.data.targets?.[target.target]?.metadata ?? {}));
+                return {
+                    project,
+                    targets: own.map(({ target }) => target.target),
+                    platforms: NxWorkspace.Platform.literals.filter((platform) => needs.every(({ platforms }) => platforms.includes(platform))),
+                    credentials: Array.dedupe(needs.flatMap(Struct.get('credentials'))),
+                    technologies: Array.dedupe(needs.flatMap(Struct.get('technologies'))),
+                };
+            }),
+        );
     }),
     gitTag: (options: ConstructorParameters<typeof ReleaseVersion>[0]): string => new ReleaseVersion(options).gitTag,
     githubRepo: (releaseGroup: Pick<VersionActions['releaseGroup'], 'changelog'>, subject: string) =>
