@@ -8,7 +8,10 @@ description       = "Benchmark console records, interactive key dispatch, line d
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [lib]
-path = "lib.rs"
+path    = "lib.rs"
+test    = false
+doctest = false
+bench   = false
 
 [[bench]]
 name    = "timing"
