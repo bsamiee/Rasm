@@ -1674,21 +1674,6 @@ wheels = [
 ]
 
 [[package]]
-name = "debugpy"
-version = "2.0.0a2"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/30/93/7dde7b23ee09b1eca83737ce13111c4137d39d4a85a5805384801ea98677/debugpy-2.0.0a2.tar.gz", hash = "sha256:41421f2f0026ae3ebb3da7cfd22963c326d4cc666840d18af8997dee73f516df", size = 492791, upload-time = "2026-12-19T01:21:48.731Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/48/e5/5a4f21546fa354c8dce3434cba8d5e9f2506550bfee02e1c689b3526fb4d/debugpy-2.0.0a2-cp315-cp315-macosx_15_0_universal2.whl", hash = "sha256:18e82acf4452ccc6a4a8851cbd2a26c44f4fb70a00ab06d5ae7952b367024001", size = 466757, upload-time = "2026-12-19T01:22:31.386Z" },
-    { url = "https://files.pythonhosted.org/packages/ac/2e/26ef555a1f6845ae35103525763e799f13a50af74b69d1683ed3daec1b6a/debugpy-2.0.0a2-cp315-cp315-manylinux_2_34_x86_64.whl", hash = "sha256:707bcff9b366b8ae074bec780925746c0329cdbedcb841ec47ad278f0b26c248", size = 474650, upload-time = "2026-12-19T01:22:33.044Z" },
-    { url = "https://files.pythonhosted.org/packages/c9/a5/8f99cc6496fb70130405ad83dbc03ad6b94c8a0bac999e3709554b2f235d/debugpy-2.0.0a2-cp315-cp315-win_amd64.whl", hash = "sha256:15ef4a66ffdf572016434f8a8369b83e115cad43adbf28a1033c316abba1d1bd", size = 501900, upload-time = "2026-12-19T01:22:36.419Z" },
-    { url = "https://files.pythonhosted.org/packages/cd/c6/d8ec89eb7e20b37a872b843fc2e24bd48960f7d3f3e3f84cb711fc21eb51/debugpy-2.0.0a2-cp315-cp315t-macosx_15_0_universal2.whl", hash = "sha256:3915307028bd1a69b62fd66d9f78b45ac68c8fcdf3390a973aa6e7444450984b", size = 475576, upload-time = "2026-12-19T01:22:38.193Z" },
-    { url = "https://files.pythonhosted.org/packages/84/c9/b359a37384b0034284406ff894f6d7d74a68d51088f29b7618b45a4857c4/debugpy-2.0.0a2-cp315-cp315t-manylinux_2_34_x86_64.whl", hash = "sha256:9e07da7a7ca9385f6b70351e2d566a312eada6ce3253d4587a81c886e462a9eb", size = 500195, upload-time = "2026-12-19T01:22:39.987Z" },
-    { url = "https://files.pythonhosted.org/packages/3a/ee/14bda66600f0338fa5c8567a6b235f9b91aaddd46f5a7d99fa9864d531e8/debugpy-2.0.0a2-cp315-cp315t-win_amd64.whl", hash = "sha256:0c5e7ba4de9ae5d548f4247f5a477f3438ba248b9594e3364797a76e5c25f7cd", size = 517157, upload-time = "2026-12-19T01:22:43.377Z" },
-    { url = "https://files.pythonhosted.org/packages/68/45/b70de477879aad57cf55784ef745728a071fc6a2ad31e4d22da885234e79/debugpy-2.0.0a2-py3-none-any.whl", hash = "sha256:3b44f770c1305f3fd92624acc1f055dd14ee0f6d55749bfa5fd86fd270b99035", size = 460870, upload-time = "2026-12-19T01:22:45.07Z" },
-]
-
-[[package]]
 name = "deepdiff"
 version = "9.3.0"
 source = { registry = "https://pypi.org/simple" }
@@ -6917,20 +6902,6 @@ wheels = [
 ]
 
 [[package]]
-name = "pyobjc-framework-metal"
-version = "13.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "pyobjc-core" },
-    { name = "pyobjc-framework-cocoa" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/27/71/cc9f0941006fcb8eb7747cc98d0741b782c6b9f873a97add26adbd409f0c/pyobjc_framework_metal-13.1.tar.gz", hash = "sha256:cbd641d32eb43f731ff6b8a4575d3d4430410093d32322266802814732f3187b", size = 244499, upload-time = "2026-11-24T20:26:00.981Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/64/64/0668155feeb801cd0031a46487783482d5b60ec85aafd34d3060ba770128/pyobjc_framework_metal-13.1-cp315-cp315-macosx_10_15_universal2.whl", hash = "sha256:68bff80570f4ea32fba230485ff18589442872e478c0bcc3fe3bc630d704a56b", size = 78256, upload-time = "2026-11-24T20:20:09.844Z" },
-    { url = "https://files.pythonhosted.org/packages/bb/78/0a9afc9f0f991b1a00bb193724b31ccb93b1bcdea5825bd340f45e07c03e/pyobjc_framework_metal-13.1-cp315-cp315t-macosx_10_15_universal2.whl", hash = "sha256:e10cc78b0c1bb198d862d5b71776301ecfc1ad93d69432c9af12b8c2989d5ebe", size = 78823, upload-time = "2026-11-24T20:20:10.728Z" },
-]
-
-[[package]]
 name = "pyogrio"
 version = "0.13.0"
 source = { registry = "https://pypi.org/simple" }
@@ -7975,16 +7946,11 @@ data-storage = [
 ]
 dev = [
     { name = "brotli-stubs" },
-    { name = "debugpy" },
     { name = "imaging-stubs" },
     { name = "mypy" },
     { name = "numpy" },
     { name = "openexr" },
     { name = "pillow" },
-    { name = "pydantic" },
-    { name = "pyobjc-core", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
-    { name = "pyobjc-framework-cocoa", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
-    { name = "pyobjc-framework-metal", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
     { name = "refurb" },
     { name = "refurb-taraz" },
     { name = "scipy-stubs" },

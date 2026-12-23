@@ -12,11 +12,14 @@ dev   = [
     # --- [CHECKERS]
 
     "mypy",                                                 # Type checker owning `exhaustive-match`, the `disallow_any_*` flags, `no-any-return`, unreachable code, and unused `type: ignore` comments
-    "pydantic",                                             # mypy plugin typing each pydantic model, whose replace signature holds explicit `Any` without it
     "refurb",                                               # FURB checks Ruff lacks, over a mypy build
     "refurb-taraz",                                         # Typed functional and expression-oriented Python checks
     "ty",                                                   # Type checker of every member
     "vulture",                                              # Private functions, classes, methods, and attributes nothing reads
+
+    # --- [DEBUGGING]
+
+    "debugpy",                                              # `import debugpy` in the Blender debugging skill template
 
     # --- [STUBS]
 

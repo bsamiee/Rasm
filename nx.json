@@ -8,7 +8,13 @@
         "@rasm/nx-workspace",
         {
             "plugin": "@rasm/nx-python",
-            "options": { "typeCheckFiles": { "libs/python/blender": ["tests/support/python/testing/ocio.py"] }, "hostedManifests": ["blender_manifest.toml"], "outputPath": ".artifacts/uv/{projectName}", "environmentPath": ".cache/.build/uv/envs", "benchmarkPath": ".artifacts/pytest-benchmark/{projectName}" }
+            "options": {
+                "typeCheckFiles": { "libs/python/blender": ["plugins/shared/blender/skills/debugging/templates/debug_endpoint.py", "plugins/shared/blender/skills/debugging/templates/gpu_capture.py", "tests/support/python/testing/ocio.py"] },
+                "hostedManifests": ["blender_manifest.toml"],
+                "outputPath": ".artifacts/uv/{projectName}",
+                "environmentPath": ".cache/.build/uv/envs",
+                "benchmarkPath": ".artifacts/pytest-benchmark/{projectName}"
+            }
         },
         {
             "plugin": "@rasm/nx-blender",

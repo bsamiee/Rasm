@@ -5,15 +5,6 @@
 #
 # [tool.uv]
 # prerelease = "allow"
-#
-# [tool.ty.environment]
-# python-platform = "darwin"
-#
-# [tool.ty.project-manager]
-# script = "uv"
-#
-# [tool.ty.rules]
-# all = "error"
 # ///
 """Reports one APFS tree's bytes, clones, duplicates, litter, and refused paths, or clones its duplicates."""
 
