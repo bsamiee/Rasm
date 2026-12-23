@@ -11,7 +11,7 @@ Workspace configuration and operations for Nx plugins.
 - `variant` separates rows of one tool on different systems or programs
 - Set `merge` where another tool can contribute, as a second executor under one name replaces the first. Other rows are the operation itself
 - Tasks reading another task's files depend on the row writing them (`targetName('build', 'typescript')`), as a join writes nothing
-- Rows of suites, benchmarks and stated `channels` name `@rasm/nx/launch` in `metadata.launch`, which prepares their home, channels and seed
+- Rows of suites, benchmarks and stated `channels` name `@rasm/nx/launch` in `metadata.launch`, which prepares their home, channels and seed and leaves out the host's `OTEL_*`
 - `hk check` runs file checks. Nx runs TypeScript programs and project checkers
 - TypeScript projects type-check through their emit, which runs apart from the bundle of a project with a Vite config
 - Editor suggestions require the TypeScript language service
