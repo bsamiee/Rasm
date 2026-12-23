@@ -98,7 +98,7 @@ function(set_member_options)
         -Wno-switch-default
         "$<$<AND:$<CXX_COMPILER_ID:Clang>,$<VERSION_GREATER_EQUAL:$<CXX_COMPILER_VERSION>,23>>:-Wno-lifetime-safety-lifetimebound-violation>"
         -ferror-limit=0
-        "$<$<BOOL:${TOOLCHAIN_SANITIZERS}>:-Og>"
+        "$<$<AND:$<BOOL:${TOOLCHAIN_SANITIZERS}>,$<PLATFORM_ID:Darwin>>:-O0>"
         "$<$<COMPILE_LANGUAGE:OBJC,OBJCXX>:-fobjc-arc>"
     )
 

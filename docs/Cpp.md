@@ -210,7 +210,7 @@ Presets:
 - Test preset `report` prints output on failure, runs tests on every processor, and fails a run finding no tests
 - Test preset `asan` alone sets `LSAN_OPTIONS` `detect_leaks`, which Apple's ASan aborts under, and `xcode-tsan` inherits test preset `tsan`
 - Package preset `release` packs members on Linux and Windows, and `xcode` on macOS
-- Sanitizer presets build with `-Og`, so a debugger reads their locals, and `xcode-asan` is the build to debug native code in on macOS
+- macOS sanitizer presets build with `-O0`, so `xcode-asan` is the build to debug native code in there, and `default` elsewhere
 - `lint` and `xcode-lint` inherit `tidy`, which builds `Debug` without precompiled headers, and `fix` and `xcode-fix` inherit `tidy-fix`
 - Both lint presets build in `.cache/.build/cmake/lint`, and both fix presets in `.cache/.build/cmake/fix`, as one host runs one family
 - `tidy-fix` turns findings into warnings. CMake resolves `fixes` relative to each target’s binary directory
