@@ -3903,6 +3903,9 @@ importers:
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../../libs/typescript/system/process
+      '@rasm/telemetry':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/observability/telemetry
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907)

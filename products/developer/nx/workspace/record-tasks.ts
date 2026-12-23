@@ -2,8 +2,9 @@ import type { PostTasksExecution, TaskResult } from '@nx/devkit';
 import { isCacheableTask, nxVersion } from '@nx/devkit/internal';
 import { Operation } from '@rasm/metrics/operation';
 import { TaskRecord } from '@rasm/nx/executors/remote/record';
+import { OtlpTelemetry } from '@rasm/telemetry/otlp';
 import { Array, Config, ConfigProvider, Duration, Effect, FileSystem, Layer, Logger, Metric, Option, Order, Predicate, Record, Schema, String, Struct } from 'effect';
-import { Otlp, OtlpSerialization } from 'effect/observability';
+import { Otlp } from 'effect/observability';
 import { getInvocationAncestorPids } from 'nx/src/tasks-runner/task-env';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -55,7 +56,7 @@ const measure = Effect.fnUntraced(function* (rows: readonly ReturnType<typeof cl
 });
 
 const exporter = Otlp.layerFromConfig({ resource: { serviceName: 'nx', serviceVersion: typeof nxVersion === 'string' ? nxVersion : undefined } }).pipe(
-    Layer.provide([OtlpSerialization.layerProtobuf, ConfigProvider.layerAdd(ConfigProvider.fromEnvRecord({ OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: 'delta' }), { asPrimary: true })]),
+    Layer.provide([OtlpTelemetry.serialization, ConfigProvider.layerAdd(ConfigProvider.fromEnvRecord({ OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: 'delta' }), { asPrimary: true })]),
 );
 
 const formatDuration = (duration: Duration.Duration) => (Duration.toSeconds(duration) < 1 ? `${Duration.toSeconds(duration)}s` : Duration.format(duration));
