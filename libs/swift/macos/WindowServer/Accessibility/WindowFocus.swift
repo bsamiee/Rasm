@@ -5,7 +5,6 @@ internal import CasePathsCore
 internal import Concurrency
 public import CoreGraphics
 internal import Encoding
-internal import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -7,6 +7,7 @@
     }
   ],
   "defaultOptions": {
+    "codeCoverage": false,
     "environmentVariableEntries": [
       {
         "key": "MTL_DEBUG_LAYER",
