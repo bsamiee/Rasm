@@ -21,6 +21,16 @@ pub enum Lookup {
     Layer,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash, derive_more::Display)]
+pub enum Subject {
+    #[display("item {_0}")]
+    Item(usize),
+    #[display("{lookup} {name}")]
+    Named { lookup: Lookup, name: Arc<str> },
+    #[display("cell at row {row}, column {column}")]
+    Cell { row: usize, column: usize },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display)]
 pub enum Defect {
     #[display("was never registered")]
@@ -61,18 +71,6 @@ pub enum Geometry {
     #[display("spans columns the table lacks or another cell holds")]
     Overlap,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, derive_more::Display)]
-pub enum Subject {
-    #[display("item {_0}")]
-    Item(usize),
-    #[display("{lookup} {name}")]
-    Named { lookup: Lookup, name: Arc<str> },
-    #[display("cell at row {row}, column {column}")]
-    Cell { row: usize, column: usize },
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 pub enum DraftingError {
@@ -116,13 +114,13 @@ impl From<DraftingError> for NEVec<DraftingError> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn within<T>(subject: &Subject, result: Validated<T, DraftingError>) -> Validated<T, DraftingError> {
-    result.map_err(|errors| errors.into_nonempty_iter().map(|source| DraftingError::Within { subject: subject.clone(), source: Box::new(source) }).collect())
-}
-
 pub(crate) fn indexed<T, C>(results: impl IntoIterator<Item = Result<T, NEVec<DraftingError>>>) -> Result<C, NEVec<DraftingError>>
 where C: FromIterator<T> {
     results.into_iter().enumerate().map(|(index, result)| within(&Subject::Item(index), validated(result))).collect::<Validated<C, _>>().ok()
+}
+
+pub(crate) fn within<T>(subject: &Subject, result: Validated<T, DraftingError>) -> Validated<T, DraftingError> {
+    result.map_err(|errors| errors.into_nonempty_iter().map(|source| DraftingError::Within { subject: subject.clone(), source: Box::new(source) }).collect())
 }
 
 pub(crate) fn validated<T>(result: Result<T, NEVec<DraftingError>>) -> Validated<T, DraftingError> { result.map_or_else(Validated::Fail, Validated::Good) }

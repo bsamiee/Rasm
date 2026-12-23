@@ -14,7 +14,7 @@ use serde::Deserialize;
 use crate::errors::Failure;
 use crate::fixtures::{first_sheet, grid};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[derive(Debug, PartialEq, Deserialize)]
 struct Entry {
@@ -24,12 +24,46 @@ struct Entry {
     elapsed: SignedDuration,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 fn sample_xlsx() -> Result<Vec<u8>, Failure> {
     let mut book = Workbook::new();
     book.add_worksheet().write(0, 0, "hello")?.write(0, 1, 123.5)?;
     book.save_to_buffer().map_err(Failure::from)
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [FORMATS]
+
+#[rstest]
+#[case::xls(include_bytes!("fixtures/date.xls"), Data::DateTime(ExcelDateTime::new(44_197.0, ExcelDateTimeType::DateTime, false)), 918_610.0)]
+#[case::xlsb(include_bytes!("fixtures/date.xlsb"), Data::DateTime(ExcelDateTime::new(44_197.0, ExcelDateTimeType::DateTime, false)), 918_610.0)]
+#[case::ods(include_bytes!("fixtures/date.ods"), Data::DateTimeIso("2021-01-01".to_owned()), 36_610.0)]
+fn open_reads_real_binary_and_open_document_spreadsheets(#[case] bytes: &'static [u8], #[case] date: Data, #[case] seconds: f64) -> Result<(), Failure> {
+    let range = first_sheet(open(bytes, None)?)?;
+    assert_eq!(range.get_value((0, 0)), Some(&date));
+    let duration = range.get_value((2, 0)).ok_or(Location::caller())?;
+    assert_matches!(Value::from_cell((2, 0), duration)?, Value::Duration(observed) if (observed.as_secs_f64() - seconds).abs() < 0.000_001);
+    Ok(())
+}
+
+#[test]
+fn open_reads_unencrypted_xlsx_and_refuses_corrupt_bytes() -> Result<(), Failure> {
+    let range = first_sheet(open(sample_xlsx()?, None)?)?;
+    assert_eq!(range.get_value((0, 0)).and_then(Data::get_string), Some("hello"));
+    assert_matches!(open("not-a-workbook", None).err(), Some(WorkbooksError::Read(_)));
+    Ok(())
+}
+
+// --- [ENCRYPTION]
+
+#[rstest]
+#[case::rc4(include_bytes!("fixtures/excel97_password.xls"), "msoffice-crypto fixture: excel97 xls binary format password testpass")]
+#[case::xor(include_bytes!("fixtures/excel97_xor.xls"), "msoffice-crypto unencrypted fixture")]
+fn open_decrypts_legacy_excel_to_independently_known_text(#[case] bytes: &'static [u8], #[case] expected: &str) -> Result<(), Failure> {
+    let range = first_sheet(open(bytes, Some(&SecretString::from("testpass")))?)?;
+    let text = || range.used_cells().filter_map(|(_, _, data)| data.get_string());
+    assert!(text().any(|value| value == expected), "expected source workbook text {expected}, got {}", text().collect::<Vec<_>>().join(", "));
+    Ok(())
 }
 
 #[rstest]
@@ -50,34 +84,11 @@ fn open_decrypts_ooxml_with_matching_password_and_refuses_wrong_or_missing_passw
     Ok(())
 }
 
-#[test]
-fn open_reads_unencrypted_xlsx_and_refuses_corrupt_bytes() -> Result<(), Failure> {
-    let range = first_sheet(open(sample_xlsx()?, None)?)?;
-    assert_eq!(range.get_value((0, 0)).and_then(Data::get_string), Some("hello"));
-    assert_matches!(open("not-a-workbook", None).err(), Some(WorkbooksError::Read(_)));
-    Ok(())
-}
-
 #[rstest]
-#[case::xls(include_bytes!("fixtures/date.xls"), Data::DateTime(ExcelDateTime::new(44_197.0, ExcelDateTimeType::DateTime, false)), 918_610.0)]
-#[case::xlsb(include_bytes!("fixtures/date.xlsb"), Data::DateTime(ExcelDateTime::new(44_197.0, ExcelDateTimeType::DateTime, false)), 918_610.0)]
-#[case::ods(include_bytes!("fixtures/date.ods"), Data::DateTimeIso("2021-01-01".to_owned()), 36_610.0)]
-fn open_reads_real_binary_and_open_document_spreadsheets(#[case] bytes: &'static [u8], #[case] date: Data, #[case] seconds: f64) -> Result<(), Failure> {
-    let range = first_sheet(open(bytes, None)?)?;
-    assert_eq!(range.get_value((0, 0)), Some(&date));
-    let duration = range.get_value((2, 0)).ok_or(Location::caller())?;
-    assert_matches!(Value::from_cell((2, 0), duration)?, Value::Duration(observed) if (observed.as_secs_f64() - seconds).abs() < 0.000_001);
-    Ok(())
-}
-
-#[rstest]
-#[case::rc4(include_bytes!("fixtures/excel97_password.xls"), "msoffice-crypto fixture: excel97 xls binary format password testpass")]
-#[case::xor(include_bytes!("fixtures/excel97_xor.xls"), "msoffice-crypto unencrypted fixture")]
-fn open_decrypts_legacy_excel_to_independently_known_text(#[case] bytes: &'static [u8], #[case] expected: &str) -> Result<(), Failure> {
-    let range = first_sheet(open(bytes, Some(&SecretString::from("testpass")))?)?;
-    let text = || range.used_cells().filter_map(|(_, _, data)| data.get_string());
-    assert!(text().any(|value| value == expected), "expected source workbook text {expected}, got {}", text().collect::<Vec<_>>().join(", "));
-    Ok(())
+#[case::rc4(include_bytes!("fixtures/excel97_password.xls"))]
+#[case::xor(include_bytes!("fixtures/excel97_xor.xls"))]
+fn open_refuses_legacy_encryption_without_password(#[case] bytes: &'static [u8]) {
+    assert_matches!(open(bytes, None).err(), Some(WorkbooksError::Read(_)));
 }
 
 #[rstest]
@@ -87,12 +98,7 @@ fn open_refuses_wrong_legacy_password(#[case] bytes: &'static [u8], #[case] pass
     assert_matches!(open(bytes, Some(&SecretString::from(password))).err(), Some(WorkbooksError::Decrypt(msoffice_crypto::Error::WrongPassword)));
 }
 
-#[rstest]
-#[case::rc4(include_bytes!("fixtures/excel97_password.xls"))]
-#[case::xor(include_bytes!("fixtures/excel97_xor.xls"))]
-fn open_refuses_legacy_encryption_without_password(#[case] bytes: &'static [u8]) {
-    assert_matches!(open(bytes, None).err(), Some(WorkbooksError::Read(_)));
-}
+// --- [RECORDS]
 
 #[rstest]
 #[case::sheet_origin((0, 0))]

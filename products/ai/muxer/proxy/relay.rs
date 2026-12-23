@@ -34,11 +34,7 @@ use super::generation::{Generation, Termination, answer};
 use super::{Route, State};
 use crate::command::{Command, Timeouts};
 
-#[derive(Debug)]
-pub(super) struct Caller {
-    pub(super) callbacks: Option<mpsc::Sender<Callback>>,
-    pub(super) key: (String, Option<String>),
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 pub(super) struct Callback {
@@ -59,42 +55,13 @@ impl Callback {
     }
 }
 
-impl Caller {
-    async fn resume(peer: &Peer<RoleServer>, request: &mut ClientRequest, required: InputRequiredResult, pause: Duration, cancelled: &CancellationToken) -> Result<(), ErrorData> {
-        let (input_responses, request_state) = match request {
-            ClientRequest::CallToolRequest(CallToolRequest { params: CallToolRequestParams { input_responses, request_state, .. }, .. })
-            | ClientRequest::GetPromptRequest(GetPromptRequest { params: GetPromptRequestParams { input_responses, request_state, .. }, .. })
-            | ClientRequest::ReadResourceRequest(ReadResourceRequest { params: ReadResourceRequestParams { input_responses, request_state, .. }, .. }) => Ok((input_responses, request_state)),
-            _ => Err(refuse(ServiceError::UnexpectedResponse)),
-        }?;
-        let round = cancelled.child_token();
-        let answers = required.input_requests.into_iter().flatten().map(async |(name, input)| {
-            let asked = match input {
-                InputRequest::CreateMessage(message) => Ok(ServerRequest::CreateMessageRequest(message)),
-                InputRequest::Elicitation(elicitation) => Ok(ServerRequest::ElicitRequest(elicitation)),
-                InputRequest::ListRoots(roots) => Ok(ServerRequest::ListRootsRequest(roots)),
-                _ => Err(refuse(ServiceError::UnexpectedResponse)),
-            }?;
-            let answered = ask(peer, asked, round.cancelled()).await.map_err(refuse)?;
-            serde_json::to_value(answered).map(|answered| (name, answered)).map_err(fail)
-        });
-        let mut pending = answers.collect::<FuturesUnordered<_>>();
-        let responses = match (&mut pending).try_collect::<InputResponses>().await {
-            Ok(responses) => Ok(responses),
-            Err(error) => {
-                round.cancel();
-                pending.for_each(async |_| {}).await;
-                Err(error)
-            }
-        }?;
-        *input_responses = match responses {
-            responses if responses.is_empty() => cancelled.run_until_cancelled(time::sleep(pause)).await.map(|()| None).ok_or_else(|| refuse(ServiceError::Cancelled { reason: None }))?,
-            responses => Some(responses),
-        };
-        *request_state = required.request_state;
-        Ok(())
-    }
+#[derive(Debug)]
+pub(super) struct Caller {
+    pub(super) callbacks: Option<mpsc::Sender<Callback>>,
+    pub(super) key: (String, Option<String>),
+}
 
+impl Caller {
     async fn drive<F>(generation: &Generation, context: &RequestContext<RoleServer>, incoming: ClientRequest, exchange: impl Fn(ClientRequest) -> F + Send + Sync) -> Result<ServerResult, ErrorData>
     where F: Future<Output = Result<ServerResult, ErrorData>> + Send {
         const PACING: ExponentialBuilder = ExponentialBuilder::new().with_min_delay(Duration::from_millis(50)).with_max_delay(Duration::from_millis(250)).with_max_times(DEFAULT_MRTR_MAX_ROUNDS);
@@ -121,19 +88,129 @@ impl Caller {
         };
         stream::iter(PACING.build().enumerate().map(Ok)).try_fold(incoming, round).await.err().unwrap_or_else(|| Err(exhausted()))
     }
+
+    async fn resume(peer: &Peer<RoleServer>, request: &mut ClientRequest, required: InputRequiredResult, pause: Duration, cancelled: &CancellationToken) -> Result<(), ErrorData> {
+        let (input_responses, request_state) = match request {
+            ClientRequest::CallToolRequest(CallToolRequest { params: CallToolRequestParams { input_responses, request_state, .. }, .. })
+            | ClientRequest::GetPromptRequest(GetPromptRequest { params: GetPromptRequestParams { input_responses, request_state, .. }, .. })
+            | ClientRequest::ReadResourceRequest(ReadResourceRequest { params: ReadResourceRequestParams { input_responses, request_state, .. }, .. }) => Ok((input_responses, request_state)),
+            _ => Err(refuse(ServiceError::UnexpectedResponse)),
+        }?;
+
+        let round = cancelled.child_token();
+        let answers = required.input_requests.into_iter().flatten().map(async |(name, input)| {
+            let asked = match input {
+                InputRequest::CreateMessage(message) => Ok(ServerRequest::CreateMessageRequest(message)),
+                InputRequest::Elicitation(elicitation) => Ok(ServerRequest::ElicitRequest(elicitation)),
+                InputRequest::ListRoots(roots) => Ok(ServerRequest::ListRootsRequest(roots)),
+                _ => Err(refuse(ServiceError::UnexpectedResponse)),
+            }?;
+            let answered = ask(peer, asked, round.cancelled()).await.map_err(refuse)?;
+            serde_json::to_value(answered).map(|answered| (name, answered)).map_err(fail)
+        });
+        let mut pending = answers.collect::<FuturesUnordered<_>>();
+        let responses = match (&mut pending).try_collect::<InputResponses>().await {
+            Ok(responses) => Ok(responses),
+            Err(error) => {
+                round.cancel();
+                pending.for_each(async |_| {}).await;
+                Err(error)
+            }
+        }?;
+
+        *input_responses = match responses {
+            responses if responses.is_empty() => cancelled.run_until_cancelled(time::sleep(pause)).await.map(|()| None).ok_or_else(|| refuse(ServiceError::Cancelled { reason: None }))?,
+            responses => Some(responses),
+        };
+        *request_state = required.request_state;
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug)]
 pub(super) struct Relay {
     pub(super) command: Arc<Command>,
     pub(super) timeouts: Timeouts,
+
     pub(super) stopping: CancellationToken,
     pub(super) tasks: TaskTracker,
+
     pub(super) state: watch::Sender<State>,
     pub(super) notifier: broadcast::Sender<ServerNotification>,
 }
 
 impl Relay {
+    async fn forward(&self, mut incoming: ClientRequest, context: RequestContext<RoleServer>) -> Result<ServerResult, ErrorData> {
+        *incoming.get_meta_mut() = context.meta.clone();
+        let target = match &incoming {
+            ClientRequest::CallToolRequest(call) => Some(&*call.params.name),
+            ClientRequest::GetPromptRequest(prompt) => Some(prompt.params.name.as_str()),
+            ClientRequest::ReadResourceRequest(read) => Some(read.params.uri.as_str()),
+            _ => None,
+        };
+        let legacy = uses_legacy_lifecycle(&context);
+        let (dispatch, callbacks) = legacy.then(|| mpsc::channel(1)).unzip();
+        let caller = Arc::new(Caller { callbacks: dispatch, key: (incoming.method().to_owned(), target.map(str::to_owned)) });
+        let (generation, (peer, info), registration) =
+            self.reach(&context.ct, |generation| generation.register(&caller).map(|(connection, registration)| (generation.clone(), connection, registration))).await?;
+
+        let meta = context.client_info().zip(context.client_capabilities()).map(|(client, capabilities)| RequestMetaObject::with_client_context(info.protocol_version.clone(), client, capabilities));
+        let progress = Progress::default();
+        let exchange = |request| {
+            let mut options = PeerRequestOptions::default();
+            options.meta.clone_from(&meta);
+            self.exchange(&generation, &peer, request, options, &context.ct, &progress)
+        };
+        let finished = context.ct.child_token();
+        let served = async {
+            let served = match (&caller.key.1, legacy, info.protocol_version.has_initialize()) {
+                (Some(_), true, false) => Caller::drive(&generation, &context, incoming, exchange).await,
+                _ => exchange(incoming).await,
+            };
+            drop(registration);
+            finished.cancel();
+            served
+        };
+
+        let callbacks = OptionFuture::from(callbacks.map(async |mut queued| {
+            stream::poll_fn(|task| queued.poll_recv(task)).take_until(finished.cancelled()).for_each_concurrent(None, |callback: Callback| callback.reply(&context.peer, &finished)).await;
+        }));
+        Box::pin(join(progress.relay(&context, served), callbacks)).await.0
+    }
+
+    async fn exchange(
+        &self,
+        generation: &Arc<Generation>,
+        peer: &Peer<RoleClient>,
+        request: ClientRequest,
+        options: PeerRequestOptions,
+        cancelled: &CancellationToken,
+        progress: &Progress,
+    ) -> Result<ServerResult, ErrorData> {
+        let sent = tokio::select! {
+            biased;
+            () = cancelled.cancelled() => Err(ServiceError::Cancelled { reason: None }),
+            () = generation.stopping.cancelled() => Err(ServiceError::TransportClosed),
+            opened = peer.send_cancellable_request(request, options) => opened,
+        };
+        let (outage, result) = match sent {
+            Ok(handle) => (Outage::Dropped, generation.receive(handle, cancelled, progress).await),
+            Err(error) => (Outage::Down, Err(error)),
+        };
+        match result {
+            Ok(answer) => {
+                generation.hear();
+                self.state.send_if_modified(|held| matches!(&held.route, Route::Active(current) if Arc::ptr_eq(current, generation)) && mem::take(&mut held.failures) > 0);
+                Ok(answer)
+            }
+            Err(ServiceError::McpError(refused)) => {
+                generation.hear();
+                Err(refused)
+            }
+            Err(error) => Err(generation.refusal(outage, error, cancelled).await),
+        }
+    }
+
     async fn reach<T>(&self, cancelled: &CancellationToken, mut take: impl FnMut(&Arc<Generation>) -> Option<T>) -> Result<T, ErrorData> {
         let mut states = self.state.subscribe();
         states.mark_changed();
@@ -218,84 +295,6 @@ impl Relay {
             .for_each(ready),
         )
     }
-
-    async fn forward(&self, mut incoming: ClientRequest, context: RequestContext<RoleServer>) -> Result<ServerResult, ErrorData> {
-        *incoming.get_meta_mut() = context.meta.clone();
-        let target = match &incoming {
-            ClientRequest::CallToolRequest(call) => Some(&*call.params.name),
-            ClientRequest::GetPromptRequest(prompt) => Some(prompt.params.name.as_str()),
-            ClientRequest::ReadResourceRequest(read) => Some(read.params.uri.as_str()),
-            _ => None,
-        };
-        let legacy = uses_legacy_lifecycle(&context);
-        let (dispatch, callbacks) = legacy.then(|| mpsc::channel(1)).unzip();
-        let caller = Arc::new(Caller { callbacks: dispatch, key: (incoming.method().to_owned(), target.map(str::to_owned)) });
-        let (generation, (peer, info), registration) =
-            self.reach(&context.ct, |generation| generation.register(&caller).map(|(connection, registration)| (generation.clone(), connection, registration))).await?;
-        let meta = context.client_info().zip(context.client_capabilities()).map(|(client, capabilities)| RequestMetaObject::with_client_context(info.protocol_version.clone(), client, capabilities));
-        let progress = Progress::default();
-        let exchange = |request| {
-            let mut options = PeerRequestOptions::default();
-            options.meta.clone_from(&meta);
-            self.exchange(&generation, &peer, request, options, &context.ct, &progress)
-        };
-        let finished = context.ct.child_token();
-        let served = async {
-            let served = match (&caller.key.1, legacy, info.protocol_version.has_initialize()) {
-                (Some(_), true, false) => Caller::drive(&generation, &context, incoming, exchange).await,
-                _ => exchange(incoming).await,
-            };
-            drop(registration);
-            finished.cancel();
-            served
-        };
-        let callbacks = OptionFuture::from(callbacks.map(async |mut queued| {
-            stream::poll_fn(|task| queued.poll_recv(task)).take_until(finished.cancelled()).for_each_concurrent(None, |callback: Callback| callback.reply(&context.peer, &finished)).await;
-        }));
-        Box::pin(join(progress.relay(&context, served), callbacks)).await.0
-    }
-
-    async fn exchange(
-        &self,
-        generation: &Arc<Generation>,
-        peer: &Peer<RoleClient>,
-        request: ClientRequest,
-        options: PeerRequestOptions,
-        cancelled: &CancellationToken,
-        progress: &Progress,
-    ) -> Result<ServerResult, ErrorData> {
-        let sent = tokio::select! {
-            biased;
-            () = cancelled.cancelled() => Err(ServiceError::Cancelled { reason: None }),
-            () = generation.stopping.cancelled() => Err(ServiceError::TransportClosed),
-            opened = peer.send_cancellable_request(request, options) => opened,
-        };
-        let (outage, result) = match sent {
-            Ok(handle) => (Outage::Dropped, generation.receive(handle, cancelled, progress).await),
-            Err(error) => (Outage::Down, Err(error)),
-        };
-        match result {
-            Ok(answer) => {
-                generation.hear();
-                self.state.send_if_modified(|held| matches!(&held.route, Route::Active(current) if Arc::ptr_eq(current, generation)) && mem::take(&mut held.failures) > 0);
-                Ok(answer)
-            }
-            Err(ServiceError::McpError(refused)) => {
-                generation.hear();
-                Err(refused)
-            }
-            Err(error) => Err(generation.refusal(outage, error, cancelled).await),
-        }
-    }
-}
-
-fn server_config(info: &ServerPeerInfo) -> ServerConfig {
-    let server = info.server_info.clone().unwrap_or_else(|| rasm_mcp::implementation!());
-    let mut config = ServerConfig::new(info.capabilities.clone()).with_server_info(server);
-    config.capabilities.logging = None;
-    config.instructions.clone_from(&info.instructions);
-    config.meta.clone_from(&info.meta);
-    config
 }
 
 macro_rules! forward {
@@ -316,6 +315,20 @@ macro_rules! forward {
 }
 
 impl ServerHandler for Relay {
+    fn get_info(&self) -> ServerConfig { self.state.borrow().last.as_ref().map_or_default(|(info, _)| server_config(info)) }
+
+    async fn discover(&self, context: RequestContext<RoleServer>) -> Result<DiscoverResult, ErrorData> {
+        let info = self.reach(&context.ct, |generation| generation.ready.get().map(|(_, info)| info.clone())).await?;
+        Ok(DiscoverResult::from_server_info(self.supported_protocol_versions().into_owned(), server_config(&info)))
+    }
+
+    async fn initialize(&self, request: InitializeRequestParams, context: RequestContext<RoleServer>) -> Result<InitializeResult, ErrorData> {
+        self.reach(&context.ct, |_| Some(())).await?;
+        let negotiated = self.negotiate_initialize(&request);
+        context.peer.set_peer_info(request);
+        negotiated
+    }
+
     forward! {
         complete(CompleteRequestParams) new CompleteRequest -> CompleteResult { CompleteResult };
         get_prompt(GetPromptRequestParams) new GetPromptRequest -> GetPromptResponse { GetPromptResult, InputRequiredResult };
@@ -333,24 +346,21 @@ impl ServerHandler for Relay {
         read_resource_directory(ReadResourceDirectoryRequestParams) new ReadResourceDirectoryRequest -> ReadResourceDirectoryResult { ListResourcesResult };
         on_custom_request(CustomRequest) from CustomRequest -> CustomResult { CustomResult };
     }
-
-    async fn initialize(&self, request: InitializeRequestParams, context: RequestContext<RoleServer>) -> Result<InitializeResult, ErrorData> {
-        self.reach(&context.ct, |_| Some(())).await?;
-        let negotiated = self.negotiate_initialize(&request);
-        context.peer.set_peer_info(request);
-        negotiated
-    }
-
-    async fn discover(&self, context: RequestContext<RoleServer>) -> Result<DiscoverResult, ErrorData> {
-        let info = self.reach(&context.ct, |generation| generation.ready.get().map(|(_, info)| info.clone())).await?;
-        Ok(DiscoverResult::from_server_info(self.supported_protocol_versions().into_owned(), server_config(&info)))
-    }
-
-    fn get_info(&self) -> ServerConfig { self.state.borrow().last.as_ref().map_or_default(|(info, _)| server_config(info)) }
 }
 
 impl Publisher for Relay {
     fn subscribe(&self, uri: &str) -> Result<impl Future<Output = ()> + Send + 'static, McpError> { Ok(self.follow(SubscriptionFilter::builder().resource_subscription(uri).build())) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn server_config(info: &ServerPeerInfo) -> ServerConfig {
+    let server = info.server_info.clone().unwrap_or_else(|| rasm_mcp::implementation!());
+    let mut config = ServerConfig::new(info.capabilities.clone()).with_server_info(server);
+    config.capabilities.logging = None;
+    config.instructions.clone_from(&info.instructions);
+    config.meta.clone_from(&info.meta);
+    config
 }
 
 async fn ask(peer: &Peer<RoleServer>, request: ServerRequest, cancelled: impl Future<Output = ()>) -> Result<ClientResult, ServiceError> {

@@ -19,68 +19,7 @@ use crate::{Composed, Fault, IfcError, Model, Path};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-enum Horizontal {
-    Line,
-    CircularArc,
-    Clothoid,
-    Cubic,
-    HelmertCurve,
-    BlossCurve,
-    CosineCurve,
-    SineCurve,
-    VienneseBend,
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-enum Vertical {
-    ConstantGradient,
-    CircularArc,
-    ParabolicArc,
-    Clothoid,
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-enum Cant {
-    #[serde(rename = "CONSTANTCANT")]
-    Constant,
-    LinearTransition,
-    HelmertCurve,
-    BlossCurve,
-    CosineCurve,
-    SineCurve,
-    VienneseBend,
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Transition {
-    Constant,
-    Linear,
-    Helmert,
-    Bloss,
-    Cosine,
-    Sine,
-    Viennese,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Plan {
-    Spiral(Transition),
-    Cubic,
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-// --- [STATIONS]
+// --- [LINEAR_REFERENCING]
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Evaluation {
@@ -106,6 +45,7 @@ pub struct Alignment {
     horizontal: NEVec<Segment<Curve>>,
     vertical: Option<NEVec<Segment<Profile>>>,
     cant: Option<NEVec<Segment<Superelevation>>>,
+
     rule: GaussLegendre,
     iterations: NonZero<usize>,
     gauge: Option<f64>,
@@ -134,6 +74,7 @@ impl Alignment {
             0.0 => 0.0,
             _ => radius.recip(),
         };
+
         let alignment = model.get(path)?;
         let segments = alignment
             .children
@@ -152,6 +93,7 @@ impl Alignment {
             .ok()?;
         let tolerance = evaluation.tolerance.map_or_default(|tolerance| tolerance.into_inner().get::<meter>());
         let gauge = evaluation.rail_head_distance.map(|distance| distance.into_inner().get::<meter>());
+
         let (cant, refused_cant): (Vec<_>, Vec<_>) = cants
             .into_iter()
             .map(|(node, CantSegment { start_dist_along, horizontal_length, start_cant_left, start_cant_right, end_cant_left, end_cant_right, geometry_type })| {
@@ -186,6 +128,7 @@ impl Alignment {
             })
             .partition_result();
         let cant = ordered(cant);
+
         let (vertical, refused_vertical): (Vec<_>, Vec<_>) = verticals
             .into_iter()
             .map(|(node, VerticalSegment { start_dist_along, horizontal_length, start_height, start_gradient, end_gradient, geometry_type })| {
@@ -202,6 +145,7 @@ impl Alignment {
                 placed::<VerticalSegment, _>(node, start_dist_along, horizontal_length, geometry)
             })
             .partition_result();
+
         let (curves, refused_horizontal): (Vec<_>, Vec<_>) = horizontals
             .into_iter()
             .scan(0.0, |reached: &mut f64, (node, record)| {
@@ -249,6 +193,7 @@ impl Alignment {
                 },
             )
             .partition_result();
+
         let failures = [refused_horizontal, refused_vertical, refused_cant].into_iter().flatten().collect::<Vec<_>>();
         match NEVec::try_from_vec(curves) {
             None => Err(NEVec::try_from_vec(failures).unwrap_or_else(|| IfcError::Attribute { node: path.clone(), attribute: HorizontalSegment::ID.into(), reason: Fault::Absent }.into())),
@@ -281,6 +226,29 @@ impl Alignment {
     pub fn placement(&self, reference: &LinearReference) -> Option<Isometry3<f64>> {
         let &LinearReference { station, offset_lateral, offset_vertical, .. } = reference;
         self.station(station).map(|frame| frame * Translation3::new(0.0, offset_lateral.get::<meter>(), offset_vertical.get::<meter>()))
+    }
+
+    fn frame(&self, along: f64) -> Option<Isometry3<f64>> {
+        let ((curve, run), (height, grade), [elevation, slope, cant]) = self.sections(along)?;
+        let position = curve.position(run, &self.rule);
+        let roll = self.gauge.map_or_default(|distance| (cant / distance).clamp(-1.0, 1.0).asin());
+        Some(Isometry3::from_parts(Translation3::new(position.x, position.y, height + elevation), UnitQuaternion::from_euler_angles(roll, -(grade + slope).atan(), curve.heading(run))))
+    }
+
+    fn sections(&self, along: f64) -> Option<((&Segment<Curve>, f64), (f64, f64), [f64; 3])> {
+        let horizontal = at(&self.horizontal, along, self.tolerance)?;
+        let (height, grade) = self.vertical.as_ref().map_or(Some((0.0, 0.0)), |layout| {
+            let (profile, run) = at(layout, along, self.tolerance)?;
+            Some(match profile.geometry {
+                Profile::Arc { height, inclination, curvature } => {
+                    let reached = curvature.mul_add(run, inclination.sin()).clamp(-1.0, 1.0).asin();
+                    (run.mul_add(inclination.midpoint(reached).tan(), height), reached.tan())
+                }
+                Profile::Parabola { height, gradient, curvature } => ((0.5 * curvature).mul_add(run, gradient).mul_add(run, height), curvature.mul_add(run, gradient)),
+            })
+        })?;
+        let cant = self.cant.as_ref().map_or(Some([0.0; 3]), |layout| superelevation(layout, along, self.tolerance))?;
+        Some((horizontal, (height, grade), cant))
     }
 
     #[must_use]
@@ -335,29 +303,25 @@ impl Alignment {
             Some((along, Point3::new(position.x, position.y, height + elevation)))
         })
     }
+}
 
-    fn frame(&self, along: f64) -> Option<Isometry3<f64>> {
-        let ((curve, run), (height, grade), [elevation, slope, cant]) = self.sections(along)?;
-        let position = curve.position(run, &self.rule);
-        let roll = self.gauge.map_or_default(|distance| (cant / distance).clamp(-1.0, 1.0).asin());
-        Some(Isometry3::from_parts(Translation3::new(position.x, position.y, height + elevation), UnitQuaternion::from_euler_angles(roll, -(grade + slope).atan(), curve.heading(run))))
-    }
+// --- [SEGMENT_GEOMETRY]
 
-    fn sections(&self, along: f64) -> Option<((&Segment<Curve>, f64), (f64, f64), [f64; 3])> {
-        let horizontal = at(&self.horizontal, along, self.tolerance)?;
-        let (height, grade) = self.vertical.as_ref().map_or(Some((0.0, 0.0)), |layout| {
-            let (profile, run) = at(layout, along, self.tolerance)?;
-            Some(match profile.geometry {
-                Profile::Arc { height, inclination, curvature } => {
-                    let reached = curvature.mul_add(run, inclination.sin()).clamp(-1.0, 1.0).asin();
-                    (run.mul_add(inclination.midpoint(reached).tan(), height), reached.tan())
-                }
-                Profile::Parabola { height, gradient, curvature } => ((0.5 * curvature).mul_add(run, gradient).mul_add(run, height), curvature.mul_add(run, gradient)),
-            })
-        })?;
-        let cant = self.cant.as_ref().map_or(Some([0.0; 3]), |layout| superelevation(layout, along, self.tolerance))?;
-        Some((horizontal, (height, grade), cant))
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Transition {
+    Constant,
+    Linear,
+    Helmert,
+    Bloss,
+    Cosine,
+    Sine,
+    Viennese,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Plan {
+    Spiral(Transition),
+    Cubic,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -378,19 +342,6 @@ struct Curve {
 }
 
 impl Segment<Curve> {
-    fn heading(&self, run: f64) -> f64 {
-        let Curve { direction, entry, change, lean, plan, .. } = self.geometry;
-        direction
-            + match plan {
-                Plan::Spiral(transition) => {
-                    let ratio = rate(run, self.length);
-                    let ([swept, _, _], [leaned, _]) = (progress(transition, ratio), gravity(ratio));
-                    entry.mul_add(run, change.mul_add(swept, lean * leaned) * self.length)
-                }
-                Plan::Cubic => ((0.5 * rate(change, self.length)).mul_add(run, entry) * run).atan(),
-            }
-    }
-
     fn position(&self, run: f64, rule: &GaussLegendre) -> Point2<f64> {
         let Curve { start, direction, entry, change, lean, plan } = self.geometry;
         start
@@ -409,6 +360,19 @@ impl Segment<Curve> {
                         .sum::<Vector2<f64>>()
                         * (run * 0.5),
                 Plan::Cubic => Rotation2::new(direction) * Vector2::new(run, (rate(change, self.length) / 6.0).mul_add(run, entry * 0.5) * run * run),
+            }
+    }
+
+    fn heading(&self, run: f64) -> f64 {
+        let Curve { direction, entry, change, lean, plan, .. } = self.geometry;
+        direction
+            + match plan {
+                Plan::Spiral(transition) => {
+                    let ratio = rate(run, self.length);
+                    let ([swept, _, _], [leaned, _]) = (progress(transition, ratio), gravity(ratio));
+                    entry.mul_add(run, change.mul_add(swept, lean * leaned) * self.length)
+                }
+                Plan::Cubic => ((0.5 * rate(change, self.length)).mul_add(run, entry) * run).atan(),
             }
     }
 
@@ -440,7 +404,7 @@ struct Superelevation {
     transition: Transition,
 }
 
-// --- [ATTRIBUTES]
+// --- [SEGMENT_ATTRIBUTES]
 
 #[id("bsi::ifc::alignment")]
 #[derive(Deserialize)]
@@ -462,6 +426,22 @@ struct HorizontalSegment {
     geometry_type: Horizontal,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+enum Horizontal {
+    Line,
+    CircularArc,
+    Clothoid,
+    Cubic,
+    HelmertCurve,
+    BlossCurve,
+    CosineCurve,
+    SineCurve,
+    VienneseBend,
+    #[serde(other)]
+    Unknown,
+}
+
 #[id("bsi::ifc::alignmentverticalsegment")]
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -472,6 +452,17 @@ struct VerticalSegment {
     start_gradient: f64,
     end_gradient: f64,
     geometry_type: Vertical,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+enum Vertical {
+    ConstantGradient,
+    CircularArc,
+    ParabolicArc,
+    Clothoid,
+    #[serde(other)]
+    Unknown,
 }
 
 #[id("bsi::ifc::alignmentcantsegment")]
@@ -487,9 +478,30 @@ struct CantSegment {
     geometry_type: Cant,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+enum Cant {
+    #[serde(rename = "CONSTANTCANT")]
+    Constant,
+    LinearTransition,
+    HelmertCurve,
+    BlossCurve,
+    CosineCurve,
+    SineCurve,
+    VienneseBend,
+    #[serde(other)]
+    Unknown,
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LAYOUTS]
+
+fn superelevation(layout: &NEVec<Segment<Superelevation>>, along: f64, tolerance: f64) -> Option<[f64; 3]> {
+    let (&Segment { length, geometry: Superelevation { elevation, cant, rise, twist, transition }, .. }, run) = at(layout, along, tolerance)?;
+    let [_, shape, slope] = progress(transition, rate(run, length));
+    Some([rise.mul_add(shape, elevation), rate(rise * slope, length), twist.mul_add(shape, cant)])
+}
 
 fn at<T>(layout: &NEVec<Segment<T>>, along: f64, tolerance: f64) -> Option<(&Segment<T>, f64)> {
     let segment = layout.get(layout.partition_point(|segment| segment.distance <= along).saturating_sub(1))?;
@@ -503,13 +515,7 @@ fn rate(change: f64, length: f64) -> f64 {
     }
 }
 
-fn superelevation(layout: &NEVec<Segment<Superelevation>>, along: f64, tolerance: f64) -> Option<[f64; 3]> {
-    let (&Segment { length, geometry: Superelevation { elevation, cant, rise, twist, transition }, .. }, run) = at(layout, along, tolerance)?;
-    let [_, shape, slope] = progress(transition, rate(run, length));
-    Some([rise.mul_add(shape, elevation), rate(rise * slope, length), twist.mul_add(shape, cant)])
-}
-
-// --- [CURVATURE]
+// --- [TRANSITIONS]
 
 fn progress(transition: Transition, ratio: f64) -> [f64; 3] {
     let rest = 1.0 - ratio;

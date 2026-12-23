@@ -3,7 +3,7 @@ use core::{iter, mem};
 use krilla::surface::Surface;
 use krilla::tagging::{ContentTag, Identifier, Node, Tag, TagGroup};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 pub(super) struct Leaves<'layer> {
     name: &'layer str,

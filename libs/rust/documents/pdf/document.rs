@@ -20,17 +20,18 @@ use secrecy::{ExposeSecret as _, SecretString};
 
 use crate::PdfError;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Clone, derive_more::Debug)]
-pub struct Document(#[debug(skip)] Arc<Source>);
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Source {
     pdf: Pdf,
     password: Option<SecretString>,
+
     structure: OnceLock<lopdf::Document>,
     encrypted: OnceLock<bool>,
 }
+
+#[derive(Clone, derive_more::Debug)]
+pub struct Document(#[debug(skip)] Arc<Source>);
 
 impl Document {
     pub fn new(bytes: impl Into<PdfData>, password: Option<&SecretString>) -> Result<Self, PdfError> {
@@ -42,11 +43,66 @@ impl Document {
         .map_err(PdfError::from)
     }
 
-    #[must_use]
-    pub fn bytes(&self) -> &[u8] { self.0.pdf.data().as_ref() }
+    pub(crate) fn from_structure(structure: lopdf::Document) -> Result<Self, PdfError> { Self::new(serialize(structure)?, None) }
+
+    // --- [PAGES]
 
     #[must_use]
     pub fn page_count(&self) -> usize { self.0.pdf.pages().len() }
+
+    pub fn page(&self, index: usize) -> Result<&Page<'_>, PdfError> {
+        let pages = self.0.pdf.pages();
+        pages.get(index).ok_or(PdfError::Page { index, count: pages.len() })
+    }
+
+    // --- [REPRESENTATIONS]
+
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] { self.0.pdf.data().as_ref() }
+
+    pub fn structure(&self) -> Result<&lopdf::Document, PdfError> {
+        self.0
+            .structure
+            .get_or_try_init(|| {
+                lopdf::Document::load_mem_with_options(self.bytes(), LoadOptions { password: self.0.password.as_ref().map(|secret| secret.expose_secret().to_owned()), ..LoadOptions::default() })
+            })
+            .map_err(PdfError::from)
+    }
+
+    pub(crate) fn editor(&self) -> Result<DocumentEditor, PdfError> { DocumentEditor::from_bytes(self.plain()?.into_owned()).map_err(PdfError::from) }
+
+    pub(crate) fn embedded(&self) -> Result<(pdf::PdfDocument, usize), PdfError> {
+        match self.plain()? {
+            Cow::Borrowed(_) => pdf::Pdf::new(Arc::new(self.0.pdf.data().clone())),
+            Cow::Owned(bytes) => pdf::Pdf::new(bytes),
+        }
+        .map(|source| {
+            let count = source.pages().len();
+            (pdf::PdfDocument::new(Arc::new(source)), count)
+        })
+        .map_err(|_| PdfError::Load(LoadPdfError::Invalid))
+    }
+
+    pub(crate) fn engine(&self) -> Result<PdfDocument, PdfError> { PdfDocument::from_bytes(self.plain()?.into_owned()).map_err(PdfError::from) }
+
+    pub(crate) fn is_encrypted(&self) -> Result<bool, PdfError> {
+        self.0
+            .encrypted
+            .get_or_try_init(|| {
+                self.0
+                    .structure
+                    .get()
+                    .map_or_else(|| lopdf::Document::load_metadata_mem(self.bytes()).map(|metadata| metadata.encrypted), |structure| Ok(structure.was_encrypted() || structure.is_encrypted()))
+            })
+            .copied()
+            .map_err(PdfError::from)
+    }
+
+    fn plain(&self) -> Result<Cow<'_, [u8]>, PdfError> {
+        self.is_encrypted()?.then(|| serialize(self.structure()?.clone())).transpose().map(|bytes| bytes.map_or_else(|| Cow::Borrowed(self.bytes()), Cow::Owned))
+    }
+
+    // --- [WRITING]
 
     pub fn save<R>(&self, options: SaveOptions, generator: &mut R) -> Result<Vec<u8>, PdfError>
     where R: CryptoRng + ?Sized {
@@ -86,37 +142,6 @@ impl Document {
             }
         }
     }
-    pub fn structure(&self) -> Result<&lopdf::Document, PdfError> {
-        self.0
-            .structure
-            .get_or_try_init(|| {
-                lopdf::Document::load_mem_with_options(self.bytes(), LoadOptions { password: self.0.password.as_ref().map(|secret| secret.expose_secret().to_owned()), ..LoadOptions::default() })
-            })
-            .map_err(PdfError::from)
-    }
-
-    pub(crate) fn is_encrypted(&self) -> Result<bool, PdfError> {
-        self.0
-            .encrypted
-            .get_or_try_init(|| {
-                self.0
-                    .structure
-                    .get()
-                    .map_or_else(|| lopdf::Document::load_metadata_mem(self.bytes()).map(|metadata| metadata.encrypted), |structure| Ok(structure.was_encrypted() || structure.is_encrypted()))
-            })
-            .copied()
-            .map_err(PdfError::from)
-    }
-
-    fn plain(&self) -> Result<Cow<'_, [u8]>, PdfError> {
-        self.is_encrypted()?.then(|| serialize(self.structure()?.clone())).transpose().map(|bytes| bytes.map_or_else(|| Cow::Borrowed(self.bytes()), Cow::Owned))
-    }
-
-    pub(crate) fn engine(&self) -> Result<PdfDocument, PdfError> { PdfDocument::from_bytes(self.plain()?.into_owned()).map_err(PdfError::from) }
-
-    pub(crate) fn editor(&self) -> Result<DocumentEditor, PdfError> { DocumentEditor::from_bytes(self.plain()?.into_owned()).map_err(PdfError::from) }
-
-    pub(crate) fn from_structure(structure: lopdf::Document) -> Result<Self, PdfError> { Self::new(serialize(structure)?, None) }
 
     pub(crate) fn revised(&self, prior: &lopdf::Document, edits: impl IntoIterator<Item = (ObjectId, Object)>) -> Result<Self, PdfError> {
         let mut changed = edits.into_iter().filter(|(id, object)| prior.objects.get(id) != Some(object)).peekable();
@@ -139,23 +164,6 @@ impl Document {
             Some((source, state)) => Self::new(encrypted(&bytes, source.trailer.as_hashmap().get(ID), |_| Ok(state.clone()))?, self.0.password.as_ref()),
         }
     }
-
-    pub fn page(&self, index: usize) -> Result<&Page<'_>, PdfError> {
-        let pages = self.0.pdf.pages();
-        pages.get(index).ok_or(PdfError::Page { index, count: pages.len() })
-    }
-
-    pub(crate) fn embedded(&self) -> Result<(pdf::PdfDocument, usize), PdfError> {
-        match self.plain()? {
-            Cow::Borrowed(_) => pdf::Pdf::new(Arc::new(self.0.pdf.data().clone())),
-            Cow::Owned(bytes) => pdf::Pdf::new(bytes),
-        }
-        .map(|source| {
-            let count = source.pages().len();
-            (pdf::PdfDocument::new(Arc::new(source)), count)
-        })
-        .map_err(|_| PdfError::Load(LoadPdfError::Invalid))
-    }
 }
 
 impl AsRef<Pdf> for Document {
@@ -170,16 +178,16 @@ pub(crate) fn frame(page: &Page<'_>) -> (Affine, Size) {
     (page.initial_transform(true).to_kurbo().then_scale(unit), Size::new(f64::from(width), f64::from(height)) * unit)
 }
 
+pub(crate) fn serialize(mut structure: lopdf::Document) -> Result<Vec<u8>, PdfError> {
+    let mut bytes = Vec::new();
+    structure.save_to(&mut bytes).map_err(lopdf::Error::from)?;
+    Ok(bytes)
+}
+
 fn encrypted(bytes: &[u8], identifier: Option<&Object>, state: impl FnOnce(&lopdf::Document) -> Result<EncryptionState, lopdf::Error>) -> Result<Vec<u8>, PdfError> {
     let mut structure = lopdf::Document::load_mem(bytes)?;
     structure.trailer.set(ID, identifier.cloned().unwrap_or_else(|| Object::Array(<[_; 2]>::from(generate_file_id()).map(|part| Object::String(part, StringFormat::Hexadecimal)).into())));
     let state = state(&structure)?;
     structure.encrypt(&state)?;
     serialize(structure)
-}
-
-pub(crate) fn serialize(mut structure: lopdf::Document) -> Result<Vec<u8>, PdfError> {
-    let mut bytes = Vec::new();
-    structure.save_to(&mut bytes).map_err(lopdf::Error::from)?;
-    Ok(bytes)
 }

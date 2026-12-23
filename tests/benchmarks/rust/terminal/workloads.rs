@@ -6,9 +6,18 @@ use tempfile::TempDir;
 use tokio::process::{Child, Command};
 use tokio::runtime::{Builder, Runtime};
 
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod console;
+mod process;
+#[cfg(unix)]
+mod tui;
+
+// --- [VALUES] --------------------------------------------------------------------------
+
 const RESPONSE_LIMIT: Duration = Duration::from_secs(30);
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 struct Peer {
     child: Child,
@@ -39,11 +48,6 @@ impl Drop for Peer {
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-mod console;
-mod process;
-#[cfg(unix)]
-mod tui;
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     let common = console::cases().chain(process::cases());

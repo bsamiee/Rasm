@@ -22,6 +22,7 @@ fn reference(objectives: &DMatrix<f64>, constraints: &DMatrix<f64>) -> Vec<Rank>
     let tie_break = |left: usize, right: usize| {
         (0..objectives.nrows()).map(|axis| objective_order(objectives[(axis, left)], objectives[(axis, right)])).find(|direction| !direction.is_eq()).unwrap_or(Ordering::Equal)
     };
+
     let points = objectives.ncols();
     let violations = constraints.column_iter().map(|column| column.iter().copied().filter(|&value| value > 0.0).sum::<f64>()).collect::<Vec<_>>();
     let dominates = |left: usize, right: usize| match violations[left].total_cmp(&violations[right]) {
@@ -38,6 +39,7 @@ fn reference(objectives: &DMatrix<f64>, constraints: &DMatrix<f64>) -> Vec<Rank>
     (0..points).sorted_by_key(|&point| predecessors[point].len()).for_each(|point| {
         fronts[point] = predecessors[point].iter().map(|&other| fronts[other] + 1).max().unwrap_or_default();
     });
+
     let mut crowding = vec![0.0; points];
     let mut sorted = Vec::with_capacity(points);
     let accumulate = |row: usize, group: &[usize], distances: &mut [f64]| {
@@ -61,8 +63,11 @@ fn reference(objectives: &DMatrix<f64>, constraints: &DMatrix<f64>) -> Vec<Rank>
         sorted.sort_unstable_by(|&left, &right| fronts[left].cmp(&fronts[right]).then_with(|| objective_order(value(left), value(right))).then_with(|| tie_break(left, right)).then(left.cmp(&right)));
         sorted.chunk_by(|&left, &right| fronts[left] == fronts[right]).for_each(|group| accumulate(row, group, &mut crowding));
     });
+
     Vec::from_fn(points, |point| Rank { point, front: fronts[point], violation: violations[point], crowding: crowding[point] })
 }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn population() -> impl Strategy<Value = (DMatrix<f64>, DMatrix<f64>)> {
     (1..=5_usize, 0..=40_usize, 0..=3_usize)
@@ -71,6 +76,37 @@ fn population() -> impl Strategy<Value = (DMatrix<f64>, DMatrix<f64>)> {
             (Just((dimensions, points, violations)), proptest::collection::vec(objective, dimensions * points), proptest::collection::vec((-2_i16..=2).prop_map(f64::from), violations * points))
         })
         .prop_map(|((dimensions, points, violations), objectives, constraints)| (DMatrix::from_vec(dimensions, points, objectives), DMatrix::from_vec(violations, points, constraints)))
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+#[rstest]
+#[case::both_feasible([0.0, 0.0], [0, 1])]
+#[case::inferior_objective_feasible([0.1, 0.0], [1, 0])]
+#[case::equally_infeasible([1.0, 1.0], [0, 0])]
+#[case::lower_violation_dominates([2.0, 1.0], [1, 0])]
+fn deb_constraint_dominance_precedes_objective(#[case] violations: [f64; 2], #[case] fronts: [usize; 2]) -> Result<(), OptimizeError> {
+    let objectives = DMatrix::from_row_slice(1, 2, &[0.0, 9.0]);
+    let constraints = DMatrix::from_row_slice(1, 2, &violations);
+    let mut found = rank(objectives.as_view(), Some(constraints.as_view()))?;
+    found.sort_by_key(|member| member.point);
+    assert_eq!(found.iter().map(|member| member.front).collect::<Vec<_>>(), fronts);
+    assert_abs_diff_eq!(found[0].violation, violations[0], epsilon = 1.0e-12);
+    assert_abs_diff_eq!(found[1].violation, violations[1], epsilon = 1.0e-12);
+    Ok(())
+}
+
+#[test]
+fn identical_objectives_share_front_and_nan_is_worst() -> Result<(), OptimizeError> {
+    let objectives = DMatrix::from_row_slice(1, 4, &[2.0, f64::NAN, 2.0, 2.0]);
+    let mut found = rank(objectives.as_view(), None)?;
+    found.sort_by_key(|member| member.point);
+    assert_eq!(found.iter().map(|member| member.front).collect::<Vec<_>>(), vec![0, 1, 0, 0]);
+    assert_eq!(found[0].crowding, f64::INFINITY);
+    assert_abs_diff_eq!(found[1].crowding, 0.0);
+    assert_abs_diff_eq!(found[2].crowding, 0.0);
+    assert_eq!(found[3].crowding, f64::INFINITY);
+    Ok(())
 }
 
 #[property_test]
@@ -106,35 +142,6 @@ fn extreme_tradeoff_spans_do_not_overflow_crowding() -> Result<(), OptimizeError
     assert_eq!(found[0].crowding, f64::INFINITY);
     assert_abs_diff_eq!(found[1].crowding, 2.0, epsilon = 1.0e-12);
     assert_eq!(found[2].crowding, f64::INFINITY);
-    Ok(())
-}
-
-#[rstest]
-#[case::both_feasible([0.0, 0.0], [0, 1])]
-#[case::inferior_objective_feasible([0.1, 0.0], [1, 0])]
-#[case::equally_infeasible([1.0, 1.0], [0, 0])]
-#[case::lower_violation_dominates([2.0, 1.0], [1, 0])]
-fn deb_constraint_dominance_precedes_objective(#[case] violations: [f64; 2], #[case] fronts: [usize; 2]) -> Result<(), OptimizeError> {
-    let objectives = DMatrix::from_row_slice(1, 2, &[0.0, 9.0]);
-    let constraints = DMatrix::from_row_slice(1, 2, &violations);
-    let mut found = rank(objectives.as_view(), Some(constraints.as_view()))?;
-    found.sort_by_key(|member| member.point);
-    assert_eq!(found.iter().map(|member| member.front).collect::<Vec<_>>(), fronts);
-    assert_abs_diff_eq!(found[0].violation, violations[0], epsilon = 1.0e-12);
-    assert_abs_diff_eq!(found[1].violation, violations[1], epsilon = 1.0e-12);
-    Ok(())
-}
-
-#[test]
-fn identical_objectives_share_front_and_nan_is_worst() -> Result<(), OptimizeError> {
-    let objectives = DMatrix::from_row_slice(1, 4, &[2.0, f64::NAN, 2.0, 2.0]);
-    let mut found = rank(objectives.as_view(), None)?;
-    found.sort_by_key(|member| member.point);
-    assert_eq!(found.iter().map(|member| member.front).collect::<Vec<_>>(), vec![0, 1, 0, 0]);
-    assert_eq!(found[0].crowding, f64::INFINITY);
-    assert_abs_diff_eq!(found[1].crowding, 0.0);
-    assert_abs_diff_eq!(found[2].crowding, 0.0);
-    assert_eq!(found[3].crowding, f64::INFINITY);
     Ok(())
 }
 

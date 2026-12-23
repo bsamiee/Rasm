@@ -15,7 +15,11 @@ use typst_syntax::{FileId, RootedPath, VirtualPath, VirtualRoot};
 
 use crate::TypstError;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
+
+pub mod http;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 pub struct Root {
@@ -29,6 +33,8 @@ impl Root {
         Ok(Self { path, directory })
     }
 
+    fn read(&self, path: &VirtualPath) -> FileResult<Bytes> { self.at(path, |directory, relative| directory.read(relative)).map(Bytes::new) }
+
     fn at<T>(&self, path: &VirtualPath, operation: impl FnOnce(&Dir, &Path) -> io::Result<T>) -> FileResult<T> {
         let relative = path.realize(Path::new("."))?;
         operation(&self.directory, &relative).map_err(|error| match error.kind() {
@@ -36,20 +42,27 @@ impl Root {
             _ => FileError::from_io(error, &self.path.path().join(relative)),
         })
     }
-
-    fn read(&self, path: &VirtualPath) -> FileResult<Bytes> { self.at(path, |directory, relative| directory.read(relative)).map(Bytes::new) }
 }
 
 #[derive(Debug, Default)]
 pub struct Files {
     pub root: Option<Root>,
+
     pub overlay: HashMap<FileId, Bytes>,
     pub diagrams: HashMap<FileId, Bytes>,
+
     pub packages: Option<SystemPackages>,
     pub locked: Option<HashSet<PackageSpec>>,
 }
 
 impl Files {
+    pub fn resolve(&self, id: FileId) -> FileResult<Option<PathBuf>> {
+        match self.memory(id) {
+            Some(_) => Ok(None),
+            None => self.rooted(id, |root| root.at(id.vpath(), |directory, relative| directory.canonicalize(relative)).map(|real| Some(root.path.path().join(real)))),
+        }
+    }
+
     fn memory(&self, id: FileId) -> Option<&Bytes> { self.overlay.get(&id).or_else(|| self.diagrams.get(&id)) }
 
     fn rooted<T>(&self, id: FileId, within: impl FnOnce(&Root) -> FileResult<T>) -> FileResult<T> {
@@ -58,13 +71,6 @@ impl Files {
             (VirtualRoot::Project, None, _) => Err(FileError::NotFound(PathBuf::from(id.vpath().get_without_slash()))),
             (VirtualRoot::Package(spec), _, Some(packages)) if self.locked.as_ref().is_none_or(|locked| locked.contains(spec)) => within(&Root::open(packages.obtain(spec)?)?),
             (VirtualRoot::Package(spec), ..) => Err(FileError::Package(PackageError::NotFound(spec.clone()))),
-        }
-    }
-
-    pub fn resolve(&self, id: FileId) -> FileResult<Option<PathBuf>> {
-        match self.memory(id) {
-            Some(_) => Ok(None),
-            None => self.rooted(id, |root| root.at(id.vpath(), |directory, relative| directory.canonicalize(relative)).map(|real| Some(root.path.path().join(real)))),
         }
     }
 }
@@ -110,6 +116,7 @@ pub fn template(packages: &SystemPackages, spec: &PackageSpec) -> Result<(HashMa
             }
         })
     }
+
     let project = |path| RootedPath::new(VirtualRoot::Project, path).intern();
     let instantiated = try bikeshed FileResult<_> {
         let root = Root::open(packages.obtain(spec)?)?;
@@ -125,7 +132,3 @@ pub fn template(packages: &SystemPackages, spec: &PackageSpec) -> Result<(HashMa
     };
     instantiated.map_err(|source| TypstError::Template { spec: spec.clone(), source })
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-pub mod http;

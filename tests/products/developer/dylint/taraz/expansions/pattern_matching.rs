@@ -8,7 +8,13 @@ use itertools::Either::{self, Left, Right};
 #[cfg(not(test))]
 use self::State::{Ready, Stopped, Waiting};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[repr(packed)]
+struct Packed {
+    prefix: u8,
+    value: u32,
+}
 
 #[derive(Clone, Copy, Debug)]
 enum State {
@@ -21,12 +27,6 @@ enum State {
 struct Traced {
     visited: Cell<bool>,
     state: State,
-}
-
-#[repr(packed)]
-struct Packed {
-    prefix: u8,
-    value: u32,
 }
 
 impl Traced {
@@ -95,14 +95,38 @@ fn bindings(value: Either<u8, u8>) -> impl IntoIterator<Item = bool> {
 //~v chained_matches fix ["matches!(value, Left(_)) || matches!(value, Right(1))", "matches!(value, Left(_) | Right(1))"]
 fn borrowed(value: &Either<String, u8>) -> bool { matches!(value, Left(_)) || matches!(value, Right(1)) }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
-#[cfg(not(test))]
-fn main() {
-    let traced = Traced { visited: Cell::new(false), state: Ready(1) };
-    black_box((alternatives(&traced.state, &[Waiting], 0, &traced), effectful([Ready(1), Waiting].into_iter(), &traced), shadowed(&Stopped)));
-    let packed = Packed { prefix: 0, value: 1 };
-    black_box((traced.is_some(), bindings(Left(1)), packed.prefix, packed.value, borrowed(&Left(String::from("reading")))));
+// --- [PATTERN_ASSERTIONS]
+
+#[cfg(test)]
+#[test]
+fn aliased_assertions() {
+    //~vv needless_import_rename
+    //~v needless_import_rename
+    use core::{assert as require, matches as fits};
+
+    let value = Some(black_box(3_u8));
+    //~v assert_matches fix ["require!(fits!(value, Some(_)))", "::core::assert_matches!(value, Some(_))"]
+    require!(fits!(value, Some(_)));
+    //~v assert_matches fix ["require!(fits!(value, Some(count) if count > 1))", "::core::assert_matches!(value, Some(count) if count > 1)"]
+    require!(fits!(value, Some(count) if count > 1));
+}
+
+#[cfg(test)]
+#[test]
+fn constant_assertions() {
+    const fn required(value: Option<u8>) {
+        assert!(value.is_some());
+        assert!(matches!(value, Some(_)));
+    }
+
+    const {
+        required(Some(1));
+        let value = Some(2_u8);
+        assert!(value.is_some());
+        assert!(matches!(value, Some(_)));
+    }
 }
 
 #[cfg(test)]
@@ -121,35 +145,6 @@ fn pattern_assertions() {
 
 #[cfg(test)]
 #[test]
-fn assertion_contracts() {
-    let opaque = black_box(Some(async {}));
-    assert!(opaque.is_some());
-    assert!(matches!(opaque, Some(_)));
-    assert!(matches!(Some(String::from("owned")), None));
-    assert!(matches!(&Some(String::from("borrowed")), None));
-    assert!(matches!(Box::new(1), _ if black_box(false)));
-    let traced = Traced { visited: Cell::new(false), state: State::Ready(1) };
-    assert!(traced.is_some());
-    //~v assert_matches fix ["assert!(matches!(traced.state, State::Ready(1)))", "::core::assert_matches!(traced.state, State::Ready(1))"]
-    assert!(matches!(traced.state, State::Ready(1)));
-}
-
-#[cfg(test)]
-#[test]
-fn aliased_assertions() {
-    //~vv needless_import_rename
-    //~v needless_import_rename
-    use core::{assert as require, matches as fits};
-
-    let value = Some(black_box(3_u8));
-    //~v assert_matches fix ["require!(fits!(value, Some(_)))", "::core::assert_matches!(value, Some(_))"]
-    require!(fits!(value, Some(_)));
-    //~v assert_matches fix ["require!(fits!(value, Some(count) if count > 1))", "::core::assert_matches!(value, Some(count) if count > 1)"]
-    require!(fits!(value, Some(count) if count > 1));
-}
-
-#[cfg(test)]
-#[test]
 fn shadowed_assertions() {
     macro_rules! assert {
         ($condition:expr) => {
@@ -158,26 +153,6 @@ fn shadowed_assertions() {
     }
     let value = Some(black_box(3_u8));
     assert!(matches!(value, Some(_)));
-}
-
-#[cfg(test)]
-#[test]
-fn message_borrows() {
-    let mut value = Some(black_box(3_u8));
-    assert!(value.is_none(), "{:?}", value.take());
-    assert!(matches!(value, None), "{:?}", value.take());
-    assert!(matches!(value, Some(_)), "{value:?}");
-    let alias = &mut value;
-    let alias2 = &mut *alias;
-    assert!(alias2.is_none(), "{alias:?}");
-}
-
-#[cfg(test)]
-#[test]
-fn packed_field() {
-    let packed = Packed { prefix: 0, value: black_box(1) };
-    black_box(packed.prefix);
-    assert!(matches!(packed.value, 1));
 }
 
 #[cfg(test)]
@@ -200,19 +175,40 @@ fn shadowed_option_constructors() {
 
 #[cfg(test)]
 #[test]
-fn constant_assertions() {
-    const fn required(value: Option<u8>) {
-        assert!(value.is_some());
-        assert!(matches!(value, Some(_)));
-    }
-
-    const {
-        required(Some(1));
-        let value = Some(2_u8);
-        assert!(value.is_some());
-        assert!(matches!(value, Some(_)));
-    }
+fn assertion_contracts() {
+    let opaque = black_box(Some(async {}));
+    assert!(opaque.is_some());
+    assert!(matches!(opaque, Some(_)));
+    assert!(matches!(Some(String::from("owned")), None));
+    assert!(matches!(&Some(String::from("borrowed")), None));
+    assert!(matches!(Box::new(1), _ if black_box(false)));
+    let traced = Traced { visited: Cell::new(false), state: State::Ready(1) };
+    assert!(traced.is_some());
+    //~v assert_matches fix ["assert!(matches!(traced.state, State::Ready(1)))", "::core::assert_matches!(traced.state, State::Ready(1))"]
+    assert!(matches!(traced.state, State::Ready(1)));
 }
+
+#[cfg(test)]
+#[test]
+fn message_borrows() {
+    let mut value = Some(black_box(3_u8));
+    assert!(value.is_none(), "{:?}", value.take());
+    assert!(matches!(value, None), "{:?}", value.take());
+    assert!(matches!(value, Some(_)), "{value:?}");
+    let alias = &mut value;
+    let alias2 = &mut *alias;
+    assert!(alias2.is_none(), "{alias:?}");
+}
+
+#[cfg(test)]
+#[test]
+fn packed_field() {
+    let packed = Packed { prefix: 0, value: black_box(1) };
+    black_box(packed.prefix);
+    assert!(matches!(packed.value, 1));
+}
+
+// --- [REFLEXIVITY]
 
 #[test]
 fn reflexive_assertions() {
@@ -230,4 +226,14 @@ fn reflexive_assertions() {
 async fn wrapped_reflexive_assertion() {
     let actual = core::future::ready(black_box(9_u16)).await;
     core::assert_eq!(actual, actual, "received count"); //~ reflexive_assertion
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+#[cfg(not(test))]
+fn main() {
+    let traced = Traced { visited: Cell::new(false), state: Ready(1) };
+    black_box((alternatives(&traced.state, &[Waiting], 0, &traced), effectful([Ready(1), Waiting].into_iter(), &traced), shadowed(&Stopped)));
+    let packed = Packed { prefix: 0, value: 1 };
+    black_box((traced.is_some(), bindings(Left(1)), packed.prefix, packed.value, borrowed(&Left(String::from("reading")))));
 }

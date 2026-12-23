@@ -16,7 +16,12 @@ use crate::navigation::{self, Navigation};
 use crate::objects::{entry, explicit, nested, place, present, references, resolved};
 use crate::{Document, PdfError, Subject};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod placement;
+mod tagging;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub struct Part {
@@ -28,6 +33,7 @@ struct Source<'document> {
     structure: &'document lopdf::Document,
     navigation: Navigation,
     groups: Vec<(ObjectId, Group)>,
+
     pages: Vec<ObjectId>,
     sheets: HashSet<ObjectId>,
 }
@@ -44,6 +50,8 @@ enum Link {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PAGE_SELECTION]
 
 pub fn assemble<I>(parts: I, application: &str) -> Result<Document, PdfError>
 where I: IntoNonEmptyIterator<Item: Borrow<Part>> {
@@ -102,6 +110,8 @@ fn selection(source: &Source<'_>, pages: Option<&NEVec<usize>>) -> Result<Vec<(u
     )
 }
 
+// --- [MERGING]
+
 fn composed<'source>(parts: impl NonEmptyIterator<Item = (&'source Source<'source>, &'source [(usize, ObjectId)])> + Clone, application: &str) -> Result<Document, PdfError> {
     let opens = |assembly: &Assembly, explicit: &[Object]| matches!(explicit, [Object::Reference(page), ..] if assembly.held.contains(page));
     let link = |assembly: &Assembly, dests: &BTreeMap<Vec<u8>, Vec<Object>>, annotation: &Dictionary| -> Result<Link, lopdf::Error> {
@@ -151,6 +161,7 @@ fn composed<'source>(parts: impl NonEmptyIterator<Item = (&'source Source<'sourc
             }
         }
     };
+
     let mut merged = lopdf::Document::with_version(parts.clone().map(|(source, _)| source.structure.version.as_str()).max());
     let placed = parts.clone().map(|(source, chosen)| placement::append(source, &mut merged, chosen)).collect::<Result<NEVec<_>, _>>()?;
     let roots = placed.nonempty_iter().map(|placement| placement.trailer.get(ROOT).and_then(Object::as_reference)).collect::<Result<NEVec<_>, _>>()?;
@@ -162,6 +173,7 @@ fn composed<'source>(parts: impl NonEmptyIterator<Item = (&'source Source<'sourc
     let kids = pages.iter().copied().map(Object::Reference).collect::<Vec<_>>();
     let count = i64::try_from(kids.len()).map_err(lopdf::Error::from)?;
     assembly.structure.set_object(page_tree, dictionary! { TYPE => Object::Name(PAGES.to_vec()), KIDS => kids, COUNT => count });
+
     let mut others = BTreeMap::<_, BTreeMap<_, _>>::new();
     let retain = |target: &mut BTreeMap<_, _>, leaves: Vec<(_, &Object)>| {
         leaves.into_iter().rev().for_each(|(key, value)| {
@@ -190,6 +202,7 @@ fn composed<'source>(parts: impl NonEmptyIterator<Item = (&'source Source<'sourc
         })
         .collect::<Result<Vec<_>, _>>()?;
     iter::zip(&placed, &destinations).try_for_each(|(placement, dests)| placement.originals.iter().try_for_each(|&page| linked(&mut assembly, page, dests)))?;
+
     let widgets = assembly.held.iter().map(|&page| annotations(&assembly, page)).flatten_ok().collect::<Result<HashSet<_>, _>>()?;
     let mut interactive = None;
     let mut roots_of_fields = Vec::new();
@@ -223,8 +236,10 @@ fn composed<'source>(parts: impl NonEmptyIterator<Item = (&'source Source<'sourc
         ]));
         form
     });
+
     let structure_root = assembly.structure.try_new_object_id()?;
     let tree = tagging::merge(&mut assembly, catalogs.as_ref(), placed.as_ref(), structure_root)?;
+
     let dests = destinations.into_iter().rev().flatten().filter(|(_, target)| opens(&assembly, target)).map(|(name, target)| (name, Object::Array(target))).collect::<BTreeMap<_, _>>();
     let names = iter::once((DESTS.to_vec(), dests))
         .chain(others)
@@ -257,6 +272,7 @@ fn composed<'source>(parts: impl NonEmptyIterator<Item = (&'source Source<'sourc
     assembly.structure.objects.extend(iter::once((*roots.first(), Object::Dictionary(catalog))).chain(tree.map(|tree| (structure_root, Object::Dictionary(tree)))));
     assembly.structure.trailer = placed.first().trailer.clone();
     assembly.structure.prune_objects();
+
     let mut bindings = assembly
         .structure
         .objects
@@ -270,6 +286,7 @@ fn composed<'source>(parts: impl NonEmptyIterator<Item = (&'source Source<'sourc
     bindings.into_iter().try_for_each(|(id, node)| {
         node.get_deref(NAME, &assembly.structure).and_then(decode_text_string).map(|name| registered.push((id, Group { name: name.into(), print: Visibility::Visible, view: Visibility::Visible })))
     })?;
+
     navigation::write(&mut assembly.structure, &pages, &navigation::assembled(parts.into_iter().map(|(source, chosen)| (&source.navigation, chosen.iter().map(|&(index, _)| index)))))?;
     NEVec::try_from_vec(registered).map(|registered| layers::apply(&mut assembly.structure, registered.as_ref(), application)).transpose()?;
     Document::from_structure(assembly.structure)
@@ -298,8 +315,3 @@ fn retained(assembly: &mut Assembly, root: ObjectId, widgets: &HashSet<ObjectId>
         }
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-mod placement;
-mod tagging;

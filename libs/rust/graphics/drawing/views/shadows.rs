@@ -43,6 +43,7 @@ pub fn shadows(view: &View, sun: UnitVector3<f64>, token: Option<&CancelToken>) 
                 Isometry3::from_parts(Translation3::from(Vector3::from(sphere.center()) + sun.scale(radius)), UnitQuaternion::face_towards(&sun, &Vector3::ith(sun.iamin(), 1.0))).inverse(),
                 Projection::Parallel { volume: Orthographic3::new(-radius, radius, -radius, radius, 0.0, 2.0 * radius), .. },
             )?;
+
             let seams = split_sources(scene, reach);
             let (sunward, viewed) = join(
                 || surfaces(view, &light, None, seams, token, |Face { body, source, region, .. }, _, facet| ((body, source, facet), region)),
@@ -50,6 +51,7 @@ pub fn shadows(view: &View, sun: UnitVector3<f64>, token: Option<&CancelToken>) 
             );
             let (lit, receivers) =
                 sunward.map_or_else(Validated::Fail, Validated::Good).map2(viewed.map_or_else(Validated::Fail, Validated::Good), |lit: HashMap<_, _>, receivers: Vec<_>| (lit, receivers)).ok()?;
+
             let shaded = receivers
                 .into_par_iter()
                 .filter_map(|(Face { body, source, normal, region }, anchor, facet)| {
@@ -87,6 +89,28 @@ where
     }
 }
 
+fn project_region(
+    frame: &Frame,
+    light: &Frame,
+    (anchor, normal): (Point3<f64>, UnitVector3<f64>),
+    (direction, incidence): (Vector4<f64>, f64),
+    sunlit: &Region,
+    tolerance: StrictlyPositiveFinite,
+) -> Result<Region, LineworkError> {
+    let mut clipped = ClipRings::default();
+    let mut path = BezPath::new();
+    let project = |point| {
+        let near = light.near(point);
+        frame.clip(&near) * incidence - direction * normal.dot(&(near - anchor))
+    };
+    sunlit.contours.iter().try_for_each(|contour| {
+        clipped.append(frame, Clip::Volume, &mut path, |ring| {
+            flatten(&contour.path, tolerance.get(), |element| ring.extend(element.end_point().map(project)));
+        })
+    })?;
+    Region::new(path, FillRule::NonZero, tolerance)
+}
+
 fn split_sources(scene: &Scene, reach: f64) -> &HashSet<(usize, Source)> {
     scene.seams.get_or_init(|| {
         scene
@@ -109,26 +133,4 @@ fn noncoplanar(members: &[Triangle], reach: f64) -> bool {
     members.iter().max_by(|left, right| left.area().total_cmp(&right.area())).is_some_and(|reference| {
         reference.robust_scaled_normal().try_normalize().is_some_and(|normal| members.iter().flat_map(Triangle::vertices).any(|&vertex| normal.dot(vertex - reference.a).abs() > reach))
     })
-}
-
-fn project_region(
-    frame: &Frame,
-    light: &Frame,
-    (anchor, normal): (Point3<f64>, UnitVector3<f64>),
-    (direction, incidence): (Vector4<f64>, f64),
-    sunlit: &Region,
-    tolerance: StrictlyPositiveFinite,
-) -> Result<Region, LineworkError> {
-    let mut clipped = ClipRings::default();
-    let mut path = BezPath::new();
-    let project = |point| {
-        let near = light.near(point);
-        frame.clip(&near) * incidence - direction * normal.dot(&(near - anchor))
-    };
-    sunlit.contours.iter().try_for_each(|contour| {
-        clipped.append(frame, Clip::Volume, &mut path, |ring| {
-            flatten(&contour.path, tolerance.get(), |element| ring.extend(element.end_point().map(project)));
-        })
-    })?;
-    Region::new(path, FillRule::NonZero, tolerance)
 }

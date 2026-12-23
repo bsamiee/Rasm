@@ -18,7 +18,7 @@ use crate::{Composed, Header, IfcError, Import, Layer, Model, Node, Path, Value}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [OVERLAYS]
+// --- [LAYER_CONSTRUCTION]
 
 pub fn overlay<I>(model: &Model, header: Header, schemas: &IndexMap<Box<str>, Schema>, imports: Vec<Import>, nodes: I) -> Result<Layer, NEVec<IfcError>>
 where I: IntoIterator<Item = Node<Value>> {
@@ -74,6 +74,7 @@ pub fn merge(header: Header, base: &Layer, left: &Layer, right: &Layer) -> Resul
         })
         .collect::<Validated<Vec<_>, _>>()
         .ok()?;
+
     Ok(Layer {
         header,
         imports: iter::chain(&left.imports, &right.imports).unique_by(|import| &import.uri).cloned().collect(),
@@ -111,6 +112,7 @@ pub fn diff(before: &Layer, after: &Layer) -> Layer {
         })
         .filter(|node| !(node.children.is_empty() && node.inherits.is_empty() && node.attributes.is_empty()))
         .collect::<Vec<_>>();
+
     let revised_schemas = after.schemas.iter().map(|(id, schema)| (&**id, schema)).collect::<IndexMap<_, _>>();
     let restated = after.schemas.iter().filter(|&(id, schema)| before.schemas.get(id) != Some(schema)).map(|(id, _)| &**id);
     Layer {
@@ -136,6 +138,7 @@ pub fn effective_diff(before: &Model, after: &Model) -> Vec<Node<Value>> {
             }
         }
     }
+
     let mut pending = paired(Some(&before.heads), Some(&after.heads))
         .filter(|&(_, [left, right])| !left.zip(right).is_some_and(|(left, right)| Arc::ptr_eq(left, right)))
         .map(|(head, nodes)| (Path(NEVec::new(head.clone())), nodes))
@@ -159,7 +162,16 @@ pub fn effective_diff(before: &Model, after: &Model) -> Vec<Node<Value>> {
     .collect()
 }
 
-// --- [SHARED]
+// --- [NODE_MAPS]
+
+fn borrowed(layer: &Layer) -> IndexMap<&Path, Cow<'_, Node>> {
+    let mut flattened = IndexMap::<&Path, Cow<'_, Node>>::new();
+    layer.data.iter().for_each(|node| match flattened.entry(&node.path) {
+        Entry::Occupied(mut entry) => entry.get_mut().to_mut().apply(node.clone()),
+        Entry::Vacant(entry) => drop(entry.insert(Cow::Borrowed(node))),
+    });
+    flattened
+}
 
 fn paired<'map, K, T>(first: Option<&'map IndexMap<K, T>>, second: Option<&'map IndexMap<K, T>>) -> impl Iterator<Item = (&'map K, [Option<&'map T>; 2])>
 where K: Hash + Eq {
@@ -170,14 +182,7 @@ where K: Hash + Eq {
         .chain(second.into_iter().flatten().filter(move |&(key, _)| first.is_none_or(|other| !other.contains_key(key))).map(|(key, value)| (key, [None, Some(value)])))
 }
 
-fn borrowed(layer: &Layer) -> IndexMap<&Path, Cow<'_, Node>> {
-    let mut flattened = IndexMap::<&Path, Cow<'_, Node>>::new();
-    layer.data.iter().for_each(|node| match flattened.entry(&node.path) {
-        Entry::Occupied(mut entry) => entry.get_mut().to_mut().apply(node.clone()),
-        Entry::Vacant(entry) => drop(entry.insert(Cow::Borrowed(node))),
-    });
-    flattened
-}
+// --- [SCHEMAS]
 
 fn reachable<'held, V>(schemas: &IndexMap<&'held str, &'held Schema>, data: &'held [Node<V>], restated: impl IntoIterator<Item = &'held str>) -> IndexMap<Box<str>, Schema> {
     let written = data.iter().flat_map(|node| node.attributes.iter().filter_map(|(id, value)| value.is_some().then_some(&**id)));

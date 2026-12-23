@@ -24,6 +24,8 @@ use super::{OutputError, theme};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [OPTIONS]
+
 #[derive(Clone, Copy, ValueEnum)]
 enum Format {
     #[value(help = "Table sized to the terminal, paged when taller")]
@@ -47,8 +49,6 @@ enum Paging {
     Never,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Args)]
 #[group(skip)]
 #[command(next_help_heading = "Output")]
@@ -58,6 +58,8 @@ pub(super) struct Options {
     #[arg(long, global = true, value_name = "WHEN", value_enum, default_value_t, help = "Page the grid on a terminal through the in-process pager")]
     paging: Paging,
 }
+
+// --- [SINKS]
 
 enum Header {
     Pending,
@@ -70,8 +72,6 @@ enum Sink<W: io::Write> {
     Grid { table: Box<Table>, columns: Columns },
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 impl<W: io::Write> Sink<W> {
     fn start(&mut self) -> io::Result<()> {
         match self {
@@ -80,11 +80,25 @@ impl<W: io::Write> Sink<W> {
         }
     }
 
-    fn flush(&mut self) -> io::Result<()> {
-        match self {
-            Self::Csv { writer, .. } => writer.flush(),
-            Self::Json { output, .. } => output.flush(),
-            Self::Grid { .. } => Ok(()),
+    fn accept<R, E>(&mut self, row: usize, item: Result<R, E>, failures: &mut Vec<E>) -> Result<(), OutputError>
+    where
+        R: Serialize,
+        E: From<OutputError>,
+    {
+        let recorded = match item {
+            Ok(value) => self.record(row, &value),
+            Err(error) => {
+                failures.push(error);
+                Ok(())
+            }
+        };
+        match recorded {
+            Err(error @ OutputError::Write { .. }) => Err(error),
+            Err(error @ (OutputError::Encode { .. } | OutputError::Column { .. } | OutputError::Pager(_) | OutputError::Prompt(_) | OutputError::Worker(_))) => {
+                failures.push(E::from(error));
+                Ok(())
+            }
+            Ok(()) => Ok(()),
         }
     }
 
@@ -123,6 +137,14 @@ impl<W: io::Write> Sink<W> {
         }
     }
 
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Csv { writer, .. } => writer.flush(),
+            Self::Json { output, .. } => output.flush(),
+            Self::Grid { .. } => Ok(()),
+        }
+    }
+
     fn finish(self, paging: Paging, terminal: bool, stopped: bool, header: &Style) -> Result<(), OutputError> {
         match self {
             mut sink @ (Self::Json { array: None, .. } | Self::Csv { .. }) => sink.flush().map_err(OutputError::from),
@@ -136,28 +158,57 @@ impl<W: io::Write> Sink<W> {
             }
         }
     }
+}
 
-    fn accept<R, E>(&mut self, row: usize, item: Result<R, E>, failures: &mut Vec<E>) -> Result<(), OutputError>
-    where
-        R: Serialize,
-        E: From<OutputError>,
-    {
-        let recorded = match item {
-            Ok(value) => self.record(row, &value),
-            Err(error) => {
-                failures.push(error);
-                Ok(())
-            }
-        };
-        match recorded {
-            Err(error @ OutputError::Write { .. }) => Err(error),
-            Err(error @ (OutputError::Encode { .. } | OutputError::Column { .. } | OutputError::Pager(_) | OutputError::Prompt(_) | OutputError::Worker(_))) => {
-                failures.push(E::from(error));
-                Ok(())
-            }
-            Ok(()) => Ok(()),
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(super) fn written<R, E, S, F>(Options { format, paging }: Options, header: Style, progress: IndicatifWriter<writer::Stdout>, mut items: TakeUntil<S, F>) -> Result<ExitCode, NEVec<E>>
+where
+    R: Serialize,
+    E: From<OutputError>,
+    S: Stream<Item = Result<R, E>> + Unpin,
+    F: Future + Unpin,
+{
+    let stdout = io::stdout();
+    let terminal = stdout.is_terminal();
+    let header = match AutoStream::choice(&stdout) {
+        ColorChoice::Never => Style::new(),
+        ColorChoice::Auto | ColorChoice::AlwaysAnsi | ColorChoice::Always => header,
+    };
+    let (stdout, default) = if terminal { (EitherWriter::A(progress), Format::Grid) } else { (EitherWriter::B(stdout), Format::Jsonl) };
+
+    let mut sink = match format.unwrap_or(default) {
+        Format::Grid => {
+            let mut table = Box::new(Table::new());
+            table.load_style(presets::UTF8_FULL_CONDENSED).set_content_arrangement(ContentArrangement::Dynamic).enforce_styling();
+            Sink::Grid { table, columns: Columns::default() }
         }
-    }
+        Format::Csv => Sink::Csv { writer: Box::new(csv::WriterBuilder::new().has_headers(false).from_writer(stdout)), columns: Columns::default(), header: Header::Pending },
+        Format::Json => Sink::Json { output: stdout, array: Some((PrettyFormatter::new(), true)), scratch: Vec::new() },
+        Format::Jsonl => Sink::Json { output: stdout, array: None, scratch: Vec::new() },
+    };
+
+    let mut failures = Vec::new();
+    let mut numbered = items.by_ref().enumerate();
+    let flow = sink.start().map_err(OutputError::from).and_then(|()| {
+        executor::block_on(
+            stream::poll_fn(|context| match numbered.poll_next_unpin(context) {
+                Poll::Ready(Some((row, item))) => Poll::Ready(Some(sink.accept(row, item, &mut failures))),
+                Poll::Ready(None) => Poll::Ready(None),
+                Poll::Pending => {
+                    sink.flush().map_err(OutputError::from)?;
+                    Poll::Pending
+                }
+            })
+            .try_collect::<()>(),
+        )
+    });
+
+    let stopped = items.take_result().is_some();
+    drop(items);
+    let ended = flow.and_then(|()| sink.finish(paging, terminal, stopped, &header));
+    failures.extend(ended.err().filter(|error| !matches!(error, OutputError::Write { source } if source.kind() == io::ErrorKind::BrokenPipe)).map(E::from));
+    NEVec::try_from_vec(failures).map_or(Ok(if stopped { ExitCode::TempFail } else { ExitCode::Ok }), Err)
 }
 
 fn render_grid(table: &Table, paging: Paging, available: bool) -> Result<(), OutputError> {
@@ -174,50 +225,4 @@ fn render_grid(table: &Table, paging: Paging, available: bool) -> Result<(), Out
             table.lines().try_for_each(|line| writeln!(output, "{line}")).map_err(OutputError::from)
         }
     }
-}
-
-pub(super) fn written<R, E, S, F>(Options { format, paging }: Options, header: Style, progress: IndicatifWriter<writer::Stdout>, mut items: TakeUntil<S, F>) -> Result<ExitCode, NEVec<E>>
-where
-    R: Serialize,
-    E: From<OutputError>,
-    S: Stream<Item = Result<R, E>> + Unpin,
-    F: Future + Unpin,
-{
-    let stdout = io::stdout();
-    let terminal = stdout.is_terminal();
-    let header = match AutoStream::choice(&stdout) {
-        ColorChoice::Never => Style::new(),
-        ColorChoice::Auto | ColorChoice::AlwaysAnsi | ColorChoice::Always => header,
-    };
-    let (stdout, default) = if terminal { (EitherWriter::A(progress), Format::Grid) } else { (EitherWriter::B(stdout), Format::Jsonl) };
-    let mut sink = match format.unwrap_or(default) {
-        Format::Grid => {
-            let mut table = Box::new(Table::new());
-            table.load_style(presets::UTF8_FULL_CONDENSED).set_content_arrangement(ContentArrangement::Dynamic).enforce_styling();
-            Sink::Grid { table, columns: Columns::default() }
-        }
-        Format::Csv => Sink::Csv { writer: Box::new(csv::WriterBuilder::new().has_headers(false).from_writer(stdout)), columns: Columns::default(), header: Header::Pending },
-        Format::Json => Sink::Json { output: stdout, array: Some((PrettyFormatter::new(), true)), scratch: Vec::new() },
-        Format::Jsonl => Sink::Json { output: stdout, array: None, scratch: Vec::new() },
-    };
-    let mut failures = Vec::new();
-    let mut numbered = items.by_ref().enumerate();
-    let flow = sink.start().map_err(OutputError::from).and_then(|()| {
-        executor::block_on(
-            stream::poll_fn(|context| match numbered.poll_next_unpin(context) {
-                Poll::Ready(Some((row, item))) => Poll::Ready(Some(sink.accept(row, item, &mut failures))),
-                Poll::Ready(None) => Poll::Ready(None),
-                Poll::Pending => {
-                    sink.flush().map_err(OutputError::from)?;
-                    Poll::Pending
-                }
-            })
-            .try_collect::<()>(),
-        )
-    });
-    let stopped = items.take_result().is_some();
-    drop(items);
-    let ended = flow.and_then(|()| sink.finish(paging, terminal, stopped, &header));
-    failures.extend(ended.err().filter(|error| !matches!(error, OutputError::Write { source } if source.kind() == io::ErrorKind::BrokenPipe)).map(E::from));
-    NEVec::try_from_vec(failures).map_or(Ok(if stopped { ExitCode::TempFail } else { ExitCode::Ok }), Err)
 }

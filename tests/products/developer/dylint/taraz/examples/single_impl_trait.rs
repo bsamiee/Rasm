@@ -6,9 +6,15 @@ use std::sync::Arc;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [CONTRACTS]
+
 //~v single_impl_trait
-pub(crate) trait Store: Send + Sync {
-    fn get(&self, key: u32) -> Option<u32>;
+trait Adjusted {
+    fn adjusted(&self, value: u32) -> u32;
+}
+
+trait Callback {
+    fn call(&self, key: u32) -> u32;
 }
 
 //~v single_impl_trait
@@ -18,21 +24,27 @@ trait Clock {
     fn ticks(&self) -> impl Iterator<Item = u64>;
 }
 
-trait Render {
-    fn render(&self) -> String;
+trait Doubled {
+    const SCALE: u32;
+
+    fn doubled(self) -> Self;
 }
 
-trait Callback {
-    fn call(&self, key: u32) -> u32;
+//~v single_impl_trait
+trait Handler {
+    fn handle(&self, key: u32) -> u32;
 }
 
-impl<F> Callback for F
-where F: Fn(u32) -> u32
-{
-    fn call(&self, key: u32) -> u32 { self(key) }
+//~v single_impl_trait
+trait Lookup {
+    fn lookup(&self, key: u32) -> Option<u32>;
 }
 
 trait Marker {}
+
+trait Render {
+    fn render(&self) -> String;
+}
 
 //~v single_impl_trait
 trait Shape {
@@ -41,19 +53,16 @@ trait Shape {
     fn shape(&self) -> Self::Output;
 }
 
-//~v single_impl_trait
-trait Lookup {
-    fn lookup(&self, key: u32) -> Option<u32>;
-}
-
 trait Sink {
     fn put(&self, value: u32) -> u32;
 }
 
 //~v single_impl_trait
-trait Adjusted {
-    fn adjusted(&self, value: u32) -> u32;
+pub(crate) trait Store: Send + Sync {
+    fn get(&self, key: u32) -> Option<u32>;
 }
+
+// --- [IMPLEMENTATIONS]
 
 impl<F> Adjusted for F
 where F: Fn(u32) -> u32
@@ -61,10 +70,16 @@ where F: Fn(u32) -> u32
     fn adjusted(&self, value: u32) -> u32 { self(value).strict_add(1) }
 }
 
-trait Doubled {
-    const SCALE: u32;
+impl<F> Callback for F
+where F: Fn(u32) -> u32
+{
+    fn call(&self, key: u32) -> u32 { self(key) }
+}
 
-    fn doubled(self) -> Self;
+impl<F> Handler for F
+where F: Fn(u32) -> u32
+{
+    fn handle(&self, key: u32) -> u32 { self(key) }
 }
 
 impl Doubled for u32 {
@@ -73,16 +88,19 @@ impl Doubled for u32 {
     fn doubled(self) -> Self { self.strict_mul(Self::SCALE) }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
+#[derive(Debug)]
+struct Banner;
 
-#[derive(Debug, Default)]
-struct Memory(BTreeMap<u32, u32>);
-
-impl Store for Memory {
-    fn get(&self, key: u32) -> Option<u32> { self.0.get(&key).copied() }
+impl Render for Banner {
+    fn render(&self) -> String { "banner".to_owned() }
 }
 
-impl Marker for Memory {}
+#[derive(Debug)]
+struct Borrowed<'map>(&'map BTreeMap<u32, u32>);
+
+impl Lookup for Borrowed<'_> {
+    fn lookup(&self, key: u32) -> Option<u32> { self.0.get(&key).copied() }
+}
 
 #[derive(Debug)]
 struct Fixed(u64);
@@ -94,20 +112,6 @@ impl Clock for Fixed {
 }
 
 #[derive(Debug)]
-struct Page;
-
-impl Render for Page {
-    fn render(&self) -> String { String::from("page") }
-}
-
-#[derive(Debug)]
-struct Banner;
-
-impl Render for Banner {
-    fn render(&self) -> String { "banner".to_owned() }
-}
-
-#[derive(Debug)]
 struct Grid;
 
 impl Shape for Grid {
@@ -116,11 +120,20 @@ impl Shape for Grid {
     fn shape(&self) -> Self::Output { [1, 2] }
 }
 
-#[derive(Debug)]
-struct Borrowed<'map>(&'map BTreeMap<u32, u32>);
+#[derive(Debug, Default)]
+struct Memory(BTreeMap<u32, u32>);
 
-impl Lookup for Borrowed<'_> {
-    fn lookup(&self, key: u32) -> Option<u32> { self.0.get(&key).copied() }
+impl Marker for Memory {}
+
+impl Store for Memory {
+    fn get(&self, key: u32) -> Option<u32> { self.0.get(&key).copied() }
+}
+
+#[derive(Debug)]
+struct Page;
+
+impl Render for Page {
+    fn render(&self) -> String { String::from("page") }
 }
 
 struct Relay<F>(F);
@@ -137,7 +150,7 @@ struct Service {
     on_change: Box<dyn Callback>,
 }
 
-// --- [MACROS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 macro_rules! sink {
     ($relay:expr) => {{
@@ -146,12 +159,7 @@ macro_rules! sink {
     }};
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn tick_twice<C>(clock: &C) -> u64
-where C: Clock {
-    clock.tick().strict_add(clock.ticks().sum())
-}
+fn first(lookup: &dyn Lookup) -> Option<u32> { lookup.lookup(0) }
 
 const fn marked<M>(value: &M) -> &M
 where M: Marker {
@@ -163,11 +171,21 @@ where S: Shape {
     value.shape()
 }
 
-fn first(lookup: &dyn Lookup) -> Option<u32> { lookup.lookup(0) }
+fn ran() -> u32 { run(&|key: u32| key.strict_add(1)) }
+
+fn run<H>(handler: &H) -> u32
+where H: Handler {
+    handler.handle(1)
+}
 
 fn service() -> Service { Service { store: Arc::new(Memory::default()), views: vec![Box::new(Page), Box::new(Banner)], on_change: Box::new(|key: u32| key.strict_add(1)) } }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+fn tick_twice<C>(clock: &C) -> u64
+where C: Clock {
+    clock.tick().strict_add(clock.ticks().sum())
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let built = service();
@@ -183,21 +201,3 @@ fn main() {
         (|value: u32| value).adjusted(3),
     ));
 }
-
-//~v single_impl_trait
-trait Handler {
-    fn handle(&self, key: u32) -> u32;
-}
-
-impl<F> Handler for F
-where F: Fn(u32) -> u32
-{
-    fn handle(&self, key: u32) -> u32 { self(key) }
-}
-
-fn run<H>(handler: &H) -> u32
-where H: Handler {
-    handler.handle(1)
-}
-
-fn ran() -> u32 { run(&|key: u32| key.strict_add(1)) }

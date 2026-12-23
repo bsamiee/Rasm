@@ -14,7 +14,7 @@ use crate::bodies::constructed;
 use crate::places::{accessed_field, pattern_fields};
 use crate::types::signature;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 pub(crate) struct Reach<'tcx> {
     tcx: TyCtxt<'tcx>,
@@ -65,11 +65,6 @@ impl<'tcx> Visitor<'tcx> for Reach<'tcx> {
         reached
     }
 
-    fn visit_path(&mut self, path: &Path<'tcx>, _: HirId) -> Self::Result {
-        path.segments.iter().map(|segment| segment.res).chain([path.res]).filter_map(MaybeDef::opt_def_id).try_for_each(|item| self.read(item))?;
-        intravisit::walk_path(self, path)
-    }
-
     fn visit_expr(&mut self, ex: &'tcx Expr<'tcx>) -> Self::Result {
         let typeck = self.typeck;
         let items = match ex.kind {
@@ -84,5 +79,10 @@ impl<'tcx> Visitor<'tcx> for Reach<'tcx> {
     fn visit_pat(&mut self, p: &'tcx Pat<'tcx>) -> Self::Result {
         pattern_fields(self.typeck, p).try_for_each(|(field, _)| self.read(field))?;
         intravisit::walk_pat(self, p)
+    }
+
+    fn visit_path(&mut self, path: &Path<'tcx>, _: HirId) -> Self::Result {
+        path.segments.iter().map(|segment| segment.res).chain([path.res]).filter_map(MaybeDef::opt_def_id).try_for_each(|item| self.read(item))?;
+        intravisit::walk_path(self, path)
     }
 }

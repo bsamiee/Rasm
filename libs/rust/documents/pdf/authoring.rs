@@ -35,7 +35,14 @@ use crate::layers::{self, Group};
 use crate::navigation::{self, Navigation};
 use crate::{Document, PdfError, Refusal, Subject, measurement, metadata};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod content;
+mod rasters;
+pub mod standards;
+mod tagging;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -43,15 +50,19 @@ pub struct Options {
     pub metadata: Metadata,
     pub created: ZonedDateTime,
     pub standards: Standards = Standards { .. },
+
     pub navigation: Navigation = Navigation { .. },
     pub measurement_unit: Units = Units::meter,
     pub attachments: Vec<EmbeddedFile> = Vec::new(),
+
     pub fonts: Arc<Database>,
     pub resolution: Option<Resolution> = None,
     pub tolerance: StrictlyPositiveFinite,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PAGES]
 
 pub fn author<I>(pages: I, options: &Options) -> Result<Document, PdfError>
 where I: IntoNonEmptyIterator<Item: Borrow<Page>> {
@@ -76,6 +87,7 @@ where I: IntoNonEmptyIterator<Item: Borrow<Page>> {
             sized.map3(paper, linked, |layout, paper, links| (page, scale, layout, paper, links))
         })
         .collect::<Vec<_>>();
+
     let mut document = opened(settings, options)?;
     let mut drawing = Drawing::new(options);
     let (groups, parts) = prepared
@@ -111,6 +123,7 @@ where I: IntoNonEmptyIterator<Item: Borrow<Page>> {
         .collect::<Validated<(Vec<_>, Vec<_>), _>>()
         .ok()
         .map_err(|errors| PdfError::Refused(errors.into_nonempty_iter().flat_map(convert::identity).collect()))?;
+
     document.set_tag_tree(TagTree::from(parts));
     closed(document, sheets, &groups, options)
 }
@@ -146,6 +159,12 @@ pub fn scan(tiff: &[u8], options: &Options) -> Result<Document, PdfError> {
     closed(document, [], &[], options)
 }
 
+pub(crate) fn extent(size: Size) -> Result<geom::Size, PdfError> { geom::Size::from_wh(size.width.cast::<f32>(), size.height.cast::<f32>()).ok_or(PdfError::Area(size.to_rect())) }
+
+fn dimensioned(size: geom::Size) -> PageSettings { PageSettings::new(size).with_trim_box(geom::Rect::from_xywh(0.0, 0.0, size.width(), size.height())) }
+
+// --- [DOCUMENT]
+
 fn opened(settings: SerializeSettings, options: &Options) -> Result<krilla::Document, PdfError> {
     let zoned = options.created.with_time_zone(TimeZone::UTC);
     let created = DateTime::new(zoned.year().checked_cast::<u16>().ok_or_else(|| PdfError::Year(zoned.year()))?)
@@ -170,6 +189,7 @@ fn closed<'page>(authored: krilla::Document, sheets: impl IntoIterator<Item = &'
     let mut structure = lopdf::Document::load_mem(&authored.finish()?)?;
     let identifiers = structure.page_iter().collect::<Vec<_>>();
     standards::close(&mut structure, &options.standards)?;
+
     groups.iter().any(|layers| !layers.is_empty()).then(|| layers::bind(&mut structure, &identifiers, groups, &options.application)).transpose()?;
     measurement::write(&mut structure, &identifiers, sheets.clone(), options.measurement_unit)?;
     navigation::write(&mut structure, &identifiers, &options.navigation)?;
@@ -179,6 +199,7 @@ fn closed<'page>(authored: krilla::Document, sheets: impl IntoIterator<Item = &'
             .transpose()
             .map(|_| ())
     })?;
+
     let document = Document::from_structure(structure)?;
     match &options.standards.press {
         None => Ok(document),
@@ -188,14 +209,3 @@ fn closed<'page>(authored: krilla::Document, sheets: impl IntoIterator<Item = &'
         }
     }
 }
-
-fn dimensioned(size: geom::Size) -> PageSettings { PageSettings::new(size).with_trim_box(geom::Rect::from_xywh(0.0, 0.0, size.width(), size.height())) }
-
-pub(crate) fn extent(size: Size) -> Result<geom::Size, PdfError> { geom::Size::from_wh(size.width.cast::<f32>(), size.height.cast::<f32>()).ok_or(PdfError::Area(size.to_rect())) }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-mod content;
-mod rasters;
-pub mod standards;
-mod tagging;

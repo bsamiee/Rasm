@@ -16,6 +16,8 @@ pub(super) fn measurements(resources: &[ResourceMetrics]) -> impl Iterator<Item 
 
 fn labels<T>(sum: &Sum<T>) -> BTreeSet<BTreeMap<&str, Cow<'_, str>>> { sum.data_points().map(|point| point.attributes().map(|attr| (attr.key.as_str(), attr.value.as_str())).collect()).collect() }
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 #[test]
 fn process_metrics_export_operating_system_observations_for_self_only() -> Result<(), Failure> {
     let exporter = InMemoryMetricExporter::default();
@@ -26,6 +28,7 @@ fn process_metrics_export_operating_system_observations_for_self_only() -> Resul
     provider.force_flush()?;
     let metrics = exporter.get_finished_metrics()?;
     let observed = measurements(&metrics).map(|metric| (metric.name(), metric)).collect::<BTreeMap<_, _>>();
+
     let expected = BTreeMap::from([
         ("process.memory.usage", "By"),
         ("process.memory.virtual", "By"),
@@ -47,6 +50,7 @@ fn process_metrics_export_operating_system_observations_for_self_only() -> Resul
         Some(AggregatedMetrics::I64(MetricData::Sum(sum))) => Ok(sum),
         _ => Err(Location::caller()),
     };
+
     let rss_sum = signed_sum("process.memory.usage")?;
     let own_rss = *held.get(&pid).ok_or(Location::caller())?;
     assert_eq!(held.keys().copied().collect::<Vec<_>>(), [pid]);
@@ -65,6 +69,7 @@ fn process_metrics_export_operating_system_observations_for_self_only() -> Resul
     };
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     assert!(thread_count >= 1, "live process must have at least one thread, observed {thread_count}");
+
     let disk_sum = match metric("process.disk.io") {
         Some(AggregatedMetrics::U64(MetricData::Sum(sum))) => Ok(sum),
         _ => Err(Location::caller()),
@@ -79,12 +84,14 @@ fn process_metrics_export_operating_system_observations_for_self_only() -> Resul
     assert!(cpu_sum.data_points().all(|point| point.value().is_finite() && point.value() >= 0.0), "CPU time must be finite and nonnegative");
     #[cfg(unix)]
     assert_eq!(labels(cpu_sum), series("cpu.mode", ["user", "system"]));
+
     let gauge = match metric("process.uptime") {
         Some(AggregatedMetrics::F64(MetricData::Gauge(gauge))) => Ok(gauge),
         _ => Err(Location::caller()),
     }?;
     assert_eq!(gauge.data_points().map(|point| point.attributes().collect::<Vec<_>>()).collect::<Vec<_>>(), [vec![&process]]);
     assert!(gauge.data_points().all(|point| point.value().is_finite() && point.value() >= 0.0), "uptime must be finite and nonnegative");
+
     provider.shutdown()?;
     Ok(())
 }

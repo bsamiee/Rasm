@@ -26,6 +26,8 @@ fn settled<'id, N, E>(mut propagation: Propagation<'_, 'id, N, E>, mut ready: Ve
     (ran, propagation.dirty().map(NodeIndex::index).collect(), propagation.outstanding().map(|(node, outcome)| (node.index(), outcome)).collect())
 }
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 #[test]
 fn reach_slices_forward_and_backward_subgraphs_and_refuses_missing_nodes() -> Result<(), Failure> {
     let graph = from_parts(["root", "left", "right", "leaf", "isolated"], [(0, 1, ()), (0, 2, ()), (1, 3, ())]);

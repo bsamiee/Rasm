@@ -13,7 +13,7 @@ use rstest::rstest;
 use crate::errors::Failure;
 use crate::fixtures::{cmyk_intent, raster, raw_pdf};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::exact_divisor(20)]

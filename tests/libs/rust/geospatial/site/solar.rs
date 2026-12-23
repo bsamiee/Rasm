@@ -9,9 +9,17 @@ use uom::si::length::meter;
 
 use crate::errors::Failure;
 
-const NREL_OFFSET: Offset = Offset::constant(-7);
+// --- [MODULES] -------------------------------------------------------------------------
 
-fn nrel_time(time: Time) -> Result<Timestamp, jiff::Error> { NREL_OFFSET.to_timestamp(date(2003, 10, 17).to_datetime(time)) }
+mod dome;
+mod envelope;
+mod events;
+mod exposure;
+mod position;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const NREL_OFFSET: Offset = Offset::constant(-7);
 
 fn nrel_sun(refraction: Option<Refraction>, delta_t: Option<SignedDuration>) -> Result<Sun, Failure> {
     let place = Place {
@@ -22,8 +30,4 @@ fn nrel_sun(refraction: Option<Refraction>, delta_t: Option<SignedDuration>) -> 
     Ok(Sun::new(place, refraction, delta_t)?)
 }
 
-mod dome;
-mod envelope;
-mod events;
-mod exposure;
-mod position;
+fn nrel_time(time: Time) -> Result<Timestamp, jiff::Error> { NREL_OFFSET.to_timestamp(date(2003, 10, 17).to_datetime(time)) }

@@ -6,7 +6,7 @@ use std::thread;
 use tokio::task::{JoinError, JoinHandle, JoinSet};
 use tokio_util::task::{AbortOnDropHandle, TaskTracker};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Worker {
     task: JoinHandle<u64>,
@@ -19,7 +19,7 @@ impl Drop for Releaser {
     fn drop(&mut self) { tokio::spawn(async {}); } //~ detached_task
 }
 
-// --- [MACROS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 macro_rules! spawned {
     ($work:expr) => {
@@ -27,7 +27,7 @@ macro_rules! spawned {
     };
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [UNREAD_HANDLES]
 
 fn statement() { tokio::spawn(async {}); } //~ detached_task
 
@@ -44,6 +44,21 @@ async fn threaded() { let _worker = thread::spawn(|| 1_i32); } //~ detached_task
 
 fn dropped() { drop(tokio::spawn(async {})); } //~ detached_task
 
+async fn closure_unread() {
+    [0_u8]
+        .into_iter()
+        .map(|_| {
+            let _worker = thread::spawn(|| 1_u8); //~ detached_task
+        })
+        .for_each(drop);
+}
+
+fn expanded() {
+    spawned!(async {}); //~ detached_task
+}
+
+// --- [HANDLE_INSPECTION]
+
 fn finished() -> bool { tokio::spawn(async {}).is_finished() } //~ detached_task
 
 fn inspected() -> (bool, tokio::task::Id) {
@@ -59,8 +74,6 @@ fn borrowed_without_join() {
 
 fn observed_temporary() -> bool { JoinHandle::is_finished(&tokio::spawn(async {})) } //~ detached_task
 
-fn detached_by_path(set: &mut JoinSet<u64>) { JoinSet::detach_all(set); } //~ detached_task
-
 async fn observed_then_joined() -> Result<(), JoinError> {
     let worker = tokio::spawn(async {});
     black_box(worker.is_finished());
@@ -72,13 +85,33 @@ async fn borrowed_then_joined() -> Result<(), JoinError> {
     (&mut worker).await
 }
 
-fn restart(worker: &mut Worker) { worker.task = tokio::spawn(async { 2 }); }
+async fn kept_abort() -> Result<(), JoinError> {
+    let task = tokio::spawn(async {});
+    let _abort = task.abort_handle();
+    task.await
+}
+
+async fn deferred(fast: bool) -> Result<u64, JoinError> {
+    let task;
+    if fast {
+        task = tokio::spawn(async { 3 });
+    } else {
+        task = tokio::spawn(async { 4 });
+    }
+    task.await
+}
+
+// --- [OWNERSHIP]
+
+fn detached_by_path(set: &mut JoinSet<u64>) { JoinSet::detach_all(set); } //~ detached_task
 
 fn detached(set: &mut JoinSet<u64>) { set.detach_all(); } //~ detached_task
 
-fn expanded() {
-    spawned!(async {}); //~ detached_task
-}
+fn restart(worker: &mut Worker) { worker.task = tokio::spawn(async { 2 }); }
+
+fn rearm(worker: &mut Worker) { worker.guard = AbortOnDropHandle::new(tokio::spawn(async { 4 })); }
+
+// --- [TRACKERS]
 
 fn tracked(tracker: &TaskTracker) { tracker.spawn(async {}); }
 
@@ -102,31 +135,9 @@ fn bound_tracked(tracker: &TaskTracker) {
     drop(task);
 }
 
-async fn kept_abort() -> Result<(), JoinError> {
-    let task = tokio::spawn(async {});
-    let _abort = task.abort_handle();
-    task.await
-}
-
-fn rearm(worker: &mut Worker) { worker.guard = AbortOnDropHandle::new(tokio::spawn(async { 4 })); }
-
-async fn deferred(fast: bool) -> Result<u64, JoinError> {
-    let task;
-    if fast {
-        task = tokio::spawn(async { 3 });
-    } else {
-        task = tokio::spawn(async { 4 });
-    }
-    task.await
-}
-
-async fn closure_unread() {
-    [0_u8]
-        .into_iter()
-        .map(|_| {
-            let _worker = thread::spawn(|| 1_u8); //~ detached_task
-        })
-        .for_each(drop);
+fn untracked(tracker: &TaskTracker) {
+    ignored_tracker(tracker); //~ detached_task
+    ignored_future(tracker.track_future(async {})); //~ detached_task
 }
 
 fn ignored_tracker(tracker: &TaskTracker) -> JoinHandle<()> {
@@ -140,12 +151,7 @@ where F: Future + Send + 'static {
     tokio::spawn(async {})
 }
 
-fn untracked(tracker: &TaskTracker) {
-    ignored_tracker(tracker); //~ detached_task
-    ignored_future(tracker.track_future(async {})); //~ detached_task
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 #[tokio::main]
 async fn main() {

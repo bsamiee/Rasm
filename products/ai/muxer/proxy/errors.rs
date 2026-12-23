@@ -24,8 +24,6 @@ pub(super) enum RouteRefusal {
     InputRequired,
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
 #[derive(Debug, Serialize, thiserror::Error)]
 #[serde(tag = "_tag")]
 pub(super) enum Cause {
@@ -58,6 +56,14 @@ pub(super) enum Cause {
     Exited { status: String, stderr: Vec<Box<str>> },
 }
 
+#[derive(Debug, Serialize, derive_more::Display)]
+pub(super) enum Outage {
+    #[display("server down")]
+    Down,
+    #[display("server down after queuing the call")]
+    Dropped,
+}
+
 #[derive(Debug, Serialize, thiserror::Error)]
 #[serde(tag = "_tag")]
 pub(super) enum ProxyError<'cause> {
@@ -70,14 +76,6 @@ pub(super) enum ProxyError<'cause> {
         outage: Outage,
         cause: &'cause [Cause],
     },
-}
-
-#[derive(Debug, Serialize, derive_more::Display)]
-pub(super) enum Outage {
-    #[display("server down")]
-    Down,
-    #[display("server down after queuing the call")]
-    Dropped,
 }
 
 impl Remedy for ProxyError<'_> {

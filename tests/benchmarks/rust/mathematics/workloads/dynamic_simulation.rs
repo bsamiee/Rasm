@@ -35,20 +35,65 @@ use uom::si::time::second;
 
 use super::near_each;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const DAY: u32 = 24;
+const HOUR: f64 = 3600.0;
+const MINUTES: u32 = 60;
+const YEAR: u32 = 8760;
+
+const ANNUAL: f64 = TAU / (YEAR as f64 * HOUR);
+const DAILY: f64 = TAU / (DAY as f64 * HOUR);
+const MODE_TOLERANCE: f64 = 2.0e-3;
+const PERTURBATION: f64 = 1.0e-3;
+const STATES: [usize; 2] = [9, 1000];
+
+const EXCHANGE_CONDUCTANCE: f64 = 120.0;
+const EXCHANGE_INITIAL: [f64; 2] = [300.0, 330.0];
+const EXCHANGE_TAU: [f64; 2] = [8.0 * HOUR, 20.0 * HOUR];
+const FEEDTHROUGH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/Feedthrough.fmu");
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn differenced<P>((_, grid, plant): &(P, Grid, Plant), derivative: impl Fn(usize) -> Option<f64>) -> Result<u64, Refused> {
+    let reading = |probe, factor| -> Result<f64, Refused> {
+        let network = Network::new(plant.network.graph.map(
+            |node, &weight| match (probe, weight) {
+                (Parameter::Capacity(target), Node::Capacity(capacity)) if target == node => Node::Capacity(capacity * factor),
+                (Parameter::Conductance(_) | Parameter::Capacity(_), Node::Boundary | Node::Capacity(_)) => weight,
+            },
+            |edge, &conductance| match probe {
+                Parameter::Conductance(target) if target == edge => conductance * factor,
+                Parameter::Conductance(_) | Parameter::Capacity(_) => conductance,
+            },
+        ))
+        .map_err(Refused::joining("perturbed network assembles"))?;
+        let solved = ode::trajectory(&thermal(Cow::Owned(network), &plant.initial, plant.rooms.as_ref(), sensed()).or_refuse("perturbed problem builds")?, Method::Bdf, grid)
+            .or_refuse("perturbed trajectory solves")?;
+        solved.values.iter().next_back().copied().or_refuse("perturbed trajectory holds its last instant")
+    };
+
+    [Parameter::Conductance(EdgeIndex::new(0)), Parameter::Capacity(NodeIndex::new(1))]
+        .into_iter()
+        .map(|probe| {
+            let (index, (_, nominal)) = plant.network.parameters().enumerate().find(|(_, (parameter, _))| *parameter == probe).or_refuse("probed parameter belongs to the network")?;
+            let [above, below] = [1.0 + PERTURBATION, 1.0 - PERTURBATION].map(|factor| reading(probe, factor));
+            let change = above? - below?;
+            let slope = derivative(index).or_refuse("derivative covers every parameter")?;
+            Refused::near(slope * 2.0 * PERTURBATION * nominal, change, 1.0e-2_f64.mul_add(change.abs(), 1.0e-5), "derivative matches the central difference").map(|()| slope.to_le_bytes())
+        })
+        .process_results(|slopes| digest(slopes))
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [THERMAL_NETWORKS]
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
 enum Solver {
     Tsit45,
     Bdf,
-}
-
-#[derive(Clone, Copy, IntoStaticStr)]
-#[strum(serialize_all = "kebab-case")]
-enum Gradient {
-    Forward,
-    Adjoint,
 }
 
 #[derive(Clone, Copy, IntoStaticStr)]
@@ -63,30 +108,6 @@ enum Layout {
     Single,
     Pair,
 }
-
-#[derive(Clone, Copy)]
-enum Wiring {
-    Direct,
-    Fmu,
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const HOUR: f64 = 3600.0;
-const DAY: u32 = 24;
-const YEAR: u32 = 8760;
-const DAILY: f64 = TAU / (DAY as f64 * HOUR);
-const ANNUAL: f64 = TAU / (YEAR as f64 * HOUR);
-const PERTURBATION: f64 = 1.0e-3;
-const MODE_TOLERANCE: f64 = 2.0e-3;
-const STATES: [usize; 2] = [9, 1000];
-const MINUTES: u32 = 60;
-const FEEDTHROUGH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/Feedthrough.fmu");
-const EXCHANGE_CONDUCTANCE: f64 = 120.0;
-const EXCHANGE_TAU: [f64; 2] = [8.0 * HOUR, 20.0 * HOUR];
-const EXCHANGE_INITIAL: [f64; 2] = [300.0, 330.0];
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
 struct Room {
@@ -176,6 +197,90 @@ impl Plant {
     }
 }
 
+fn assembled(nodes: impl IntoIterator<Item = Node>, edges: impl IntoIterator<Item = (usize, usize, f64)>) -> Network {
+    must(
+        Network::new(UnGraph::from_elements(nodes.into_iter().map(|weight| Element::Node { weight }).chain(edges.into_iter().map(|(source, target, conductance)| Element::Edge {
+            source,
+            target,
+            weight: ThermalConductance::new::<watt_per_kelvin>(conductance),
+        }))))
+        .map_err(Refused::joining("plant network assembles")),
+    )
+}
+
+fn thermal<'plant, Rooms>(
+    network: Cow<'plant, Network>,
+    initial: &[ThermodynamicTemperature],
+    rooms: Rooms,
+    options: Options,
+) -> Result<
+    OdeSolverProblem<impl OdeEquationsImplicitSens<M = FaerSparseMat<f64>, V = FaerVec<f64>, T = f64, C = FaerContext> + OdeEquationsImplicitAdjoint + OdeEquationsAdjoint + use<'plant, Rooms>>,
+    DynamicsError,
+>
+where
+    Rooms: AsRef<[Room]> + 'plant,
+{
+    Network::problem(network, Cow::Borrowed(initial), Time::new::<second>(0.0), outdoor, move |time: Time, heats: &mut [Power]| heated(rooms.as_ref(), time, heats), options)
+}
+
+fn grid(step: f64, steps: u32) -> Grid { must(Grid::try_new(NEVec::from((Time::new::<second>(0.0), (1..=steps).map(|index| Time::new::<second>(f64::from(index) * step)).collect())))) }
+
+fn precise() -> Options { Options { rtol: Some(2.0e-9), atol: Some(TemperatureInterval::new::<temperature_interval::kelvin>(1.0e-7)), ..Options::default() } }
+
+fn heated(rooms: &[Room], time: Time, heats: &mut [Power]) {
+    rooms
+        .iter()
+        .flat_map(|room| {
+            let swing = room.swing(time.get::<second>());
+            iter::zip(room.node.., [room.gain + swing, room.gain - swing]).take(room.members())
+        })
+        .for_each(|(node, gain)| heats[node] = Power::new::<watt>(gain));
+}
+
+fn outdoor(time: Time, temperatures: &mut [ThermodynamicTemperature]) { temperatures[0] = ThermodynamicTemperature::new::<kelvin>(ambient(time.get::<second>())); }
+
+fn ambient(time: f64) -> f64 { 8.0_f64.mul_add((DAILY * time).sin(), 11.0_f64.mul_add((ANNUAL * time).sin(), 290.0)) }
+
+fn mode(rate: f64, initial: f64, equilibrium: f64, terms: &[(f64, f64)], time: f64) -> f64 {
+    let particular = |at: f64| {
+        equilibrium
+            + terms
+                .iter()
+                .map(|&(frequency, amplitude)| {
+                    let (sine, cosine) = (frequency * at).sin_cos();
+                    amplitude * rate * rate.mul_add(sine, -frequency * cosine) / rate.mul_add(rate, frequency * frequency)
+                })
+                .sum::<f64>()
+    };
+    (initial - particular(0.0)).mul_add((-rate * time).exp(), particular(time))
+}
+
+// --- [SENSITIVITIES]
+
+#[derive(Clone, Copy, IntoStaticStr)]
+#[strum(serialize_all = "kebab-case")]
+enum Gradient {
+    Forward,
+    Adjoint,
+}
+
+fn sensitized(
+    states: usize,
+) -> (OdeSolverProblem<impl OdeEquationsImplicitSens<M = FaerSparseMat<f64>, V = FaerVec<f64>, T = f64, C = FaerContext> + OdeEquationsImplicitAdjoint + OdeEquationsAdjoint>, Grid, Plant) {
+    let plant = Plant::new(Stiffness::Stiff, states);
+    (must(thermal(Cow::Owned(plant.network.clone()), &plant.initial, plant.rooms.clone(), sensed())), grid(HOUR, DAY), plant)
+}
+
+fn sensed() -> Options { Options { sensors: Some(nev![NodeIndex::new(1)]), ..precise() } }
+
+// --- [COSIMULATION]
+
+#[derive(Clone, Copy)]
+enum Wiring {
+    Direct,
+    Fmu,
+}
+
 struct Exchange {
     wiring: Wiring,
     step: f64,
@@ -241,6 +346,7 @@ impl Exchange {
         let times: &[Time] = &trajectory.times;
         Refused::unless(trajectory.stop.is_none() && times == self.grid.as_ref(), "master reaches every communication instant")?;
         Refused::unless(trajectory.values.shape() == (2, times.len()), "master returns both probes at every instant")?;
+
         let (first, decay) = (1 - delayed, EXCHANGE_TAU.map(|tau| (-self.step / tau).exp()));
         let exact = iter::successors(Some(EXCHANGE_INITIAL), |previous| {
             let earlier = decay[first].mul_add(previous[first] - previous[delayed], previous[delayed]);
@@ -255,105 +361,7 @@ impl Exchange {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn ambient(time: f64) -> f64 { 8.0_f64.mul_add((DAILY * time).sin(), 11.0_f64.mul_add((ANNUAL * time).sin(), 290.0)) }
-
-fn mode(rate: f64, initial: f64, equilibrium: f64, terms: &[(f64, f64)], time: f64) -> f64 {
-    let particular = |at: f64| {
-        equilibrium
-            + terms
-                .iter()
-                .map(|&(frequency, amplitude)| {
-                    let (sine, cosine) = (frequency * at).sin_cos();
-                    amplitude * rate * rate.mul_add(sine, -frequency * cosine) / rate.mul_add(rate, frequency * frequency)
-                })
-                .sum::<f64>()
-    };
-    (initial - particular(0.0)).mul_add((-rate * time).exp(), particular(time))
-}
-
-fn assembled(nodes: impl IntoIterator<Item = Node>, edges: impl IntoIterator<Item = (usize, usize, f64)>) -> Network {
-    must(
-        Network::new(UnGraph::from_elements(nodes.into_iter().map(|weight| Element::Node { weight }).chain(edges.into_iter().map(|(source, target, conductance)| Element::Edge {
-            source,
-            target,
-            weight: ThermalConductance::new::<watt_per_kelvin>(conductance),
-        }))))
-        .map_err(Refused::joining("plant network assembles")),
-    )
-}
-
-fn grid(step: f64, steps: u32) -> Grid { must(Grid::try_new(NEVec::from((Time::new::<second>(0.0), (1..=steps).map(|index| Time::new::<second>(f64::from(index) * step)).collect())))) }
-
-fn precise() -> Options { Options { rtol: Some(2.0e-9), atol: Some(TemperatureInterval::new::<temperature_interval::kelvin>(1.0e-7)), ..Options::default() } }
-
-fn sensed() -> Options { Options { sensors: Some(nev![NodeIndex::new(1)]), ..precise() } }
-
-fn heated(rooms: &[Room], time: Time, heats: &mut [Power]) {
-    rooms
-        .iter()
-        .flat_map(|room| {
-            let swing = room.swing(time.get::<second>());
-            iter::zip(room.node.., [room.gain + swing, room.gain - swing]).take(room.members())
-        })
-        .for_each(|(node, gain)| heats[node] = Power::new::<watt>(gain));
-}
-
-fn sensitized(
-    states: usize,
-) -> (OdeSolverProblem<impl OdeEquationsImplicitSens<M = FaerSparseMat<f64>, V = FaerVec<f64>, T = f64, C = FaerContext> + OdeEquationsImplicitAdjoint + OdeEquationsAdjoint>, Grid, Plant) {
-    let plant = Plant::new(Stiffness::Stiff, states);
-    (must(thermal(Cow::Owned(plant.network.clone()), &plant.initial, plant.rooms.clone(), sensed())), grid(HOUR, DAY), plant)
-}
-
-fn outdoor(time: Time, temperatures: &mut [ThermodynamicTemperature]) { temperatures[0] = ThermodynamicTemperature::new::<kelvin>(ambient(time.get::<second>())); }
-
-fn thermal<'plant, Rooms>(
-    network: Cow<'plant, Network>,
-    initial: &[ThermodynamicTemperature],
-    rooms: Rooms,
-    options: Options,
-) -> Result<
-    OdeSolverProblem<impl OdeEquationsImplicitSens<M = FaerSparseMat<f64>, V = FaerVec<f64>, T = f64, C = FaerContext> + OdeEquationsImplicitAdjoint + OdeEquationsAdjoint + use<'plant, Rooms>>,
-    DynamicsError,
->
-where
-    Rooms: AsRef<[Room]> + 'plant,
-{
-    Network::problem(network, Cow::Borrowed(initial), Time::new::<second>(0.0), outdoor, move |time: Time, heats: &mut [Power]| heated(rooms.as_ref(), time, heats), options)
-}
-
-fn differenced<P>((_, grid, plant): &(P, Grid, Plant), derivative: impl Fn(usize) -> Option<f64>) -> Result<u64, Refused> {
-    let reading = |probe, factor| -> Result<f64, Refused> {
-        let network = Network::new(plant.network.graph.map(
-            |node, &weight| match (probe, weight) {
-                (Parameter::Capacity(target), Node::Capacity(capacity)) if target == node => Node::Capacity(capacity * factor),
-                (Parameter::Conductance(_) | Parameter::Capacity(_), Node::Boundary | Node::Capacity(_)) => weight,
-            },
-            |edge, &conductance| match probe {
-                Parameter::Conductance(target) if target == edge => conductance * factor,
-                Parameter::Conductance(_) | Parameter::Capacity(_) => conductance,
-            },
-        ))
-        .map_err(Refused::joining("perturbed network assembles"))?;
-        let solved = ode::trajectory(&thermal(Cow::Owned(network), &plant.initial, plant.rooms.as_ref(), sensed()).or_refuse("perturbed problem builds")?, Method::Bdf, grid)
-            .or_refuse("perturbed trajectory solves")?;
-        solved.values.iter().next_back().copied().or_refuse("perturbed trajectory holds its last instant")
-    };
-    [Parameter::Conductance(EdgeIndex::new(0)), Parameter::Capacity(NodeIndex::new(1))]
-        .into_iter()
-        .map(|probe| {
-            let (index, (_, nominal)) = plant.network.parameters().enumerate().find(|(_, (parameter, _))| *parameter == probe).or_refuse("probed parameter belongs to the network")?;
-            let [above, below] = [1.0 + PERTURBATION, 1.0 - PERTURBATION].map(|factor| reading(probe, factor));
-            let change = above? - below?;
-            let slope = derivative(index).or_refuse("derivative covers every parameter")?;
-            Refused::near(slope * 2.0 * PERTURBATION * nominal, change, 1.0e-2_f64.mul_add(change.abs(), 1.0e-5), "derivative matches the central difference").map(|()| slope.to_le_bytes())
-        })
-        .process_results(|slopes| digest(slopes))
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::new(

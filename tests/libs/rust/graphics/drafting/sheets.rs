@@ -50,6 +50,10 @@ fn assert_wiped(elements: &[Element], y: f64, expected: &[(f64, f64)]) {
     });
 }
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [RASTER_IMAGES]
+
 #[rstest]
 #[case::contain(Ok(Fit::Contain(Rect::new(0.0, 0.0, 20.0, 10.0))), [5.0, 0.0, 15.0, 10.0])]
 #[case::density(
@@ -74,6 +78,8 @@ fn raster_refuses_corrupt_image_bytes() -> Result<(), Failure> {
     assert_matches!(corrupt, Err(DraftingError::Image(_)));
     Ok(())
 }
+
+// --- [PAGE_ASSEMBLY]
 
 #[test]
 fn sheet_set_validates_duplicate_viewports_unknown_layers_and_unknown_references() -> Result<(), Failure> {
@@ -118,6 +124,7 @@ fn sheet_set_validates_duplicate_viewports_unknown_layers_and_unknown_references
 fn compose_resolves_cross_sheet_references_and_wipes_model_behind_visible_annotations_only(#[case] print: Visibility, #[case] view: Visibility, #[case] usages: &[Usage]) -> Result<(), Failure> {
     let mut drafting = Drafting::new()?;
     let style = Arc::new(drafting.style.clone());
+
     let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12">
         <circle cx="6" cy="6" r="5" fill="#ffffff" stroke="#000000" stroke-width="0.5"/>
         <text id="num" x="6" y="5" text-anchor="middle" font-family="Libertinus Serif" font-size="4" fill="#000">0</text>
@@ -239,6 +246,7 @@ fn wipeout_is_rebased_to_model_space_and_does_not_leak_between_viewports() -> Re
     let mut drafting = Drafting::new()?;
     let style = Arc::new(drafting.style.clone());
     let accuracy = style.tolerance;
+
     let model = Element::Stroke { path: Path::try_new(Line::new((0.0, 20.0), (80.0, 20.0)).to_path(accuracy.get()))?, pen: style.pen.clone(), linetype: None };
     let note = Annotation::Note(Note { at: Point::new(40.0, 20.0), label: Label { content: Arc::from("SCALE"), .. }, .. });
     let placement = Placement::try_new(Affine::translate((10.0, 5.0)))?;
@@ -265,6 +273,7 @@ fn wipeout_is_rebased_to_model_space_and_does_not_leak_between_viewports() -> Re
         ..
     };
     let pages = compose(&mut drafting.typesetter, Set::new(declared, IndexMap::from([(Arc::from("A"), sheet)]))?)?;
+
     let [page] = pages.as_array().ok_or(Location::caller())?;
     let [half, full] = page.viewports.as_array().ok_or(Location::caller())?;
     let [half_model] = half.layers.as_array().ok_or(Location::caller())?;
@@ -273,6 +282,7 @@ fn wipeout_is_rebased_to_model_space_and_does_not_leak_between_viewports() -> Re
     assert_eq!((half_model.print, half_model.view), (Visibility::Visible, Visibility::Visible));
     assert_wiped(&half_model.elements, 20.0, &[(0.0, 2.0 * (mask.x0 - 10.0)), (2.0 * (mask.x1 - 10.0), 80.0)]);
     assert_wiped(&full_model.elements, 20.0, &[(0.0, 80.0)]);
+
     let viewport_elements = page.viewports.iter().map(|viewport| pages::paper(viewport.clone())).collect::<Result<Vec<_>, _>>()?;
     let model_paths = viewport_elements.iter().flatten().flat_map(|layer| layer.elements.iter()).filter_map(stroke_path).map(|path| format!("stroke: {}", path.to_svg()));
     let page_elements = page.layers.iter().flat_map(|layer| layer.elements.iter().cloned()).collect();

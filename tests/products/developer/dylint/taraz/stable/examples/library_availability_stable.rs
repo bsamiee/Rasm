@@ -5,7 +5,7 @@ use core::hint::black_box;
 use std::collections::VecDeque;
 use std::path::Path;
 
-// --- [CONTRACTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 trait Sink: Debug {
     fn diagnostic(&self) -> &dyn Debug;
@@ -15,15 +15,13 @@ impl Sink for u8 {
     fn diagnostic(&self) -> &dyn Debug { self }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 struct Transfer<State> {
     state: State,
     code: u8,
     message: String,
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let outputs: [Option<u16>; 2] = [None, Some(128)];

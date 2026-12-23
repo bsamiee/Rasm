@@ -13,9 +13,11 @@ use uom::si::length::meter;
 
 use crate::{Failure, composed, described, layer, links, node, objects, path, schemas};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 pub(super) fn class_attribute(code: &str, uri: &str) -> (&'static str, Value) { (Class::ID, json!({ "code": code, "uri": uri })) }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::project("IfcProject", Kind::Project)]
@@ -61,10 +63,12 @@ fn relations_classifications_and_georeference_extract_typed_graphs() -> Result<(
     };
     let boundary = node(path("Bnd")?, [(SpaceBoundary::ID, json!({ "relatedelement": { "ref": wall }, "relatingspace": { "ref": space } }))]);
     let model = composed(layer("rel", definitions.clone(), vec![bldg, node(space.clone(), [class("IfcSpace")]), node(wall.clone(), [class("IfcWall")]), boundary]))?;
+
     let b_node = model.get(&building)?;
     let classes = classifications(b_node)?;
     assert_eq!(classes.values().map(|classification| &*classification.code).collect::<BTreeSet<_>>(), BTreeSet::from(["IfcBuilding", "Co_20"]));
     assert_eq!(classified(&model, "IfcWall")?.iter().map(|node| &node.path).collect::<Vec<_>>(), [&wall]);
+
     let rels = relations(&model)?;
     assert!(rels.edge_weight(&building, &space).is_some_and(|set| set.contains(&Relation::Aggregates)));
     assert!(rels.edge_weight(&building, &wall).is_some_and(|set| set.contains(&Relation::Contains)));

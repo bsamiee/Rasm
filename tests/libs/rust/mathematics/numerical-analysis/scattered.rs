@@ -11,7 +11,9 @@ use typed_floats::as_const;
 
 use crate::{Failure, assert_matrix_close, observations};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [TRIANGULATION]
 
 #[test]
 fn triangulation_interpolants_barycentric_and_gradients_reproduce_affine_plane() -> Result<(), Failure> {
@@ -21,6 +23,7 @@ fn triangulation_interpolants_barycentric_and_gradients_reproduce_affine_plane()
     let values = DVector::from_iterator(sites.ncols(), sites.column_iter().map(|col| plane(col[0], col[1])));
     let mesh = triangulate(sites.as_view(), values.as_view())?;
     let cdt = constrain(sites.as_view(), values.as_view(), &[[0, 2]])?;
+
     let queries = Matrix2xX::from_column_slice(&[2.0, 2.0, 1.5, 2.25, 10.0, 10.0]);
 
     let nearest = interpolate(&mesh, queries.as_view(), Interpolant::NearestNeighbor)?;
@@ -56,6 +59,8 @@ fn constrain_refuses_invalid_and_crossing_breaklines(#[case] breaklines: &[[usiz
         "invalid breaklines refused",
     );
 }
+
+// --- [KRIGING]
 
 #[rstest]
 #[case::exponential(Kernel::Exponential)]

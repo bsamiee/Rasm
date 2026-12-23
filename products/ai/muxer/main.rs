@@ -11,11 +11,13 @@ use tracing_subscriber::layer::Identity;
 use self::command::Cli;
 use self::daemon::Daemon;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
 
 mod command;
 mod daemon;
 mod proxy;
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() -> ExitCode {
     rasm_cli::command::run(

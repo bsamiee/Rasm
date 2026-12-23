@@ -22,8 +22,6 @@ pub enum Input {
     Goals,
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum FormError {
@@ -31,6 +29,7 @@ pub enum FormError {
     Shape { input: Input, expected: usize, found: usize },
     #[error("{input} entry {index} lies outside its domain")]
     Entry { input: Input, index: usize },
+
     #[error("free node {node} reaches no support")]
     Floating { node: usize },
     #[error(transparent)]
@@ -42,6 +41,7 @@ pub enum FormError {
     #[cfg(feature = "inverse")]
     #[error(transparent)]
     Optimize(#[from] OptimizeError),
+
     #[error("relaxation left an out-of-balance force of {residual} after {steps} steps")]
     Unconverged { steps: NonZero<u32>, residual: f64 },
     #[error("relaxation turned non-finite at step {step}")]

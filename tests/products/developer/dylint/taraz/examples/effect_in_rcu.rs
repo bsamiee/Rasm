@@ -4,14 +4,14 @@ use std::sync::{Arc, mpsc};
 use arc_swap::{ArcSwap, ArcSwapAny};
 use tokio::sync::{Notify, broadcast};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct State {
     changed: Arc<Notify>,
     count: u32,
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let counter = ArcSwap::from_pointee(0_u32);

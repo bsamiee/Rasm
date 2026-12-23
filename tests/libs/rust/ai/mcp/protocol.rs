@@ -30,19 +30,23 @@ use tokio_util::task::AbortOnDropHandle;
 use crate::errors::Failure;
 use crate::everything::{Everything, WATCHED, everything};
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-#[derive(Debug)]
-enum CallCancellation {
-    Stops,
-    RunsUntilReleased,
+#[track_caller]
+pub(super) fn completed_text(response: impl IntoCallToolResult) -> Result<(Option<bool>, String), Failure> {
+    let result = match response.into_call_tool_result()? {
+        CallToolResponse::Complete(result) => Ok(result),
+        _ => Err(Location::caller()),
+    }?;
+    match <[_; 1]>::try_from(result.content) {
+        Ok([ContentBlock::Text(TextContent { text, .. })]) => Ok((result.is_error, text)),
+        _ => Err(Location::caller().into()),
+    }
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const PATIENCE: Duration = Duration::from_secs(5);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 pub(super) struct Client {
     reader: FramedRead<ReadHalf<DuplexStream>, JsonRpcMessageCodec<JsonRpcMessage<ServerRequest, Value, ServerNotification>>>,
@@ -69,6 +73,7 @@ impl Client {
         }));
         let (reader, writer) = tokio::io::split(near);
         let mut client = Self { reader: FramedRead::new(reader, JsonRpcMessageCodec::new()), writer: FramedWrite::new(writer, JsonRpcMessageCodec::new()), serving };
+
         let params = InitializeRequestParams::new(capabilities, Implementation::new("test-client", "1.0.0")).with_protocol_version(ProtocolVersion::LATEST_WITH_INITIALIZE);
         let answer: InitializeResult = client.asked(0, InitializeRequest::new(params)).await?;
         assert_eq!(answer.protocol_version, ProtocolVersion::LATEST_WITH_INITIALIZE, "initialize succeeds on the requested version");
@@ -76,18 +81,33 @@ impl Client {
         Ok(client)
     }
 
+    pub(super) async fn tools(&mut self, id: i64, cursor: Option<String>) -> Result<ListToolsResult, Failure> {
+        self.asked(id, ListToolsRequest::with_param(PaginatedRequestParams::default().with_cursor(cursor))).await
+    }
+
+    pub(super) async fn asked<T>(&mut self, id: i64, request: impl Into<ClientRequest>) -> Result<T, Failure>
+    where T: DeserializeOwned {
+        Ok(serde_path_to_error::deserialize(self.answer(id, request).await??)?)
+    }
+
+    pub(super) async fn answer(&mut self, id: i64, request: impl Into<ClientRequest>) -> Result<Result<Value, ErrorData>, Failure> {
+        self.send(id, request).await?;
+        self.response(id).await
+    }
+
     async fn send(&mut self, id: i64, request: impl Into<ClientRequest>) -> Result<(), Failure> {
         self.writer.send(ClientJsonRpcMessage::request(request.into(), RequestId::Number(id))).await?;
         Ok(())
     }
 
-    pub(super) async fn close(self) -> Result<(), Failure> {
-        let Self { reader, writer, serving } = self;
-        drop((reader, writer));
-        match time::timeout(PATIENCE, serving).await??? {
-            QuitReason::Closed => Ok(()),
-            reason => Err(reason.into()),
-        }
+    async fn response(&mut self, id: i64) -> Result<Result<Value, ErrorData>, Failure> {
+        let (answer, received) = self.next().await?.into_result().ok_or(Location::caller())?;
+        assert_eq!(received, Some(RequestId::Number(id)), "request {id} is answered before any other request");
+        Ok(answer)
+    }
+
+    pub(super) fn messages(&mut self) -> impl Stream<Item = Result<JsonRpcMessage<ServerRequest, Value, ServerNotification>, Failure>> {
+        stream::try_unfold(self, async |client| Ok(Some((client.next().await?, client))))
     }
 
     async fn next(&mut self) -> Result<JsonRpcMessage<ServerRequest, Value, ServerNotification>, Failure> {
@@ -97,28 +117,8 @@ impl Client {
         }
     }
 
-    pub(super) fn messages(&mut self) -> impl Stream<Item = Result<JsonRpcMessage<ServerRequest, Value, ServerNotification>, Failure>> {
-        stream::try_unfold(self, async |client| Ok(Some((client.next().await?, client))))
-    }
-
-    pub(super) async fn answer(&mut self, id: i64, request: impl Into<ClientRequest>) -> Result<Result<Value, ErrorData>, Failure> {
-        self.send(id, request).await?;
-        self.response(id).await
-    }
-
-    async fn response(&mut self, id: i64) -> Result<Result<Value, ErrorData>, Failure> {
-        let (answer, received) = self.next().await?.into_result().ok_or(Location::caller())?;
-        assert_eq!(received, Some(RequestId::Number(id)), "request {id} is answered before any other request");
-        Ok(answer)
-    }
-
-    pub(super) async fn asked<T>(&mut self, id: i64, request: impl Into<ClientRequest>) -> Result<T, Failure>
-    where T: DeserializeOwned {
-        Ok(serde_path_to_error::deserialize(self.answer(id, request).await??)?)
-    }
-
-    pub(super) async fn tools(&mut self, id: i64, cursor: Option<String>) -> Result<ListToolsResult, Failure> {
-        self.asked(id, ListToolsRequest::with_param(PaginatedRequestParams::default().with_cursor(cursor))).await
+    async fn silent(&mut self) {
+        assert_matches!(time::timeout(PATIENCE, self.reader.next()).await, Err(_), "nothing is written once every task is idle");
     }
 
     async fn progress(&mut self, id: i64, tool: &'static str, expected: &[f64]) -> Result<(), Failure> {
@@ -126,6 +126,7 @@ impl Client {
         let mut params = CallToolRequestParams::new(tool).with_arguments(JsonObject::new());
         params.meta = Some(RequestMetaObject::with_progress_token(token.clone()));
         self.send(id, CallToolRequest::new(params)).await?;
+
         self.messages()
             .zip(stream::iter(expected.iter().copied()))
             .take(expected.len())
@@ -139,14 +140,26 @@ impl Client {
             })
             .try_collect::<()>()
             .await?;
+
         let result: CallToolResult = serde_path_to_error::deserialize(self.response(id).await??)?;
         assert_ne!(result.is_error, Some(true), "the tool completes successfully after reporting progress");
         Ok(())
     }
 
-    async fn silent(&mut self) {
-        assert_matches!(time::timeout(PATIENCE, self.reader.next()).await, Err(_), "nothing is written once every task is idle");
+    pub(super) async fn close(self) -> Result<(), Failure> {
+        let Self { reader, writer, serving } = self;
+        drop((reader, writer));
+        match time::timeout(PATIENCE, serving).await??? {
+            QuitReason::Closed => Ok(()),
+            reason => Err(reason.into()),
+        }
     }
+}
+
+#[derive(Debug)]
+enum CallCancellation {
+    Stops,
+    RunsUntilReleased,
 }
 
 #[derive(Debug, Clone)]
@@ -168,20 +181,6 @@ impl ProgressApp {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#[track_caller]
-pub(super) fn completed_text(response: impl IntoCallToolResult) -> Result<(Option<bool>, String), Failure> {
-    let result = match response.into_call_tool_result()? {
-        CallToolResponse::Complete(result) => Ok(result),
-        _ => Err(Location::caller()),
-    }?;
-    match <[_; 1]>::try_from(result.content) {
-        Ok([ContentBlock::Text(TextContent { text, .. })]) => Ok((result.is_error, text)),
-        _ => Err(Location::caller().into()),
-    }
-}
-
 async fn progress_hub(settings: Settings) -> Result<Arc<Hub<Router<ProgressApp>>>, McpError> {
     Hub::routed(Implementation::new("progress", "1.0.0"), settings, async |routers| {
         let mut tools = ProgressApp::tool_router();
@@ -194,6 +193,10 @@ async fn progress_hub(settings: Settings) -> Result<Arc<Hub<Router<ProgressApp>>
     })
     .await
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [TOOL_CALLS]
 
 #[rstest]
 #[case::stops_unanswered("test_held", CallCancellation::Stops)]
@@ -242,6 +245,8 @@ async fn progress_drops_equal_regressive_and_non_finite_updates_and_skips_when_t
     client.close().await
 }
 
+// --- [SUBSCRIPTIONS]
+
 #[tokio::test(start_paused = true)]
 async fn resource_updates_reach_subscribers_of_that_uri_alone() -> Result<(), Failure> {
     let (hub, app) = everything().await?;
@@ -262,6 +267,22 @@ async fn resource_updates_reach_subscribers_of_that_uri_alone() -> Result<(), Fa
     Ok(())
 }
 
+// --- [TOOL_LISTS]
+
+#[tokio::test(start_paused = true)]
+async fn pagination_cursors_walk_every_tool_in_sorted_order_without_duplicates_or_drops() -> Result<(), Failure> {
+    let hub = progress_hub(Settings { page: const { NonZero::new(2).unwrap() }, .. }).await?;
+    let mut client = Client::opened(&hub).await?;
+    let first = client.tools(1, None).await?;
+    let second = client.tools(2, first.next_cursor.clone()).await?;
+    let third = client.tools(3, second.next_cursor.clone()).await?;
+    let pages = [first, second, third];
+    let names = pages.each_ref().map(|page| page.tools.iter().map(|tool| tool.name.as_ref()).collect::<Vec<&str>>());
+    assert_eq!(names, [["alpha", "beta"], ["delta", "epsilon"], ["gamma", "noisy_progress"]], "each page contains the expected tool names exactly once");
+    assert_eq!(pages.each_ref().map(|page| page.next_cursor.as_deref()), [Some("beta"), Some("epsilon"), None], "the continuation belongs to the last returned tool until the final page");
+    client.close().await
+}
+
 #[tokio::test(start_paused = true)]
 async fn tool_list_changes_are_told_once_and_identical_lists_never() -> Result<(), Failure> {
     let (hub, app) = everything().await?;
@@ -275,19 +296,5 @@ async fn tool_list_changes_are_told_once_and_identical_lists_never() -> Result<(
     let (disabled, remaining): (Vec<_>, Vec<_>) = before.tools.into_iter().partition(|tool| tool.name == "greet");
     assert_matches!(disabled.as_slice(), [_], "the initial list includes one greet tool");
     assert_eq!(client.tools(3, None).await?.tools, remaining, "only the disabled tool leaves the list");
-    client.close().await
-}
-
-#[tokio::test(start_paused = true)]
-async fn pagination_cursors_walk_every_tool_in_sorted_order_without_duplicates_or_drops() -> Result<(), Failure> {
-    let hub = progress_hub(Settings { page: const { NonZero::new(2).unwrap() }, .. }).await?;
-    let mut client = Client::opened(&hub).await?;
-    let first = client.tools(1, None).await?;
-    let second = client.tools(2, first.next_cursor.clone()).await?;
-    let third = client.tools(3, second.next_cursor.clone()).await?;
-    let pages = [first, second, third];
-    let names = pages.each_ref().map(|page| page.tools.iter().map(|tool| tool.name.as_ref()).collect::<Vec<&str>>());
-    assert_eq!(names, [["alpha", "beta"], ["delta", "epsilon"], ["gamma", "noisy_progress"]], "each page contains the expected tool names exactly once");
-    assert_eq!(pages.each_ref().map(|page| page.next_cursor.as_deref()), [Some("beta"), Some("epsilon"), None], "the continuation belongs to the last returned tool until the final page");
     client.close().await
 }

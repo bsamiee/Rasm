@@ -9,9 +9,11 @@ use uom::si::angle::degree;
 use uom::si::f64::Angle;
 use uom::si::solid_angle::steradian;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const SIX_SECTORS: NonZero<usize> = NonZero::new(6).unwrap();
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::north_center(0.0, SIX_SECTORS, 0)]

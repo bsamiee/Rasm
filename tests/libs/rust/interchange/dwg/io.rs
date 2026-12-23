@@ -14,14 +14,18 @@ use crate::{Failure, drawing, exact_count, mm_doc};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn reading() -> Reading { Reading { options: DwgReadOptions::default(), .. } }
+pub(super) fn roundtrip(format: Format, doc: &CadDocument) -> Result<CadDocument, CadError> { reading().read(Cursor::new(encode(format, doc)?)).map(|outcome| outcome.document) }
 
 fn encode(format: Format, doc: &CadDocument) -> Result<Vec<u8>, CadError> {
     let mut buffer = Cursor::new(Vec::new());
     format.write(doc, |_| false, &mut buffer).map(|()| buffer.into_inner())
 }
 
-pub(super) fn roundtrip(format: Format, doc: &CadDocument) -> Result<CadDocument, CadError> { reading().read(Cursor::new(encode(format, doc)?)).map(|outcome| outcome.document) }
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn reading() -> Reading { Reading { options: DwgReadOptions::default(), .. } }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::ascii_dxf(Format::Dxf)]

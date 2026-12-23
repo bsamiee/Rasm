@@ -24,6 +24,7 @@ impl Format {
     pub fn write<W>(self, document: &CadDocument, refused: impl Fn(&AuditIssue) -> bool, sink: W) -> Result<(), CadError>
     where W: Write + Seek {
         NEVec::try_from_vec(document.audit().issues.into_iter().filter(refused).collect()).map_or(Ok(()), |issues| Err(CadError::Audit { issues }))?;
+
         let drawing = |source| CadError::Drawing { operation: Operation::Write(self), source };
         let dxf = |writer: DxfWriter<'_>, target| {
             let writer = writer.with_version(document.version);
@@ -39,8 +40,6 @@ impl Format {
         }
     }
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Clone)]
 #[derive_where(Debug)]
@@ -68,6 +67,7 @@ impl Reading {
         let failed = |source| CadError::Drawing { operation: Operation::Read, source };
         let mut signature = [0_u8; 2];
         stream.read_exact(&mut signature).map_err(DxfError::from).map_err(failed)?;
+
         match signature {
             [b'A', b'C' | b'D'] => {
                 let reader = DwgReader::from_stream_with_options(stream, options);

@@ -19,15 +19,15 @@ use uom::si::time::second;
 use crate::errors::Failure;
 use crate::fixtures::{observation, place};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [FIXTURES]
-
-fn hour(start: Timestamp, offset: i64, seconds: i64) -> Result<Hour, jiff::Error> { observation(start.checked_add(SignedDuration::from_secs(offset))?, SignedDuration::from_secs(seconds)) }
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn start() -> Result<Timestamp, jiff::Error> { "2024-03-20T11:30:00Z".parse() }
 
-// --- [TIMELINE]
+fn hour(start: Timestamp, offset: i64, seconds: i64) -> Result<Hour, jiff::Error> { observation(start.checked_add(SignedDuration::from_secs(offset))?, SignedDuration::from_secs(seconds)) }
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [TIMELINES]
 
 #[test]
 fn timeline_reports_all_invalid_record_fields() -> Result<(), Failure> {
@@ -44,6 +44,13 @@ fn timeline_reports_all_invalid_record_fields() -> Result<(), Failure> {
         Refusal::Hour { index: 2, defect: HourDefect::Interval },
     ];
     assert_matches!(outcome, Err(WeatherError::Refused { refusals }) if refusals.iter().copied().eq(expected));
+    Ok(())
+}
+
+#[test]
+fn empty_timeline_stays_empty_across_resampling() -> Result<(), Failure> {
+    let empty = Hours::try_new((), Vec::new())?;
+    assert_eq!(empty.resampled(SignedDuration::from_secs(1800), SignedDuration::ZERO)?, empty);
     Ok(())
 }
 
@@ -105,21 +112,6 @@ fn coarsening_preserves_endpoint_state_and_duration_weighted_flux() -> Result<()
     Ok(())
 }
 
-#[rstest]
-#[case::too_short(7199, None)]
-#[case::exact_limit(7200, Some(20.0))]
-fn an_observation_gap_is_interpolated_only_when_bounded(#[case] gap: i64, #[case] expected: Option<f64>) -> Result<(), Failure> {
-    let start = start()?;
-    let hours = Hours::try_new((), vec![Hour { dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(10.0)), ..hour(start, 0, 3600)? }, hour(start, 3600, 3600)?, Hour {
-        dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(30.0)),
-        ..hour(start, 7200, 3600)?
-    }])?;
-    let sampled = hours.resampled(SignedDuration::from_secs(3600), SignedDuration::from_secs(gap))?;
-    let records: &[Hour] = sampled.as_ref();
-    assert_eq!(records.iter().map(|hour| hour.dry_bulb.map(|value| value.get::<degree_celsius>())).collect::<Vec<_>>(), [Some(10.0), expected, Some(30.0)]);
-    Ok(())
-}
-
 #[test]
 fn disjoint_intervals_are_not_fabricated_even_when_gap_allows_interpolation() -> Result<(), Failure> {
     let start = start()?;
@@ -135,6 +127,21 @@ fn disjoint_intervals_are_not_fabricated_even_when_gap_allows_interpolation() ->
         (10_800, Some(24.0)),
         (12_600, Some(24.0))
     ]);
+    Ok(())
+}
+
+#[rstest]
+#[case::too_short(7199, None)]
+#[case::exact_limit(7200, Some(20.0))]
+fn an_observation_gap_is_interpolated_only_when_bounded(#[case] gap: i64, #[case] expected: Option<f64>) -> Result<(), Failure> {
+    let start = start()?;
+    let hours = Hours::try_new((), vec![Hour { dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(10.0)), ..hour(start, 0, 3600)? }, hour(start, 3600, 3600)?, Hour {
+        dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(30.0)),
+        ..hour(start, 7200, 3600)?
+    }])?;
+    let sampled = hours.resampled(SignedDuration::from_secs(3600), SignedDuration::from_secs(gap))?;
+    let records: &[Hour] = sampled.as_ref();
+    assert_eq!(records.iter().map(|hour| hour.dry_bulb.map(|value| value.get::<degree_celsius>())).collect::<Vec<_>>(), [Some(10.0), expected, Some(30.0)]);
     Ok(())
 }
 
@@ -172,7 +179,24 @@ fn wind_interpolation_crosses_north_along_the_shorter_arc(#[strategy = 1.0_f64..
     Ok(())
 }
 
-// --- [COMPLETION]
+// --- [OBSERVATION_COMPLETION]
+
+#[test]
+fn completed_extraterrestrial_irradiance_is_zero_at_night_and_near_solar_constant_at_noon() -> Result<(), Failure> {
+    let start = start()?;
+    let filled = Hours::try_new(place(0.0, 0.0, 0.0)?, vec![hour(start, 0, 3600)?, hour(start, 43_200, 3600)?])?.lit(None, None)?.completed()?;
+    let records: &[Hour] = filled.as_ref();
+    let horizontal = records[0].extraterrestrial_horizontal.ok_or(Location::caller())?.get::<watt_per_square_meter>();
+    let normal = records[0].extraterrestrial_normal.ok_or(Location::caller())?.get::<watt_per_square_meter>();
+    assert!((1350.0..1395.0).contains(&horizontal), "equatorial equinox horizontal solar flux {horizontal}");
+    assert!((1360.0..1395.0).contains(&normal), "March extraterrestrial normal solar flux {normal}");
+    assert!(horizontal < normal, "hour-integrated horizontal projection {horizontal} must be less than normal {normal}");
+    assert_eq!(
+        (records[1].extraterrestrial_horizontal, records[1].extraterrestrial_normal),
+        (Some(HeatFluxDensity::new::<watt_per_square_meter>(0.0)), Some(HeatFluxDensity::new::<watt_per_square_meter>(0.0)))
+    );
+    Ok(())
+}
 
 #[rstest]
 #[case::overcast(0.1, 0.991, 1.0e-9)]
@@ -225,23 +249,6 @@ fn completion_recovers_the_missing_solar_component(#[case] direct: Option<f64>, 
     Ok(())
 }
 
-#[test]
-fn completed_extraterrestrial_irradiance_is_zero_at_night_and_near_solar_constant_at_noon() -> Result<(), Failure> {
-    let start = start()?;
-    let filled = Hours::try_new(place(0.0, 0.0, 0.0)?, vec![hour(start, 0, 3600)?, hour(start, 43_200, 3600)?])?.lit(None, None)?.completed()?;
-    let records: &[Hour] = filled.as_ref();
-    let horizontal = records[0].extraterrestrial_horizontal.ok_or(Location::caller())?.get::<watt_per_square_meter>();
-    let normal = records[0].extraterrestrial_normal.ok_or(Location::caller())?.get::<watt_per_square_meter>();
-    assert!((1350.0..1395.0).contains(&horizontal), "equatorial equinox horizontal solar flux {horizontal}");
-    assert!((1360.0..1395.0).contains(&normal), "March extraterrestrial normal solar flux {normal}");
-    assert!(horizontal < normal, "hour-integrated horizontal projection {horizontal} must be less than normal {normal}");
-    assert_eq!(
-        (records[1].extraterrestrial_horizontal, records[1].extraterrestrial_normal),
-        (Some(HeatFluxDensity::new::<watt_per_square_meter>(0.0)), Some(HeatFluxDensity::new::<watt_per_square_meter>(0.0)))
-    );
-    Ok(())
-}
-
 #[rstest]
 #[case::clear(0.0, 341.248_084)]
 #[case::overcast(1.0, 393.800_289)]
@@ -280,14 +287,7 @@ fn completion_derives_saturation_dewpoint_but_retains_explicit_irradiance() -> R
     Ok(())
 }
 
-#[test]
-fn empty_timeline_stays_empty_across_resampling() -> Result<(), Failure> {
-    let empty = Hours::try_new((), Vec::new())?;
-    assert_eq!(empty.resampled(SignedDuration::from_secs(1800), SignedDuration::ZERO)?, empty);
-    Ok(())
-}
-
-// --- [ELEVATION]
+// --- [ELEVATION_CORRECTION]
 
 #[rstest]
 #[case::at_sea_level(0.0, 288.15, 101_325.0)]

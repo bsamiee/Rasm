@@ -19,7 +19,7 @@ use uom::si::ratio::ratio;
 
 use crate::{Band, Rate, Samples, Series, SpectraError};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Transform {
@@ -29,7 +29,9 @@ pub enum Transform {
     Zoom(Band),
 }
 
-// --- [PLANES] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [SPECTRAL_TRANSFORMS]
 
 pub fn fourier<D>(input: &ArrayRef<Complex<f64>, D>, axes: impl IntoIterator<Item = Axis>, direction: FftDirection) -> Result<Array<Complex<f64>, D>, SpectraError>
 where D: Dimension {
@@ -92,29 +94,6 @@ where D: Dimension {
     Ok(output)
 }
 
-pub fn cosine<D>(input: &ArrayRef<f64, D>, axes: impl IntoIterator<Item = Axis>, direction: FftDirection) -> Result<Array<f64, D>, SpectraError>
-where D: Dimension {
-    let axes = checked(input.ndim(), None, axes)?;
-    let mut planner = DctPlanner::new();
-    let mut output = input.as_standard_layout().into_owned();
-    let transform: fn(&dyn TransformType2And3<f64>, &mut [f64], &mut [f64]) = match direction {
-        FftDirection::Forward => |plan, lane, scratch| plan.process_dct2_with_scratch(lane, scratch),
-        FftDirection::Inverse => |plan, lane, scratch| plan.process_dct3_with_scratch(lane, scratch),
-    };
-    axes.into_iter().filter_map(|axis| NonZero::new(input.len_of(axis)).map(|size| (axis, size.get()))).for_each(|(axis, size)| {
-        let scale = match direction {
-            FftDirection::Forward => 2.0,
-            FftDirection::Inverse => (size as f64).recip(),
-        };
-        let plan = planner.plan_dct2(size);
-        inplace(&mut output, axis, plan.get_scratch_len(), |lane, scratch| {
-            lane.iter_mut().for_each(|sample| *sample *= scale);
-            transform(plan.as_ref(), lane, scratch);
-        });
-    });
-    Ok(output)
-}
-
 pub fn analytic<D>(input: &ArrayRef<f64, D>, axis: Axis) -> Result<Array<Complex<f64>, D>, SpectraError>
 where D: Dimension {
     let (len, shape) = shaped(input.raw_dim(), axis, |len| len)?;
@@ -161,6 +140,7 @@ where
         width if width.is_finite() => width / sampling,
         _ => high / sampling - low / sampling,
     };
+
     let size = count
         .checked_add(bins.get() - 1)
         .and_then(usize::checked_next_power_of_two)
@@ -187,6 +167,7 @@ where
             });
             let entry = Vec::from_fn(count, |index| kernel[(size - index) % size].conj() * Complex::cis(phase(-shift, index as f64)));
             let exit = kernel[..bins].iter().map(Complex::conj).collect::<Vec<_>>();
+
             let mut planner = FftPlanner::new();
             let [forward, inverse] = [FftDirection::Forward, FftDirection::Inverse].map(|direction| planner.plan_fft(size, direction));
             let scratch_len = forward.get_inplace_scratch_len().max(inverse.get_inplace_scratch_len());
@@ -209,85 +190,27 @@ where
     Ok(output)
 }
 
-// --- [SAMPLING] ------------------------------------------------------------------------
-
-pub fn resample(series: &Series, rate: Rate) -> Result<Series, SpectraError> {
-    let len = series.samples.len();
-    let target = (len as f64 * (*rate / *series.rate).get::<ratio>()).round().to_int_checked::<usize>().filter(|&target| Layout::array::<Complex<f64>>(target).is_ok());
-    let target = NonZero::new(target.ok_or(SpectraError::Rate { rate: *rate })?).ok_or(SpectraError::Empty)?.get();
-    match target.cmp(&len) {
-        Ordering::Equal => Ok(series.clone()),
-        order => {
-            let actual_rate = Rate::try_new(*series.rate * (target as f64 / len as f64))?;
-            let mut planner = RealFftPlanner::new();
-            let forward = planner.plan_fft_forward(len);
-            let inverse = planner.plan_fft_inverse(target);
-            let mut time = Vec::with_capacity(len.max(target));
-            let peak = series.samples.peak();
-            let amplitude = match peak {
-                peak if peak > f64::MAX / (2.0 * len as f64) || (peak > 0.0 && peak < f64::MIN_POSITIVE * len as f64) => peak,
-                _ => 1.0,
-            };
-            time.extend(series.samples.iter().map(|sample| sample / amplitude));
-            let mut bins = vec![Complex::ZERO; forward.complex_len().max(inverse.complex_len())];
-            let mut scratch = vec![Complex::ZERO; forward.get_scratch_len().max(inverse.get_scratch_len())];
-            forward.process_with_scratch(&mut time, &mut bins[..forward.complex_len()], &mut scratch)?;
-            let bins = &mut bins[..inverse.complex_len()];
-            normalize_half(bins, target, (len as f64).recip());
-            let shared = target.min(len);
-            match (shared % 2, order) {
-                (0, Ordering::Less) => bins[shared / 2] *= 2.0,
-                (0, Ordering::Greater) => bins[shared / 2] *= 0.5,
-                _ => {}
-            }
-            time.resize(target, 0.0);
-            inverse.process_with_scratch(bins, &mut time, &mut scratch)?;
-            time.iter_mut().for_each(|sample| *sample *= amplitude);
-            time.shrink_to_fit();
-            Samples::try_new(time.into()).map(|samples| Series { rate: actual_rate, samples })
-        }
-    }
-}
-
-#[must_use]
-pub fn frequencies(rate: Rate, len: NonZero<usize>, transform: Transform) -> Array1<Frequency> {
-    let count = len.get();
-    let width = *rate / count as f64;
-    match transform {
-        Transform::Real => Array1::from_shape_fn(real_bins(count), |bin| width * bin as f64),
-        Transform::Complex => Array1::from_shape_fn(count, |bin| match bin {
-            bin if bin < count.div_ceil(2) => width * bin as f64,
-            bin => -width * (count - bin) as f64,
-        }),
-        Transform::Cosine => Array1::from_shape_fn(count, |bin| width * (bin as f64 / 2.0)),
-        Transform::Zoom(band) => Array1::from_shape_fn(count, |bin| zoom_frequency(band, count, bin)),
-    }
-}
-
-fn zoom_frequency(band: Band, count: usize, bin: usize) -> Frequency {
-    match bin {
-        0 => band.start,
-        bin if bin == count - 1 => band.last,
-        bin => {
-            let fraction = bin as f64 / (count - 1) as f64;
-            match band.last - band.start {
-                span if span.is_finite() => span.mul_add(Ratio::new::<ratio>(fraction), band.start),
-                _ => band.start.mul_add(Ratio::new::<ratio>(1.0 - fraction), band.last * fraction),
-            }
-        }
-    }
-}
-
-// --- [WORKSPACES] ----------------------------------------------------------------------
-
-const fn real_bins(len: usize) -> usize { len / 2 + 1 }
-
-pub(super) const fn positive_bins(len: usize) -> Range<usize> { 1..len.div_ceil(2) }
-
-fn normalize_half(bins: &mut [Complex<f64>], len: usize, scale: f64) {
-    bins[0].im = 0.0;
-    len.is_multiple_of(2).then(|| &mut bins[len / 2]).into_iter().for_each(|nyquist| nyquist.im = 0.0);
-    bins.iter_mut().for_each(|bin| *bin *= scale);
+pub fn cosine<D>(input: &ArrayRef<f64, D>, axes: impl IntoIterator<Item = Axis>, direction: FftDirection) -> Result<Array<f64, D>, SpectraError>
+where D: Dimension {
+    let axes = checked(input.ndim(), None, axes)?;
+    let mut planner = DctPlanner::new();
+    let mut output = input.as_standard_layout().into_owned();
+    let transform: fn(&dyn TransformType2And3<f64>, &mut [f64], &mut [f64]) = match direction {
+        FftDirection::Forward => |plan, lane, scratch| plan.process_dct2_with_scratch(lane, scratch),
+        FftDirection::Inverse => |plan, lane, scratch| plan.process_dct3_with_scratch(lane, scratch),
+    };
+    axes.into_iter().filter_map(|axis| NonZero::new(input.len_of(axis)).map(|size| (axis, size.get()))).for_each(|(axis, size)| {
+        let scale = match direction {
+            FftDirection::Forward => 2.0,
+            FftDirection::Inverse => (size as f64).recip(),
+        };
+        let plan = planner.plan_dct2(size);
+        inplace(&mut output, axis, plan.get_scratch_len(), |lane, scratch| {
+            lane.iter_mut().for_each(|sample| *sample *= scale);
+            transform(plan.as_ref(), lane, scratch);
+        });
+    });
+    Ok(output)
 }
 
 fn complex<D>(array: &mut ArrayRef<Complex<f64>, D>, axes: impl IntoIterator<Item = Axis>, direction: FftDirection)
@@ -315,6 +238,109 @@ where D: Dimension {
             None => inplace(array, axis, scratch_len, transform),
         }
     });
+}
+
+fn normalize_half(bins: &mut [Complex<f64>], len: usize, scale: f64) {
+    bins[0].im = 0.0;
+    len.is_multiple_of(2).then(|| &mut bins[len / 2]).into_iter().for_each(|nyquist| nyquist.im = 0.0);
+    bins.iter_mut().for_each(|bin| *bin *= scale);
+}
+
+// --- [RESAMPLING]
+
+pub fn resample(series: &Series, rate: Rate) -> Result<Series, SpectraError> {
+    let len = series.samples.len();
+    let target = (len as f64 * (*rate / *series.rate).get::<ratio>()).round().to_int_checked::<usize>().filter(|&target| Layout::array::<Complex<f64>>(target).is_ok());
+    let target = NonZero::new(target.ok_or(SpectraError::Rate { rate: *rate })?).ok_or(SpectraError::Empty)?.get();
+    match target.cmp(&len) {
+        Ordering::Equal => Ok(series.clone()),
+        order => {
+            let actual_rate = Rate::try_new(*series.rate * (target as f64 / len as f64))?;
+            let mut planner = RealFftPlanner::new();
+            let forward = planner.plan_fft_forward(len);
+            let inverse = planner.plan_fft_inverse(target);
+            let mut time = Vec::with_capacity(len.max(target));
+            let peak = series.samples.peak();
+            let amplitude = match peak {
+                peak if peak > f64::MAX / (2.0 * len as f64) || (peak > 0.0 && peak < f64::MIN_POSITIVE * len as f64) => peak,
+                _ => 1.0,
+            };
+            time.extend(series.samples.iter().map(|sample| sample / amplitude));
+            let mut bins = vec![Complex::ZERO; forward.complex_len().max(inverse.complex_len())];
+            let mut scratch = vec![Complex::ZERO; forward.get_scratch_len().max(inverse.get_scratch_len())];
+            forward.process_with_scratch(&mut time, &mut bins[..forward.complex_len()], &mut scratch)?;
+
+            let bins = &mut bins[..inverse.complex_len()];
+            normalize_half(bins, target, (len as f64).recip());
+            let shared = target.min(len);
+            match (shared % 2, order) {
+                (0, Ordering::Less) => bins[shared / 2] *= 2.0,
+                (0, Ordering::Greater) => bins[shared / 2] *= 0.5,
+                _ => {}
+            }
+
+            time.resize(target, 0.0);
+            inverse.process_with_scratch(bins, &mut time, &mut scratch)?;
+            time.iter_mut().for_each(|sample| *sample *= amplitude);
+            time.shrink_to_fit();
+            Samples::try_new(time.into()).map(|samples| Series { rate: actual_rate, samples })
+        }
+    }
+}
+
+// --- [FREQUENCIES]
+
+#[must_use]
+pub fn frequencies(rate: Rate, len: NonZero<usize>, transform: Transform) -> Array1<Frequency> {
+    let count = len.get();
+    let width = *rate / count as f64;
+    match transform {
+        Transform::Real => Array1::from_shape_fn(real_bins(count), |bin| width * bin as f64),
+        Transform::Complex => Array1::from_shape_fn(count, |bin| match bin {
+            bin if bin < count.div_ceil(2) => width * bin as f64,
+            bin => -width * (count - bin) as f64,
+        }),
+        Transform::Cosine => Array1::from_shape_fn(count, |bin| width * (bin as f64 / 2.0)),
+        Transform::Zoom(band) => Array1::from_shape_fn(count, |bin| zoom_frequency(band, count, bin)),
+    }
+}
+
+pub(super) const fn positive_bins(len: usize) -> Range<usize> { 1..len.div_ceil(2) }
+
+const fn real_bins(len: usize) -> usize { len / 2 + 1 }
+
+fn zoom_frequency(band: Band, count: usize, bin: usize) -> Frequency {
+    match bin {
+        0 => band.start,
+        bin if bin == count - 1 => band.last,
+        bin => {
+            let fraction = bin as f64 / (count - 1) as f64;
+            match band.last - band.start {
+                span if span.is_finite() => span.mul_add(Ratio::new::<ratio>(fraction), band.start),
+                _ => band.start.mul_add(Ratio::new::<ratio>(1.0 - fraction), band.last * fraction),
+            }
+        }
+    }
+}
+
+// --- [ARRAY_AXES]
+
+fn checked(dimensions: usize, half: Option<Axis>, axes: impl IntoIterator<Item = Axis>) -> Result<Vec<Axis>, SpectraError> {
+    axes.into_iter()
+        .map(|axis| match axis {
+            Axis(index) if index >= dimensions => Err(SpectraError::Axis { axis: index, dimensions }),
+            Axis(index) if half == Some(axis) => Err(SpectraError::Half { axis: index }),
+            _ => Ok(axis),
+        })
+        .collect()
+}
+
+fn shaped<D>(mut shape: D, Axis(axis): Axis, len: impl FnOnce(usize) -> usize) -> Result<(usize, D), SpectraError>
+where D: Dimension {
+    let dimensions = shape.ndim();
+    let slot = shape.slice_mut().get_mut(axis).ok_or(SpectraError::Axis { axis, dimensions })?;
+    let found = mem::replace(slot, len(*slot));
+    Ok((found, shape))
 }
 
 fn inplace<T, D>(array: &mut ArrayRef<T, D>, axis: Axis, scratch_len: usize, process: impl Fn(&mut [T], &mut [T]) + Sync + Send)
@@ -361,22 +387,4 @@ where
             }
         },
     )
-}
-
-fn checked(dimensions: usize, half: Option<Axis>, axes: impl IntoIterator<Item = Axis>) -> Result<Vec<Axis>, SpectraError> {
-    axes.into_iter()
-        .map(|axis| match axis {
-            Axis(index) if index >= dimensions => Err(SpectraError::Axis { axis: index, dimensions }),
-            Axis(index) if half == Some(axis) => Err(SpectraError::Half { axis: index }),
-            _ => Ok(axis),
-        })
-        .collect()
-}
-
-fn shaped<D>(mut shape: D, Axis(axis): Axis, len: impl FnOnce(usize) -> usize) -> Result<(usize, D), SpectraError>
-where D: Dimension {
-    let dimensions = shape.ndim();
-    let slot = shape.slice_mut().get_mut(axis).ok_or(SpectraError::Axis { axis, dimensions })?;
-    let found = mem::replace(slot, len(*slot));
-    Ok((found, shape))
 }

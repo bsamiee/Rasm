@@ -21,7 +21,7 @@ use crate::terminators::{Head, terminated, tipped};
 use crate::text::{Label, Typesetter, labelled};
 use crate::{DraftingError, Graphics, Style};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Breakline {
@@ -40,6 +40,7 @@ pub enum Mark {
         size: PositiveFinite,
         form: Breakline,
     },
+
     Arrow {
         path: Path,
         start: Option<Head> = None,
@@ -53,6 +54,7 @@ pub enum Mark {
         height: PositiveFinite,
         linear: Option<notation::Linear> = None,
     },
+
     Center {
         circle: Circle,
         size: PositiveFinite,
@@ -72,6 +74,7 @@ pub enum Mark {
         linetype: Option<Linetype> = None,
         labels: Option<EitherOrBoth<Label, Label>> = None,
     },
+
     Insulation {
         path: Path,
         thickness: Length,
@@ -101,6 +104,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &Style, placement: Placem
                 let step = perimeter / f64::from(count);
                 let sweep = PI.copysign(measured.spans().iter().map(|&(segment, ..)| segment.signed_area()).sum());
                 let mut points = measured.stations((0..count).map(|index| f64::from(index) * step)).map(|station| station.map(sample).ok_or(DraftingError::Geometry(Geometry::Coincident)));
+
                 let first = points.next().transpose()?.ok_or(DraftingError::Geometry(Geometry::Coincident))?;
                 cloud.move_to(first);
                 points.chain([Ok(first)]).try_fold(first, |start, point| {
@@ -158,6 +162,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &Style, placement: Placem
             };
             style.stroke(oriented(start, end - start) * broken).map(|stroke| Graphics { elements: vec![stroke], .. }).map_err(NEVec::from)
         }
+
         Mark::Arrow { path, start, label } => {
             let path = *placement * &**path;
             let tip = |head: Head, outline: &BezPath| {
@@ -179,6 +184,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &Style, placement: Placem
             let linear = linear.as_ref().unwrap_or(&style.linear);
             let scale = direction.length();
             let thickness = height.get();
+
             let lengths = indexed::<_, Vec<_>>(iter::chain(subdivisions, divisions.iter()).map(|&division| {
                 let length = units(division, style.unit);
                 (length.is_finite() && length > 0.0).then_some(length).ok_or_else(|| DraftingError::Geometry(Geometry::Extent).into())
@@ -187,6 +193,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &Style, placement: Placem
             let left = positions[subdivisions.len()];
             let basis = oriented(origin, direction) * Affine::FLIP_Y * Affine::translate((-left * scale, 0.0));
             let solid = positions.array_windows().step_by(2).flat_map(|&[from, to]| Rect::new(from * scale, 0.0, to * scale, thickness).path_elements(accuracy)).collect::<BezPath>();
+
             let ticks = positions
                 .iter()
                 .enumerate()
@@ -200,6 +207,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &Style, placement: Placem
                 (direction.normalize(), Anchor::Middle, Baseline::Bottom),
             )])
         }
+
         Mark::Center { circle, size, overshoot, linetype } => {
             let center = *placement * circle.center;
             let axes = [Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)].map(|axis| directed(*placement, axis).normalize());
@@ -226,6 +234,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &Style, placement: Placem
             let spans = measured.spans();
             let (&(first, ..), &(last, _, length)) = spans.first().zip(spans.last()).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
             (length > reach * 2.0).ok_or(DraftingError::Geometry(Geometry::Gap))?;
+
             let corners = spans
                 .array_windows()
                 .filter(|&&[(before, ..), (after, ..)]| {
@@ -242,6 +251,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &Style, placement: Placem
                     })
                     .flat_map(|(start, stop)| measured.subsegments(Range { start, end: stop })),
             );
+
             let (opening, closing) = labels.as_ref().map_or((None, None), |ends| ends.as_ref().left_and_right());
             let opening_dir = tangent(first, 0.0).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
             let closing_dir = tangent(last, 1.0).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
@@ -253,6 +263,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &Style, placement: Placem
                 views.into_iter().filter_map(|(base, view, label)| label.map(|label| beyond(label, base + view * reach, view))),
             )
         }
+
         Mark::Insulation { path, thickness } => {
             let half = units(*thickness, style.unit) * placement.determinant().abs().sqrt() * 0.5;
             (half.is_finite() && half >= accuracy).ok_or(DraftingError::Geometry(Geometry::Extent))?;

@@ -13,27 +13,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use tokio::task::JoinError;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Deserialize, JsonSchema)]
-struct Echo {
-    text: String,
-}
-
-#[derive(Debug, Clone, Parser)]
-struct Upstream {
-    tag: Arc<str>,
-}
-
-impl Server for Upstream {}
-
-#[tool_router]
-impl Upstream {
-    #[tool(description = "Return the text prefixed with this upstream's tag")]
-    fn echo(&self, Parameters(Echo { text }): Parameters<Echo>) -> String { format!("{}:{text}", self.tag) }
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 enum Failure {
@@ -45,7 +25,27 @@ enum Failure {
     Join(#[from] JoinError),
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+#[derive(Deserialize, JsonSchema)]
+struct Echo {
+    text: String,
+}
+
+#[derive(Debug, Clone, Parser)]
+struct Upstream {
+    tag: Arc<str>,
+}
+
+#[tool_router]
+impl Upstream {
+    #[tool(description = "Return the text prefixed with this upstream's tag")]
+    fn echo(&self, Parameters(Echo { text }): Parameters<Echo>) -> String { format!("{}:{text}", self.tag) }
+}
+
+impl Server for Upstream {}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Report<Failure>> {

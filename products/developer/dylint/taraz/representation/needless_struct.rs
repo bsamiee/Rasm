@@ -14,7 +14,7 @@ use rustc_middle::ty::print::with_forced_trimmed_paths;
 use crate::origins::{expanded_externally, exported, generated};
 use crate::report::emit;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|_, _| Pass {
     structs: FxIndexMap<LocalDefId, bool>,
@@ -32,8 +32,6 @@ impl Pass {
             .for_each(|structure| _ = self.structs.insert(structure, false));
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx Item<'tcx>) {

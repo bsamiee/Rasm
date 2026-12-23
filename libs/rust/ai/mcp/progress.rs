@@ -14,7 +14,7 @@ use tokio::time;
 use tokio_stream::wrappers::WatchStream;
 use tokio_util::sync::CancellationToken;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug)]
 struct Update {
@@ -23,15 +23,10 @@ struct Update {
     message: Option<String>,
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 #[derive(Clone, Debug, Default)]
 pub struct Progress(watch::Sender<Option<Update>>);
 
 impl Progress {
-    #[cfg(feature = "routing")]
-    pub(crate) fn messages(&self) -> impl futures::Stream<Item = String> + Send + 'static { WatchStream::new(self.0.subscribe()).filter_map(|latest| ready(latest.and_then(|update| update.message))) }
-
     pub fn report(&self, progress: f64, total: Option<f64>, message: Option<String>) {
         self.0.send_if_modified(|latest| match latest {
             Some(held) if held.progress >= progress => false,
@@ -68,7 +63,12 @@ impl Progress {
             None => Either::Left(call),
         }
     }
+
+    #[cfg(feature = "routing")]
+    pub(crate) fn messages(&self) -> impl futures::Stream<Item = String> + Send + 'static { WatchStream::new(self.0.subscribe()).filter_map(|latest| ready(latest.and_then(|update| update.message))) }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 async fn settle<F>(operation: F, sending: impl Future<Output = Option<()>>, finished: CancellationToken) -> F::Output
 where F: Future {

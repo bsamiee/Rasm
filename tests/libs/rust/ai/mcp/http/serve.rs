@@ -16,11 +16,9 @@ use tokio::time::{self, Instant};
 
 use crate::errors::Failure;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
 
-const GRACE: Duration = Duration::from_secs(20);
-const DRAIN: Duration = Duration::from_secs(7);
-const LOOPBACK: Authority = Authority::from_static("127.0.0.1");
+mod lifecycle;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -33,31 +31,15 @@ fn assert_abandoned(result: Result<(), ServeError>, stage: Stage, deadline: Opti
     assert_eq!(result.map_err(ExitCode::from), Err(ExitCode::TempFail));
 }
 
-#[rstest]
-#[case::expiry(Some(GRACE))]
-#[case::second_request(None)]
-#[tokio::test(start_paused = true)]
-async fn failed_drain_cancels_router_token(#[case] deadline: Option<Duration>) -> Result<(), Failure> {
-    let listeners = bind(LOOPBACK, 0).await?;
-    let (send, receive) = oneshot::channel();
-    let started = Instant::now();
-    let result = serve(
-        listeners,
-        |closing| {
-            assert_matches!(send.send(closing), Ok(()));
-            Router::new()
-        },
-        pending(),
-        pending(),
-        stream::iter(repeat_n((), 1 + usize::from(deadline.is_none()))),
-        GRACE,
-    )
-    .await;
-    assert_abandoned(result, Stage::Drain, deadline);
-    assert_eq!(started.elapsed(), deadline.unwrap_or_default());
-    assert!(receive.await?.is_cancelled(), "router token is cancelled when serve abandons the drain");
-    Ok(())
-}
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const DRAIN: Duration = Duration::from_secs(7);
+const GRACE: Duration = Duration::from_secs(20);
+const LOOPBACK: Authority = Authority::from_static("127.0.0.1");
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [SHUTDOWN_REQUESTS]
 
 #[tokio::test(start_paused = true)]
 async fn request_stream_eof_before_ended_is_not_polled_again() -> Result<(), Failure> {
@@ -108,6 +90,34 @@ async fn shutdown_requests_after_ended(#[case] drain_duration: Option<Duration>)
     Ok(())
 }
 
+// --- [CANCELLATION]
+
+#[rstest]
+#[case::expiry(Some(GRACE))]
+#[case::second_request(None)]
+#[tokio::test(start_paused = true)]
+async fn failed_drain_cancels_router_token(#[case] deadline: Option<Duration>) -> Result<(), Failure> {
+    let listeners = bind(LOOPBACK, 0).await?;
+    let (send, receive) = oneshot::channel();
+    let started = Instant::now();
+    let result = serve(
+        listeners,
+        |closing| {
+            assert_matches!(send.send(closing), Ok(()));
+            Router::new()
+        },
+        pending(),
+        pending(),
+        stream::iter(repeat_n((), 1 + usize::from(deadline.is_none()))),
+        GRACE,
+    )
+    .await;
+    assert_abandoned(result, Stage::Drain, deadline);
+    assert_eq!(started.elapsed(), deadline.unwrap_or_default());
+    assert!(receive.await?.is_cancelled(), "router token is cancelled when serve abandons the drain");
+    Ok(())
+}
+
 #[tokio::test]
 async fn dropping_the_server_future_cancels_router_token() -> Result<(), Failure> {
     let listeners = bind(LOOPBACK, 0).await?;
@@ -132,7 +142,3 @@ async fn dropping_the_server_future_cancels_router_token() -> Result<(), Failure
     assert!(closing.is_cancelled(), "dropping serve must not orphan router cancellation");
     Ok(())
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-mod lifecycle;

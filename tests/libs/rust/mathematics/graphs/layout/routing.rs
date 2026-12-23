@@ -15,6 +15,12 @@ use super::{Failure, canvas_encloses, endpoints, extent, graph};
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[track_caller]
+fn near(actual: Point, expected: Point) {
+    assert_abs_diff_eq!(actual.x, expected.x, epsilon = 1.0e-7);
+    assert_abs_diff_eq!(actual.y, expected.y, epsilon = 1.0e-7);
+}
+
+#[track_caller]
 fn on_boundary(shape: Shape, frame: Rect, point: Point) {
     let delta = point - frame.center();
     let (xx, yy) = ((delta.x / (frame.width() / 2.0)).abs(), (delta.y / (frame.height() / 2.0)).abs());
@@ -24,6 +30,39 @@ fn on_boundary(shape: Shape, frame: Rect, point: Point) {
         Shape::Diamond => xx + yy,
     };
     assert_abs_diff_eq!(boundary, 1.0, epsilon = 5.0e-4);
+}
+
+fn linear_points() -> Result<Vec<Point>, Failure> {
+    looping(Interpolation::Linear)?
+        .elements()
+        .iter()
+        .map(|element| match element {
+            PathEl::MoveTo(point) | PathEl::LineTo(point) => Ok(*point),
+            _ => Err(Failure::Missing(Location::caller())),
+        })
+        .collect()
+}
+
+fn looping(interpolation: Interpolation) -> Result<BezPath, Failure> {
+    let mut drawing = force::layout(&force::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| force::Edge { interpolation, .. }, graph(1, [(0, 0)])?)?;
+    Ok(drawing.graph.remove_edge(EdgeIndex::new(0)).ok_or(Location::caller())?.path)
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [ROUTES]
+
+#[test]
+fn opposite_anchor_ports_are_exact_edge_endpoints() -> Result<(), Failure> {
+    let graph = graph(2, [(0, 1)])?;
+    let [source, target] = [0, 1].map(NodeIndex::new);
+    let drawing =
+        force::layout(&force::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| force::Edge { source_anchor: Some(Anchor::Right), target_anchor: Some(Anchor::Top), .. }, graph)?;
+    let (start, finish) = endpoints(&drawing.graph[EdgeIndex::new(0)].path)?;
+    let (source_frame, target_frame) = (drawing.graph[source].frame, drawing.graph[target].frame);
+    assert_eq!(start, Point::new(source_frame.x1, source_frame.center().y));
+    assert_eq!(finish, Point::new(target_frame.center().x, target_frame.y0));
+    Ok(())
 }
 
 #[rstest]
@@ -48,19 +87,6 @@ fn routed_endpoints_lie_on_shape_outline_including_loops(#[case] shape: Shape) -
     let frame = drawing.graph[source].frame;
     assert!(drawing.graph[self_loop].path.bounding_box().x1 > frame.x1, "loop extends beyond the node");
     canvas_encloses(&drawing);
-    Ok(())
-}
-
-#[test]
-fn opposite_anchor_ports_are_exact_edge_endpoints() -> Result<(), Failure> {
-    let graph = graph(2, [(0, 1)])?;
-    let [source, target] = [0, 1].map(NodeIndex::new);
-    let drawing =
-        force::layout(&force::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| force::Edge { source_anchor: Some(Anchor::Right), target_anchor: Some(Anchor::Top), .. }, graph)?;
-    let (start, finish) = endpoints(&drawing.graph[EdgeIndex::new(0)].path)?;
-    let (source_frame, target_frame) = (drawing.graph[source].frame, drawing.graph[target].frame);
-    assert_eq!(start, Point::new(source_frame.x1, source_frame.center().y));
-    assert_eq!(finish, Point::new(target_frame.center().x, target_frame.y0));
     Ok(())
 }
 
@@ -94,26 +120,25 @@ fn parallel_and_reversed_edges_fan_symmetrically(#[case] expected: &[f64]) -> Re
     Ok(())
 }
 
-fn looping(interpolation: Interpolation) -> Result<BezPath, Failure> {
-    let mut drawing = force::layout(&force::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| force::Edge { interpolation, .. }, graph(1, [(0, 0)])?)?;
-    Ok(drawing.graph.remove_edge(EdgeIndex::new(0)).ok_or(Location::caller())?.path)
-}
+// --- [INTERPOLATION]
 
-fn linear_points() -> Result<Vec<Point>, Failure> {
-    looping(Interpolation::Linear)?
-        .elements()
-        .iter()
-        .map(|element| match element {
-            PathEl::MoveTo(point) | PathEl::LineTo(point) => Ok(*point),
-            _ => Err(Failure::Missing(Location::caller())),
-        })
-        .collect()
-}
-
-#[track_caller]
-fn near(actual: Point, expected: Point) {
-    assert_abs_diff_eq!(actual.x, expected.x, epsilon = 1.0e-7);
-    assert_abs_diff_eq!(actual.y, expected.y, epsilon = 1.0e-7);
+#[rstest]
+#[case::catmull_rom(0.0)]
+#[case::half_tension(0.5)]
+#[case::linear_limit(1.0)]
+fn cardinal_matches_catmull_rom_tangent_control_points(#[case] tension: f64) -> Result<(), Failure> {
+    let points = linear_points()?;
+    let curve = looping(Interpolation::Cardinal(NormalizedF64::new(tension).ok_or(Location::caller())?))?;
+    let tangents = iter::once(Vec2::ZERO).chain(points.array_windows().map(|&[before, _, after]| (after - before) * ((1.0 - tension) / 6.0))).chain([Vec2::ZERO]);
+    assert_eq!(curve.segments().count(), points.len() - 1, "one segment for each pair of vertices");
+    itertools::izip!(curve.segments(), points.array_windows(), tangents.array_windows()).for_each(|(segment, &[from, to], [start, finish])| {
+        let cubic = segment.to_cubic();
+        near(cubic.p0, from);
+        near(cubic.p1, from + start);
+        near(cubic.p2, to - finish);
+        near(cubic.p3, to);
+    });
+    Ok(())
 }
 
 #[test]
@@ -136,24 +161,5 @@ fn d3_basis_controls_match_uniform_cubic_bspline() -> Result<(), Failure> {
     })?;
     let [tail] = segments.collect_array().ok_or(Location::caller())?;
     near(tail.end(), last);
-    Ok(())
-}
-
-#[rstest]
-#[case::catmull_rom(0.0)]
-#[case::half_tension(0.5)]
-#[case::linear_limit(1.0)]
-fn cardinal_matches_catmull_rom_tangent_control_points(#[case] tension: f64) -> Result<(), Failure> {
-    let points = linear_points()?;
-    let curve = looping(Interpolation::Cardinal(NormalizedF64::new(tension).ok_or(Location::caller())?))?;
-    let tangents = iter::once(Vec2::ZERO).chain(points.array_windows().map(|&[before, _, after]| (after - before) * ((1.0 - tension) / 6.0))).chain([Vec2::ZERO]);
-    assert_eq!(curve.segments().count(), points.len() - 1, "one segment for each pair of vertices");
-    itertools::izip!(curve.segments(), points.array_windows(), tangents.array_windows()).for_each(|(segment, &[from, to], [start, finish])| {
-        let cubic = segment.to_cubic();
-        near(cubic.p0, from);
-        near(cubic.p1, from + start);
-        near(cubic.p2, to - finish);
-        near(cubic.p3, to);
-    });
     Ok(())
 }

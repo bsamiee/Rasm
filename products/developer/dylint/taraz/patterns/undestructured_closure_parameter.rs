@@ -18,19 +18,13 @@ use rustc_span::def_id::LocalDefId;
 use crate::origins::expanded_externally;
 use crate::report::emit;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Parameters<'cx, 'tcx> {
     cx: &'cx LateContext<'tcx>,
     body: &'tcx Body<'tcx>,
     reads: HirIdMap<Vec<&'tcx Expr<'tcx>>>,
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-lint!(UNDESTRUCTURED_CLOSURE_PARAMETER: "closure parameters read only through dereferences, or by each of their tuple fields, which a reference or tuple pattern destructures");
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 impl<'cx, 'tcx> Parameters<'cx, 'tcx> {
     fn new(cx: &'cx LateContext<'tcx>, body: &'tcx Body<'tcx>) -> Self {
@@ -59,24 +53,6 @@ impl<'cx, 'tcx> Parameters<'cx, 'tcx> {
     }
 }
 
-fn dereferences<'tcx>(cx: &LateContext<'tcx>, read: &'tcx Expr<'tcx>) -> (usize, bool) {
-    let typeck = cx.typeck_results();
-    let (explicit, outermost) = iter::successors(Some(read), |expr| {
-        get_parent_expr(cx, expr)
-            .filter(|parent| matches!(parent.kind, ExprKind::Unary(UnOp::Deref, _)) && !typeck.is_method_call(parent) && typeck.expr_ty(expr).is_ref() && is_copy(cx, typeck.expr_ty(parent)))
-    })
-    .enumerate()
-    .last()
-    .unwrap_or((0, read));
-    let adjustments = typeck.expr_adjustments(outermost);
-    let copied = iter::zip(iter::once(typeck.expr_ty(outermost)).chain(adjustments.iter().map(|adjustment| adjustment.target)), adjustments)
-        .take_while(|&(source, adjustment)| source.is_ref() && matches!(adjustment.kind, Adjust::Deref(DerefAdjustKind::Builtin)) && is_copy(cx, adjustment.target))
-        .count();
-    (explicit + copied - usize::from(copied > 0 && matches!(adjustments.get(copied), Some(Adjustment { kind: Adjust::Borrow(_), .. }))), explicit > 0)
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 impl<'tcx> Visitor<'tcx> for Parameters<'_, 'tcx> {
     type Result = ControlFlow<(Span, &'static str, String)>;
 
@@ -86,11 +62,12 @@ impl<'tcx> Visitor<'tcx> for Parameters<'_, 'tcx> {
         let held = typeck.pat_adjustments().get(p.hir_id).and_then(|adjustments| adjustments.first()).map_or_else(|| typeck.node_type(p.hir_id), |adjustment| adjustment.source);
         let (referent, references, _) = peel_and_count_ty_refs(held);
         let implicit = matches!(p.kind, PatKind::Binding(BindingMode(ByRef::No, _), ..)) && typeck.pat_binding_modes().get(p.hir_id).is_some_and(|&BindingMode(by, _)| matches!(by, ByRef::Yes(..)));
-        let shared = !iter::successors(Some(held), |layer| match *layer.kind() {
+        let shared = !iter::successors(Some(held), |layer| match layer.kind() {
             ty::Ref(_, inner, _) => Some(inner),
             _ => None,
         })
         .any(|layer| matches!(layer.kind(), ty::Ref(_, _, Mutability::Mut)));
+
         let fields = match (referent.kind(), p.kind) {
             (ty::Tuple(elements), PatKind::Binding(BindingMode(ByRef::No, _), binding, ident, None)) if shared => self
                 .reads
@@ -106,6 +83,7 @@ impl<'tcx> Visitor<'tcx> for Parameters<'_, 'tcx> {
                 .map(|_| (elements.len(), ident)),
             _ => None,
         };
+
         let dereferenced = (shared
             && !implicit
             && fields.is_none()
@@ -114,6 +92,7 @@ impl<'tcx> Visitor<'tcx> for Parameters<'_, 'tcx> {
         .then(|| self.uses(p).map(|read| dereferences(cx, read)).reduce(|(left, seen), (right, found)| (left.min(right), seen || found)))
         .flatten()
         .filter(|&(depth, explicit)| explicit && depth > 0);
+
         match (fields, dereferenced) {
             _ if implicit => ControlFlow::Continue(()),
             (Some((count, ident)), _) => ControlFlow::Break((
@@ -131,6 +110,29 @@ impl<'tcx> Visitor<'tcx> for Parameters<'_, 'tcx> {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn dereferences<'tcx>(cx: &LateContext<'tcx>, read: &'tcx Expr<'tcx>) -> (usize, bool) {
+    let typeck = cx.typeck_results();
+    let (explicit, outermost) = iter::successors(Some(read), |expr| {
+        get_parent_expr(cx, expr)
+            .filter(|parent| matches!(parent.kind, ExprKind::Unary(UnOp::Deref, _)) && !typeck.is_method_call(parent) && typeck.expr_ty(expr).is_ref() && is_copy(cx, typeck.expr_ty(parent)))
+    })
+    .enumerate()
+    .last()
+    .unwrap_or((0, read));
+
+    let adjustments = typeck.expr_adjustments(outermost);
+    let copied = iter::zip(iter::once(typeck.expr_ty(outermost)).chain(adjustments.iter().map(|adjustment| adjustment.target)), adjustments)
+        .take_while(|&(source, adjustment)| source.is_ref() && matches!(adjustment.kind, Adjust::Deref(DerefAdjustKind::Builtin)) && is_copy(cx, adjustment.target))
+        .count();
+    (explicit + copied - usize::from(copied > 0 && matches!(adjustments.get(copied), Some(Adjustment { kind: Adjust::Borrow(_), .. }))), explicit > 0)
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+lint!(UNDESTRUCTURED_CLOSURE_PARAMETER: "closure parameters read only through dereferences, or by each of their tuple fields, which a reference or tuple pattern destructures");
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_fn(&mut self, cx: &LateContext<'tcx>, kind: FnKind<'tcx>, _: &'tcx FnDecl<'tcx>, body: &'tcx Body<'tcx>, span: Span, closure: LocalDefId) {

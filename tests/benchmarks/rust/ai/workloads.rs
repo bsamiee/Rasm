@@ -29,25 +29,25 @@ use tokio::process::Command;
 use tokio::runtime::{Builder, Runtime};
 use url::Url;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod derang;
+mod http;
+mod mcp;
+mod mcp_muxer;
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const ASSET: &str = "memory://asset";
+const ECHO: &str = "echo";
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
 enum Request {
     ToolCall,
     ResourceRead,
-}
-
-struct Call {
-    id: RequestId,
-    body: Bytes,
-    expected: Arc<str>,
-}
-
-struct Reply {
-    status: StatusCode,
-    content: Option<HeaderValue>,
-    body: Bytes,
 }
 
 impl Request {
@@ -100,11 +100,23 @@ impl Request {
     }
 }
 
+struct Call {
+    id: RequestId,
+    body: Bytes,
+    expected: Arc<str>,
+}
+
 impl Call {
     async fn send(&self, http: &Client, endpoint: &Url) -> reqwest::Result<Reply> {
         let response = http.post(endpoint.clone()).body(self.body.clone()).send().await?;
         Ok(Reply { status: response.status(), content: response.headers().get(CONTENT_TYPE).cloned(), body: response.bytes().await? })
     }
+}
+
+struct Reply {
+    status: StatusCode,
+    content: Option<HeaderValue>,
+    body: Bytes,
 }
 
 impl Reply {
@@ -131,14 +143,13 @@ impl Reply {
     }
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const ECHO: &str = "echo";
-const ASSET: &str = "memory://asset";
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn runtime() -> io::Result<Runtime> { Builder::new_current_thread().enable_all().build() }
+fn spoken(result: &CallToolResult) -> Result<&str, Refused> {
+    result.content.iter().filter_map(ContentBlock::as_text).map(|block| block.text.as_str()).exactly_one().or_refuse("one text block answered")
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn fixture(executable: &str, folder: &TempDir) -> io::Result<Command> {
     let mut command = isolated(executable, folder.path())?;
@@ -146,22 +157,15 @@ fn fixture(executable: &str, folder: &TempDir) -> io::Result<Command> {
     Ok(command)
 }
 
+fn runtime() -> io::Result<Runtime> { Builder::new_current_thread().enable_all().build() }
+
 fn discovery() -> ClientLifecycleMode { ClientLifecycleMode::Discover { preferred_versions: vec![ProtocolVersion::LATEST] } }
 
 fn text(seed: usize) -> String { Alphanumeric.sample_string(&mut ChaCha8Rng::seed_from_u64(seed.strict_cast()), 1 << 10) }
 
 fn tool(name: &'static str, arguments: JsonObject) -> CallToolRequestParams { CallToolRequestParams::new(name).with_arguments(arguments) }
 
-fn spoken(result: &CallToolResult) -> Result<&str, Refused> {
-    result.content.iter().filter_map(ContentBlock::as_text).map(|block| block.text.as_str()).exactly_one().or_refuse("one text block answered")
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-mod derang;
-mod http;
-mod mcp;
-mod mcp_muxer;
 
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     let processes = derang::cases().chain(mcp_muxer::cases()).map(|case| case.pooled().measured_for(Duration::from_secs(20)));

@@ -21,7 +21,16 @@ use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 
 use super::{Network, NetworkError, Topology, present};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [CATCHMENTS]
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Catchment {
+    pub radius: Option<PositiveFinite> = None,
+    pub tolerance: Option<StrictlyPositiveFinite> = None,
+    pub direction: Direction = Outgoing,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reached<R> {
@@ -31,55 +40,6 @@ pub struct Reached<R> {
     pub predecessors: R,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Route<R> {
-    pub distance: f64,
-    pub steps: Vec<R>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Catchment {
-    pub radius: Option<PositiveFinite> = None,
-    pub tolerance: Option<StrictlyPositiveFinite> = None,
-    pub direction: Direction = Outgoing,
-}
-
-#[derive_where::derive_where(Default)]
-#[derive(Debug)]
-pub(super) struct Search<N, R> {
-    pub(super) labels: Vec<(N, Reached<Range<usize>>)>,
-    pub(super) predecessors: Vec<(usize, R)>,
-    nodes: IndexMap<N, Arrivals>,
-    tolerance: f64,
-    frontier: BinaryHeap<Reverse<(OrderedFloat<f64>, OrderedFloat<f64>, N)>>,
-    pending: HashMap<(OrderedFloat<f64>, OrderedFloat<f64>, N), (f64, SmallVec<[(usize, R); 1]>)>,
-}
-
-#[derive(Debug, Default)]
-struct Arrivals {
-    positions: SmallVec<[usize; 1]>,
-    least_extent: Option<f64>,
-    earlier_extent: Option<f64>,
-}
-
-impl<N: Copy, R> Search<N, R> {
-    pub(super) fn destinations(&self) -> impl Iterator<Item = (N, f64, impl Iterator<Item = usize> + Clone)> {
-        self.nodes.iter().map(move |(&node, Arrivals { positions, .. })| {
-            let (distance, arrivals) = self.arrivals(positions);
-            (node, distance, arrivals)
-        })
-    }
-
-    fn arrivals(&self, positions: &[usize]) -> (f64, impl Iterator<Item = usize> + Clone) {
-        let nearest = self.labels[positions[0]].1.distance;
-        let arrivals = positions.iter().copied().take_while(move |&index| {
-            let distance = self.labels[index].1.distance;
-            distance <= nearest || distance - nearest <= self.tolerance * nearest
-        });
-        (nearest, arrivals)
-    }
-}
-
 #[derive_where::derive_where(Debug; G, G::EdgeRef)]
 pub struct Paths<G>
 where G: Network + IntoEdgesDirected
@@ -87,9 +47,6 @@ where G: Network + IntoEdgesDirected
     topology: Topology<G>,
     search: Search<G::NodeId, G::EdgeRef>,
 }
-
-#[derive(Debug)]
-pub struct CatchmentView<'search, N, R>(&'search Search<N, R>);
 
 impl<G> Paths<G>
 where G: Network + IntoEdgesDirected
@@ -109,6 +66,9 @@ where G: Network + IntoEdgesDirected
         Ok(CatchmentView(&self.search))
     }
 }
+
+#[derive(Debug)]
+pub struct CatchmentView<'search, N, R>(&'search Search<N, R>);
 
 impl<N, R> CatchmentView<'_, N, R>
 where
@@ -144,7 +104,43 @@ where
     fn into_iter(self) -> Self::IntoIter { self.0.nodes.iter().map(move |(&node, Arrivals { positions, .. })| (node, self.reached(positions))) }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [SEARCH_WORKSPACE]
+
+#[derive(Debug, Default)]
+struct Arrivals {
+    positions: SmallVec<[usize; 1]>,
+    least_extent: Option<f64>,
+    earlier_extent: Option<f64>,
+}
+
+#[derive_where::derive_where(Default)]
+#[derive(Debug)]
+pub(super) struct Search<N, R> {
+    pub(super) labels: Vec<(N, Reached<Range<usize>>)>,
+    pub(super) predecessors: Vec<(usize, R)>,
+    nodes: IndexMap<N, Arrivals>,
+    tolerance: f64,
+    frontier: BinaryHeap<Reverse<(OrderedFloat<f64>, OrderedFloat<f64>, N)>>,
+    pending: HashMap<(OrderedFloat<f64>, OrderedFloat<f64>, N), (f64, SmallVec<[(usize, R); 1]>)>,
+}
+
+impl<N: Copy, R> Search<N, R> {
+    pub(super) fn destinations(&self) -> impl Iterator<Item = (N, f64, impl Iterator<Item = usize> + Clone)> {
+        self.nodes.iter().map(move |(&node, Arrivals { positions, .. })| {
+            let (distance, arrivals) = self.arrivals(positions);
+            (node, distance, arrivals)
+        })
+    }
+
+    fn arrivals(&self, positions: &[usize]) -> (f64, impl Iterator<Item = usize> + Clone) {
+        let nearest = self.labels[positions[0]].1.distance;
+        let arrivals = positions.iter().copied().take_while(move |&index| {
+            let distance = self.labels[index].1.distance;
+            distance <= nearest || distance - nearest <= self.tolerance * nearest
+        });
+        (nearest, arrivals)
+    }
+}
 
 impl<N, R> Search<N, R>
 where N: Copy + Ord + Hash
@@ -171,6 +167,7 @@ where N: Copy + Ord + Hash
         let origin = point(source, 0.0, 0.0);
         frontier.push(Reverse(origin));
         pending.insert(origin, (0.0, SmallVec::new()));
+
         iter::from_fn(|| {
             let Reverse(settled @ (OrderedFloat(distance), _, node)) = frontier.pop()?;
             let (spanned, mut incoming) = pending.remove(&settled)?;
@@ -197,6 +194,7 @@ where N: Copy + Ord + Hash
                 arrivals.least_extent = Some(arrivals.least_extent.map_or(spanned, |known| known.min(spanned)));
                 position
             });
+
             position
                 .into_iter()
                 .flat_map(|position| graph.edges_directed(node, direction).map(move |edge| (position, edge)))
@@ -234,6 +232,16 @@ where N: Copy + Ord + Hash
         .for_each(drop);
     }
 }
+
+// --- [ROUTING]
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Route<R> {
+    pub distance: f64,
+    pub steps: Vec<R>,
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn route<G>(
     graph: G,

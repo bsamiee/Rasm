@@ -16,6 +16,28 @@ use tokio::time::timeout;
 
 use super::{Peer, RESPONSE_LIMIT};
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+async fn exchange(request: &mut ChildStdin, response: &mut BufReader<ChildStdout>, command: &[u8], lines: usize) -> io::Result<Vec<u8>> {
+    let mut written = Vec::new();
+    let receiving = stream::try_unfold((lines, response, &mut written), async |(remaining, reader, buffer)| match remaining {
+        0 => Ok(None),
+        _ => match reader.read_until(b'\n', buffer).await? {
+            0 => Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
+            _ => Ok(Some(((), (remaining - 1, reader, buffer)))),
+        },
+    })
+    .try_collect::<()>();
+    timeout(RESPONSE_LIMIT, async {
+        request.write_all(command).await?;
+        receiving.await
+    })
+    .await??;
+    Ok(written)
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
 enum Format {
@@ -98,23 +120,7 @@ impl Session {
     }
 }
 
-async fn exchange(request: &mut ChildStdin, response: &mut BufReader<ChildStdout>, command: &[u8], lines: usize) -> io::Result<Vec<u8>> {
-    let mut written = Vec::new();
-    let receiving = stream::try_unfold((lines, response, &mut written), async |(remaining, reader, buffer)| match remaining {
-        0 => Ok(None),
-        _ => match reader.read_until(b'\n', buffer).await? {
-            0 => Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
-            _ => Ok(Some(((), (remaining - 1, reader, buffer)))),
-        },
-    })
-    .try_collect::<()>();
-    timeout(RESPONSE_LIMIT, async {
-        request.write_all(command).await?;
-        receiving.await
-    })
-    .await??;
-    Ok(written)
-}
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::stateful(

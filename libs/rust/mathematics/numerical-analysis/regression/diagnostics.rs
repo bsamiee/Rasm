@@ -20,6 +20,8 @@ use crate::errors::{AnalysisError, Input, refused_sites};
 use crate::observations::weighted_residual;
 use crate::{Observations, Prediction};
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Estimator {
     ReducedChiSquare,
@@ -36,14 +38,6 @@ pub struct Uncertainty {
     pub freedom: f64,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Influence {
-    pub studentized: DVector<f64>,
-    pub cook: DVector<f64>,
-    pub press: f64,
-    pub aicc: Option<f64>,
-}
-
 impl Uncertainty {
     pub(super) fn refused(&self, points: usize, weights: Option<&[StrictlyPositiveFinite]>) -> [Result<(), EstimationError>; 2] {
         let parameters = self.parameters.len();
@@ -57,6 +51,16 @@ impl Uncertainty {
         DVector::from_fn(points, |point, _| weights.map_or(self.noise, |weights| self.noise / weights[point].get()))
     }
 }
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Influence {
+    pub studentized: DVector<f64>,
+    pub cook: DVector<f64>,
+    pub press: f64,
+    pub aicc: Option<f64>,
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn propagate<M>(
     model: &M,
@@ -75,6 +79,7 @@ where
         })))
         .collect::<Validated<(), _>>()
         .ok()?;
+
     let (mean, variance): (Vec<_>, Vec<_>) = sites
         .par_column_iter()
         .enumerate()
@@ -126,6 +131,7 @@ where M: Model {
     );
     (value.is_finite() && curvature.iter().all(ComplexField::is_finite)).ok_or_else(|| EstimationError::Overflow { parameters: estimate.parameters.clone(), residual: value })?;
     let noise = value / freedom;
+
     let spectrum = MatRef::from_column_major_slice(curvature.as_slice(), count, count)
         .self_adjoint_eigen(Side::Lower)
         .map_err(|EvdError::NoConvergence| EstimationError::Analysis(AnalysisError::NoConvergence))?;

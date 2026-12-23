@@ -35,7 +35,7 @@ use typed_floats::tf64::StrictlyPositiveFinite;
 use crate::errors::Failure;
 use crate::fixtures::{TOLERANCE, base_options, filled_layer, has_name, raster, simple_page};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn attachment(path: &str, bytes: &[u8]) -> EmbeddedFile {
     EmbeddedFile {
@@ -65,36 +65,21 @@ where
     frame.write_data(data)
 }
 
-#[test]
-fn authored_glyph_clusters_preserve_unicode_text_in_independent_pdf_extraction() -> Result<(), Failure> {
-    let (font, info) = typst_kit::fonts::embedded().find(|(_, info)| info.family == "Libertinus Serif").ok_or(Location::caller())?;
-    let face = FontRef::from_index(font.data().as_slice(), font.index())?;
-    let text = "AéZ";
-    let metrics = face.glyph_metrics(instance::Size::new(12.0), LocationRef::default());
-    let charmap = face.charmap();
-    let glyphs = text
-        .char_indices()
-        .map(|(start, character)| {
-            let id = charmap.map(character).ok_or(Location::caller())?;
-            let width = metrics.advance_width(id).ok_or(Location::caller())?;
-            Ok(Glyph { id: id.to_u32(), cluster: (start..start + character.len_utf8()).into(), advance: Vec2::new(f64::from(width), 0.0), offset: Vec2::ZERO })
-        })
-        .collect::<Result<Vec<_>, Failure>>()?;
-    let run = GlyphRun {
-        font: FontData::new(Blob::new(Arc::new(font.data().clone())), font.index()),
-        family: Arc::from(info.family),
-        size: StrictlyPositiveFinite::new(12.0)?,
-        variations: Arc::from([]),
-        glyphs,
-        text: Arc::from(text),
-        placement: Placement::try_new(Affine::translate((15.0, 35.0)))?,
-        target: Target::Model,
-    };
-    let mark = Element::Glyphs { run, color: Color::Srgb(OpaqueColor::new([0.0; 3])), .. };
-    let page = simple_page(Size::new(120.0, 80.0), vec![Layer { name: Arc::from("Text"), elements: vec![mark], .. }])?;
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [PAGE_CONTENT]
+
+#[rstest]
+#[case::keep_inside(Side::Inside, [[255; 4], [0, 0, 0, 255], [255; 4]])]
+#[case::keep_outside(Side::Outside, [[0, 0, 0, 255], [255; 4], [0, 0, 0, 255]])]
+fn authored_clip_only_paints_retained_side(#[case] keep: Side, #[case] expected: [[u8; 4]; 3]) -> Result<(), Failure> {
+    let pen = Pen { width: as_const!(PositiveFinite, 4.0), color: Color::Srgb(OpaqueColor::new([0.0; 3])), .. };
+    let clipped =
+        Element::Clip { region: Region::new(Rect::new(30.0, 30.0, 70.0, 70.0), FillRule::NonZero, TOLERANCE)?, keep, elements: vec![stroke(Line::new((0.0, 0.0), (100.0, 100.0)), pen, None)?].into() };
+    let page = simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("Clipped"), elements: vec![clipped], .. }])?;
     let pdf = author([page], base_options()?)?;
-    let independent = pdf_oxide::PdfDocument::from_bytes(pdf.bytes().to_vec())?;
-    assert_eq!(independent.extract_text(0)?.trim(), text);
+    let image = render(&pdf, 0, &raster(72.0)?)?;
+    assert_eq!([(10, 10), (50, 50), (83, 83)].map(|(x, y)| image.get_pixel(x, y).0), expected);
     Ok(())
 }
 
@@ -110,6 +95,7 @@ fn author_emits_cmyk_spot_color_and_dashes() -> Result<(), Failure> {
     let cmyk_fill = Element::Fill { region, color: Color::Cmyk(cmyk), opacity: NormalizedF64::new(0.75).ok_or(Location::caller())? };
     let page = simple_page(Size::new(200.0, 150.0), vec![Layer { name: Arc::from("Art"), elements: vec![cmyk_fill, dashed_stroke], .. }])?;
     let document = author([page], base_options()?)?;
+
     let pdf = lopdf::Document::load_mem(document.bytes())?;
     let names = ["k", "d", "SCN"];
     let operators = pdf
@@ -152,61 +138,37 @@ fn author_emits_cmyk_spot_color_and_dashes() -> Result<(), Failure> {
     Ok(())
 }
 
-#[rstest]
-#[case::keep_inside(Side::Inside, [[255; 4], [0, 0, 0, 255], [255; 4]])]
-#[case::keep_outside(Side::Outside, [[0, 0, 0, 255], [255; 4], [0, 0, 0, 255]])]
-fn authored_clip_only_paints_retained_side(#[case] keep: Side, #[case] expected: [[u8; 4]; 3]) -> Result<(), Failure> {
-    let pen = Pen { width: as_const!(PositiveFinite, 4.0), color: Color::Srgb(OpaqueColor::new([0.0; 3])), .. };
-    let clipped =
-        Element::Clip { region: Region::new(Rect::new(30.0, 30.0, 70.0, 70.0), FillRule::NonZero, TOLERANCE)?, keep, elements: vec![stroke(Line::new((0.0, 0.0), (100.0, 100.0)), pen, None)?].into() };
-    let page = simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("Clipped"), elements: vec![clipped], .. }])?;
-    let pdf = author([page], base_options()?)?;
-    let image = render(&pdf, 0, &raster(72.0)?)?;
-    assert_eq!([(10, 10), (50, 50), (83, 83)].map(|(x, y)| image.get_pixel(x, y).0), expected);
-    Ok(())
-}
-
 #[test]
-fn author_preserves_link_destinations_and_attachment_bytes() -> Result<(), Failure> {
-    let page_one = Page {
-        links: vec![Link { area: Rect::new(10.0, 10.0, 40.0, 25.0), destination: Destination::Uri(Arc::from("https://example.invalid")) }, Link {
-            area: Rect::new(50.0, 10.0, 80.0, 25.0),
-            destination: Destination::Page { index: 1, area: None },
-        }],
-        ..simple_page(Size::new(200.0, 150.0), vec![])?
-    };
-    let page_two = simple_page(Size::new(90.0, 130.0), vec![filled_layer("Second".into(), [(Rect::new(20.0, 20.0, 60.0, 60.0), [0.2, 0.7, 0.3])])?])?;
-    let options = Options { attachments: vec![attachment("spec.txt", b"attachment-body")], ..base_options()?.clone() };
-    let document = author([page_one, page_two], &options)?;
-    let pdf = document.structure()?;
-    let pages = pdf.page_iter().collect::<Vec<_>>();
-    assert_eq!(pages.len(), 2);
-    assert_eq!(document.as_ref().pages().iter().map(hayro_syntax::page::Page::render_dimensions).collect::<Vec<_>>(), vec![(200.0, 150.0), (90.0, 130.0)]);
-    let annotations = pdf.get_page_annotations(pages[0])?;
-    assert_eq!(annotations.len(), 2);
-    let action = annotations
-        .iter()
-        .filter(|annotation| annotation.has(b"A"))
-        .map(|annotation| annotation.get_deref(b"A", pdf)?.as_dict())
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .find(|action| has_name(action, b"S", b"URI"))
-        .ok_or(Location::caller())?;
-    assert_eq!(decode_text_string(action.get(b"URI")?)?, "https://example.invalid");
-    let destination = annotations.iter().find(|annotation| annotation.has(b"Dest")).ok_or(Location::caller())?.get_deref(b"Dest", pdf)?.as_array()?;
-    assert_eq!(destination[0].as_reference()?, pages[1]);
-    let file = pdf
-        .objects
-        .values()
-        .find_map(|object| match object {
-            Object::Dictionary(dict) if dict.has_type(b"Filespec") => Some(dict),
-            _ => None,
+fn authored_glyph_clusters_preserve_unicode_text_in_independent_pdf_extraction() -> Result<(), Failure> {
+    let (font, info) = typst_kit::fonts::embedded().find(|(_, info)| info.family == "Libertinus Serif").ok_or(Location::caller())?;
+    let face = FontRef::from_index(font.data().as_slice(), font.index())?;
+    let text = "AéZ";
+    let metrics = face.glyph_metrics(instance::Size::new(12.0), LocationRef::default());
+    let charmap = face.charmap();
+    let glyphs = text
+        .char_indices()
+        .map(|(start, character)| {
+            let id = charmap.map(character).ok_or(Location::caller())?;
+            let width = metrics.advance_width(id).ok_or(Location::caller())?;
+            Ok(Glyph { id: id.to_u32(), cluster: (start..start + character.len_utf8()).into(), advance: Vec2::new(f64::from(width), 0.0), offset: Vec2::ZERO })
         })
-        .ok_or(Location::caller())?;
-    assert_eq!(decode_text_string(file.get(b"UF").or_else(|_| file.get(b"F"))?)?, "spec.txt");
-    let stream = file.get_deref(b"EF", pdf)?.as_dict()?.get_deref(b"F", pdf)?.as_stream()?;
-    assert_eq!(stream.get_plain_content()?, b"attachment-body");
-    assert_eq!(stream.dict.get(b"Subtype")?.as_name()?, b"text/plain");
+        .collect::<Result<Vec<_>, Failure>>()?;
+    let run = GlyphRun {
+        font: FontData::new(Blob::new(Arc::new(font.data().clone())), font.index()),
+        family: Arc::from(info.family),
+        size: StrictlyPositiveFinite::new(12.0)?,
+        variations: Arc::from([]),
+        glyphs,
+        text: Arc::from(text),
+        placement: Placement::try_new(Affine::translate((15.0, 35.0)))?,
+        target: Target::Model,
+    };
+
+    let mark = Element::Glyphs { run, color: Color::Srgb(OpaqueColor::new([0.0; 3])), .. };
+    let page = simple_page(Size::new(120.0, 80.0), vec![Layer { name: Arc::from("Text"), elements: vec![mark], .. }])?;
+    let pdf = author([page], base_options()?)?;
+    let independent = pdf_oxide::PdfDocument::from_bytes(pdf.bytes().to_vec())?;
+    assert_eq!(independent.extract_text(0)?.trim(), text);
     Ok(())
 }
 
@@ -224,13 +186,51 @@ fn unshaped_text_reports_element_location_and_source_text() -> Result<(), Failur
     Ok(())
 }
 
+// --- [DOCUMENT_STRUCTURE]
+
 #[test]
-fn author_refuses_link_to_absent_page() -> Result<(), Failure> {
-    let page = Page { links: vec![Link { area: Rect::new(0.0, 0.0, 10.0, 10.0), destination: Destination::Page { index: 5, area: None } }], ..simple_page(Size::new(100.0, 100.0), vec![])? };
-    assert_matches!(
-        author([page], base_options()?),
-        Err(PdfError::Refused(errors)) if matches!(errors.first(), (Subject::Page(0), PdfError::Page { index: 5, count: 1 }))
-    );
+fn author_preserves_link_destinations_and_attachment_bytes() -> Result<(), Failure> {
+    let page_one = Page {
+        links: vec![Link { area: Rect::new(10.0, 10.0, 40.0, 25.0), destination: Destination::Uri(Arc::from("https://example.invalid")) }, Link {
+            area: Rect::new(50.0, 10.0, 80.0, 25.0),
+            destination: Destination::Page { index: 1, area: None },
+        }],
+        ..simple_page(Size::new(200.0, 150.0), vec![])?
+    };
+    let page_two = simple_page(Size::new(90.0, 130.0), vec![filled_layer("Second".into(), [(Rect::new(20.0, 20.0, 60.0, 60.0), [0.2, 0.7, 0.3])])?])?;
+    let options = Options { attachments: vec![attachment("spec.txt", b"attachment-body")], ..base_options()?.clone() };
+    let document = author([page_one, page_two], &options)?;
+    let pdf = document.structure()?;
+    let pages = pdf.page_iter().collect::<Vec<_>>();
+    assert_eq!(pages.len(), 2);
+    assert_eq!(document.as_ref().pages().iter().map(hayro_syntax::page::Page::render_dimensions).collect::<Vec<_>>(), vec![(200.0, 150.0), (90.0, 130.0)]);
+
+    let annotations = pdf.get_page_annotations(pages[0])?;
+    assert_eq!(annotations.len(), 2);
+    let action = annotations
+        .iter()
+        .filter(|annotation| annotation.has(b"A"))
+        .map(|annotation| annotation.get_deref(b"A", pdf)?.as_dict())
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .find(|action| has_name(action, b"S", b"URI"))
+        .ok_or(Location::caller())?;
+    assert_eq!(decode_text_string(action.get(b"URI")?)?, "https://example.invalid");
+    let destination = annotations.iter().find(|annotation| annotation.has(b"Dest")).ok_or(Location::caller())?.get_deref(b"Dest", pdf)?.as_array()?;
+    assert_eq!(destination[0].as_reference()?, pages[1]);
+
+    let file = pdf
+        .objects
+        .values()
+        .find_map(|object| match object {
+            Object::Dictionary(dict) if dict.has_type(b"Filespec") => Some(dict),
+            _ => None,
+        })
+        .ok_or(Location::caller())?;
+    assert_eq!(decode_text_string(file.get(b"UF").or_else(|_| file.get(b"F"))?)?, "spec.txt");
+    let stream = file.get_deref(b"EF", pdf)?.as_dict()?.get_deref(b"F", pdf)?.as_stream()?;
+    assert_eq!(stream.get_plain_content()?, b"attachment-body");
+    assert_eq!(stream.dict.get(b"Subtype")?.as_name()?, b"text/plain");
     Ok(())
 }
 
@@ -242,11 +242,23 @@ fn author_refuses_duplicate_attachment_path() -> Result<(), Failure> {
 }
 
 #[test]
+fn author_refuses_link_to_absent_page() -> Result<(), Failure> {
+    let page = Page { links: vec![Link { area: Rect::new(0.0, 0.0, 10.0, 10.0), destination: Destination::Page { index: 5, area: None } }], ..simple_page(Size::new(100.0, 100.0), vec![])? };
+    assert_matches!(
+        author([page], base_options()?),
+        Err(PdfError::Refused(errors)) if matches!(errors.first(), (Subject::Page(0), PdfError::Page { index: 5, count: 1 }))
+    );
+    Ok(())
+}
+
+#[test]
 fn author_refuses_unrepresentable_negative_creation_year() -> Result<(), Failure> {
     let options = Options { created: "-000005-01-01T00:00:00Z[UTC]".parse()?, ..base_options()?.clone() };
     assert_matches!(author([simple_page(Size::new(100.0, 100.0), vec![])?], &options), Err(PdfError::Year(-5)));
     Ok(())
 }
+
+// --- [SCANS]
 
 #[test]
 fn scan_preserves_multi_frame_tiff_physical_extent_sample_depth_and_pixels() -> Result<(), Failure> {
@@ -266,6 +278,7 @@ fn scan_preserves_multi_frame_tiff_physical_extent_sample_depth_and_pixels() -> 
     packed.write_tag(Tag::XResolution, Rational { n: 72, d: 1 })?;
     packed.write_tag(Tag::YResolution, Rational { n: 72, d: 1 })?;
     packed.finish()?;
+
     let gray = vec![128_u8; 24];
     let rgb = [200_u8, 100, 50].repeat(24);
     let rgb16 = [30_000_u16, 1024, 60_000].repeat(6);
@@ -274,9 +287,11 @@ fn scan_preserves_multi_frame_tiff_physical_extent_sample_depth_and_pixels() -> 
     write_frame::<RGB8>(&mut encoder, [4, 6], 36, &rgb)?;
     write_frame::<RGB16>(&mut encoder, [2, 3], 144, &rgb16)?;
     write_frame::<CMYK8>(&mut encoder, [4, 2], 72, &cmyk)?;
+
     let document = scan(&buffer.into_inner(), base_options()?)?;
     let dimensions = document.as_ref().pages().iter().flat_map(|page| <[_; 2]>::from(page.render_dimensions())).collect::<Vec<_>>();
     approx::assert_abs_diff_eq!(dimensions.as_slice(), &[5.0, 2.0, 6.0, 4.0, 8.0, 12.0, 1.0, 1.5, 4.0, 2.0][..], epsilon = 1.0e-5);
+
     let expected = [(5, 2, 8, vec![255, 0, 255, 0, 255, 0, 255, 0, 255, 0]), (6, 4, 8, gray), (4, 6, 8, rgb), (2, 3, 16, rgb16.into_iter().flat_map(u16::to_be_bytes).collect()), (4, 2, 8, cmyk)];
     let pdf = lopdf::Document::load_mem(document.bytes())?;
     let embedded = pdf

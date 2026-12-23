@@ -17,7 +17,7 @@ use validated::Validated;
 use super::paths::{Catchment, Search};
 use super::{Network, NetworkError, Refusal, Topology};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, derive_more::Add, derive_more::AddAssign)]
 pub struct Centrality {
@@ -34,6 +34,8 @@ pub struct Convergence {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [GEODESIC]
 
 pub fn geodesic<G>(
     graph: G,
@@ -57,6 +59,7 @@ where
         .collect::<Validated<BTreeSet<_>, _>>()
         .ok()
         .map_err(NetworkError::Refused)?;
+
     let directed = graph.is_directed();
     let weights = nodes.iter().map(|_| OnceLock::new()).collect::<Vec<_>>();
     let measured = |slot: usize, node| {
@@ -69,6 +72,7 @@ where
             (held, pair)
         })
     };
+
     let blank = || vec![Centrality::default(); members.len()];
     let pass = |(mut total, mut dependency, mut tree): (Vec<Centrality>, Vec<(f64, f64)>, Search<G::NodeId, ()>), &origin: &G::NodeId| {
         tree.run(graph, origin, &cost, &extent, drop, catchment);
@@ -109,6 +113,8 @@ where
         .unwrap_or_else(blank);
     Ok(iter::zip(nodes, total).collect())
 }
+
+// --- [SPECTRAL]
 
 pub fn eigenvector<G>(graph: G, weight: impl Fn(G::EdgeRef) -> PositiveFinite, direction: Direction, convergence: Convergence) -> Result<BTreeMap<G::NodeId, f64>, NetworkError<G::NodeId, G::EdgeId>>
 where G: Network {

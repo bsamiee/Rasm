@@ -25,7 +25,7 @@ use crate::duplication::equivalence::{Bodies, canonical, normalized, ordered_gro
 use crate::origins::{expanded_externally, exported};
 use crate::report::emit;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Declaration<'tcx> {
     tcx: TyCtxt<'tcx>,
@@ -79,11 +79,11 @@ impl<'tcx> Visitor<'tcx> for Declaration<'tcx> {
     }
 }
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
 lint!(|_, shared| Pass<'tcx> {
     bodies: Rc<Bodies<'tcx>> = shared.bodies.clone(),
 }; DUPLICATE_TRAIT_CONSTANT: "trait constants that every impl sets to the same value");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
@@ -115,12 +115,14 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) => Either::Left(candidate),
                 _ => Either::Right(candidate),
             });
+
         let evaluated = valued.into_iter().filter_map(|(declared, constants, first, _, declared_type, open)| {
             let value = tcx.const_eval_poly(first.to_def_id()).ok()?;
             (constants.iter().skip(1).all(|&constant| tcx.const_eval_poly(constant.to_def_id()).ok() == Some(value))
                 && (open || tcx.hir_maybe_body_owned_by(declared).is_some() && tcx.const_eval_poly(declared.to_def_id()).ok() == Some(value)))
             .then(|| (declared, mir::Const::Val(value, declared_type).to_string(), constants))
         });
+
         let rendered = written.into_iter().filter_map(|(declared, constants, first, trait_id, declared_type, open)| {
             (constants.array_windows().all(|&[earlier, later]| bodies.equal(cx, earlier, later, never, identical).is_some())
                 && (open || tcx.hir_maybe_body_owned_by(declared).is_some() && bodies.equal(cx, declared, first, never, identical).is_some()))
@@ -132,7 +134,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             let implementation = tcx.parent(first.to_def_id());
             let implemented = tcx.impl_trait_header(implementation).trait_ref.instantiate_identity().skip_normalization();
             let identity: Clause<'tcx> = Binder::dummy(TraitRef::identity(tcx, trait_id)).upcast(tcx);
-            let available = elaborate(tcx, tcx.param_env(declared).caller_bounds().all_clauses(tcx).iter().chain([identity])).collect::<FxHashSet<_>>();
+            let available = elaborate(tcx, tcx.param_env(declared).caller_bounds().all_clauses_interned(tcx).iter().chain([identity])).collect::<FxHashSet<_>>();
             let parameters = iter::zip(&tcx.generics_of(trait_id).own_params, implemented.args)
                 .cartesian_product(&tcx.generics_of(implementation).own_params)
                 .filter(|&((declaration, argument), source)| source.name == declaration.name && tcx.mk_param_from_def(source) == argument)
@@ -175,6 +177,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             let mut declaration = Declaration { tcx, body: body.span, module: module.to_def_id(), generics, parameters, self_owner: inherited.flatten().map(|node| (implementation, node)) };
             (tcx.parent_module_from_def_id(first) == module && declaration.visit_expr(body).is_continue()).then(|| (declared, snippet(cx, body.span, "..").into_owned(), constants))
         });
+
         evaluated.chain(rendered).for_each(|(declared, value, constants)| {
             let (name, owner) = (tcx.item_name(declared), tcx.item_name(tcx.parent(declared.to_def_id())));
             emit(cx, DUPLICATE_TRAIT_CONSTANT, tcx.local_def_id_to_hir_id(declared), tcx.def_span(declared), format!("every `{owner}` impl sets `{name}` to `{value}`"), |diag| {

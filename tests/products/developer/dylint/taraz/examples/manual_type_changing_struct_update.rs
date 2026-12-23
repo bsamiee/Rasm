@@ -2,7 +2,7 @@ use core::hint::black_box;
 use core::marker::PhantomData;
 use core::ops::Deref;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 struct Draft;
@@ -15,12 +15,6 @@ struct Message<State> {
     state: PhantomData<State>,
     body: String,
     id: u8,
-}
-
-impl<State> Deref for Message<State> {
-    type Target = (u8, u8, u8);
-
-    fn deref(&self) -> &Self::Target { &(0, 0, 9) }
 }
 
 impl Message<Draft> {
@@ -46,7 +40,13 @@ impl Message<Sent> {
     fn resend(self) -> Self { Self { state: PhantomData, body: self.body, id: self.id.strict_add(1) } }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+impl<State> Deref for Message<State> {
+    type Target = (u8, u8, u8);
+
+    fn deref(&self) -> &Self::Target { &(0, 0, 9) }
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let sent = Message::<Draft> { state: PhantomData, body: String::from("hello"), id: 1 }.send().resend();

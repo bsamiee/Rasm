@@ -8,6 +8,14 @@ use std::io::{self, BufRead};
 
 use xot::{NameId, NamespaceId, PrefixId, Xot};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const DONE: &str = "done";
+
+const PAUSE: &str = "pause";
+
+const VISUALIZATION: &str = "http://www.buildingsmart-tech.org/bcf/visinfo/2";
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 trait Severity {
@@ -25,13 +33,11 @@ trait Severity {
     }
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const DONE: &str = "done";
-const PAUSE: &str = "pause";
-const VISUALIZATION: &str = "http://www.buildingsmart-tech.org/bcf/visinfo/2";
-
-// --- [MODELS] --------------------------------------------------------------------------
+#[derive(Debug, Clone, Copy)]
+enum Color {
+    Red,
+    Blue,
+}
 
 #[derive(Debug)]
 struct Job {
@@ -39,16 +45,13 @@ struct Job {
     name: String,
 }
 
-struct Trimmed(String);
-
-impl Deref for Trimmed {
-    type Target = str;
-
-    fn deref(&self) -> &str { self.0.trim() }
-}
-
 impl Severity for Job {
     fn base(&self) -> usize { self.name.len() }
+}
+
+#[derive(Debug)]
+pub struct Request {
+    pub kind: String, //~ stringly_typed_value
 }
 
 #[derive(Debug)]
@@ -61,17 +64,17 @@ impl Severity for Step {
     fn base(&self) -> usize { self.label.len() }
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Color {
-    Red,
-    Blue,
+struct Trimmed(String);
+
+impl Deref for Trimmed {
+    type Target = str;
+
+    fn deref(&self) -> &str { self.0.trim() }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fn build(job: &Job) -> usize { job.name.len() }
-
-const fn test(job: &Job) -> usize { job.name.len().strict_add(1) }
+// --- [WORKFLOWS]
 
 fn run(job: &Job) -> usize {
     match &job.kind {
@@ -81,13 +84,31 @@ fn run(job: &Job) -> usize {
     }
 }
 
-const fn steps() -> [Step; 2] { [Step { state: "pending", label: "fetch" }, Step { state: DONE, label: "unpack" }] }
+const fn build(job: &Job) -> usize { job.name.len() }
+
+const fn test(job: &Job) -> usize { job.name.len().strict_add(1) }
+
+fn named(job: &Job) -> bool { job.name == "lints" }
 
 fn finished(steps: &[Step]) -> usize { steps.iter().filter(|step| step.state == DONE).count() }
 
 fn labels(steps: &[Step]) -> Vec<&'static str> { steps.iter().map(|step| step.label).collect() }
 
-fn logged(level: &str, text: &str) -> String { if level == "warn" { text.to_uppercase() } else { text.to_owned() } } //~ stringly_typed_value
+const fn steps() -> [Step; 2] { [Step { state: "pending", label: "fetch" }, Step { state: DONE, label: "unpack" }] }
+
+// --- [INPUT_DISPATCH]
+
+fn dispatched(input: &str) -> usize {
+    match &command(input) {
+        "start" => input.len(),
+        "stop" | "halt" => input.len().strict_mul(2),
+        _ => 0,
+    }
+}
+
+fn listed(input: &str) -> bool { ["yes", "on"].contains(&command(input).as_str()) }
+
+fn command(input: &str) -> String { input.trim().to_lowercase() }
 
 fn trimmed(mode: &Trimmed) -> u32 {
     match &**mode {
@@ -97,13 +118,27 @@ fn trimmed(mode: &Trimmed) -> u32 {
     }
 }
 
-fn command(input: &str) -> String { input.trim().to_lowercase() }
+fn flag(text: &str) -> bool {
+    match text {
+        "yes" => true,
+        "no" => false,
+        _ => false,
+    }
+}
 
-fn dispatched(input: &str) -> usize {
-    match &command(input) {
-        "start" => input.len(),
-        "stop" | "halt" => input.len().strict_mul(2),
-        _ => 0,
+fn answered(input: &mut dyn BufRead) -> bool {
+    let mut answer = String::from("n");
+    input.read_line(&mut answer).unwrap_or_default();
+    answer.trim() == "y"
+}
+
+fn format_of(request: &Request) -> u32 {
+    if request.kind == "json" {
+        1
+    } else if request.kind == "text" {
+        2
+    } else {
+        3
     }
 }
 
@@ -117,15 +152,16 @@ fn mode(input: &str) -> usize {
     }
 }
 
-fn listed(input: &str) -> bool { ["yes", "on"].contains(&command(input).as_str()) }
-
-fn parsed(text: &str) -> Option<Color> {
-    match text {
-        "red" => Some(Color::Red),
-        "blue" => Some(Color::Blue),
-        _ => None,
+//~v stringly_typed_value
+fn speed(mode: &str) -> u32 {
+    match mode {
+        "fast" => 1,
+        "slow" => 2,
+        _ => 3,
     }
 }
+
+// --- [COLORS]
 
 fn chained(text: &str) -> Color {
     if text == "red" {
@@ -137,7 +173,13 @@ fn chained(text: &str) -> Color {
     }
 }
 
-fn named(job: &Job) -> bool { job.name == "lints" }
+fn parsed(text: &str) -> Option<Color> {
+    match text {
+        "red" => Some(Color::Red),
+        "blue" => Some(Color::Blue),
+        _ => None,
+    }
+}
 
 fn returned(text: &str) -> Option<Color> {
     match text {
@@ -147,6 +189,24 @@ fn returned(text: &str) -> Option<Color> {
     }
     None
 }
+
+// --- [TEXT_COLLECTIONS]
+
+fn counted<'word>(words: &[&'word str]) -> BTreeMap<&'word str, usize> {
+    words.iter().fold(BTreeMap::new(), |mut counts, &word| {
+        counts.entry(word).and_modify(|count| *count = count.strict_add(1)).or_insert(1);
+        counts
+    })
+}
+
+fn tallied(words: &[&str]) -> usize {
+    let mut tally = BTreeMap::new(); //~ stringly_typed_value
+    tally.insert("ok", words.len());
+    tally.insert("err", 0);
+    tally.get("ok").copied().unwrap_or_default().strict_add(tally["err"])
+}
+
+// --- [SEVERITY]
 
 //~v stringly_typed_value
 fn leveled(level: &str, text: &str) -> usize {
@@ -159,74 +219,26 @@ fn leveled(level: &str, text: &str) -> usize {
     }
 }
 
-fn answered(input: &mut dyn BufRead) -> bool {
-    let mut answer = String::from("n");
-    input.read_line(&mut answer).unwrap_or_default();
-    answer.trim() == "y"
-}
+fn logged(level: &str, text: &str) -> String { if level == "warn" { text.to_uppercase() } else { text.to_owned() } } //~ stringly_typed_value
 
-fn tallied(words: &[&str]) -> usize {
-    let mut tally = BTreeMap::new(); //~ stringly_typed_value
-    tally.insert("ok", words.len());
-    tally.insert("err", 0);
-    tally.get("ok").copied().unwrap_or_default().strict_add(tally["err"])
-}
-
-//~v stringly_typed_value
-fn speed(mode: &str) -> u32 {
-    match mode {
-        "fast" => 1,
-        "slow" => 2,
-        _ => 3,
-    }
-}
-
-fn flag(text: &str) -> bool {
-    match text {
-        "yes" => true,
-        "no" => false,
-        _ => false,
-    }
-}
-
-#[derive(Debug)]
-pub struct Request {
-    pub kind: String, //~ stringly_typed_value
-}
-
-fn format_of(request: &Request) -> u32 {
-    if request.kind == "json" {
-        1
-    } else if request.kind == "text" {
-        2
-    } else {
-        3
-    }
-}
-
-fn counted<'word>(words: &[&'word str]) -> BTreeMap<&'word str, usize> {
-    words.iter().fold(BTreeMap::new(), |mut counts, &word| {
-        counts.entry(word).and_modify(|count| *count = count.strict_add(1)).or_insert(1);
-        counts
-    })
-}
+// --- [XML_NAMES]
 
 fn element(xot: &Xot, name: NameId) -> bool { xot.local_name_str(name) == "VisualizationInfo" }
 
 fn namespace(xot: &Xot, namespace: NamespaceId) -> bool { xot.namespace_str(namespace) == VISUALIZATION } //~ stringly_typed_value NamespaceId
 
-fn uri(xot: &Xot, name: NameId) -> bool { Xot::uri_str(xot, name) == VISUALIZATION } //~ stringly_typed_value namespace_for_name
-
 fn prefix(xot: &Xot, prefix: PrefixId) -> bool { xot.prefix_str(prefix) == "bcf" } //~ stringly_typed_value PrefixId
+
+fn recorded(xot: &Xot, prefix: PrefixId) -> bool { label_after_read(xot, prefix) == "Recorded" }
 
 fn label_after_read(xot: &Xot, prefix: PrefixId) -> &'static str {
     black_box(xot.prefix_str(prefix));
     "Recorded"
 }
 
-fn recorded(xot: &Xot, prefix: PrefixId) -> bool { label_after_read(xot, prefix) == "Recorded" }
+fn uri(xot: &Xot, name: NameId) -> bool { Xot::uri_str(xot, name) == VISUALIZATION } //~ stringly_typed_value namespace_for_name
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let input = black_box("build").to_owned();
@@ -252,6 +264,7 @@ fn main() {
         (speed(&input), flag(&input), format_of(&Request { kind: input.clone() })),
         trimmed(&Trimmed(input.clone())),
     ));
+
     let mut xot = Xot::new();
     let scope = xot.add_namespace(VISUALIZATION);
     let first = xot.add_name_ns("VisualizationInfo", scope);

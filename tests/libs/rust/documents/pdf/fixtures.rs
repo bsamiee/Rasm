@@ -24,16 +24,31 @@ use uom::si::linear_number_density::per_inch;
 
 use crate::errors::Failure;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-pub(crate) const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 0.05);
-pub(crate) const RAW_SIZE: [f32; 2] = [200.0, 100.0];
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn has_name(dictionary: &Dictionary, key: &[u8], expected: &[u8]) -> bool { dictionary.get(key).and_then(Object::as_name).ok() == Some(expected) }
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [DRAWINGS]
+
+pub(crate) const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 0.05);
+
+pub(crate) fn simple_page(size: Size, layers: Vec<Layer>) -> Result<Page, Failure> { Ok(Page { size, unit: point_unit()?, layers, .. }) }
+
 pub(crate) fn point_unit() -> Result<PositiveLength, Failure> { Ok(PositiveLength::try_new(Length::new::<point_computer>(1.0))?) }
+
+pub(crate) fn filled_layer(name: Arc<str>, fills: impl IntoIterator<Item = (Rect, [f32; 3])>) -> Result<Layer, Failure> {
+    let elements = fills.into_iter().map(|(rect, rgb)| rect_fill(rect, rgb)).collect::<Result<_, _>>()?;
+    Ok(Layer { name, elements, .. })
+}
+
+pub(crate) fn rect_fill(rect: Rect, rgb: [f32; 3]) -> Result<Element, Failure> {
+    let region = Region::new(rect, FillRule::NonZero, TOLERANCE)?;
+    Ok(Element::Fill { region, color: Color::Srgb(OpaqueColor::new(rgb)), .. })
+}
+
+// --- [OPTIONS]
 
 pub(crate) fn base_options() -> Result<&'static Options, Failure> {
     static OPTIONS: LazyLock<Result<Options, jiff::Error>> = LazyLock::new(|| {
@@ -46,18 +61,6 @@ pub(crate) fn base_options() -> Result<&'static Options, Failure> {
     });
     OPTIONS.as_ref().map_err(|error| error.clone().into())
 }
-
-pub(crate) fn rect_fill(rect: Rect, rgb: [f32; 3]) -> Result<Element, Failure> {
-    let region = Region::new(rect, FillRule::NonZero, TOLERANCE)?;
-    Ok(Element::Fill { region, color: Color::Srgb(OpaqueColor::new(rgb)), .. })
-}
-
-pub(crate) fn filled_layer(name: Arc<str>, fills: impl IntoIterator<Item = (Rect, [f32; 3])>) -> Result<Layer, Failure> {
-    let elements = fills.into_iter().map(|(rect, rgb)| rect_fill(rect, rgb)).collect::<Result<_, _>>()?;
-    Ok(Layer { name, elements, .. })
-}
-
-pub(crate) fn simple_page(size: Size, layers: Vec<Layer>) -> Result<Page, Failure> { Ok(Page { size, unit: point_unit()?, layers, .. }) }
 
 pub(crate) fn cmyk_intent() -> Result<OutputIntent, Failure> {
     let a2b_clut = (0..16_u16)
@@ -88,6 +91,7 @@ pub(crate) fn cmyk_intent() -> Result<OutputIntent, Failure> {
         })
     };
     let [a2b, b2a] = [lut(4, 3, a2b_clut), lut(3, 4, b2a_clut)];
+
     let white_point = Xyzd::new(0.9642, 1.0, 0.8249);
     let mut profile = ColorProfile::default();
     profile.pcs = DataColorSpace::Xyz;
@@ -106,6 +110,18 @@ pub(crate) fn cmyk_intent() -> Result<OutputIntent, Failure> {
 }
 
 pub(crate) fn raster(dpi: f64) -> Result<Raster, Failure> { Ok(Raster { resolution: Resolution::try_new(LinearNumberDensity::new::<per_inch>(dpi))?, .. }) }
+
+// --- [DOCUMENTS]
+
+pub(crate) const RAW_SIZE: [f32; 2] = [200.0, 100.0];
+
+pub(crate) fn raw_pdf<const N: usize>(streams: [&[u8]; N]) -> Result<Document, Failure> {
+    let mut pdf = Pdf::new();
+    let mut ids = Ref::new(1);
+    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, streams, |_, _| {})?;
+    pdf.catalog(ids.bump()).pages(tree);
+    Ok(Document::new(pdf.finish(), None)?)
+}
 
 pub(crate) fn raw_pages<const N: usize>(
     pdf: &mut Pdf,
@@ -129,14 +145,6 @@ pub(crate) fn raw_pages<const N: usize>(
     });
     pdf.pages(tree).kids(pages).count(i32::try_from(N)?).resources().fonts().pair(Name(b"F1"), font);
     Ok((tree, pages))
-}
-
-pub(crate) fn raw_pdf<const N: usize>(streams: [&[u8]; N]) -> Result<Document, Failure> {
-    let mut pdf = Pdf::new();
-    let mut ids = Ref::new(1);
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, streams, |_, _| {})?;
-    pdf.catalog(ids.bump()).pages(tree);
-    Ok(Document::new(pdf.finish(), None)?)
 }
 
 pub(crate) fn optional_content<const N: usize>(pdf: &mut Pdf, ids: &mut Ref, groups: [(&str, Visibility); N]) -> (Ref, [Ref; N]) {

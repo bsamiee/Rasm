@@ -8,7 +8,9 @@ use crate::errors::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn rectangle([x, y]: [f64; 2], [width, depth]: [f64; 2]) -> [Point2<f64>; 4] { [Point2::new(x, y), Point2::new(x + width, y), Point2::new(x + width, y + depth), Point2::new(x, y + depth)] }
+pub(super) fn volume(solid: &Solid) -> f64 { measure(solid).mass_properties.mass() }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[track_caller]
 pub(super) fn cuboid(origin: [f64; 3], [width, depth, height]: [f64; 3]) -> Result<Solid, Failure> {
@@ -19,4 +21,4 @@ pub(super) fn cuboid(origin: [f64; 3], [width, depth, height]: [f64; 3]) -> Resu
     }
 }
 
-pub(super) fn volume(solid: &Solid) -> f64 { measure(solid).mass_properties.mass() }
+pub(super) fn rectangle([x, y]: [f64; 2], [width, depth]: [f64; 2]) -> [Point2<f64>; 4] { [Point2::new(x, y), Point2::new(x + width, y), Point2::new(x + width, y + depth), Point2::new(x, y + depth)] }

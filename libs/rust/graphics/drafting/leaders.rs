@@ -16,18 +16,16 @@ use crate::{Content, DraftingError, Graphics};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Curve {
-    Straight,
-    Spline,
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Style {
     pub terminator: Terminator,
     pub landing: PositiveFinite,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Curve {
+    Straight,
+    Spline,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -49,6 +47,7 @@ pub struct Leader {
 
 pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement: Placement, leader: &Leader) -> Result<Graphics, NEVec<DraftingError>> {
     let Leader { legs, elbow, content, curve } = leader;
+
     let elbow = *placement * *elbow;
     let (side, anchor) = match legs.iter().map(|leg| elbow.x - (*placement * leg.tip).x).sum::<f64>() {
         lean if lean < 0.0 => (-1.0_f64, Anchor::End),
@@ -56,6 +55,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     };
     let along = |distance: f64| Point::new(side.mul_add(distance, elbow.x), elbow.y);
     let end = along(style.leader.landing.get());
+
     let (drawn, underline) = match content {
         Content::Label(label) if label.frame == Some(Frame::Underline) =>
             (label.draw(typesetter, style, Point::new(end.x, end.y - style.gap.get()), Vec2::new(1.0, 0.0), anchor, Baseline::Bottom, label.max_advance, None)?, Some(Frame::Underline)),
@@ -68,6 +68,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     };
     let reach = end.x - near;
     let landing = Line::new(elbow, underline.map_or(end, |_| Point::new(far + reach, end.y)));
+
     let terminator = &style.leader.terminator;
     let mut outline = landing.to_path(style.tolerance.get());
     let heads = indexed(legs.iter().map(|Leg { tip, vertices, head }| {

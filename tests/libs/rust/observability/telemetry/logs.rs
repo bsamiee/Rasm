@@ -17,16 +17,16 @@ use tracing_subscriber::layer::SubscriberExt as _;
 
 use crate::errors::Failure;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(super) fn bodies(records: &[Value]) -> impl Iterator<Item = &str> { records.iter().filter_map(|record| record["body"].as_str()) }
+
+pub(super) fn ndjson(bytes: &[u8]) -> serde_json::Result<Vec<Value>> { bytes.split(|&byte| byte == b'\n').filter(|line| !line.is_empty()).map(serde_json::from_slice).collect() }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[derive(Default)]
 pub(super) struct Capture(Mutex<Vec<u8>>);
-
-impl io::Write for &Capture {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> { io::Write::write(&mut *self.0.lock(), buf) }
-
-    fn flush(&mut self) -> io::Result<()> { Ok(()) }
-}
 
 impl Capture {
     pub(super) fn records(&self) -> serde_json::Result<Vec<Value>> { ndjson(&self.0.lock()) }
@@ -41,17 +41,21 @@ impl Capture {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+impl io::Write for &Capture {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> { io::Write::write(&mut *self.0.lock(), buf) }
 
-pub(super) fn ndjson(bytes: &[u8]) -> serde_json::Result<Vec<Value>> { bytes.split(|&byte| byte == b'\n').filter(|line| !line.is_empty()).map(serde_json::from_slice).collect() }
-
-pub(super) fn bodies(records: &[Value]) -> impl Iterator<Item = &str> { records.iter().filter_map(|record| record["body"].as_str()) }
+    fn flush(&mut self) -> io::Result<()> { Ok(()) }
+}
 
 fn recorded(emit: impl FnOnce()) -> serde_json::Result<Vec<Value>> {
     let output = Arc::new(Capture::default());
     subscriber::with_default(tracing_subscriber::registry().with(output.layer()), emit);
     output.records()
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [RECORD_FIELDS]
 
 #[rstest]
 #[case::trace(Level::TRACE, "TRACE", 1, false)]
@@ -71,12 +75,14 @@ fn json_has_otlp_severity_body_resource_and_typed_attributes(#[case] level: Leve
         }
         emit!(TRACE, DEBUG, INFO, WARN, ERROR);
     })?;
+
     let [record] = records.as_array().ok_or(Location::caller())?;
     assert_eq!(record["severity_text"], text);
     assert_eq!(record["severity_number"], number);
     assert_eq!(record["scope"], "fixture::scope");
     assert_eq!(record["body"], "a line\nwith escapes");
     assert_eq!(record["resource"], json!({"service.name":"fixture", "service.version":"1.2.3", "process.pid":process::id()}));
+
     let attrs = &record["attributes"];
     assert_eq!((&attrs["signed"], &attrs["unsigned"], &attrs["ratio"], &attrs["enabled"], &attrs["label"]), (&json!(signed), &json!(unsigned), &json!(ratio), &json!(enabled), &json!(label)));
     assert_eq!((attrs["code.file.path"].is_string(), attrs["code.line.number"].is_number()), (located, located));
@@ -85,6 +91,59 @@ fn json_has_otlp_severity_body_resource_and_typed_attributes(#[case] level: Leve
     std::assert_matches!(timestamp.parse::<jiff::Timestamp>(), Ok(_));
     Ok(())
 }
+
+#[test]
+fn chained_error_records_outer_display_and_source_report() -> Result<(), Failure> {
+    #[derive(Debug, thiserror::Error)]
+    #[error("open transaction")]
+    struct Outer(#[source] io::Error);
+    let error = Outer(io::Error::other("permission denied by peer"));
+    let records = recorded(|| tracing::error!(error = &error as &dyn core::error::Error, "failed"))?;
+    let attrs = &records.first().ok_or(Location::caller())?["attributes"];
+    assert_eq!(attrs["error"], "open transaction");
+    let report = attrs["exception.stacktrace"].as_str().ok_or(Location::caller())?;
+    assert!(report.contains("open transaction") && report.contains("permission denied by peer"), "error report lacked one of its causes: {report}");
+    Ok(())
+}
+
+#[test]
+fn forwarded_log_record_keeps_original_scope_and_attributes_without_bridge_fields() -> Result<(), Failure> {
+    let records = recorded(|| {
+        tracing_log::LogTracer::new().log(
+            &log::Record::builder()
+                .args(format_args!("forwarded warning"))
+                .level(log::Level::Warn)
+                .target("legacy::module")
+                .module_path_static(Some(module_path!()))
+                .file_static(Some(file!()))
+                .line(Some(line!()))
+                .build(),
+        )
+    })?;
+    assert_eq!(records.iter().map(|record| (&record["scope"], &record["severity_number"], &record["body"])).collect::<Vec<_>>(), vec![(
+        &json!("legacy::module"),
+        &json!(13),
+        &json!("forwarded warning")
+    )]);
+    let attrs = records[0]["attributes"].as_object().ok_or(Location::caller())?;
+    assert!(attrs.keys().all(|key| !key.starts_with("log.")), "bridge implementation fields leaked: {attrs:?}");
+    assert_eq!(&attrs["code.file.path"], file!());
+    Ok(())
+}
+
+#[test]
+fn panic_event_uses_fatal_severity_without_replacing_explicit_location() -> Result<(), Failure> {
+    let records = recorded(|| tracing::error!(name: PANIC, { {"code.file.path"} = "origin.rs", {"code.line.number"} = 47 }, "panicked"))?;
+    assert_eq!(records.iter().map(|record| (&record["severity_text"], &record["severity_number"], &record["body"], &record["attributes"])).collect::<Vec<_>>(), vec![(
+        &json!("FATAL"),
+        &json!(21),
+        &json!("panicked"),
+        &json!({"code.file.path":"origin.rs","code.line.number":47})
+    )]);
+    Ok(())
+}
+
+// --- [TRACE_CORRELATION]
 
 #[test]
 fn attached_remote_context_correlates_event() -> Result<(), Failure> {
@@ -119,56 +178,5 @@ fn explicit_tracing_parent_correlates_event_without_entering_span() -> Result<()
     );
     let records = output.records()?;
     assert_eq!(records.iter().map(|record| (&record["trace_id"], &record["span_id"], &record["trace_flags"])).collect::<Vec<_>>(), vec![(&json!(trace), &json!(span), &json!("01"))]);
-    Ok(())
-}
-
-#[test]
-fn panic_event_uses_fatal_severity_without_replacing_explicit_location() -> Result<(), Failure> {
-    let records = recorded(|| tracing::error!(name: PANIC, { {"code.file.path"} = "origin.rs", {"code.line.number"} = 47 }, "panicked"))?;
-    assert_eq!(records.iter().map(|record| (&record["severity_text"], &record["severity_number"], &record["body"], &record["attributes"])).collect::<Vec<_>>(), vec![(
-        &json!("FATAL"),
-        &json!(21),
-        &json!("panicked"),
-        &json!({"code.file.path":"origin.rs","code.line.number":47})
-    )]);
-    Ok(())
-}
-
-#[test]
-fn forwarded_log_record_keeps_original_scope_and_attributes_without_bridge_fields() -> Result<(), Failure> {
-    let records = recorded(|| {
-        tracing_log::LogTracer::new().log(
-            &log::Record::builder()
-                .args(format_args!("forwarded warning"))
-                .level(log::Level::Warn)
-                .target("legacy::module")
-                .module_path_static(Some(module_path!()))
-                .file_static(Some(file!()))
-                .line(Some(line!()))
-                .build(),
-        )
-    })?;
-    assert_eq!(records.iter().map(|record| (&record["scope"], &record["severity_number"], &record["body"])).collect::<Vec<_>>(), vec![(
-        &json!("legacy::module"),
-        &json!(13),
-        &json!("forwarded warning")
-    )]);
-    let attrs = records[0]["attributes"].as_object().ok_or(Location::caller())?;
-    assert!(attrs.keys().all(|key| !key.starts_with("log.")), "bridge implementation fields leaked: {attrs:?}");
-    assert_eq!(&attrs["code.file.path"], file!());
-    Ok(())
-}
-
-#[test]
-fn chained_error_records_outer_display_and_source_report() -> Result<(), Failure> {
-    #[derive(Debug, thiserror::Error)]
-    #[error("open transaction")]
-    struct Outer(#[source] io::Error);
-    let error = Outer(io::Error::other("permission denied by peer"));
-    let records = recorded(|| tracing::error!(error = &error as &dyn core::error::Error, "failed"))?;
-    let attrs = &records.first().ok_or(Location::caller())?["attributes"];
-    assert_eq!(attrs["error"], "open transaction");
-    let report = attrs["exception.stacktrace"].as_str().ok_or(Location::caller())?;
-    assert!(report.contains("open transaction") && report.contains("permission denied by peer"), "error report lacked one of its causes: {report}");
     Ok(())
 }

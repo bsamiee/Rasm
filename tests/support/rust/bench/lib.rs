@@ -1,21 +1,20 @@
 #![feature(default_field_values, lazy_cell_into_inner)]
 #![cfg_attr(target_os = "linux", feature(array_try_map))]
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
 
 mod case;
 mod errors;
 mod id;
 mod instructions;
 mod output;
-mod qos;
-mod report;
-mod timing;
-
 #[cfg(target_os = "linux")]
 mod perf;
+mod qos;
+mod report;
 #[cfg(target_os = "macos")]
 mod rusage;
+mod timing;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

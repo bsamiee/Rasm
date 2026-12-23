@@ -11,6 +11,8 @@ use crate::composition::Subject;
 use crate::geometry::Column;
 use crate::{Name, Path};
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
 pub enum Refusal {
     #[display("unsupported scheme")]
@@ -70,6 +72,7 @@ pub enum IfcError {
     Url { uri: Box<str>, source: url::ParseError },
     #[error("import {url}: {reason}")]
     Refused { url: Url, reason: Refusal },
+
     #[error("{head} composes through itself")]
     Cycle { head: Name },
     #[error("no node at {path}")]

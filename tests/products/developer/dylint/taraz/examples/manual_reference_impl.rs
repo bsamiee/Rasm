@@ -8,7 +8,7 @@ use core::ops::Deref;
 use core::str::FromStr;
 use std::process::ExitCode;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Default)]
 struct Names(Vec<String>);
@@ -25,19 +25,6 @@ impl AsRef<[String]> for Names {
 
 impl From<Vec<String>> for Names {
     fn from(value: Vec<String>) -> Self { Self(value) }
-}
-
-#[derive(Debug)]
-struct Label(String);
-
-impl fmt::Display for Label {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { fmt::Display::fmt(&self.0, f) }
-}
-
-impl FromStr for Label {
-    type Err = Infallible;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> { s.parse().map(Self) }
 }
 
 #[derive(Debug)]
@@ -61,9 +48,9 @@ impl Scores {
 struct Queue(Vec<u32>);
 
 impl Queue {
-    fn push(&mut self, value: u32) { self.0.push(value); }
-
     const fn len(&self) -> usize { self.0.len() }
+
+    fn push(&mut self, value: u32) { self.0.push(value); }
 }
 
 #[derive(Debug, Default)]
@@ -81,10 +68,39 @@ impl Lines {
     const fn count(&self) -> usize { self.0.len() }
 }
 
+#[derive(Debug)]
+struct CheckedMap(String);
+
+impl CheckedMap {
+    fn try_new(value: String) -> Option<Self> { Some(value).filter(|text| !text.is_empty()).map(Self) }
+
+    const fn len(&self) -> usize { self.0.len() }
+}
+
+#[derive(Debug)]
+struct Label(String);
+
+impl fmt::Display for Label {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { fmt::Display::fmt(&self.0, f) }
+}
+
+impl FromStr for Label {
+    type Err = Infallible;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> { s.parse().map(Self) }
+}
+
 struct Tagged(String);
 
 impl fmt::Debug for Tagged {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { fmt::Display::fmt(&self.0, f) }
+}
+
+#[derive(Debug)]
+struct Hex(Vec<u8>);
+
+impl fmt::Display for Hex {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}")) }
 }
 
 #[derive(Debug)]
@@ -116,10 +132,18 @@ impl AsRef<str> for Trimmed {
 }
 
 #[derive(Debug)]
-struct Hex(Vec<u8>);
+struct Conditional(String);
 
-impl fmt::Display for Hex {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}")) }
+#[cfg(unix)]
+impl AsRef<str> for Conditional {
+    fn as_ref(&self) -> &str { self.0.as_ref() }
+}
+
+#[derive(Debug)]
+struct Constrained<T>(T);
+
+impl<T: Copy> AsRef<T> for Constrained<T> {
+    fn as_ref(&self) -> &T { &self.0 }
 }
 
 #[derive(Debug)]
@@ -209,31 +233,7 @@ impl AsRef<str> for Tracked {
     fn as_ref(&self) -> &str { self.0.as_ref() }
 }
 
-#[derive(Debug)]
-struct Conditional(String);
-
-#[cfg(unix)]
-impl AsRef<str> for Conditional {
-    fn as_ref(&self) -> &str { self.0.as_ref() }
-}
-
-#[derive(Debug)]
-struct Constrained<T>(T);
-
-impl<T: Copy> AsRef<T> for Constrained<T> {
-    fn as_ref(&self) -> &T { &self.0 }
-}
-
-#[derive(Debug)]
-struct CheckedMap(String);
-
-impl CheckedMap {
-    fn try_new(value: String) -> Option<Self> { Some(value).filter(|text| !text.is_empty()).map(Self) }
-
-    const fn len(&self) -> usize { self.0.len() }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() -> ExitCode {
     #[cfg(unix)]

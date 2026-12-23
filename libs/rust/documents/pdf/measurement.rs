@@ -15,22 +15,25 @@ use validated::Validated;
 
 use crate::{Document, PdfError, Refusal, Subject};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const RECTILINEAR: &[u8] = b"RL";
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Measure {
     pub area: Rect,
     pub model: Affine,
     pub unit: Length,
+
     pub name: Option<Arc<str>>,
     pub ratio: Option<Arc<str>>,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [READING]
 
 pub fn measures(document: &Document, index: usize) -> Result<Vec<Measure>, PdfError> {
     let text = |string: object::String<'_>| decode_text_string(&Object::String(string.to_vec(), StringFormat::Literal)).map(Arc::<str>::from).map_err(PdfError::from);
@@ -39,6 +42,7 @@ pub fn measures(document: &Document, index: usize) -> Result<Vec<Measure>, PdfEr
         let factor = format.get::<f64>(keys::C).filter(|factor| factor.is_normal())?;
         Some(text(format.get::<object::String<'_>>(keys::U)?).and_then(|label| unit_length(&label).map(|unit| (factor, unit))))
     };
+
     let page = document.page(index)?;
     let (frame, _) = crate::document::frame(page);
     let user = frame.inverse();
@@ -90,6 +94,8 @@ pub fn measures(document: &Document, index: usize) -> Result<Vec<Measure>, PdfEr
 #[must_use]
 pub fn locate(measures: &[Measure], point: Point) -> Option<&Measure> { measures.iter().rfind(|measure| measure.area.contains(point)) }
 
+// --- [WRITING]
+
 pub(crate) fn write<I>(structure: &mut lopdf::Document, sheets: &[ObjectId], pages: I, selected: Units) -> Result<(), PdfError>
 where I: IntoIterator<Item: Borrow<Page>> {
     let (short, full) = (selected.abbreviation(), selected.singular());
@@ -98,6 +104,7 @@ where I: IntoIterator<Item: Borrow<Page>> {
         Ok(length) if length == measured => short,
         _ => full,
     };
+
     let formats = |label: &str, factor: f64| Object::from(vec![Object::from(dictionary! { keys::U => text_string(label), keys::C => factor })]);
     let area = formats(&format!("{unit}²"), 1.0);
     let numbers = |values: &[f64]| Object::from(values.iter().copied().map(Object::from).collect::<Vec<_>>());
@@ -105,6 +112,7 @@ where I: IntoIterator<Item: Borrow<Page>> {
         ..0.0 => [high, low],
         _ => [low, high],
     };
+
     iter::zip(sheets, pages).try_for_each(|(&id, page)| {
         let Page { size, unit: length, viewports, .. } = page.borrow();
         let user = Affine::FLIP_Y.then_translate(Vec2::new(0.0, size.height)).then_scale(length.get::<point_computer>());

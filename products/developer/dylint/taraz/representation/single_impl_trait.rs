@@ -59,7 +59,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             .for_each(|(declared, implementor, single)| {
                 let name = tcx.def_path_str(declared);
                 let parameter = match implementor.kind() {
-                    ty::Param(param) => tcx.generics_of(single).type_param(*param, tcx).def_id.as_local(),
+                    ty::Param(param) => tcx.generics_of(single).type_param(param, tcx).def_id.as_local(),
                     _ => None,
                 };
                 let bound = tcx

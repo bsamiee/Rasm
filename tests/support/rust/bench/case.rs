@@ -33,14 +33,14 @@ pub enum Threads {
 pub struct Case {
     pub id: Id,
     pub throughput: Throughput,
+
     pub threads: Threads = Threads::One,
     pub measurement_time: Option<Duration> = None,
+
     prepare: Box<dyn FnOnce(Id) -> Result<Held, BenchError>>,
 }
 
 impl Case {
-    // --- [CONSTRUCTION]
-
     fn family<P, L, W>(points: impl IntoIterator<Item = P>, label: fn(P) -> L, prepare: impl Fn(Id, P) -> Result<W, Fault> + Clone + 'static) -> impl Iterator<Item = Self>
     where
         P: Copy + 'static,
@@ -61,37 +61,7 @@ impl Case {
         })
     }
 
-    fn batched<P, L, S, M, R, O>(
-        points: impl IntoIterator<Item = P>,
-        label: fn(P) -> L,
-        input: impl Fn(P) -> (S, M) + Clone + 'static,
-        setup: impl Fn(&S) -> R + Clone + 'static,
-        run: impl FnMut(&S, &mut M, R) -> O + Clone + 'static,
-        check: impl Fn(&(S, M), O) -> Result<u64, Refused> + Clone + 'static,
-        batch: BatchSize,
-    ) -> impl Iterator<Item = Self>
-    where
-        P: Copy + 'static,
-        L: Label,
-        S: 'static,
-        M: 'static,
-        R: 'static,
-        O: 'static,
-    {
-        Self::family(points, label, move |_, point| {
-            Ok(Staged::new(
-                input(point),
-                (setup.clone(), run.clone()),
-                |(subject, _), (setup, _)| setup(subject),
-                |(subject, state), ready, (_, run)| run(subject, state, ready),
-                check.clone(),
-                move |bencher, (subject, state), (setup, run)| {
-                    let subject = &*subject;
-                    bencher.iter_batched(|| setup(subject), |ready| run(subject, state, ready), batch);
-                },
-            ))
-        })
-    }
+    // --- [SYNCHRONOUS_WORKLOADS]
 
     pub fn new<P, L, I, O>(points: impl IntoIterator<Item = P>, label: fn(P) -> L, input: fn(P) -> I, run: fn(&I) -> O, check: fn(&I, &O) -> Result<u64, Refused>) -> impl Iterator<Item = Self>
     where
@@ -225,6 +195,40 @@ impl Case {
         )
     }
 
+    fn batched<P, L, S, M, R, O>(
+        points: impl IntoIterator<Item = P>,
+        label: fn(P) -> L,
+        input: impl Fn(P) -> (S, M) + Clone + 'static,
+        setup: impl Fn(&S) -> R + Clone + 'static,
+        run: impl FnMut(&S, &mut M, R) -> O + Clone + 'static,
+        check: impl Fn(&(S, M), O) -> Result<u64, Refused> + Clone + 'static,
+        batch: BatchSize,
+    ) -> impl Iterator<Item = Self>
+    where
+        P: Copy + 'static,
+        L: Label,
+        S: 'static,
+        M: 'static,
+        R: 'static,
+        O: 'static,
+    {
+        Self::family(points, label, move |_, point| {
+            Ok(Staged::new(
+                input(point),
+                (setup.clone(), run.clone()),
+                |(subject, _), (setup, _)| setup(subject),
+                |(subject, state), ready, (_, run)| run(subject, state, ready),
+                check.clone(),
+                move |bencher, (subject, state), (setup, run)| {
+                    let subject = &*subject;
+                    bencher.iter_batched(|| setup(subject), |ready| run(subject, state, ready), batch);
+                },
+            ))
+        })
+    }
+
+    // --- [ASYNCHRONOUS_WORKLOADS]
+
     pub fn awaited<P, L, I, O>(
         runtime: fn() -> io::Result<Runtime>,
         points: impl IntoIterator<Item = P>,
@@ -299,11 +303,7 @@ impl Case {
         })
     }
 
-    #[must_use]
-    pub const fn pooled(mut self) -> Self {
-        self.threads = Threads::Pool;
-        self
-    }
+    // --- [CONFIGURATION]
 
     #[must_use]
     pub const fn measured_for(mut self, measurement_time: Duration) -> Self {
@@ -311,17 +311,13 @@ impl Case {
         self
     }
 
-    // --- [PREPARATION]
-
-    pub(crate) fn prepared(self) -> Result<Held, BenchError> { (self.prepare)(self.id) }
-
-    #[track_caller]
     #[must_use]
-    pub fn staged(self) -> Held {
-        let mut held = must(self.prepared());
-        held.workload.stage();
-        held
+    pub const fn pooled(mut self) -> Self {
+        self.threads = Threads::Pool;
+        self
     }
+
+    // --- [MEASUREMENT]
 
     pub fn catalog(cases: impl IntoIterator<Item = Self>) -> Result<Vec<(String, Self)>, BenchError> {
         let cases = cases.into_iter().map(|case| (case.id.to_string(), case)).collect::<Vec<_>>();
@@ -334,6 +330,16 @@ impl Case {
             .map(|()| cases)
             .map_err(BenchError::from)
     }
+
+    #[track_caller]
+    #[must_use]
+    pub fn staged(self) -> Held {
+        let mut held = must(self.prepared());
+        held.workload.stage();
+        held
+    }
+
+    pub(crate) fn prepared(self) -> Result<Held, BenchError> { (self.prepare)(self.id) }
 
     pub(crate) fn time(self, group: &mut BenchmarkGroup<'_, WallTime>) -> Result<(), BenchError> {
         let mut prepared = LazyCell::new(|| (self.prepare)(self.id));
@@ -354,17 +360,17 @@ impl fmt::Debug for Case {
 pub struct Held {
     id: Id,
     pub(crate) digest: u64,
+
     workload: Box<dyn Workload>,
 }
 
 impl Held {
     pub fn call(&mut self) { self.workload.call() }
 
-    fn verify(&mut self) -> Result<(), BenchError> {
-        match self.workload.digest().map_err(|refusal| Fault::Refused { id: self.id, refusal })? {
-            digest if digest == self.digest => Ok(()),
-            actual => Err(Fault::Digest { id: self.id, expected: self.digest, actual }.into()),
-        }
+    pub(crate) fn sample<T>(&mut self, measure: impl FnOnce(Id, &mut Self) -> Result<T, BenchError>) -> Result<T, BenchError> {
+        self.workload.stage();
+        let measured = measure(self.id, self)?;
+        self.verify().map(|()| measured)
     }
 
     pub(crate) fn recheck(&mut self) -> Result<(), BenchError> {
@@ -374,21 +380,20 @@ impl Held {
         })
     }
 
-    pub(crate) fn sample<T>(&mut self, measure: impl FnOnce(Id, &mut Self) -> Result<T, BenchError>) -> Result<T, BenchError> {
-        self.workload.stage();
-        let measured = measure(self.id, self)?;
-        self.verify().map(|()| measured)
-    }
-
     #[track_caller]
     pub fn confirm(mut self) { must(self.verify()) }
+
+    fn verify(&mut self) -> Result<(), BenchError> {
+        match self.workload.digest().map_err(|refusal| Fault::Refused { id: self.id, refusal })? {
+            digest if digest == self.digest => Ok(()),
+            actual => Err(Fault::Digest { id: self.id, expected: self.digest, actual }.into()),
+        }
+    }
 }
 
 impl fmt::Debug for Held {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.debug_struct("Held").field("id", &self.id).field("digest", &self.digest).finish_non_exhaustive() }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 enum Trial<R, O> {
     Empty,
@@ -398,6 +403,7 @@ enum Trial<R, O> {
 
 struct Staged<I, R, O, F, A, U, C, T> {
     trial: Trial<R, O>,
+
     routine: F,
     setup: A,
     call: U,

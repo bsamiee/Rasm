@@ -12,7 +12,17 @@ use rasm_bcf::{BcfError, Guid, Issues, Text};
 use crate::errors::Failure;
 use crate::fixtures::{doc_with, minimal_camera, sample_issues, sample_topic, sample_viewpoint, timestamp};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+#[test]
+fn newest_handles_civil_and_missing_modified_dates() -> Result<(), Failure> {
+    let left = sample_topic("Left")?;
+    let right = Topic { modified_date: Some(Either::Right(civil::date(2026, 3, 20).at(12, 0, 0, 0))), ..sample_topic("Right")? };
+    assert_eq!(Topic::merge_latest(left.clone(), right.clone()).title.as_str(), "Right");
+    let left = Topic { modified_date: Some(Either::Right(civil::date(2026, 3, 21).at(12, 0, 0, 0))), ..left };
+    assert_eq!(Topic::merge_latest(left, right).title.as_str(), "Left");
+    Ok(())
+}
 
 #[test]
 fn newest_picks_later_topic_and_merges_comments_viewpoints_and_relations() -> Result<(), Failure> {
@@ -58,16 +68,6 @@ fn newest_picks_later_topic_and_merges_comments_viewpoints_and_relations() -> Re
     assert_eq!(merged.related_topics, IndexSet::from([related_left, related_right]));
     assert_eq!(merged.comments.keys().copied().collect::<IndexSet<_>>(), IndexSet::from([cid_shared, cid_left, cid_right]));
     assert_eq!(merged.comments[&cid_shared].remark, older_remark);
-    Ok(())
-}
-
-#[test]
-fn newest_handles_civil_and_missing_modified_dates() -> Result<(), Failure> {
-    let left = sample_topic("Left")?;
-    let right = Topic { modified_date: Some(Either::Right(civil::date(2026, 3, 20).at(12, 0, 0, 0))), ..sample_topic("Right")? };
-    assert_eq!(Topic::merge_latest(left.clone(), right.clone()).title.as_str(), "Right");
-    let left = Topic { modified_date: Some(Either::Right(civil::date(2026, 3, 21).at(12, 0, 0, 0))), ..left };
-    assert_eq!(Topic::merge_latest(left, right).title.as_str(), "Left");
     Ok(())
 }
 

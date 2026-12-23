@@ -13,7 +13,7 @@ use typed_floats::tf64::PositiveFinite;
 
 use super::graph;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn weak_and_strong_components_distinguish_one_way_connections_and_isolates() {
@@ -21,15 +21,6 @@ fn weak_and_strong_components_distinguish_one_way_connections_and_isolates() {
     let partitions = |connectedness| components(&network, connectedness).into_iter().map(|members| members.into_iter().map(NodeIndex::index).collect::<BTreeSet<_>>()).collect::<BTreeSet<_>>();
     assert_eq!(partitions(Connectedness::Weak), BTreeSet::from([BTreeSet::from([0, 1, 2, 3]), BTreeSet::from([4]), BTreeSet::from([5])]));
     assert_eq!(partitions(Connectedness::Strong), BTreeSet::from([BTreeSet::from([0, 1]), BTreeSet::from([2, 3]), BTreeSet::from([4]), BTreeSet::from([5])]));
-}
-
-#[test]
-fn parallel_arcs_share_a_block_without_being_bridges() {
-    let network = graph::<_, Undirected>(4, [(0, 1, ()), (0, 1, ()), (1, 2, ()), (2, 2, ())]);
-    let actual = biconnected(&network);
-    assert_eq!(actual.articulation_points, BTreeSet::from([NodeIndex::new(1)]));
-    assert_eq!(actual.bridges, BTreeSet::from([EdgeIndex::new(2)]));
-    assert_eq!(actual.blocks.into_iter().collect::<BTreeSet<_>>(), BTreeSet::from([BTreeSet::from([EdgeIndex::new(0), EdgeIndex::new(1)]), BTreeSet::from([EdgeIndex::new(2)])]));
 }
 
 #[property_test]
@@ -43,12 +34,13 @@ fn articulation_and_bridge_sets_match_connectivity_after_deletion(#[strategy = p
     prop_assert_eq!(cuts.bridges, network.edge_indices().filter(|&edge| disconnects(edge)).collect::<BTreeSet<_>>());
 }
 
-#[rstest]
-#[case::empty(0)]
-#[case::singleton(1)]
-fn global_cut_of_fewer_than_two_nodes_is_absent(#[case] count: usize) {
-    let network = graph::<u16, Undirected>(count, []);
-    assert_eq!(min_cut(&network, |edge| PositiveFinite::from(*edge.weight())), None);
+#[test]
+fn parallel_arcs_share_a_block_without_being_bridges() {
+    let network = graph::<_, Undirected>(4, [(0, 1, ()), (0, 1, ()), (1, 2, ()), (2, 2, ())]);
+    let actual = biconnected(&network);
+    assert_eq!(actual.articulation_points, BTreeSet::from([NodeIndex::new(1)]));
+    assert_eq!(actual.bridges, BTreeSet::from([EdgeIndex::new(2)]));
+    assert_eq!(actual.blocks.into_iter().collect::<BTreeSet<_>>(), BTreeSet::from([BTreeSet::from([EdgeIndex::new(0), EdgeIndex::new(1)]), BTreeSet::from([EdgeIndex::new(2)])]));
 }
 
 #[property_test]
@@ -64,4 +56,12 @@ fn global_cut_matches_exhaustive_bipartitions(#[strategy = proptest::collection:
     prop_assert_eq!(cut.edges, crossing(side).map(|edge| edge.id()).collect::<BTreeSet<_>>());
     prop_assert_eq!(capacity(side), expected);
     prop_assert_eq!(cut.value.to_bits(), f64::from(expected).to_bits());
+}
+
+#[rstest]
+#[case::empty(0)]
+#[case::singleton(1)]
+fn global_cut_of_fewer_than_two_nodes_is_absent(#[case] count: usize) {
+    let network = graph::<u16, Undirected>(count, []);
+    assert_eq!(min_cut(&network, |edge| PositiveFinite::from(*edge.weight())), None);
 }

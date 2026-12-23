@@ -34,9 +34,11 @@ use validated::Validated;
 use crate::events::PANIC;
 use crate::{ObservabilityError, spans};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SDK: &str = "opentelemetry";
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, derive_more::Display, enum_map::Enum)]
 #[display(rename_all = "lowercase")]
@@ -46,13 +48,12 @@ pub enum Signal {
     Logs,
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 #[derive(Clone, Debug)]
 pub struct Providers {
     pub tracer: SdkTracerProvider,
     pub meter: Option<SdkMeterProvider>,
     pub logger: Option<SdkLoggerProvider>,
+
     pub exported: EnumMap<Signal, bool>,
 }
 
@@ -158,13 +159,6 @@ impl LogProcessor for Fatal {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[must_use]
-pub fn diagnostics<S>() -> impl Filter<S> + Send + Sync + 'static
-where S: 'static {
-    let seen = Mutex::new(HashSet::new());
-    dynamic_filter_fn(move |metadata, _| !metadata.target().starts_with(SDK) || seen.lock().insert(metadata.callsite()))
-}
-
-#[must_use]
 pub fn resource(exported: EnumMap<Signal, bool>, attributes: impl IntoIterator<Item = KeyValue>) -> ResourceBuilder {
     let program = Resource::builder_empty().with_schema_url(attributes, SCHEMA_URL);
     let described = if exported.values().any(|exported| *exported) {
@@ -181,4 +175,11 @@ pub fn resource(exported: EnumMap<Signal, bool>, attributes: impl IntoIterator<I
         program
     };
     described.with_detector(Box::new(EnvResourceDetector::new()))
+}
+
+#[must_use]
+pub fn diagnostics<S>() -> impl Filter<S> + Send + Sync + 'static
+where S: 'static {
+    let seen = Mutex::new(HashSet::new());
+    dynamic_filter_fn(move |metadata, _| !metadata.target().starts_with(SDK) || seen.lock().insert(metadata.callsite()))
 }

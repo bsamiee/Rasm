@@ -17,7 +17,7 @@ use typst_layout::PagedDocument;
 use crate::errors::Failure;
 use crate::fixture::{file_id, local_package, local_packages, project, tempdir};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
 struct BatchInput {
@@ -25,7 +25,44 @@ struct BatchInput {
     revision: i64,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+fn manifest(spec: &PackageSpec, entrypoint: &str, template: Option<TemplateInfo>) -> Result<String, Failure> {
+    let mut manifest = PackageManifest::new(PackageInfo::new(spec.name.clone(), spec.version, entrypoint));
+    manifest.template = template;
+    Ok(toml::to_string(&manifest)?)
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [INPUTS]
+
+#[test]
+fn compile_records_inject_distinct_inputs_without_modifying_base_project() -> Result<(), Failure> {
+    let source = "#metadata(sys.inputs) <inputs>\n= #sys.inputs.title\n";
+    let mut project = project(source)?;
+    let initial = BatchInput { title: "alpha".to_owned(), revision: 1 };
+    project.set_inputs(&initial)?;
+    let sel = selector(&project, "<inputs>")?;
+    let queried_inputs = |document: &PagedDocument| query_iter::<_, BatchInput>(document, &sel).map(|item| item.map(|(_, value)| value)).collect::<Result<Vec<_>, _>>();
+
+    let records = [BatchInput { title: "one".to_owned(), revision: 10 }, BatchInput { title: "two".to_owned(), revision: 20 }];
+    let values = project.compile_records::<PagedDocument, _>(&records).into_iter().map(|result| queried_inputs(&result?.output)).collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(values, records.map(|record| [record]));
+    assert_eq!(queried_inputs(&compile::<PagedDocument>(&project)?.output)?, [initial]);
+    Ok(())
+}
+
+#[test]
+fn invalid_input_encoding_is_refused_without_replacing_previous_inputs() -> Result<(), Failure> {
+    let mut project = project("#metadata(sys.inputs) <inputs>")?;
+    project.set_inputs(&HashMap::from([("revision", 42)]))?;
+    assert_matches!(project.set_inputs(&23), Err(TypstError::Deserialize { element: None, .. }));
+    let compiled = compile::<PagedDocument>(&project)?;
+    let queried = query::<PagedDocument, HashMap<String, i64>>(&compiled.output, &selector(&project, "<inputs>")?).ok()?;
+    assert_eq!(queried.into_iter().map(|(_, value)| value).collect::<Vec<_>>(), [HashMap::from([("revision".into(), 42)])]);
+    Ok(())
+}
+
+// --- [DIAGNOSTICS]
 
 #[test]
 fn compile_reports_source_error_at_exact_one_based_location() -> Result<(), Failure> {
@@ -76,32 +113,7 @@ fn diagnostic_json_retains_locations_and_detached_hints() -> Result<(), Failure>
     Ok(())
 }
 
-#[test]
-fn compile_records_inject_distinct_inputs_without_modifying_base_project() -> Result<(), Failure> {
-    let source = "#metadata(sys.inputs) <inputs>\n= #sys.inputs.title\n";
-    let mut project = project(source)?;
-    let initial = BatchInput { title: "alpha".to_owned(), revision: 1 };
-    project.set_inputs(&initial)?;
-    let sel = selector(&project, "<inputs>")?;
-    let queried_inputs = |document: &PagedDocument| query_iter::<_, BatchInput>(document, &sel).map(|item| item.map(|(_, value)| value)).collect::<Result<Vec<_>, _>>();
-
-    let records = [BatchInput { title: "one".to_owned(), revision: 10 }, BatchInput { title: "two".to_owned(), revision: 20 }];
-    let values = project.compile_records::<PagedDocument, _>(&records).into_iter().map(|result| queried_inputs(&result?.output)).collect::<Result<Vec<_>, _>>()?;
-    assert_eq!(values, records.map(|record| [record]));
-    assert_eq!(queried_inputs(&compile::<PagedDocument>(&project)?.output)?, [initial]);
-    Ok(())
-}
-
-#[test]
-fn invalid_input_encoding_is_refused_without_replacing_previous_inputs() -> Result<(), Failure> {
-    let mut project = project("#metadata(sys.inputs) <inputs>")?;
-    project.set_inputs(&HashMap::from([("revision", 42)]))?;
-    assert_matches!(project.set_inputs(&23), Err(TypstError::Deserialize { element: None, .. }));
-    let compiled = compile::<PagedDocument>(&project)?;
-    let queried = query::<PagedDocument, HashMap<String, i64>>(&compiled.output, &selector(&project, "<inputs>")?).ok()?;
-    assert_eq!(queried.into_iter().map(|(_, value)| value).collect::<Vec<_>>(), [HashMap::from([("revision".into(), 42)])]);
-    Ok(())
-}
+// --- [PACKAGES]
 
 #[test]
 fn imported_local_package_is_reported_in_package_closure() -> Result<(), Failure> {
@@ -150,10 +162,4 @@ fn template_refuses_unavailable_package_with_spec() -> Result<(), Failure> {
     let resolved = template(&local_packages(None), &spec);
     assert_matches!(resolved, Err(TypstError::Template { spec: refused, source: FileError::Package(PackageError::NotFound(missing)) }) if refused == spec && missing == spec);
     Ok(())
-}
-
-fn manifest(spec: &PackageSpec, entrypoint: &str, template: Option<TemplateInfo>) -> Result<String, Failure> {
-    let mut manifest = PackageManifest::new(PackageInfo::new(spec.name.clone(), spec.version, entrypoint));
-    manifest.template = template;
-    Ok(toml::to_string(&manifest)?)
 }

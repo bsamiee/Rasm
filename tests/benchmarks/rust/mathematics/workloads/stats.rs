@@ -27,13 +27,71 @@ use strum::{IntoStaticStr, VariantArray};
 
 use super::near_each;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const SAMPLES: [usize; 2] = [100_000, 10_000_000];
+const SEED: u64 = 0x7374_6174_6973_7473;
+
+const COUPLING: f64 = 1.0;
+const LEVELS: usize = 64;
+const NON_FINITE: [f64; 2] = [f64::NAN, f64::INFINITY];
+const RANKS: [f64; 7] = [0.001, 0.01, 0.1, 0.5, 0.9, 0.99, 0.999];
+
+const EFFECTS: [f64; 6] = [1.0, -2.0, 3.0, 0.5, 0.0, 4.0];
+const ISHIGAMI: [f64; 2] = [7.0, 0.1];
+
+const CALIBRATION_DIMENSIONS: usize = 4;
+const CHAINS: usize = 4;
+const DRAWS: [usize; 2] = [1000, 100_000];
+
+static ISHIGAMI_SPACE: LazyLock<NEBTreeMap<&'static str, Bounds>> = LazyLock::new(|| {
+    let bounds = must(Bounds::try_new(RangeInclusive { start: -PI, last: PI }));
+    nebtm!["x1" => bounds, "x2" => bounds, "x3" => bounds]
+});
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr)]
 #[strum(serialize_all = "kebab-case")]
 enum Collection {
     Sequential,
     Parallel,
+}
+
+struct Stream {
+    values: Vec<f64>,
+    samples: usize,
+    variance: f64,
+    mean: f64,
+}
+
+impl Stream {
+    fn new(samples: usize) -> Self {
+        let mut rng = ChaCha8Rng::seed_from_u64(SEED);
+        let values = iter::chain(iter::repeat_with(|| (10.0 * rng.random::<f64>()).exp()).take(samples), NON_FINITE.into_iter().cycle().take(NON_FINITE.len() * 8)).collect::<Vec<_>>();
+        let series = &values[..samples];
+        let mean = series.iter().sum::<f64>() / samples as f64;
+        let variance = series.iter().map(|value| (value - mean).powi(2)).sum::<f64>() / (samples - 1) as f64;
+        Self { values, samples, variance, mean }
+    }
+
+    fn sketched(&self, summary: &Summary) -> Result<u64, Refused> {
+        let moments: &Variance = summary.as_ref();
+        let count = self.samples;
+        let series = &self.values[..count];
+        Refused::equal(moments.len(), count.strict_cast::<u64>(), "sketch counts every finite sample")?;
+        Refused::equal(summary.non_finite(), (self.values.len() - count).strict_cast::<u64>(), "sketch skips every non-finite sample")?;
+        Refused::near(moments.mean(), self.mean, 1.0e-10 * self.mean, "sketch holds the exact mean")?;
+        Refused::near(moments.sample_variance(), self.variance, 1.0e-9 * self.variance, "sketch holds the exact variance")?;
+        let sketch = TDigest::from(summary.clone());
+        let extrema = series.iter().copied().minmax_by(f64::total_cmp).into_option().map(|(low, high)| (low.to_bits(), high.to_bits()));
+        Refused::unless(sketch.min_value().zip(sketch.max_value()).map(|(low, high)| (low.to_bits(), high.to_bits())) == extrema, "sketch keeps the extrema")?;
+        let estimates = sketch.quantiles(&RANKS).or_refuse("sketch answers quantiles")?.or_refuse("sketch holds samples")?;
+        iter::zip(&estimates, RANKS).try_for_each(|(estimate, rank)| {
+            Refused::near(series.iter().filter(|&value| value <= estimate).count() as f64 / count as f64, rank, 0.01, "sketch quantiles stay within the rank error bound")
+        })?;
+        Ok(digest(iter::chain(estimates, [moments.mean(), moments.sample_variance()]).map(f64::to_le_bytes)))
+    }
 }
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
@@ -72,68 +130,9 @@ enum Association {
     Coupled,
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SEED: u64 = 0x7374_6174_6973_7473;
-const NON_FINITE: [f64; 2] = [f64::NAN, f64::INFINITY];
-const RANKS: [f64; 7] = [0.001, 0.01, 0.1, 0.5, 0.9, 0.99, 0.999];
-const LEVELS: usize = 64;
-const COUPLING: f64 = 1.0;
-const ISHIGAMI: [f64; 2] = [7.0, 0.1];
-const EFFECTS: [f64; 6] = [1.0, -2.0, 3.0, 0.5, 0.0, 4.0];
-const DRAWS: [usize; 2] = [1000, 100_000];
-const SAMPLES: [usize; 2] = [100_000, 10_000_000];
-const CHAINS: usize = 4;
-const CALIBRATION_DIMENSIONS: usize = 4;
-
-static ISHIGAMI_SPACE: LazyLock<NEBTreeMap<&'static str, Bounds>> = LazyLock::new(|| {
-    let bounds = must(Bounds::try_new(RangeInclusive { start: -PI, last: PI }));
-    nebtm!["x1" => bounds, "x2" => bounds, "x3" => bounds]
-});
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Stream {
-    values: Vec<f64>,
-    samples: usize,
-    variance: f64,
-    mean: f64,
-}
-
-impl Stream {
-    fn new(samples: usize) -> Self {
-        let mut rng = ChaCha8Rng::seed_from_u64(SEED);
-        let values = iter::chain(iter::repeat_with(|| (10.0 * rng.random::<f64>()).exp()).take(samples), NON_FINITE.into_iter().cycle().take(NON_FINITE.len() * 8)).collect::<Vec<_>>();
-        let series = &values[..samples];
-        let mean = series.iter().sum::<f64>() / samples as f64;
-        let variance = series.iter().map(|value| (value - mean).powi(2)).sum::<f64>() / (samples - 1) as f64;
-        Self { values, samples, variance, mean }
-    }
-
-    fn sketched(&self, summary: &Summary) -> Result<u64, Refused> {
-        let moments: &Variance = summary.as_ref();
-        let count = self.samples;
-        let series = &self.values[..count];
-        Refused::equal(moments.len(), count.strict_cast::<u64>(), "sketch counts every finite sample")?;
-        Refused::equal(summary.non_finite(), (self.values.len() - count).strict_cast::<u64>(), "sketch skips every non-finite sample")?;
-        Refused::near(moments.mean(), self.mean, 1.0e-10 * self.mean, "sketch holds the exact mean")?;
-        Refused::near(moments.sample_variance(), self.variance, 1.0e-9 * self.variance, "sketch holds the exact variance")?;
-        let sketch = TDigest::from(summary.clone());
-        let extrema = series.iter().copied().minmax_by(f64::total_cmp).into_option().map(|(low, high)| (low.to_bits(), high.to_bits()));
-        Refused::unless(sketch.min_value().zip(sketch.max_value()).map(|(low, high)| (low.to_bits(), high.to_bits())) == extrema, "sketch keeps the extrema")?;
-        let estimates = sketch.quantiles(&RANKS).or_refuse("sketch answers quantiles")?.or_refuse("sketch holds samples")?;
-        iter::zip(&estimates, RANKS).try_for_each(|(estimate, rank)| {
-            Refused::near(series.iter().filter(|&value| value <= estimate).count() as f64 / count as f64, rank, 0.01, "sketch quantiles stay within the rank error bound")
-        })?;
-        Ok(digest(iter::chain(estimates, [moments.mean(), moments.sample_variance()]).map(f64::to_le_bytes)))
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 fn hadamard(row: usize, column: usize) -> f64 { f64::from((row & column).count_ones() % 2 == 0).mul_add(2.0, -1.0) }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     static MORRIS_SPACE: LazyLock<NEBTreeMap<usize, Bounds>> = LazyLock::new(|| {

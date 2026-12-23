@@ -14,7 +14,7 @@ use typed_floats::tf64::StrictlyPositiveFinite;
 use crate::solid::trimesh;
 use crate::{MeshError, Operation, Solid};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Simplifier {
@@ -51,6 +51,7 @@ pub fn reduce(reduction: Reduction, lock: impl FnMut(usize) -> SimplifyVertex, m
     let target = triangles.saturating_mul(3).min(indices.len());
     let target_error = target_error.map_or(f64::INFINITY, f64::from);
     let mut result_error = 0.0;
+
     let (mut simplified, error) = {
         let (normalize, scale) = normalization(mesh.local_aabb());
         let positions = mesh.vertices().iter().copied().map(normalize).collect::<Vec<_>>();
@@ -67,6 +68,7 @@ pub fn reduce(reduction: Reduction, lock: impl FnMut(usize) -> SimplifyVertex, m
         };
         (indices, f64::from(result_error) * extent * scale)
     };
+
     match simplified.as_mut_slice() {
         [] => Ok(None),
         remaining => {
@@ -82,6 +84,7 @@ pub fn reduce(reduction: Reduction, lock: impl FnMut(usize) -> SimplifyVertex, m
                     reduced.vertices().iter().map(|&vertex| origins[&HashablePartialEq::new(vertex)]).collect()
                 }
             };
+
             let mut edges = HashSet::with_capacity(reduced.flat_indices().len());
             let pinched = reduced
                 .indices()

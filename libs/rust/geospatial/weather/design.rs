@@ -26,14 +26,7 @@ use crate::{Hour, Hours, WeatherError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
-enum Heading {
-    Heating,
-    Cooling,
-    Extremes,
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [DESIGN_CONDITIONS]
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Design {
@@ -111,6 +104,15 @@ pub struct Extremes {
     pub dry_bulb: Annual,
 }
 
+// --- [EPW_RECORDS]
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+enum Heading {
+    Heating,
+    Cooling,
+    Extremes,
+}
+
 #[serde_as]
 #[derive(Deserialize, Serialize)]
 struct DesignRow<'record, Lead, Shield, Extra, Tail> {
@@ -126,13 +128,46 @@ struct DesignRow<'record, Lead, Shield, Extra, Tail> {
     tail: Tail,
 }
 
+struct Encoded<'design>(Option<&'design Design>);
+
+impl Serialize for Encoded<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where S: Serializer {
+        match self.0 {
+            None => 0_u8.serialize(serializer),
+            Some(Design { source, edition, heating, cooling, extremes: Extremes { wind, wet_bulb, dry_bulb } }) => {
+                macro_rules! encoded {
+                    ($lead:expr, $shielding:expr, $extra:expr, $tail:expr) => {
+                        DesignRow {
+                            count: 1,
+                            source,
+                            lead: $lead,
+                            heating: (Heading::Heating, *heating),
+                            shielding: $shielding,
+                            cooling: (Heading::Cooling, *cooling, $extra),
+                            extremes: Heading::Extremes,
+                            wind: *wind,
+                            tail: $tail,
+                        }
+                        .serialize(serializer)
+                    };
+                }
+                let wet = SerializeAsWrap::<_, Option<Stated<Temperature, 0>>>::new(wet_bulb);
+                match edition {
+                    Edition::Ashrae2009 { hours } => encoded!([""], [(); 0], SerializeAsWrap::<_, Option<Stated<Elapsed, 0>>>::new(hours), (wet, dry_bulb)),
+                    Edition::Ashrae2017 { minimum_wet_bulb: None } => encoded!([""], [(); 0], wet, dry_bulb),
+                    Edition::Ashrae2017 { minimum_wet_bulb } => encoded!([""], [(); 0], wet, (dry_bulb, SerializeAsWrap::<_, Option<Stated<Temperature, 0>>>::new(minimum_wet_bulb))),
+                    Edition::Ashrae2021 { shielding } => encoded!([""], SerializeAsWrap::<_, Option<Stated<Shielding, 0>>>::new(shielding), wet, dry_bulb),
+                    Edition::Ashrae2025 { shielding, wet_bulb: annual } => encoded!([""; 0], SerializeAsWrap::<_, Option<Stated<Shielding, 0>>>::new(shielding), wet, (dry_bulb, annual)),
+                }
+            }
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#[must_use]
-pub fn profile(peak: ThermodynamicTemperature, range: TemperatureInterval) -> [ThermodynamicTemperature; 24] {
-    const RANGE_FRACTIONS: [f64; 24] = [0.88, 0.92, 0.95, 0.98, 1.0, 0.98, 0.91, 0.74, 0.55, 0.38, 0.23, 0.13, 0.05, 0.0, 0.0, 0.06, 0.14, 0.24, 0.39, 0.5, 0.59, 0.68, 0.75, 0.82];
-    RANGE_FRACTIONS.map(|fraction| peak - range * fraction)
-}
+// --- [CALCULATION]
 
 pub fn computed<S>(hours: &Hours<S>, source: String, coincidence: Ratio) -> Result<Design, WeatherError>
 where S: AsRef<Place> {
@@ -155,6 +190,7 @@ where S: AsRef<Place> {
         weighted(within.into_iter().filter_map(|sample| field(sample).map(|value| (value, 1.0))))
     }
     fn coincident<T>(within: &[(f64, &T)], share: f64, band: f64, other: impl Fn(&T) -> Option<f64>) -> Option<f64> { average(window(within, share, band).iter().map(|&(_, sample)| sample), other) }
+
     let band = coincidence.get::<ratio>();
     let samples = hours
         .records
@@ -179,6 +215,7 @@ where S: AsRef<Place> {
             window(&dry, share, band).iter().filter_map(|&(_, sample)| sample.1.wind_direction.map(heading)).fold((Vector2::zeros(), 0_usize), |(sum, count), direction| (sum + direction, count + 1));
         (toward.norm() > f64::EPSILON * count as f64).then(|| bearing(toward))
     };
+
     let monthly = samples.iter().into_group_map_by(|sample| sample.0.month());
     let (coldest, hottest) = monthly
         .iter()
@@ -202,6 +239,7 @@ where S: AsRef<Place> {
         humidity_ratio: coincident(&dew, share, band, humidity_ratio).map(Ratio::new::<ratio>),
         dry_bulb: temperature(coincident(&dew, share, band, dry_bulb)),
     };
+
     let extremes = samples
         .iter()
         .filter_map(|sample| dry_bulb(sample).map(|air| (sample.0.year(), [air; 2])))
@@ -225,6 +263,7 @@ where S: AsRef<Place> {
             Some(ThermodynamicTemperature::new::<kelvin>(return_level))
         })
     };
+
     Ok(Design {
         source,
         edition: Edition::Ashrae2021 { shielding: None },
@@ -251,6 +290,14 @@ where S: AsRef<Place> {
         },
     })
 }
+
+#[must_use]
+pub fn profile(peak: ThermodynamicTemperature, range: TemperatureInterval) -> [ThermodynamicTemperature; 24] {
+    const RANGE_FRACTIONS: [f64; 24] = [0.88, 0.92, 0.95, 0.98, 1.0, 0.98, 0.91, 0.74, 0.55, 0.38, 0.23, 0.13, 0.05, 0.0, 0.0, 0.06, 0.14, 0.24, 0.39, 0.5, 0.59, 0.68, 0.75, 0.82];
+    RANGE_FRACTIONS.map(|fraction| peak - range * fraction)
+}
+
+// --- [EPW_CODEC]
 
 pub(crate) fn decode(record: &StringRecord) -> Result<Option<Design>, csv::Error> {
     let missing = |field: &str| matches!(field, "N/A" | "N_A");
@@ -294,40 +341,3 @@ pub(crate) fn decode(record: &StringRecord) -> Result<Option<Design>, csv::Error
 }
 
 pub(crate) fn encode(design: Option<&Design>) -> impl Serialize { Encoded(design) }
-
-struct Encoded<'design>(Option<&'design Design>);
-
-impl Serialize for Encoded<'_> {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where S: Serializer {
-        match self.0 {
-            None => 0_u8.serialize(serializer),
-            Some(Design { source, edition, heating, cooling, extremes: Extremes { wind, wet_bulb, dry_bulb } }) => {
-                macro_rules! encoded {
-                    ($lead:expr, $shielding:expr, $extra:expr, $tail:expr) => {
-                        DesignRow {
-                            count: 1,
-                            source,
-                            lead: $lead,
-                            heating: (Heading::Heating, *heating),
-                            shielding: $shielding,
-                            cooling: (Heading::Cooling, *cooling, $extra),
-                            extremes: Heading::Extremes,
-                            wind: *wind,
-                            tail: $tail,
-                        }
-                        .serialize(serializer)
-                    };
-                }
-                let wet = SerializeAsWrap::<_, Option<Stated<Temperature, 0>>>::new(wet_bulb);
-                match edition {
-                    Edition::Ashrae2009 { hours } => encoded!([""], [(); 0], SerializeAsWrap::<_, Option<Stated<Elapsed, 0>>>::new(hours), (wet, dry_bulb)),
-                    Edition::Ashrae2017 { minimum_wet_bulb: None } => encoded!([""], [(); 0], wet, dry_bulb),
-                    Edition::Ashrae2017 { minimum_wet_bulb } => encoded!([""], [(); 0], wet, (dry_bulb, SerializeAsWrap::<_, Option<Stated<Temperature, 0>>>::new(minimum_wet_bulb))),
-                    Edition::Ashrae2021 { shielding } => encoded!([""], SerializeAsWrap::<_, Option<Stated<Shielding, 0>>>::new(shielding), wet, dry_bulb),
-                    Edition::Ashrae2025 { shielding, wet_bulb: annual } => encoded!([""; 0], SerializeAsWrap::<_, Option<Stated<Shielding, 0>>>::new(shielding), wet, (dry_bulb, annual)),
-                }
-            }
-        }
-    }
-}

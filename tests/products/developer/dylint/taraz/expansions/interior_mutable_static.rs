@@ -6,7 +6,30 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use clap::Parser;
 
-// --- [MACROS] --------------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use core::sync::atomic::{AtomicU32, Ordering};
+
+    // --- [FIXTURES] --------------------------------------------------------------------
+
+    static TEST_VALUE: AtomicU32 = AtomicU32::new(0);
+
+    // --- [TESTS] -----------------------------------------------------------------------
+
+    #[test]
+    fn counted() {
+        core::hint::black_box(super::main as fn());
+        TEST_VALUE.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+static GREETING: &str = "hello";
+
+static TABLE: LazyLock<Vec<u32>> = LazyLock::new(|| (1..4).collect());
 
 macro_rules! counter {
     ($name:ident) => {
@@ -14,25 +37,14 @@ macro_rules! counter {
     };
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Parser)]
-struct Options {
-    #[arg(long, default_value_t = 8080)]
-    port: u32,
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
+//~v interior_mutable_static
+counter!(CALLS);
 
 //~v interior_mutable_static
 static HITS: AtomicU32 = AtomicU32::new(0);
 
-static TABLE: LazyLock<Vec<u32>> = LazyLock::new(|| (1..4).collect());
-
 //~v interior_mutable_static
 static SHARED: LazyLock<Arc<Mutex<Vec<u8>>>> = LazyLock::new(|| Arc::new(Mutex::new(Vec::new())));
-
-static GREETING: &str = "hello";
 
 thread_local! {
     //~v interior_mutable_static
@@ -40,10 +52,23 @@ thread_local! {
     static DEPTH: u32 = const { 1 };
 }
 
-//~v interior_mutable_static
-counter!(CALLS);
+// --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+#[derive(Parser)]
+struct Options {
+    #[arg(long, default_value_t = 8080)]
+    port: u32,
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+#[test]
+fn counted_directly() {
+    static TEST_VALUE: AtomicU32 = AtomicU32::new(0);
+    TEST_VALUE.fetch_add(1, Ordering::Relaxed);
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 #[tokio::main]
 async fn main() {
@@ -63,23 +88,4 @@ async fn main() {
     });
     HITS.fetch_add(Options::parse_from(["fixture"]).port, Ordering::Relaxed);
     core::hint::black_box(GREETING);
-}
-
-#[cfg(test)]
-mod tests {
-    use core::sync::atomic::{AtomicU32, Ordering};
-
-    static TEST_VALUE: AtomicU32 = AtomicU32::new(0);
-
-    #[test]
-    fn counted() {
-        core::hint::black_box(super::main as fn());
-        TEST_VALUE.fetch_add(1, Ordering::Relaxed);
-    }
-}
-
-#[test]
-fn counted_directly() {
-    static TEST_VALUE: AtomicU32 = AtomicU32::new(0);
-    TEST_VALUE.fetch_add(1, Ordering::Relaxed);
 }

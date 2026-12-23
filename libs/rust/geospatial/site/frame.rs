@@ -31,8 +31,6 @@ pub enum Direction {
     Site,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Anchor {
     Grid(Point3<f64>),

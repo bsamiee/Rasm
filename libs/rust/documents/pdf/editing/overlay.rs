@@ -22,6 +22,11 @@ use crate::{Document, PdfError, Subject};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+enum Painted {
+    Page(ObjectId),
+    Form(ObjectId),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mixing {
     Additive,
@@ -40,6 +45,7 @@ enum Operator {
     Save,
     #[strum(serialize = "Q")]
     Restore,
+
     #[strum(to_string = "rg", serialize = "g")]
     FillAdditive,
     #[strum(to_string = "RG", serialize = "G")]
@@ -48,21 +54,16 @@ enum Operator {
     FillSubtractive,
     #[strum(serialize = "K")]
     StrokeSubtractive,
+
     #[strum(serialize = "cs")]
     FillSpace,
     #[strum(serialize = "CS")]
     StrokeSpace,
+
     #[strum(serialize = "sc", serialize = "scn")]
     FillColor,
     #[strum(serialize = "SC", serialize = "SCN")]
     StrokeColor,
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-enum Painted {
-    Page(ObjectId),
-    Form(ObjectId),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -73,8 +74,10 @@ pub fn overlay(earlier: &Document, later: &Document, pairs: impl IntoIterator<It
     };
     let sheets =
         pairs.into_iter().map(|(before, after)| sized(earlier, before).map2(sized(later, after), |first, second| [(before, first), (after, second)])).collect::<Validated<Vec<_>, _>>().ok()?;
+
     let document = |part: usize, source, color| Validated::from(recolored(source, sheets.iter().map(|sides| sides[part].0).collect(), color)).map_err(Subject::Part(part).located());
     let [before, after] = document(0, earlier, colors[0]).map2(document(1, later, colors[1]), |before, after| [before, after]).ok()?;
+
     let version = match earlier.as_ref().version().max(later.as_ref().version()) {
         hayro_syntax::PdfVersion::Pdf20 => PdfVersion::Pdf20,
         _ => PdfVersion::default(),
@@ -106,6 +109,7 @@ fn recolored(document: &Document, wanted: BTreeSet<usize>, color: OpaqueColor<Sr
         })
         .collect::<Result<Vec<_>, _>>()?;
     let found = super::forms(&structure, held.iter().filter_map(|&(_, resources)| resources).map(Ok))?;
+
     let painted = held
         .into_iter()
         .map(|(sheet, resources)| page_content(&structure, sheet)?.map(|bytes| repainted(color, &structure, Painted::Page(sheet), resources, &bytes)).transpose())
@@ -115,6 +119,7 @@ fn recolored(document: &Document, wanted: BTreeSet<usize>, color: OpaqueColor<Sr
             repainted(color, &structure, Painted::Form(form), nested(&structure, &stream.dict, &[RESOURCES])?, &stream_content(stream)?)
         }))
         .collect::<Result<Vec<_>, _>>()?;
+
     painted.into_iter().try_for_each(|(target, content)| match target {
         Painted::Page(sheet) => {
             let mut stream = Stream::new(Dictionary::new(), content);
@@ -176,6 +181,7 @@ fn repainted(color: OpaqueColor<Srgb>, structure: &lopdf::Document, target: Pain
         },
         _ => None,
     };
+
     let paper = |mixing: Option<Mixing>| {
         move |operand: &Object| match (mixing, operand.as_float_f64()) {
             (Some(Mixing::Additive), Ok(1.0..)) | (Some(Mixing::Subtractive), Ok(..=0.0)) => true,
@@ -215,6 +221,7 @@ fn repainted(color: OpaqueColor<Srgb>, structure: &lopdf::Document, target: Pain
             None => operation,
         })
     };
+
     let leading = match target {
         Painted::Page(_) => Painting::VARIANTS,
         Painted::Form(_) => &[],

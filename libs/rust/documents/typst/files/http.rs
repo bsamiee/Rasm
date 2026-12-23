@@ -9,7 +9,7 @@ use reqwest::{Method, StatusCode};
 use tracing::Span;
 use tracing::field::{self, Empty};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub struct Downloader(pub Client);
@@ -34,6 +34,7 @@ impl typst_kit::downloader::Downloader for Downloader {
             })
             .and_then(Response::error_for_status)
             .map_err(|error| failure(&span, io::Error::other(error)))?;
+
         let length = response.content_length().map(usize::try_from).transpose().map_err(|error| failure(&span, io::Error::other(error)))?;
         Ok((length, Box::new(Body { span, response })))
     }
@@ -50,14 +51,7 @@ impl Read for Body {
     fn read_to_end(&mut self, buf: &mut Vec<u8>) -> io::Result<usize> { self.span.in_scope(|| self.response.read_to_end(buf)).map_err(|error| failure(&self.span, error)) }
 }
 
-fn kind(error: &reqwest::Error) -> io::ErrorKind {
-    match error.status() {
-        Some(StatusCode::NOT_FOUND) => io::ErrorKind::NotFound,
-        Some(_) => io::ErrorKind::Other,
-        None if error.is_timeout() => io::ErrorKind::TimedOut,
-        None => <dyn Error>::sources(error).find_map(|cause| cause.downcast_ref::<io::Error>()).map_or(io::ErrorKind::Other, io::Error::kind),
-    }
-}
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn failure(span: &Span, error: io::Error) -> io::Error {
     let (status, error) = error.downcast::<reqwest::Error>().map_or_else(|error| (None, error), |error| (error.status(), io::Error::new(kind(&error), error)));
@@ -68,4 +62,13 @@ fn failure(span: &Span, error: io::Error) -> io::Error {
     .record(OTEL_STATUS_CODE, "error")
     .record(EXCEPTION_MESSAGE, field::display(Report::new(&error)));
     error
+}
+
+fn kind(error: &reqwest::Error) -> io::ErrorKind {
+    match error.status() {
+        Some(StatusCode::NOT_FOUND) => io::ErrorKind::NotFound,
+        Some(_) => io::ErrorKind::Other,
+        None if error.is_timeout() => io::ErrorKind::TimedOut,
+        None => <dyn Error>::sources(error).find_map(|cause| cause.downcast_ref::<io::Error>()).map_or(io::ErrorKind::Other, io::Error::kind),
+    }
 }

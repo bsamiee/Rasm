@@ -2,7 +2,7 @@ use nonempty_collections::NEVec;
 use rasm_form_finding::FormError;
 use rasm_stats::BoundsError;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
 pub(super) enum Failure {

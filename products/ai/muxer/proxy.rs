@@ -26,18 +26,14 @@ use self::generation::Generation;
 use self::relay::Relay;
 use crate::command::{Command, Launch, Timeouts};
 
-#[derive(Debug, Serialize)]
-pub(crate) struct Status {
-    phase: Phase,
-    protocol: Option<ProtocolVersion>,
-    starts: u32,
-    failures: usize,
-    cause: Option<Arc<[Cause]>>,
-    cost: Option<Duration>,
-    calls: usize,
-    #[serde(flatten)]
-    pub(crate) launch: Launch,
-}
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod errors;
+mod generation;
+mod relay;
+mod upstream;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 enum Route {
@@ -64,6 +60,22 @@ impl Route {
     }
 }
 
+#[derive(Debug)]
+struct State {
+    route: Route = Route::Idle,
+
+    last: Option<(Arc<ServerPeerInfo>, Duration)> = None,
+    launch: Launch,
+    starts: u32 = 0,
+    failures: usize = 0,
+
+    draining: Vec<Arc<Generation>> = Vec::new(),
+}
+
+impl State {
+    fn generations(&self) -> impl Iterator<Item = &Generation> { iter::chain(self.route.active(), &self.draining).map(Arc::as_ref) }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Phase {
@@ -75,18 +87,18 @@ enum Phase {
     Stopped,
 }
 
-#[derive(Debug)]
-struct State {
-    route: Route = Route::Idle,
-    last: Option<(Arc<ServerPeerInfo>, Duration)> = None,
-    launch: Launch,
-    starts: u32 = 0,
-    failures: usize = 0,
-    draining: Vec<Arc<Generation>> = Vec::new(),
-}
+#[derive(Debug, Serialize)]
+pub(crate) struct Status {
+    phase: Phase,
+    protocol: Option<ProtocolVersion>,
 
-impl State {
-    fn generations(&self) -> impl Iterator<Item = &Generation> { iter::chain(self.route.active(), &self.draining).map(Arc::as_ref) }
+    starts: u32,
+    failures: usize,
+    cause: Option<Arc<[Cause]>>,
+    cost: Option<Duration>,
+    calls: usize,
+    #[serde(flatten)]
+    pub(crate) launch: Launch,
 }
 
 pub(crate) struct Proxy {
@@ -103,9 +115,46 @@ impl Proxy {
         Arc::new(Self { hub, http })
     }
 
-    pub(crate) fn pids(&self, pids: &mut Vec<u32>) { pids.extend(self.hub.service().state.borrow().generations().filter_map(|generation| generation.launch.lock().pid)); }
+    pub(crate) async fn run(self: Arc<Self>) {
+        let relay = self.hub.service();
+        let _sessions = self.http.config.cancellation_token.drop_guard_ref();
+        let _stop = relay.stopping.drop_guard_ref();
+        let lists = SubscriptionFilter::builder().tools_list_changed().prompts_list_changed().resources_list_changed().build();
+        relay.stopping.run_until_cancelled(relay.follow(lists)).await;
 
-    pub(crate) async fn respond(&self, request: Request) -> Response { self.http.handle(request).await.map(Body::new) }
+        relay.state.send_modify(|held| {
+            held.draining.extend(match mem::replace(&mut held.route, Route::Stopped) {
+                Route::Active(generation) => Some(generation),
+                Route::Idle | Route::Down { .. } | Route::Stopped => None,
+            });
+        });
+        relay.tasks.close();
+        relay.tasks.wait().await;
+        self.hub.drain().await;
+    }
+
+    pub(crate) async fn refresh(&self) {
+        let relay = self.hub.service();
+        let observed = relay.state.borrow().route.active().filter(|generation| generation.available()).and_then(|generation| {
+            let launch = generation.launch.lock();
+            launch.binary.clone().map(|binary| (generation.clone(), binary, launch.search.clone()))
+        });
+        OptionFuture::from(observed.map(async |(generation, launched, search)| {
+            let changed =
+                relay.command.locate(search).await.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "server program unread")).is_ok_and(|found| found != *launched);
+            let replaced = relay.state.send_if_modified(|held| match &held.route {
+                Route::Active(current) if changed && Arc::ptr_eq(current, &generation) => {
+                    generation.retire();
+                    held.draining.push(generation);
+                    held.route = Route::Idle;
+                    true
+                }
+                Route::Idle | Route::Active(_) | Route::Down { .. } | Route::Stopped => false,
+            });
+            replaced.then(|| tracing::info!(program = %relay.command.program.display(), "server program changed, draining old process"));
+        }))
+        .await;
+    }
 
     pub(crate) fn retire_unstarted(&self) -> bool {
         let relay = self.hub.service();
@@ -118,6 +167,10 @@ impl Proxy {
             Route::Idle | Route::Active(_) | Route::Down { .. } | Route::Stopped => false,
         })
     }
+
+    pub(crate) async fn respond(&self, request: Request) -> Response { self.http.handle(request).await.map(Body::new) }
+
+    pub(crate) fn pids(&self, pids: &mut Vec<u32>) { pids.extend(self.hub.service().state.borrow().generations().filter_map(|generation| generation.launch.lock().pid)); }
 
     pub(crate) fn status(&self) -> Status {
         let held = self.hub.service().state.borrow();
@@ -146,49 +199,4 @@ impl Proxy {
             launch,
         }
     }
-
-    pub(crate) async fn refresh(&self) {
-        let relay = self.hub.service();
-        let observed = relay.state.borrow().route.active().filter(|generation| generation.available()).and_then(|generation| {
-            let launch = generation.launch.lock();
-            launch.binary.clone().map(|binary| (generation.clone(), binary, launch.search.clone()))
-        });
-        OptionFuture::from(observed.map(async |(generation, launched, search)| {
-            let changed =
-                relay.command.locate(search).await.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "server program unread")).is_ok_and(|found| found != *launched);
-            let replaced = relay.state.send_if_modified(|held| match &held.route {
-                Route::Active(current) if changed && Arc::ptr_eq(current, &generation) => {
-                    generation.retire();
-                    held.draining.push(generation);
-                    held.route = Route::Idle;
-                    true
-                }
-                Route::Idle | Route::Active(_) | Route::Down { .. } | Route::Stopped => false,
-            });
-            replaced.then(|| tracing::info!(program = %relay.command.program.display(), "server program changed, draining old process"));
-        }))
-        .await;
-    }
-
-    pub(crate) async fn run(self: Arc<Self>) {
-        let relay = self.hub.service();
-        let _sessions = self.http.config.cancellation_token.drop_guard_ref();
-        let _stop = relay.stopping.drop_guard_ref();
-        let lists = SubscriptionFilter::builder().tools_list_changed().prompts_list_changed().resources_list_changed().build();
-        relay.stopping.run_until_cancelled(relay.follow(lists)).await;
-        relay.state.send_modify(|held| {
-            held.draining.extend(match mem::replace(&mut held.route, Route::Stopped) {
-                Route::Active(generation) => Some(generation),
-                Route::Idle | Route::Down { .. } | Route::Stopped => None,
-            });
-        });
-        relay.tasks.close();
-        relay.tasks.wait().await;
-        self.hub.drain().await;
-    }
 }
-
-mod errors;
-mod generation;
-mod relay;
-mod upstream;

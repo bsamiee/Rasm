@@ -9,6 +9,8 @@ use rasm_drawing::{DeflectionError, LineworkError};
 use rasm_mesh::MeshError;
 use typed_floats::InvalidNumber;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
 pub(super) enum Failure {
     Linework(LineworkError),

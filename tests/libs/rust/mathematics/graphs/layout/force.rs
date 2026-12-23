@@ -10,42 +10,7 @@ use rstest::rstest;
 
 use super::{Failure, canvas_encloses, encloses, extent, graph};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#[property_test(config = proptest::test_runner::Config::with_cases(16))]
-fn seeded_force_layout_is_deterministic_and_preserves_graph_geometry(#[strategy = 3_usize..7] count: usize, seed: u64) -> proptest::test_runner::TestCaseResult {
-    let mut graph = graph(count, (2..count).map(|index| (1, index)))?;
-    (2..count).map(NodeIndex::new).for_each(|node| graph[node].parent = Some(NodeIndex::new(0)));
-    let options = force::Options { random_policy: FcoseRandomPolicy::seeded(FcoseRandomSource::XorShift64Star, seed), .. };
-    let label_extent = extent(10.0, 5.0)?;
-    let nodes = graph.node_indices().collect::<Vec<_>>();
-    let edges = graph.edge_indices().collect::<Vec<_>>();
-    let laid = |network| force::layout(&options, &mut NoopWorkControl, |_, weight| *weight, |_, ()| force::Edge { label: Some(label_extent), .. }, network);
-    let (first, second) = (laid(graph.clone())?, laid(graph)?);
-    prop_assert_eq!(first.canvas, second.canvas);
-    prop_assert!(first.graph.node_indices().eq(nodes.iter().copied()) && second.graph.node_indices().eq(nodes));
-    prop_assert!(first.graph.edge_indices().eq(edges.iter().copied()) && second.graph.edge_indices().eq(edges));
-    first.graph.node_indices().try_for_each(|index| {
-        prop_assert_eq!(&first.graph[index], &second.graph[index]);
-        (index.index() >= 2).then_some(NodeIndex::new(0)).map_or(Ok(()), |parent| {
-            let cluster = &first.graph[parent];
-            let child = &first.graph[index];
-            let title = cluster.label.ok_or(Failure::Missing(Location::caller()))?;
-            encloses(cluster.frame, [child.frame, title]);
-            prop_assert!(title.y1 <= child.frame.y0 + 1.0e-6, "title {title:?}, child {:?}", child.frame);
-            Ok(())
-        })
-    })?;
-    first.graph.edge_indices().try_for_each(|edge| {
-        prop_assert_eq!(&first.graph[edge], &second.graph[edge]);
-        let label = first.graph[edge].label.ok_or(Failure::Missing(Location::caller()))?;
-        assert_abs_diff_eq!(label.width(), 10.0, epsilon = 1.0e-7);
-        assert_abs_diff_eq!(label.height(), 5.0, epsilon = 1.0e-7);
-        Ok(())
-    })?;
-    canvas_encloses(&first);
-    Ok(())
-}
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[property_test(config = proptest::test_runner::Config::with_cases(32))]
 fn aligned_centers_and_relative_gap_hold(
@@ -91,5 +56,40 @@ fn degenerate_title_preserves_nonzero_dimension(#[case] width: f64, #[case] heig
     assert_abs_diff_eq!(title.height(), height, epsilon = 1.0e-7);
     encloses(drawing.graph[cluster].frame, [title]);
     assert!(title.y1 <= drawing.graph[child].frame.y0 + 1.0e-7, "title is above child");
+    Ok(())
+}
+
+#[property_test(config = proptest::test_runner::Config::with_cases(16))]
+fn seeded_force_layout_is_deterministic_and_preserves_graph_geometry(#[strategy = 3_usize..7] count: usize, seed: u64) -> proptest::test_runner::TestCaseResult {
+    let mut graph = graph(count, (2..count).map(|index| (1, index)))?;
+    (2..count).map(NodeIndex::new).for_each(|node| graph[node].parent = Some(NodeIndex::new(0)));
+    let options = force::Options { random_policy: FcoseRandomPolicy::seeded(FcoseRandomSource::XorShift64Star, seed), .. };
+    let label_extent = extent(10.0, 5.0)?;
+    let nodes = graph.node_indices().collect::<Vec<_>>();
+    let edges = graph.edge_indices().collect::<Vec<_>>();
+    let laid = |network| force::layout(&options, &mut NoopWorkControl, |_, weight| *weight, |_, ()| force::Edge { label: Some(label_extent), .. }, network);
+    let (first, second) = (laid(graph.clone())?, laid(graph)?);
+    prop_assert_eq!(first.canvas, second.canvas);
+    prop_assert!(first.graph.node_indices().eq(nodes.iter().copied()) && second.graph.node_indices().eq(nodes));
+    prop_assert!(first.graph.edge_indices().eq(edges.iter().copied()) && second.graph.edge_indices().eq(edges));
+    first.graph.node_indices().try_for_each(|index| {
+        prop_assert_eq!(&first.graph[index], &second.graph[index]);
+        (index.index() >= 2).then_some(NodeIndex::new(0)).map_or(Ok(()), |parent| {
+            let cluster = &first.graph[parent];
+            let child = &first.graph[index];
+            let title = cluster.label.ok_or(Failure::Missing(Location::caller()))?;
+            encloses(cluster.frame, [child.frame, title]);
+            prop_assert!(title.y1 <= child.frame.y0 + 1.0e-6, "title {title:?}, child {:?}", child.frame);
+            Ok(())
+        })
+    })?;
+    first.graph.edge_indices().try_for_each(|edge| {
+        prop_assert_eq!(&first.graph[edge], &second.graph[edge]);
+        let label = first.graph[edge].label.ok_or(Failure::Missing(Location::caller()))?;
+        assert_abs_diff_eq!(label.width(), 10.0, epsilon = 1.0e-7);
+        assert_abs_diff_eq!(label.height(), 5.0, epsilon = 1.0e-7);
+        Ok(())
+    })?;
+    canvas_encloses(&first);
     Ok(())
 }

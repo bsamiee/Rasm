@@ -63,12 +63,14 @@ pub fn offset_region(region: &Region, distance: NonNaNFinite, tolerance: Strictl
             }
         })
     });
+
     let (grown, carved): (Vec<_>, Vec<_>) = candidates.partition_map(core::convert::identity);
     let plines_index = loop_index(iter::chain(&grown, &carved).map(|ring| &ring.indexed_pline), grown.len() + carved.len()).map_err(|source| PlanarError::OffsetIndex { source })?;
     let crossings = shape.find_intersects_between_offset_loops(&grown, &carved, &plines_index, reach);
     let mut slices = shape.create_valid_slices_from_intersects(&grown, &carved, &crossings, signed, &options);
     let intact = slices.extract_if(.., |slice| slice.v_data.updated_start.pos() == slice.v_data.end_point).map(|slice| slice.source_idx).collect_vec();
     let Shape { ccw_plines: stitched, cw_plines: cut, .. } = shape.stitch_slices_together(&slices, &grown, &carved, reach, reach);
+
     let restored = scaling.inverse();
     resulting(
         iter::chain(&stitched, intact.iter().filter_map(|&index| grown.get(index).map(|ring| &ring.indexed_pline))).map(|outline| restored.vertices(&outline.polyline)),

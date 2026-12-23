@@ -20,45 +20,24 @@ use rayon::iter::{IntoParallelIterator as _, IntoParallelRefIterator as _, Paral
 use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Order {
-    Coherent,
-    Shuffled,
-}
-
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Clustering {
-    Sparse,
-    Dense,
-}
-
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Fit {
-    Point,
-    Plane,
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SCANS: [[u32; 2]; 2] = [[50, 100], [1_000, 1_000]];
-const RAYS: [u32; 2] = [1_000, 100_000];
-const PROBES: [u32; 2] = [1_000, 100_000];
+const LIFT: f64 = 0.5;
+const MOVED: u32 = 8;
 const SIDE: u32 = 128;
 const SPACING: f64 = 3.0;
-const SHUFFLE: u32 = 65_537;
-const MOVED: u32 = 8;
-const LIFT: f64 = 0.5;
+
 const DEPTH: f64 = 0.25;
+const PROBES: [u32; 2] = [1_000, 100_000];
+const RAYS: [u32; 2] = [1_000, 100_000];
+const SHUFFLE: u32 = 65_537;
+
 const JITTER: f64 = 0.1;
 const NEIGHBORS: NonZero<usize> = NonZero::new(8).unwrap();
+const SCANS: [[u32; 2]; 2] = [[50, 100], [1_000, 1_000]];
 const SEED: u64 = 42;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone)]
 struct Refit {
@@ -67,10 +46,24 @@ struct Refit {
     side: u32,
 }
 
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Order {
+    Coherent,
+    Shuffled,
+}
+
 struct Casting {
     assembly: Assembly,
     rays: Vec<(Point3<f64>, Unit<Vector3<f64>>, RangeFull)>,
     expected: Vec<Option<u32>>,
+}
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Clustering {
+    Sparse,
+    Dense,
 }
 
 struct Clusters {
@@ -98,6 +91,13 @@ struct Orientation {
     normal: Unit<Vector3<f64>>,
 }
 
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Fit {
+    Point,
+    Plane,
+}
+
 struct Alignment {
     cloud: Cloud,
     source: Vec<Point3<f64>>,
@@ -107,14 +107,25 @@ struct Alignment {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+fn projected_element(found: &Projection, &(element, surface, depth): &(usize, Point3<f64>, f64)) -> Result<[u8; 8], Refused> {
+    Refused::equal(found.element, element, "element nearest a probe")?;
+    Refused::near((found.point - surface).norm(), 0.0, 1.0e-12, "projected point on the element top")?;
+    Refused::near(found.distance, depth, 1.0e-12, "signed distance to the element top")?;
+    Ok(found.element.strict_cast::<u64>().to_le_bytes())
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [ASSEMBLIES]
+
+fn grid(side: u32) -> Assembly { boxes((0..side.pow(2)).map(|index| Isometry3::from(center(index, side)))) }
+
 fn center(index: u32, side: u32) -> Point3<f64> { Point3::new(f64::from(index % side) * SPACING, f64::from(index / side) * SPACING, 0.0) }
 
 fn boxes(placements: impl Iterator<Item = Isometry3<f64>>) -> Assembly {
     let shape = SharedShape::cuboid(1.0, 1.0, 1.0);
     must(Assembly::new(BvhBuildStrategy::Binned, placements.map(|placed| (placed, shape.clone()))).map_err(Refused::joining("assembly refused")))
 }
-
-fn grid(side: u32) -> Assembly { boxes((0..side.pow(2)).map(|index| Isometry3::from(center(index, side)))) }
 
 fn ray_batch(count: u32, stride: u32) -> Casting {
     let (rays, expected) = (0..count)
@@ -144,6 +155,8 @@ fn probes(count: u32) -> Probes {
     Probes { assembly: grid(SIDE), points, expected }
 }
 
+// --- [POINT_CLOUDS]
+
 fn scan([columns, rows]: [u32; 2], rng: &mut ChaCha8Rng) -> (Vec<Point3<f64>>, Rotation3<f64>) {
     let tilt = Rotation3::from_euler_angles(0.3, -0.2, 0.5);
     let points = iproduct!(0..rows, 0..columns)
@@ -154,14 +167,7 @@ fn scan([columns, rows]: [u32; 2], rng: &mut ChaCha8Rng) -> (Vec<Point3<f64>>, R
 
 fn cloud(points: &[Point3<f64>]) -> Cloud { must(Cloud::new(&must(NESlice::try_from_slice(points).ok_or("empty point cloud")))) }
 
-fn projected_element(found: &Projection, &(element, surface, depth): &(usize, Point3<f64>, f64)) -> Result<[u8; 8], Refused> {
-    Refused::equal(found.element, element, "element nearest a probe")?;
-    Refused::near((found.point - surface).norm(), 0.0, 1.0e-12, "projected point on the element top")?;
-    Refused::near(found.distance, depth, 1.0e-12, "signed distance to the element top")?;
-    Ok(found.element.strict_cast::<u64>().to_le_bytes())
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::mutating(

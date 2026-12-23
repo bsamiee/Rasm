@@ -20,7 +20,26 @@ use uom::si::length::meter;
 
 use crate::errors::Failure;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 fn polygon<const N: usize>(points: [(f64, f64); N]) -> Polygon<f64> { Polygon::new(LineString::from_iter(points), Vec::new()) }
+
+fn self_intersection(index: usize) -> GeometryDefect { Geometry(InvalidMultiPolygon::InvalidPolygon(GeometryIndex(index), InvalidPolygon::SelfIntersection(RingRole::Exterior))) }
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [GEOMETRY_DEFECTS]
+
+#[rstest]
+#[case::latitude(90.001, 0.0)]
+#[case::longitude(0.0, -180.001)]
+#[case::nan(f64::NAN, 17.0)]
+#[case::infinite(38.0, f64::INFINITY)]
+fn position_rejects_outside_wgs84(#[case] latitude: f64, #[case] longitude: f64) {
+    let [latitude, longitude] = [latitude, longitude].map(Angle::new::<degree>);
+    assert_matches!(Position::try_new(latitude, longitude), Err(SiteError::Geometry { defects })
+        if defects.iter().count() == 1 && matches!(defects.first(), Geographic(point) if point.x().total_cmp(&longitude.get::<degree>()).is_eq() && point.y().total_cmp(&latitude.get::<degree>()).is_eq()));
+}
 
 #[rstest]
 #[case::empty(MultiPolygon::empty(), vec![Empty])]
@@ -46,18 +65,7 @@ fn invalid_boundaries_accumulate_distinct_defects(#[case] geometry: MultiPolygon
         })), "expected defects {expected:?}");
 }
 
-fn self_intersection(index: usize) -> GeometryDefect { Geometry(InvalidMultiPolygon::InvalidPolygon(GeometryIndex(index), InvalidPolygon::SelfIntersection(RingRole::Exterior))) }
-
-#[rstest]
-#[case::latitude(90.001, 0.0)]
-#[case::longitude(0.0, -180.001)]
-#[case::nan(f64::NAN, 17.0)]
-#[case::infinite(38.0, f64::INFINITY)]
-fn position_rejects_outside_wgs84(#[case] latitude: f64, #[case] longitude: f64) {
-    let [latitude, longitude] = [latitude, longitude].map(Angle::new::<degree>);
-    assert_matches!(Position::try_new(latitude, longitude), Err(SiteError::Geometry { defects })
-        if defects.iter().count() == 1 && matches!(defects.first(), Geographic(point) if point.x().total_cmp(&longitude.get::<degree>()).is_eq() && point.y().total_cmp(&latitude.get::<degree>()).is_eq()));
-}
+// --- [GEODESIC_SURVEYS]
 
 #[rstest]
 #[case::near_antipodal(4.033_352_867_359, -4.100_952_094_252_793, 179.078_669_861_194_1, 101.494_042_699_437, 19_934_270.111_566)]
@@ -105,6 +113,8 @@ fn antimeridian_split_removes_only_the_shared_seam() -> Result<(), SiteError> {
     assert_eq!(meridian, vec![(-180.0, 2.0, 3.0), (180.0, 0.0, 1.0)]);
     Ok(())
 }
+
+// --- [TIME_ZONES]
 
 #[test]
 fn zone_uses_longitude_first_and_refuses_unmapped_positions() -> Result<(), SiteError> {

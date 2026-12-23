@@ -17,12 +17,7 @@ use serde_json::{Value, json};
 use crate::errors::Failure;
 use crate::protocol::Client;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug, Clone)]
-struct ResourceApp;
-
-impl Server for ResourceApp {}
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize, Serialize)]
 struct ItemParams {
@@ -38,7 +33,10 @@ struct TailParams {
     rest: String,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+#[derive(Debug, Clone)]
+struct ResourceApp;
+
+impl Server for ResourceApp {}
 
 async fn resource_hub(router: ResourceRouter<ResourceApp>) -> Result<Arc<Hub<Router<ResourceApp>>>, McpError> {
     Hub::routed(Implementation::new("resources", "1.0.0"), Settings { .. }, async |routers| {
@@ -47,6 +45,8 @@ async fn resource_hub(router: ResourceRouter<ResourceApp>) -> Result<Arc<Hub<Rou
     })
     .await
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[tokio::test(start_paused = true)]
 async fn resource_templates_route_rfc6570_queries_literals_and_reject_bad_encoding_or_types() -> Result<(), Failure> {
@@ -93,6 +93,21 @@ async fn resource_templates_route_rfc6570_queries_literals_and_reject_bad_encodi
     client.close().await
 }
 
+#[tokio::test]
+async fn duplicate_static_resource_uri_is_refused_as_route_conflict() {
+    let router = ResourceRouter::default().resource(Resource::new("app://same", "A"), |_| ready("a".to_owned()), |_| stream::pending()).resource(
+        Resource::new("app://same", "B"),
+        |_| ready("b".to_owned()),
+        |_| stream::pending(),
+    );
+    let outcome = resource_hub(router).await;
+    assert_matches!(
+        outcome,
+        Err(McpError::Router(RouterError::Declarations { errors })) if errors.iter().any(|err| matches!(err, DeclarationError::Route { .. })),
+        "duplicate URI reported as Route conflict",
+    );
+}
+
 #[rstest]
 #[case::fragment("app://doc{#frag}", "#frag")]
 #[case::semicolon("app://doc{;param}", ";param")]
@@ -114,20 +129,5 @@ async fn unsupported_rfc6570_templates_are_refused_at_registration(#[case] templ
         Err(McpError::Router(RouterError::Declarations { errors }))
             if errors.iter().any(|err| matches!(err, DeclarationError::Template { expression, .. } if expression == bad_expr)),
         "template {template} refused for {bad_expr}",
-    );
-}
-
-#[tokio::test]
-async fn duplicate_static_resource_uri_is_refused_as_route_conflict() {
-    let router = ResourceRouter::default().resource(Resource::new("app://same", "A"), |_| ready("a".to_owned()), |_| stream::pending()).resource(
-        Resource::new("app://same", "B"),
-        |_| ready("b".to_owned()),
-        |_| stream::pending(),
-    );
-    let outcome = resource_hub(router).await;
-    assert_matches!(
-        outcome,
-        Err(McpError::Router(RouterError::Declarations { errors })) if errors.iter().any(|err| matches!(err, DeclarationError::Route { .. })),
-        "duplicate URI reported as Route conflict",
     );
 }

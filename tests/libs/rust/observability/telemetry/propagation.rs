@@ -11,7 +11,7 @@ use rstest::rstest;
 
 use crate::errors::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::trace_context("traceparent", "TRACEPARENT")]
@@ -58,6 +58,7 @@ async fn call_propagates_w3c_parent_and_records_elapsed_seconds_and_failure_labe
     let tracer = SdkTracerProvider::builder().with_simple_exporter(spans.clone()).build();
     let meter = SdkMeterProvider::builder().with_periodic_exporter(metrics.clone()).build();
     global::set_meter_provider(meter.clone());
+
     let carrier = HashMap::from([("traceparent".to_owned(), "00-0123456789abcdef0123456789abcdef-fedcba9876543210-01".to_owned())]);
     let parent = TraceContextPropagator::new().extract(&carrier);
     let duration = duration("fixture", "rpc.duration", vec![0.25, 0.75, 1.25]);
@@ -72,6 +73,7 @@ async fn call_propagates_w3c_parent_and_records_elapsed_seconds_and_failure_labe
     async { call.finish(&duration, Some("503".into()), Some(("unavailable".into(), "storage offline".into()))) }.instrument(active).await;
     tracer.force_flush()?;
     meter.force_flush()?;
+
     let finished = spans.get_finished_spans()?;
     let [span] = finished.as_array().ok_or(Location::caller())?;
     assert_eq!(span.span_context.trace_id(), TraceId::from_hex("0123456789abcdef0123456789abcdef")?);
@@ -98,6 +100,7 @@ async fn call_propagates_w3c_parent_and_records_elapsed_seconds_and_failure_labe
     );
     assert_eq!(point.bucket_counts().collect::<Vec<_>>(), [0, 1, 0, 0]);
     assert!((point.sum() - elapsed.as_secs_f64()).abs() < f64::EPSILON, "{elapsed:?} measured as {}", point.sum());
+
     tracer.shutdown()?;
     meter.shutdown()?;
     Ok(())

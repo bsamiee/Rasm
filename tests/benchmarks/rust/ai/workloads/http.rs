@@ -25,7 +25,11 @@ use tokio::runtime::Builder;
 use tokio_util::task::AbortOnDropHandle;
 use validated::Validated;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const REQUESTS: usize = 64;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -34,18 +38,14 @@ enum Streams {
     Fanned,
 }
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 struct Echoes {
     uri: Uri,
     calls: Vec<(SendRequest<Full<Bytes>>, Bytes)>,
     _clients: Vec<AbortOnDropHandle<hyper::Result<()>>>,
     _server: AbortOnDropHandle<Result<(), ServeError>>,
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const REQUESTS: usize = 64;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 impl Echoes {
     async fn new(streams: Streams, bytes: usize) -> Result<Self, Refused> {
@@ -72,7 +72,7 @@ async fn connect(address: SocketAddr) -> Result<(SendRequest<Full<Bytes>>, Abort
     Ok((sender, AbortOnDropHandle::new(tokio::spawn(connection))))
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::awaited_per_call(

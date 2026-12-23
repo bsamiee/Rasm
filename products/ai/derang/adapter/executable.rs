@@ -21,14 +21,40 @@ use super::attach::TargetProcess;
 use super::target::{AttachTarget, Launch, LaunchTarget, Target};
 use crate::errors::{DerangError, Fault};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-pub(super) const RUSTC: &str = "/rustc/";
-pub(super) const PYTHON_MAIN: &[u8] = b"Py_BytesMain";
 pub(super) const NODE_START: &[u8] = cfg_select! {
     windows => b"?Start@node@@YAHHQEAPEAD@Z",
     unix => b"_ZN4node5StartEiPPc",
 };
+pub(super) const PYTHON_MAIN: &[u8] = b"Py_BytesMain";
+pub(super) const RUSTC: &str = "/rustc/";
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+pub(super) struct Images {
+    executable: Utf8PathBuf,
+    cache: ReadCache<fs::File>,
+    kind: Option<FileKind>,
+    size: u64,
+}
+
+impl Images {
+    pub(super) fn find<T>(&self, inspect: impl for<'data> Fn(&object::File<'data, ReadCacheRange<'data, fs::File>>) -> object::Result<Option<T>>) -> Result<Option<T>, DerangError> {
+        let Self { executable, cache, kind, size } = self;
+        let unreadable = |source| DerangError::from(Fault::Object { program: executable.clone(), source });
+        let arches = match kind {
+            Some(FileKind::MachOFat32) => Either::Left(Either::Left(MachOFatFile32::parse(cache).map_err(unreadable)?.arches().iter().map(FatArch::file_range))),
+            Some(FileKind::MachOFat64) => Either::Left(Either::Right(MachOFatFile64::parse(cache).map_err(unreadable)?.arches().iter().map(FatArch::file_range))),
+            Some(_) | None => Either::Right(kind.map(|_| (0, *size)).into_iter()),
+        };
+        arches.map(|(offset, length)| inspect(&object::File::parse(cache.range(offset, length))?)).process_results(|mut images| images.find_map(identity)).map_err(unreadable)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [LANGUAGE_DETECTION]
 
 impl Target {
     pub(crate) async fn language(&self, process: Option<&TargetProcess>) -> Result<Option<Language>, DerangError> {
@@ -77,25 +103,7 @@ fn compiled<'data>(image: &object::File<'data, ReadCacheRange<'data, fs::File>>)
     swift.map_or_else(|| rustc_commit(image).map(|commit| commit.map_or(Language::Cpp, |_| Language::Rust)), Ok).map(Some)
 }
 
-pub(super) struct Images {
-    executable: Utf8PathBuf,
-    cache: ReadCache<fs::File>,
-    kind: Option<FileKind>,
-    size: u64,
-}
-
-impl Images {
-    pub(super) fn find<T>(&self, inspect: impl for<'data> Fn(&object::File<'data, ReadCacheRange<'data, fs::File>>) -> object::Result<Option<T>>) -> Result<Option<T>, DerangError> {
-        let Self { executable, cache, kind, size } = self;
-        let unreadable = |source| DerangError::from(Fault::Object { program: executable.clone(), source });
-        let arches = match kind {
-            Some(FileKind::MachOFat32) => Either::Left(Either::Left(MachOFatFile32::parse(cache).map_err(unreadable)?.arches().iter().map(FatArch::file_range))),
-            Some(FileKind::MachOFat64) => Either::Left(Either::Right(MachOFatFile64::parse(cache).map_err(unreadable)?.arches().iter().map(FatArch::file_range))),
-            Some(_) | None => Either::Right(kind.map(|_| (0, *size)).into_iter()),
-        };
-        arches.map(|(offset, length)| inspect(&object::File::parse(cache.range(offset, length))?)).process_results(|mut images| images.find_map(identity)).map_err(unreadable)
-    }
-}
+// --- [OBJECT_INSPECTION]
 
 pub(super) async fn inspect_images<T>(executable: &Utf8Path, inspect: impl FnOnce(&Images) -> Result<T, DerangError> + Send + 'static) -> Result<T, DerangError>
 where T: Send + 'static {
@@ -115,16 +123,6 @@ where T: Send + 'static {
         inspect(&Images { executable, cache, kind, size })
     });
     parsed.await.unwrap_or_else(|joined| panic::resume_unwind(joined.into_panic()))
-}
-
-fn best_rank(mut ranks: impl Iterator<Item = usize>) -> Option<usize> {
-    let rank = ranks.try_fold(usize::MAX, |seen, rank| match rank {
-        0 => ControlFlow::Break(rank),
-        _ => ControlFlow::Continue(seen.min(rank)),
-    });
-    match rank {
-        ControlFlow::Break(rank) | ControlFlow::Continue(rank) => (rank != usize::MAX).then_some(rank),
-    }
 }
 
 pub(super) fn find_symbol<'data, T>(image: &object::File<'data, ReadCacheRange<'data, fs::File>>, symbols: &[(&[u8], T)]) -> object::Result<Option<T>>
@@ -149,6 +147,16 @@ where T: Copy {
         }
     };
     Ok(found.and_then(|position| symbols.get(position)).map(|(_, evidence)| *evidence))
+}
+
+fn best_rank(mut ranks: impl Iterator<Item = usize>) -> Option<usize> {
+    let rank = ranks.try_fold(usize::MAX, |seen, rank| match rank {
+        0 => ControlFlow::Break(rank),
+        _ => ControlFlow::Continue(seen.min(rank)),
+    });
+    match rank {
+        ControlFlow::Break(rank) | ControlFlow::Continue(rank) => (rank != usize::MAX).then_some(rank),
+    }
 }
 
 pub(super) fn rustc_commit<'data>(image: &object::File<'data, ReadCacheRange<'data, fs::File>>) -> object::Result<Option<String>> {

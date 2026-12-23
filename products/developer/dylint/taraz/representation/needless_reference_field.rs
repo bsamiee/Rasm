@@ -14,11 +14,7 @@ use crate::origins::{derived_impl, expanded_externally, exported};
 use crate::places::{Access, access, accessed_field, pattern_fields};
 use crate::report::emit;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-lint!(|_, _| Pass {
-    fields: FxIndexMap<LocalDefId, Option<(DefId, Vec<Span>)>>,
-}; NEEDLESS_REFERENCE_FIELD: "shared reference fields read only to copy one field of their referent");
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct LifetimeUses {
     single: FxHashMap<LocalDefId, Option<HirId>>,
@@ -33,6 +29,10 @@ impl<'tcx> Visitor<'tcx> for LifetimeUses {
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+lint!(|_, _| Pass {
+    fields: FxIndexMap<LocalDefId, Option<(DefId, Vec<Span>)>>,
+}; NEEDLESS_REFERENCE_FIELD: "shared reference fields read only to copy one field of their referent");
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
@@ -57,7 +57,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         }
     }
 
-    fn check_pat(&mut self, cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) { self.fields.extend(pattern_fields(cx.typeck_results(), pat).filter_map(|(field, _)| Some((field.as_local()?, None)))); }
+    fn check_pat(&mut self, cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) { self.fields.extend(cx.typeck_results.into_iter().flat_map(|typeck| pattern_fields(typeck, pat)).filter_map(|(field, _)| Some((field.as_local()?, None)))); }
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
         let mut lifetimes = FxHashMap::<LocalDefId, FxHashMap<LocalDefId, Option<HirId>>>::default();

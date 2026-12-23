@@ -33,7 +33,7 @@ use serde_core::de::DeserializeOwned;
 use crate::records::{Projection, cast};
 use crate::{Record, RecordError};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Default)]
 pub struct Scan {
@@ -44,24 +44,13 @@ pub struct Scan {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [WRITES]
+// --- [WRITING]
 
 pub fn properties(schema: &Schema, settings: Option<&WriterProperties>) -> Result<WriterProperties, RecordError> {
     match settings {
         Some(settings) => Ok(settings.clone()),
         None => defaults(schema).map(|(_, properties)| properties).map_err(RecordError::from),
     }
-}
-
-fn defaults(schema: &Schema) -> Result<(SchemaDescriptor, WriterProperties), ParquetError> {
-    let parquet = ArrowSchemaConverter::new().with_coerce_types(DEFAULT_COERCE_TYPES).convert(schema)?;
-    let properties = parquet
-        .columns()
-        .iter()
-        .filter(|column| column.logical_type_ref() == Some(&LogicalType::Uuid))
-        .fold(WriterProperties::builder(), |builder, column| builder.set_column_bloom_filter_enabled(column.path().clone(), true))
-        .build();
-    Ok((parquet, properties))
 }
 
 pub async fn write<T, W, S, E>(async_writer: W, rows: S, settings: Option<&WriterProperties>) -> Result<ParquetMetaData, E>
@@ -94,7 +83,18 @@ where
     output.close().await.map_err(|source| E::from(RecordError::from(source)))
 }
 
-// --- [READS]
+fn defaults(schema: &Schema) -> Result<(SchemaDescriptor, WriterProperties), ParquetError> {
+    let parquet = ArrowSchemaConverter::new().with_coerce_types(DEFAULT_COERCE_TYPES).convert(schema)?;
+    let properties = parquet
+        .columns()
+        .iter()
+        .filter(|column| column.logical_type_ref() == Some(&LogicalType::Uuid))
+        .fold(WriterProperties::builder(), |builder, column| builder.set_column_bloom_filter_enabled(column.path().clone(), true))
+        .build();
+    Ok((parquet, properties))
+}
+
+// --- [READING]
 
 pub fn read<T, R>(builder: ParquetRecordBatchStreamBuilder<R>) -> Result<impl Stream<Item = Result<Vec<T>, RecordError>>, RecordError>
 where
@@ -124,6 +124,8 @@ where
     Ok(stream.map(move |batch| projected.decode(&batch?)))
 }
 
+// --- [KEY_LOOKUP]
+
 pub async fn lookup<T, R, K, I>(builder: ParquetRecordBatchStreamBuilder<R>, scan: Scan, name: &str, keys: I) -> Result<impl Stream<Item = Result<Vec<T>, RecordError>>, RecordError>
 where
     T: Record + DeserializeOwned,
@@ -134,6 +136,7 @@ where
     let schema = T::schema();
     let field = schema.fields().find(name).map(|(_, field)| field).filter(|field| field.try_extension_type::<Uuid>().is_ok()).ok_or_else(|| RecordError::KeyColumn { column: name.to_owned() })?;
     let target = field.data_type().clone();
+
     let configured = match parquet_column(builder.parquet_schema(), builder.schema(), name) {
         Some((leaf, _)) => {
             let groups = scan.row_groups.unwrap_or_else(|| (0..builder.metadata().num_row_groups()).collect());
@@ -174,6 +177,7 @@ where
     let column = builder.parquet_schema().column(leaf);
     let prunable = column.physical_type() == Type::FIXED_LEN_BYTE_ARRAY && *target == DataType::FixedSizeBinary(column.type_length());
     let ordered = prunable && metadata.file_metadata().column_order(leaf).sort_order() == SortOrder::UNSIGNED;
+
     let (reader, selected) = stream::iter(groups.iter().copied().map(Ok::<_, ParquetError>))
         .try_fold((builder, Vec::new()), async |(mut reader, mut selected), group| {
             let row_group = metadata.row_groups().get(group).ok_or(ParquetError::IndexOutOfBound(group, metadata.num_row_groups()))?;

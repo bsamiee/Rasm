@@ -20,8 +20,6 @@ pub enum Integrality {
     Continuous,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[nutype::nutype(
     validate(predicate = |coverage| coverage.start.is_finite() && coverage.start >= 0.0 && coverage.start <= coverage.last),
     derive(Debug, Clone, Copy, PartialEq, Deref)
@@ -75,6 +73,7 @@ where
     fn weighted<'term>(terms: impl Iterator<Item = (&'term f64, &'term bool, &'term Variable)>) -> impl IntoAffineExpression {
         Coefficients(terms.filter(|&(&weight, &permitted, _)| permitted && weight != 0.0).map(|(&weight, _, &share)| (share, weight)))
     }
+
     let (items, sites) = costs.shape();
     resources
         .iter()
@@ -98,6 +97,7 @@ where
     (coverage.start > 0.0)
         .then(|| permitted.row_iter().positions(|row| !row.iter().any(|&share| share)).map(|item| Err(OptimizeError::Item { item })).collect::<Validated<(), _>>().ok())
         .transpose()?;
+
     let mut variables = ProblemVariables::new();
     let shares = {
         let definition = match integrality {
@@ -111,6 +111,7 @@ where
     let added = variables.iter_variables_with_def().skip(shares.len()).map(|(added, _)| added).collect::<Box<[_]>>();
     objective.add_mul(1.0, weighted(izip!(costs, &permitted, &shares)));
     let mut problem = configure(variables.minimise(&objective).using(solver)).map_err(OptimizeError::from)?;
+
     let bounds = iter::zip(shares.row_iter(), permitted.row_iter())
         .map(|(row, permitted)| {
             let total = iter::zip(&row, &permitted).filter_map(|(&share, &permitted)| permitted.then_some(share)).sum::<Expression>();
@@ -127,6 +128,7 @@ where
         .map(|(demands, permitted, shares, &capacity)| capacity.is_finite().then(|| problem.add_constraint(weighted(izip!(demands, permitted, shares)).into_expression().leq(capacity))))
         .collect::<Vec<_>>();
     let rows = constraints.into_iter().map(|constraint| problem.add_constraint(constraint)).collect::<Vec<_>>();
+
     let mut solution = problem.solve().map_err(OptimizeError::from)?;
     let status = solution.status();
     Ok(Allocation {

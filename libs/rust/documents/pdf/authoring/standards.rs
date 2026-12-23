@@ -14,7 +14,7 @@ use crate::conformance::{GTS_PDFX_VERSION, OutputIntent, PDFXID_NAMESPACE};
 use crate::objects::stream_content;
 use crate::{PdfError, Refusal};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub struct Standards {
@@ -80,6 +80,7 @@ pub(crate) fn close(structure: &mut lopdf::Document, standards: &Standards) -> R
         </rdf:Seq>
     </pdfaSchema:property>
 </rdf:li>"#;
+
     let older = standards.archival.is_some_and(|level| level.max() < PdfVersion::Pdf20);
     standards.press.as_ref().map_or(Ok(()), |press| {
         let condition = match &press.intent.profile.description {
@@ -105,6 +106,7 @@ pub(crate) fn close(structure: &mut lopdf::Document, standards: &Standards) -> R
             },
             Ok,
         )?;
+
         let described = [
             (OUTPUT_CONDITION_IDENTIFIER, text_string(CUSTOM_CONDITION)),
             (OUTPUT_CONDITION, text_string(condition)),
@@ -126,6 +128,7 @@ pub(crate) fn close(structure: &mut lopdf::Document, standards: &Standards) -> R
             existing.push(press_intent.into());
             existing
         });
+
         (standards.archival.is_none() || older)
             .then(|| {
                 let entry = structure.trailer.as_hashmap().get(INFO).map(Object::as_reference).transpose()?.map_or_else(
@@ -142,6 +145,7 @@ pub(crate) fn close(structure: &mut lopdf::Document, standards: &Standards) -> R
                 Ok::<_, lopdf::Error>(())
             })
             .transpose()?;
+
         let element = |xot: &Xot, root: Node, name: NameId| {
             xot.descendants(root)
                 .find(|&node| xot.element(node).map(Element::name) == Some(name))

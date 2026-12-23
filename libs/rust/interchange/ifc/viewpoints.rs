@@ -15,6 +15,14 @@ pub fn node_presentation(components: &Components) -> impl Fn(&Composed) -> Resul
     move |node| hint(node).map(|hint| present(reference(&node.path).as_ref(), hint))
 }
 
+pub fn hint(node: &Composed) -> Result<Option<ViewSetupHint>, IfcError> {
+    Class::read(node).map(|class| match class.as_ref().and_then(entity) {
+        Some("Space") => Some(ViewSetupHint::Spaces),
+        Some("OpeningElement" | "OpeningStandardCase") => Some(ViewSetupHint::Openings),
+        Some(_) | None => node.attributes.contains_key(SpaceBoundary::ID).then_some(ViewSetupHint::SpaceBoundaries),
+    })
+}
+
 #[must_use]
 pub fn reference(path: &Path) -> Option<EitherOrBoth<IfcGuid, Text>> {
     let head = path.head();
@@ -30,12 +38,4 @@ pub fn referent<'model>(model: &'model Model, reference: &EitherOrBoth<IfcGuid, 
     let mut text = [0; Hyphenated::LENGTH];
     let uuid = Uuid::from(identity).hyphenated();
     model.head(uuid.encode_lower(&mut text)).or_else(|| model.head(&identity.to_string())).or_else(|| model.head(uuid.encode_upper(&mut text)))
-}
-
-pub fn hint(node: &Composed) -> Result<Option<ViewSetupHint>, IfcError> {
-    Class::read(node).map(|class| match class.as_ref().and_then(entity) {
-        Some("Space") => Some(ViewSetupHint::Spaces),
-        Some("OpeningElement" | "OpeningStandardCase") => Some(ViewSetupHint::Openings),
-        Some(_) | None => node.attributes.contains_key(SpaceBoundary::ID).then_some(ViewSetupHint::SpaceBoundaries),
-    })
 }

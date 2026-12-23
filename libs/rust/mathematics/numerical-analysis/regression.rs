@@ -2,7 +2,7 @@ use core::cell::LazyCell;
 use core::iter;
 use core::num::NonZero;
 
-use basin::{ConstraintSolveError, TerminationReport};
+use basin::{ArctanLoss, CauchyLoss, ConstraintSolveError, HuberLoss, LossFunction, SoftL1Loss, SquaredLoss, TerminationReport};
 use itertools::{Itertools as _, izip};
 use nalgebra::{DMatrix, DVector, Dyn, MatrixView1xX, U1};
 use nonempty_collections::NEVec;
@@ -13,7 +13,7 @@ use validated::Validated;
 use self::diagnostics::{Estimator, Influence, Uncertainty};
 use crate::AnalysisError;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
 
 pub mod diagnostics;
 mod least_squares;
@@ -38,12 +38,31 @@ pub enum Loss {
     Arctan(StrictlyPositiveFinite),
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
+impl Loss {
+    fn function(self) -> (&'static (dyn LossFunction<f64> + Sync), f64) {
+        match self {
+            Self::Squared => (&SquaredLoss, 1.0),
+            Self::Huber(scale) => (&HuberLoss, scale.get()),
+            Self::SoftL1(scale) => (&SoftL1Loss, scale.get()),
+            Self::Cauchy(scale) => (&CauchyLoss, scale.get()),
+            Self::Arctan(scale) => (&ArctanLoss, scale.get()),
+        }
+    }
+
+    fn reweight(self, residual: f64) -> f64 {
+        let (function, scale) = self.function();
+        match residual {
+            0.0 => 1.0,
+            _ => function.evaluate_scaled(residual, scale).first_derivative.abs().sqrt() / residual.abs().sqrt(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Options {
     pub regularization: Regularization = Regularization::Truncated,
     pub loss: Loss = Loss::Squared,
+
     pub iterations: NonZero<usize> = NonZero::new(25).unwrap(),
     pub steps: NonZero<u64> = NonZero::new(100).unwrap(),
     pub tolerance: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, almost::F64_TOLERANCE),
@@ -53,6 +72,7 @@ pub struct Options {
 pub struct Estimate {
     pub mut(self) parameters: DMatrix<f64>,
     pub mut(self) residuals: DMatrix<f64>,
+
     pub mut(self) leverage: DVector<f64>,
     pub mut(self) null_space: DMatrix<f64>,
     pseudoinverse: DMatrix<f64>,
@@ -61,60 +81,10 @@ pub struct Estimate {
 
 impl Estimate {
     #[must_use]
-    pub fn rank(&self) -> usize { self.null_space.nrows() - self.null_space.ncols() }
-
-    #[must_use]
     pub fn freedom(&self) -> f64 { self.leverage.iter().map(|leverage| 1.0 - leverage).sum() }
 
-    pub fn uncertainty(&self, estimator: Estimator) -> Result<Vec<Uncertainty>, NEVec<EstimationError>> {
-        let (pseudoinverse, points, freedom) = (&self.pseudoinverse, self.leverage.len(), self.freedom());
-        let gram = LazyCell::new(|| {
-            let transposed = pseudoinverse.transpose();
-            transposed.tr_mul(&transposed)
-        });
-        let hc3 = |factors: &DVector<f64>| {
-            let influence = DMatrix::from_fn(points, pseudoinverse.nrows(), |point, parameter| pseudoinverse[(parameter, point)] * factors[point]);
-            influence.tr_mul(&influence)
-        };
-        let bartlett = |window: usize, lack: MatrixView1xX<'_, f64, U1, Dyn>| {
-            let sums = (0..pseudoinverse.nrows()).flat_map(|parameter| {
-                let score = move |point| pseudoinverse[(parameter, point)] * lack[point];
-                let entering = (0..points).map(score).chain(iter::repeat_n(0.0, window - 1));
-                let leaving = iter::repeat_n(0.0, window).chain((0..points).map(score));
-                iter::zip(entering, leaving).scan(0.0, |total, (enter, leave)| {
-                    *total = (*total - leave) + enter;
-                    Some(*total)
-                })
-            });
-            let scores = DMatrix::from_iterator(points + window - 1, pseudoinverse.nrows(), sums);
-            scores.tr_mul(&scores) * (points as f64 / freedom / window as f64)
-        };
-        let readings = self.residuals.row_iter().zip(self.parameters.column_iter()).enumerate().map(|(response, (lack, parameters))| {
-            let reduced = lack.norm_squared() / freedom;
-            match estimator {
-                Estimator::ReducedChiSquare => Validated::Good((&*gram * reduced, reduced, freedom)),
-                Estimator::Known(sigma) => {
-                    let noise = sigma.get().powi(2);
-                    Validated::Good((&*gram * noise, noise, f64::INFINITY))
-                }
-                Estimator::Hc3 => {
-                    let factors = lack.transpose().zip_map(&self.leverage, |entry, leverage| entry / (1.0 - leverage));
-                    factors
-                        .iter()
-                        .positions(|value| !value.is_finite())
-                        .map(|point| Err(EstimationError::Influence { response, point }))
-                        .collect::<Validated<(), _>>()
-                        .map(|()| (hc3(&factors), reduced, freedom))
-                }
-                Estimator::NeweyWest { lags } => {
-                    let window = lags.get().min(points.saturating_sub(1)) + 1;
-                    Validated::Good((bartlett(window, lack), reduced, freedom))
-                }
-            }
-            .map(|(covariance, noise, freedom)| Uncertainty { parameters: parameters.into_owned(), covariance, noise, freedom })
-        });
-        readings.collect::<Validated<Vec<_>, _>>().ok()
-    }
+    #[must_use]
+    pub fn rank(&self) -> usize { self.null_space.nrows() - self.null_space.ncols() }
 
     pub fn influence(&self) -> Result<Vec<Influence>, NEVec<EstimationError>> {
         let (leverage, freedom) = (&self.leverage, self.freedom());
@@ -143,9 +113,58 @@ impl Estimate {
         });
         readings.collect::<Validated<Vec<_>, _>>().ok()
     }
-}
 
-// --- [ERRORS] --------------------------------------------------------------------------
+    pub fn uncertainty(&self, estimator: Estimator) -> Result<Vec<Uncertainty>, NEVec<EstimationError>> {
+        let (pseudoinverse, points, freedom) = (&self.pseudoinverse, self.leverage.len(), self.freedom());
+        let gram = LazyCell::new(|| {
+            let transposed = pseudoinverse.transpose();
+            transposed.tr_mul(&transposed)
+        });
+        let hc3 = |factors: &DVector<f64>| {
+            let influence = DMatrix::from_fn(points, pseudoinverse.nrows(), |point, parameter| pseudoinverse[(parameter, point)] * factors[point]);
+            influence.tr_mul(&influence)
+        };
+        let bartlett = |window: usize, lack: MatrixView1xX<'_, f64, U1, Dyn>| {
+            let sums = (0..pseudoinverse.nrows()).flat_map(|parameter| {
+                let score = move |point| pseudoinverse[(parameter, point)] * lack[point];
+                let entering = (0..points).map(score).chain(iter::repeat_n(0.0, window - 1));
+                let leaving = iter::repeat_n(0.0, window).chain((0..points).map(score));
+                iter::zip(entering, leaving).scan(0.0, |total, (enter, leave)| {
+                    *total = (*total - leave) + enter;
+                    Some(*total)
+                })
+            });
+            let scores = DMatrix::from_iterator(points + window - 1, pseudoinverse.nrows(), sums);
+            scores.tr_mul(&scores) * (points as f64 / freedom / window as f64)
+        };
+
+        let readings = self.residuals.row_iter().zip(self.parameters.column_iter()).enumerate().map(|(response, (lack, parameters))| {
+            let reduced = lack.norm_squared() / freedom;
+            match estimator {
+                Estimator::ReducedChiSquare => Validated::Good((&*gram * reduced, reduced, freedom)),
+                Estimator::Known(sigma) => {
+                    let noise = sigma.get().powi(2);
+                    Validated::Good((&*gram * noise, noise, f64::INFINITY))
+                }
+                Estimator::Hc3 => {
+                    let factors = lack.transpose().zip_map(&self.leverage, |entry, leverage| entry / (1.0 - leverage));
+                    factors
+                        .iter()
+                        .positions(|value| !value.is_finite())
+                        .map(|point| Err(EstimationError::Influence { response, point }))
+                        .collect::<Validated<(), _>>()
+                        .map(|()| (hc3(&factors), reduced, freedom))
+                }
+                Estimator::NeweyWest { lags } => {
+                    let window = lags.get().min(points.saturating_sub(1)) + 1;
+                    Validated::Good((bartlett(window, lack), reduced, freedom))
+                }
+            }
+            .map(|(covariance, noise, freedom)| Uncertainty { parameters: parameters.into_owned(), covariance, noise, freedom })
+        });
+        readings.collect::<Validated<Vec<_>, _>>().ok()
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum EstimationError {

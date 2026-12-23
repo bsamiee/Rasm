@@ -15,9 +15,11 @@ use uom::si::f64::Angle;
 
 use crate::{Failure, TOLERANCE, srgb};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn outline_pen(cap: Cap) -> Pen { Pen { width: as_const!(PositiveFinite, 1.0), color: srgb([0.0; 3]), cap, join: Join::Miter, .. } }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::start(Some(0.0), [[0.0, 2.0], [4.0, 6.0], [8.0, 10.0]])]

@@ -13,17 +13,15 @@ pub trait Refuse<T> {
     fn or_refuse(self, fact: &'static str) -> Result<T, Refused>;
 }
 
+impl<T> Refuse<T> for Option<T> {
+    fn or_refuse(self, fact: &'static str) -> Result<T, Refused> { self.ok_or_else(|| Refused::from(fact)) }
+}
+
 impl<T, E> Refuse<T> for Result<T, E>
 where E: Display
 {
     fn or_refuse(self, fact: &'static str) -> Result<T, Refused> { self.map_err(|error| Refused::from(format!("{fact}: {error}"))) }
 }
-
-impl<T> Refuse<T> for Option<T> {
-    fn or_refuse(self, fact: &'static str) -> Result<T, Refused> { self.ok_or_else(|| Refused::from(fact)) }
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 pub enum Refused {
@@ -38,16 +36,16 @@ pub enum Refused {
 }
 
 impl Refused {
-    pub fn unless(holds: bool, fact: &'static str) -> Result<(), Self> { holds.ok_or(Self::from(fact)) }
+    pub fn equal<T>(actual: T, expected: T, fact: &'static str) -> Result<(), Self>
+    where T: PartialEq + Display {
+        (actual == expected).ok_or_else(move || Self::from(format!("{fact}: {actual} in place of {expected}")))
+    }
 
     pub fn near(actual: f64, expected: f64, tolerance: f64, fact: &'static str) -> Result<(), Self> {
         ((actual - expected).abs() <= tolerance).ok_or(Self::Approximation { fact, actual, expected, tolerance })
     }
 
-    pub fn equal<T>(actual: T, expected: T, fact: &'static str) -> Result<(), Self>
-    where T: PartialEq + Display {
-        (actual == expected).ok_or_else(move || Self::from(format!("{fact}: {actual} in place of {expected}")))
-    }
+    pub fn unless(holds: bool, fact: &'static str) -> Result<(), Self> { holds.ok_or(Self::from(fact)) }
 
     pub fn joined<E>(fact: &'static str, errors: impl IntoIterator<Item = E>) -> Self
     where E: Display {

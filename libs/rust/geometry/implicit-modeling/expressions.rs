@@ -14,6 +14,20 @@ use crate::{Evaluation, Field, ImplicitError, Shape};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UnitCell {
+    phase: Affine3<f32>,
+    world: Affine3<f32>,
+}
+
+impl UnitCell {
+    #[must_use]
+    pub fn new(edges: Matrix3<f64>) -> Option<Self> {
+        let affine = |linear: Matrix3<f64>| Some(linear.cast::<f32>()).filter(|cast| cast.determinant().is_normal()).map(|cast| Affine3::from_matrix_unchecked(cast.to_homogeneous()));
+        edges.try_inverse().and_then(|inverse| Some(Self { phase: affine(inverse * TAU)?, world: affine(edges / TAU)? }))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lattice {
     Gyroid,
@@ -41,23 +55,9 @@ pub enum Truss {
     Kelvin,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct UnitCell {
-    phase: Affine3<f32>,
-    world: Affine3<f32>,
-}
-
-impl UnitCell {
-    #[must_use]
-    pub fn new(edges: Matrix3<f64>) -> Option<Self> {
-        let affine = |linear: Matrix3<f64>| Some(linear.cast::<f32>()).filter(|cast| cast.determinant().is_normal()).map(|cast| Affine3::from_matrix_unchecked(cast.to_homogeneous()));
-        edges.try_inverse().and_then(|inverse| Some(Self { phase: affine(inverse * TAU)?, world: affine(edges / TAU)? }))
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PERIODIC_GEOMETRY]
 
 #[must_use]
 pub fn lattice(kind: Lattice, cell: UnitCell) -> Tree { nodal(kind).remap_affine(cell.phase) }
@@ -68,10 +68,12 @@ pub fn solid(evaluation: &Evaluation<'_>, kind: Lattice, cell: UnitCell, form: F
         Form::Network => nodal,
         Form::Sheet => nodal.abs(),
     };
+
     let count = resolution.get();
     let step = TAU / f64::from(count);
     let grid = iproduct!(0..count, 0..count, 0..count).map(|(x, y, z)| Point3::new(x, y, z).map(|index| (f64::from(index) + 0.5) * step));
     let mut levels = sample::<f64>(&Shape::from(Field { origin: Point3::origin(), tree: tree.clone() }), evaluation, grid)?;
+
     let mut knots = vec![0.0; usize::from(count) + 1];
     let (min, max) = levels.iter().copied().minmax_by(f64::total_cmp).into_option().unwrap_or_default();
     knots[0] = min.cast::<f32>();
@@ -82,9 +84,27 @@ pub fn solid(evaluation: &Evaluation<'_>, kind: Lattice, cell: UnitCell, form: F
         None => quantiles(&mut levels, interior, 1, stride, count, usize::MAX),
         Some(pool) => pool.run(|| quantiles(&mut levels, interior, 1, stride, count, evaluation.batch.get())),
     }
+
     let scaled = Tree::from(f32::from(count)) * density;
     Ok(tree.remap_affine(cell.phase)
         - (0..count).zip(knots.array_windows()).fold(Tree::from(knots[0]), |graded, (knot, &[low, high])| graded + (high - low) * scaled.sub(f32::from(knot)).max(0.0_f32).min(1.0_f32)))
+}
+
+fn nodal(kind: Lattice) -> Tree {
+    let (x, y, z) = Tree::axes();
+    let [x2, y2, z2] = [&x, &y, &z].map(|axis| axis.clone() * 2.0);
+    let cyclic = |term: Tree| term.remap_xyz(y.clone(), z.clone(), x.clone()) + term.remap_xyz(z.clone(), x.clone(), y.clone()) + term;
+    match kind {
+        Lattice::Gyroid => cyclic(x.sin() * y.cos()),
+        Lattice::Primitive => cyclic(x.cos()),
+        Lattice::Diamond => x.sin() * y.sin() * z.sin() + cyclic(x.sin() * y.cos() * z.cos()),
+        Lattice::Neovius => 3.0 * cyclic(x.cos()) + 4.0 * x.cos() * y.cos() * z.cos(),
+        Lattice::Iwp => 2.0 * cyclic(x.cos() * y.cos()) - cyclic(x2.cos()),
+        Lattice::FischerKochS => cyclic(x2.cos() * y.sin() * z.cos()),
+        Lattice::Lidinoid => 0.5 * cyclic(x2.sin() * y.cos() * z.sin()) - 0.5 * cyclic(x2.cos() * y2.cos()) + 0.15,
+        Lattice::SplitP => 1.1 * cyclic(x2.sin() * y.cos() * z.sin()) - 0.2 * cyclic(x2.cos() * y2.cos()) - 0.4 * cyclic(x2.cos()),
+        Lattice::Frd => 8.0 * x.cos() * y.cos() * z.cos() + x2.cos() * y2.cos() * z2.cos() - cyclic(x2.cos() * y2.cos()),
+    }
 }
 
 fn quantiles(levels: &mut [f64], knots: &mut [f32], first: u16, stride: usize, count: u16, parallel_threshold: usize) {
@@ -136,6 +156,7 @@ pub fn truss(kind: Truss, cell: UnitCell, radius: impl Into<Tree>, fillet: f64) 
             joined(&nodes, &nodes, 2).collect()
         }
     };
+
     let scale = (TAU / 8.0).cast::<f32>();
     let (turn, half_turn) = (TAU.cast::<f32>(), (TAU / 2.0).cast::<f32>());
     let (x, y, z) = Tree::axes();
@@ -148,6 +169,8 @@ pub fn truss(kind: Truss, cell: UnitCell, radius: impl Into<Tree>, fillet: f64) 
     };
     struts.into_iter().map(segment).fold(Tree::constant(f32::INFINITY), |nearest, strut| Tree::from(Blend { a: nearest, b: strut, radius: fillet.cast::<f32>() })).remap_affine(cell.phase) - radius
 }
+
+// --- [FIELD_TRANSFORMS]
 
 #[must_use]
 pub fn distance(tree: Tree, floor: impl Into<Tree>) -> Tree {
@@ -162,20 +185,3 @@ pub fn shell(tree: Tree, inner: impl Into<Tree>, outer: impl Into<Tree>) -> Tree
 }
 
 fn norm([x, y, z]: [Tree; 3]) -> Tree { (x.square() + y.square() + z.square()).sqrt() }
-
-fn nodal(kind: Lattice) -> Tree {
-    let (x, y, z) = Tree::axes();
-    let [x2, y2, z2] = [&x, &y, &z].map(|axis| axis.clone() * 2.0);
-    let cyclic = |term: Tree| term.remap_xyz(y.clone(), z.clone(), x.clone()) + term.remap_xyz(z.clone(), x.clone(), y.clone()) + term;
-    match kind {
-        Lattice::Gyroid => cyclic(x.sin() * y.cos()),
-        Lattice::Primitive => cyclic(x.cos()),
-        Lattice::Diamond => x.sin() * y.sin() * z.sin() + cyclic(x.sin() * y.cos() * z.cos()),
-        Lattice::Neovius => 3.0 * cyclic(x.cos()) + 4.0 * x.cos() * y.cos() * z.cos(),
-        Lattice::Iwp => 2.0 * cyclic(x.cos() * y.cos()) - cyclic(x2.cos()),
-        Lattice::FischerKochS => cyclic(x2.cos() * y.sin() * z.cos()),
-        Lattice::Lidinoid => 0.5 * cyclic(x2.sin() * y.cos() * z.sin()) - 0.5 * cyclic(x2.cos() * y2.cos()) + 0.15,
-        Lattice::SplitP => 1.1 * cyclic(x2.sin() * y.cos() * z.sin()) - 0.2 * cyclic(x2.cos() * y2.cos()) - 0.4 * cyclic(x2.cos()),
-        Lattice::Frd => 8.0 * x.cos() * y.cos() * z.cos() + x2.cos() * y2.cos() * z2.cos() - cyclic(x2.cos() * y2.cos()),
-    }
-}

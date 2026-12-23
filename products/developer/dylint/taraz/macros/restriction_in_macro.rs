@@ -41,6 +41,7 @@ lint!(|tcx, shared| {
             ],
         ))
         .collect(),
+
     pins: FxHashSet<DefId> = match Gate::item(tcx, shared.msrv, path(tcx, PathNS::Macro, "core::pin::pin")) {
         Gate::Closed => FxHashSet::default(),
         Gate::Open | Gate::Feature(_) => paths(tcx, PathNS::Macro, &["tokio::pin"]),
@@ -100,6 +101,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 _ => None,
             }
         }
+
         let asserted = || {
             if let Some((_, built, _)) = receiver_and_arguments(expr)
                 && let ExprKind::Call(_, [argument]) = built.kind
@@ -120,6 +122,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 None
             }
         };
+
         let local = |span: Span| macro_backtrace(span).next().is_some_and(|call| call.kind == MacroKind::Bang && call.def_id.is_local());
         let compile_time = LazyCell::new(|| is_inside_always_const_context(cx.tcx, expr.hir_id));
         (expr.span.from_expansion() && !*compile_time && local(expr.span))
@@ -137,9 +140,11 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     diag.help(help);
                 });
             });
+
         first_node_macro_backtrace(cx, expr).filter(|call| local(call.span)).for_each(|call| {
             let name = cx.tcx.item_name(call.def_id);
             let kind = cx.tcx.get_diagnostic_name(call.def_id);
+
             let output = match kind {
                 Some(sym::print_macro | sym::println_macro) => Some("stdout"),
                 Some(sym::eprint_macro | sym::eprintln_macro) => Some("stderr"),
@@ -150,6 +155,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     diag.help(format!("emit a `tracing` event in place of `{name}!`"));
                 });
             });
+
             ((output.is_some() || matches!(kind, Some(sym::write_macro | sym::writeln_macro)))
                 && self
                     .format_args
@@ -162,6 +168,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     diag.help("format through `Display` with `{}`");
                 });
             });
+
             match kind {
                 Some(sym::todo_macro | sym::unimplemented_macro) => Some(format!("replace `{name}!` with the implementation")),
                 _ if !*compile_time && (is_panic(cx, call.def_id) || kind == Some(sym::unreachable_macro)) =>

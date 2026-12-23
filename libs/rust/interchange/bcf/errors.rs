@@ -10,23 +10,7 @@ use zip::result::ZipError;
 use crate::Guid;
 use crate::markup::Topic;
 
-#[derive(Debug, Clone, PartialEq, derive_more::Display)]
-pub enum Constraint {
-    #[display("number {_0} is not finite")]
-    Finite(f64),
-    #[display("length {_0} m is not positive")]
-    Length(f64),
-    #[display("field of view {_0}° lies outside 0° to 180°")]
-    FieldOfView(f64),
-    #[display("BCF text is empty")]
-    Text,
-    #[display("{_0} is no boolean")]
-    Boolean(Box<str>),
-    #[display("color holds {_0} bytes")]
-    Color(usize),
-    #[display("IfcGuid {_0} holds more than 128 bits")]
-    IfcGuid(Box<str>),
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
 pub enum Alphabet {
@@ -44,6 +28,24 @@ pub enum Collision {
     Content,
     #[display("repeats {_0}")]
     Guid(Guid),
+}
+
+#[derive(Debug, Clone, PartialEq, derive_more::Display)]
+pub enum Constraint {
+    #[display("number {_0} is not finite")]
+    Finite(f64),
+    #[display("length {_0} m is not positive")]
+    Length(f64),
+    #[display("field of view {_0}° lies outside 0° to 180°")]
+    FieldOfView(f64),
+    #[display("BCF text is empty")]
+    Text,
+    #[display("{_0} is no boolean")]
+    Boolean(Box<str>),
+    #[display("color holds {_0} bytes")]
+    Color(usize),
+    #[display("IfcGuid {_0} holds more than 128 bits")]
+    IfcGuid(Box<str>),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -64,6 +66,7 @@ pub enum BcfError {
     Encoded { alphabet: Alphabet, text: Box<str>, source: DecodeError },
     #[error("aspect ratio {ratio} is not positive")]
     AspectRatio { ratio: f64, source: InvalidNumber },
+
     #[error("BCF {found} is no BCF release this crate reads")]
     Version { found: Box<str> },
     #[error("BCF entry {entry} is unreadable")]
@@ -78,6 +81,7 @@ pub enum BcfError {
     Content { entry: Box<str>, element: Box<str>, source: Box<Self> },
     #[error("BCF entry {entry} {collision}")]
     Duplicate { entry: Box<str>, collision: Collision },
+
     #[error("BCF topic {topic} names absent {guid}")]
     Dangling { topic: TypedUuid<Topic>, guid: Guid },
     #[error("BCF entry {entry} identifies {found} instead of {expected}")]

@@ -15,9 +15,11 @@ use super::graph;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+fn mask(edges: BTreeSet<EdgeIndex>) -> usize { edges.into_iter().fold(0, |selected, edge| selected | (1 << edge.index())) }
+
 fn sum(edges: &[(usize, usize, u16)], chosen: usize) -> u32 { edges.iter().enumerate().filter(|&(index, _)| chosen & (1 << index) != 0).map(|(_, &(_, _, weight))| u32::from(weight)).sum() }
 
-fn mask(edges: BTreeSet<EdgeIndex>) -> usize { edges.into_iter().fold(0, |selected, edge| selected | (1 << edge.index())) }
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[property_test]
 fn minimum_spanning_forest_matches_exhaustive_connected_subsets(#[strategy = proptest::collection::vec((0_usize..5, 0_usize..5, 0_u16..11), 0..10)] edges: Vec<(usize, usize, u16)>) {
@@ -29,6 +31,18 @@ fn minimum_spanning_forest_matches_exhaustive_connected_subsets(#[strategy = pro
     let chosen = mask(tree(&network, |edge| *edge.weight()));
     prop_assert!(eligible(chosen), "forest mask {} does not span all components without cycles", chosen);
     prop_assert_eq!(sum(&edges, chosen), optimal);
+}
+
+#[rstest]
+#[case::no_terminals(&[], Some([].as_slice()))]
+#[case::single_terminal(&[2], Some([].as_slice()))]
+#[case::duplicate_terminals(&[0, 0, 1], Some([0].as_slice()))]
+#[case::disconnected_terminals(&[0, 2], None)]
+fn steiner_handles_terminal_set_boundaries(#[case] terminals: &[usize], #[case] expected: Option<&[usize]>) -> Result<(), NetworkError<NodeIndex, EdgeIndex>> {
+    let network = graph::<_, Undirected>(3, [(0, 1, 2_u16)]);
+    let result = steiner(&network, terminals.iter().copied().map(NodeIndex::new), |edge| PositiveFinite::from(*edge.weight()))?;
+    assert_eq!(result, expected.map(|edges| edges.iter().copied().map(EdgeIndex::new).collect()));
+    Ok(())
 }
 
 #[property_test]
@@ -60,16 +74,4 @@ fn steiner_tree_is_connected_and_within_two_of_exhaustive_optimum(
         }
         (actual, expected) => prop_assert_eq!(actual.map(|returned| sum(&edges, mask(returned))), expected),
     }
-}
-
-#[rstest]
-#[case::no_terminals(&[], Some([].as_slice()))]
-#[case::single_terminal(&[2], Some([].as_slice()))]
-#[case::duplicate_terminals(&[0, 0, 1], Some([0].as_slice()))]
-#[case::disconnected_terminals(&[0, 2], None)]
-fn steiner_handles_terminal_set_boundaries(#[case] terminals: &[usize], #[case] expected: Option<&[usize]>) -> Result<(), NetworkError<NodeIndex, EdgeIndex>> {
-    let network = graph::<_, Undirected>(3, [(0, 1, 2_u16)]);
-    let result = steiner(&network, terminals.iter().copied().map(NodeIndex::new), |edge| PositiveFinite::from(*edge.weight()))?;
-    assert_eq!(result, expected.map(|edges| edges.iter().copied().map(EdgeIndex::new).collect()));
-    Ok(())
 }

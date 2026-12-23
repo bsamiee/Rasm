@@ -17,7 +17,14 @@ use typed_floats::tf64::StrictlyPositiveFinite;
 use crate::errors::Failure;
 use crate::fixtures::{cuboid, volume};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+#[track_caller]
+fn subdivided_cube() -> Result<Solid, Failure> { refine(&cuboid([0.0; 3], [2.0; 3])?, Refinement::Divisions(BoundedU16::const_new::<4>(), None), None)?.ok_or(Failure::Missing(Location::caller())) }
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [SURFACES]
 
 #[test]
 fn simplify_collapses_subdivided_flat_cube_preserving_exact_volume() -> Result<(), Failure> {
@@ -27,6 +34,15 @@ fn simplify_collapses_subdivided_flat_cube_preserving_exact_volume() -> Result<(
     let cleaned = simplify(&dense, Some(as_const!(StrictlyPositiveFinite, 1.0e-4)), None)?.ok_or(Location::caller())?;
     assert_eq!(cleaned.triangles().len(), 12, "flat cube simplifies back to 12 triangles");
     assert_abs_diff_eq!(volume(&cleaned), 8.0, epsilon = 1.0e-9);
+    Ok(())
+}
+
+#[test]
+fn absent_reduction_error_bound_allows_nonplanar_edge_collapses() -> Result<(), Failure> {
+    let mesh = TriMesh::new(vec![Vector::X, -Vector::X, Vector::Y, -Vector::Y, Vector::Z, -Vector::Z], vec![[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]])?;
+    let Reduced { mesh: reduced, error, .. } = reduce(Reduction { triangles: 4, .. }, |_| SimplifyVertex::None, &mesh)?.ok_or(Location::caller())?;
+    assert_eq!(reduced.indices().len(), 4);
+    assert!(error > 0.0 && error.is_finite(), "reducing a nonplanar octahedron cannot have zero geometric error: {error}");
     Ok(())
 }
 
@@ -55,14 +71,7 @@ fn reduce_respects_locked_vertex_and_error_bound(#[case] simplifier: Simplifier,
     Ok(())
 }
 
-#[test]
-fn absent_reduction_error_bound_allows_nonplanar_edge_collapses() -> Result<(), Failure> {
-    let mesh = TriMesh::new(vec![Vector::X, -Vector::X, Vector::Y, -Vector::Y, Vector::Z, -Vector::Z], vec![[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]])?;
-    let Reduced { mesh: reduced, error, .. } = reduce(Reduction { triangles: 4, .. }, |_| SimplifyVertex::None, &mesh)?.ok_or(Location::caller())?;
-    assert_eq!(reduced.indices().len(), 4);
-    assert!(error > 0.0 && error.is_finite(), "reducing a nonplanar octahedron cannot have zero geometric error: {error}");
-    Ok(())
-}
+// --- [POINT_CLOUDS]
 
 #[rstest]
 #[case::empty(&[], 10, &[])]
@@ -81,6 +90,3 @@ fn weighted_color_changes_representative_of_one_spatial_cell() {
     let selected = reduce_points(Cloud::Colored { points: &points, color_weight: 10.0 }, 1);
     assert_matches!(selected.as_slice(), [0 | 2]);
 }
-
-#[track_caller]
-fn subdivided_cube() -> Result<Solid, Failure> { refine(&cuboid([0.0; 3], [2.0; 3])?, Refinement::Divisions(BoundedU16::const_new::<4>(), None), None)?.ok_or(Failure::Missing(Location::caller())) }

@@ -21,12 +21,16 @@ use uom::si::f64::Angle;
 use crate::errors::Failure;
 use crate::fixtures::{cuboid, rectangle, volume};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const TETRAHEDRON_VERTICES: [Vector; 4] = [Vector::ZERO, Vector::new(2.0, 0.0, 0.0), Vector::new(0.0, 2.0, 0.0), Vector::new(0.0, 0.0, 2.0)];
 const TETRAHEDRON_FACES: [[u32; 3]; 4] = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+fn tetrahedron() -> Result<TriMesh, TriMeshBuilderError> { TriMesh::new(TETRAHEDRON_VERTICES.into(), TETRAHEDRON_FACES.into()) }
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [SOLID_MODELING]
 
 #[test]
 fn extruded_box_matches_analytic_mass_area_com_and_inertia_tensor() -> Result<(), Failure> {
@@ -39,6 +43,15 @@ fn extruded_box_matches_analytic_mass_area_com_and_inertia_tensor() -> Result<()
     assert_eq!(props.genus, 0);
     assert_abs_diff_eq!(props.mass_properties.local_com.to_array(), bounds.center().to_array(), epsilon = 1.0e-10);
     assert_abs_diff_eq!(props.mass_properties.reconstruct_inertia_matrix().to_cols_array(), analytic.reconstruct_inertia_matrix().to_cols_array(), epsilon = 1.0e-9);
+    Ok(())
+}
+
+#[test]
+fn negative_height_extrusion_preserves_volume_and_reflects_centroid() -> Result<(), Failure> {
+    let downward = cuboid([0.0; 3], [2.0, 1.0, -3.0])?;
+    let props = measure(&downward);
+    assert_abs_diff_eq!(props.mass_properties.mass(), 6.0, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(props.mass_properties.local_com.z, -1.5, epsilon = 1.0e-10);
     Ok(())
 }
 
@@ -61,15 +74,6 @@ fn twisted_extrusion_converges_to_cavalieri_volume() -> Result<(), Failure> {
         Ok((volume(&solid) - 6.0).abs())
     })?;
     assert!(err_fine < 0.05 && err_fine < err_coarse / 3.0, "twisted prism converges to Cavalieri volume 6.0: coarse_err={err_coarse} fine_err={err_fine}");
-    Ok(())
-}
-
-#[test]
-fn negative_height_extrusion_preserves_volume_and_reflects_centroid() -> Result<(), Failure> {
-    let downward = cuboid([0.0; 3], [2.0, 1.0, -3.0])?;
-    let props = measure(&downward);
-    assert_abs_diff_eq!(props.mass_properties.mass(), 6.0, epsilon = 1.0e-10);
-    assert_abs_diff_eq!(props.mass_properties.local_com.z, -1.5, epsilon = 1.0e-10);
     Ok(())
 }
 
@@ -111,10 +115,31 @@ fn hull_of_separated_solids_spans_gap() -> Result<(), Failure> {
 }
 
 #[test]
+fn warp_scales_volume_and_refuses_mirror_inversion() -> Result<(), Failure> {
+    let unit = cuboid([0.0; 3], [1.0; 3])?;
+    let scale = Scale3::new(2.0, 3.0, 4.0);
+    let scaled = unit.warp(|point| scale.transform_point(&point), None)?.ok_or(Location::caller())?;
+    assert_abs_diff_eq!(volume(&scaled), scale.vector.product(), epsilon = 1.0e-10);
+
+    let inverted = unit.warp(|point| Scale3::new(-1.0, 1.0, 1.0).transform_point(&point), None);
+    assert_matches!(inverted, Err(MeshError::Invalid { operation: Operation::Warp, defect: Defect::Inverted }));
+    Ok(())
+}
+
+// --- [MESH_EXCHANGE]
+
+#[test]
 fn import_preserves_oriented_tetrahedron() -> Result<(), Failure> {
     let mesh = tetrahedron()?;
     let solid = Solid::new(&mesh, Import { .. }, None, None)?.ok_or(Location::caller())?;
     assert_abs_diff_eq!(volume(&solid), 4.0 / 3.0, epsilon = 1.0e-12);
+    Ok(())
+}
+
+#[test]
+fn import_refuses_explicit_empty_face_ids() -> Result<(), Failure> {
+    let mesh = tetrahedron()?;
+    assert_matches!(Solid::new(&mesh, Import { face_id: Some(&[]), .. }, None, None), Err(MeshError::Kernel { operation: Operation::Import, status: Error::FaceIdWrongLength }));
     Ok(())
 }
 
@@ -145,21 +170,11 @@ fn import_refuses_crossing_shells_but_positive_repair_returns_union() -> Result<
 }
 
 #[test]
-fn import_refuses_explicit_empty_face_ids() -> Result<(), Failure> {
+fn pre_cancelled_import_refuses_valid_mesh() -> Result<(), Failure> {
     let mesh = tetrahedron()?;
-    assert_matches!(Solid::new(&mesh, Import { face_id: Some(&[]), .. }, None, None), Err(MeshError::Kernel { operation: Operation::Import, status: Error::FaceIdWrongLength }));
-    Ok(())
-}
-
-#[test]
-fn warp_scales_volume_and_refuses_mirror_inversion() -> Result<(), Failure> {
-    let unit = cuboid([0.0; 3], [1.0; 3])?;
-    let scale = Scale3::new(2.0, 3.0, 4.0);
-    let scaled = unit.warp(|point| scale.transform_point(&point), None)?.ok_or(Location::caller())?;
-    assert_abs_diff_eq!(volume(&scaled), scale.vector.product(), epsilon = 1.0e-10);
-
-    let inverted = unit.warp(|point| Scale3::new(-1.0, 1.0, 1.0).transform_point(&point), None);
-    assert_matches!(inverted, Err(MeshError::Invalid { operation: Operation::Warp, defect: Defect::Inverted }));
+    let token = CancelToken::new();
+    token.cancel();
+    assert_matches!(Solid::new(&mesh, Import { .. }, Some(&token), None), Err(MeshError::Kernel { operation: Operation::Import, status: Error::Cancelled }));
     Ok(())
 }
 
@@ -191,14 +206,3 @@ fn export_preserves_original_id_provenance() -> Result<(), Failure> {
     assert!(sources.iter().all(|source| source.original == Some(id)));
     Ok(())
 }
-
-#[test]
-fn pre_cancelled_import_refuses_valid_mesh() -> Result<(), Failure> {
-    let mesh = tetrahedron()?;
-    let token = CancelToken::new();
-    token.cancel();
-    assert_matches!(Solid::new(&mesh, Import { .. }, Some(&token), None), Err(MeshError::Kernel { operation: Operation::Import, status: Error::Cancelled }));
-    Ok(())
-}
-
-fn tetrahedron() -> Result<TriMesh, TriMeshBuilderError> { TriMesh::new(TETRAHEDRON_VERTICES.into(), TETRAHEDRON_FACES.into()) }

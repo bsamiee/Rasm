@@ -16,13 +16,31 @@ use rasm_graphs::dependencies::order::redundant;
 use rasm_graphs::dependencies::{Connected, Inputs, connect, evaluation};
 use strum::{IntoStaticStr, VariantArray};
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const WAVE_LAYERS: usize = 5;
+const WIDTH: usize = 10;
+
+const RING: usize = 10;
+const CLOSING: usize = RING - 1;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [ACYCLIC_GRAPHS]
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
 enum Rewiring {
     Acyclic,
     Replace,
+}
+
+#[derive(Clone)]
+struct Wiring {
+    evaluation: Acyclic<StableDiGraph<(), ()>>,
+    edges: Vec<(NodeIndex, NodeIndex)>,
+    inputs: Inputs,
+    replaced: usize,
 }
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
@@ -53,30 +71,6 @@ impl Spread {
     }
 }
 
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Component {
-    Rings,
-    Whole,
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const WAVE_LAYERS: usize = 5;
-const WIDTH: usize = 10;
-const RING: usize = 10;
-const CLOSING: usize = RING - 1;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Clone)]
-struct Wiring {
-    evaluation: Acyclic<StableDiGraph<(), ()>>,
-    edges: Vec<(NodeIndex, NodeIndex)>,
-    inputs: Inputs,
-    replaced: usize,
-}
-
 struct Invalidation {
     reachable: Vec<NodeIndex>,
     evaluation: Acyclic<StableDiGraph<(), ()>>,
@@ -94,13 +88,22 @@ struct Critical {
     chain: usize,
 }
 
+// --- [CYCLIC_GRAPHS]
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Component {
+    Rings,
+    Whole,
+}
+
 struct Condensing {
     graph: StableDiGraph<(), ()>,
     members: usize,
     components: usize,
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     let large = [1_000_usize, 100_000];

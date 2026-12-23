@@ -6,7 +6,16 @@ use petgraph::graph::Graph;
 use typed_floats::InvalidNumber;
 use typed_floats::tf64::PositiveFinite;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod centrality;
+mod connectivity;
+mod flows;
+mod partition;
+mod paths;
+mod spanning;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn graph<W, Ty>(count: usize, edges: impl IntoIterator<Item = (usize, usize, W)>) -> Graph<(), W, Ty>
 where Ty: EdgeType {
@@ -17,12 +26,3 @@ fn positive_graph<Ty>(count: usize, edges: impl IntoIterator<Item = (usize, usiz
 where Ty: EdgeType {
     edges.into_iter().map(|(source, target, weight)| PositiveFinite::new(weight).map(|weight| (source, target, weight))).process_results(|edges| graph(count, edges))
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-mod centrality;
-mod connectivity;
-mod flows;
-mod partition;
-mod paths;
-mod spanning;

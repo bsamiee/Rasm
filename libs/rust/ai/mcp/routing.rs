@@ -44,6 +44,15 @@ use self::tools::{ToolCall, Violation};
 use crate::errors::{Next, Remedy, ToolError, fail};
 use crate::{Hub, McpError, Publisher};
 
+// --- [MODULES] -------------------------------------------------------------------------
+
+pub mod resources;
+pub mod tools;
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const REQUEST_STATE: &str = "requestState";
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 pub trait Server: Clone + Send + Sync + 'static {
@@ -51,12 +60,6 @@ pub trait Server: Clone + Send + Sync + 'static {
 
     fn drain(&self) -> impl Future<Output = ()> + Send { ready(()) }
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const REQUEST_STATE: &str = "requestState";
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub struct Settings {
@@ -66,11 +69,10 @@ pub struct Settings {
     pub task_after: Option<Duration> = None,
     pub versions: &'static [ProtocolVersion] = ProtocolVersion::KNOWN_VERSIONS,
     pub always_load: bool = false,
+
     pub cache_ttl: Option<Duration> = None,
     pub cache_scope: Option<CacheScope> = None,
 }
-
-// --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 pub enum DeclarationError {
@@ -78,12 +80,14 @@ pub enum DeclarationError {
     Route { pattern: String, source: matchit::InsertError },
     #[error("resource template {template} expression {{{expression}}} unroutable, routable: {{x}}, {{/x}}, {{.x}}, {{?x}}, {{&x}}, final {{+x}}")]
     Template { template: String, expression: String },
+
     #[error("tool {tool} name invalid")]
     ToolName { tool: Cow<'static, str> },
     #[error("tool {tool} input schema uncompilable")]
     Schema { tool: Cow<'static, str>, source: ValidationError<'static> },
     #[error("tool {tool} input schema properties malformed")]
     Properties { tool: Cow<'static, str>, source: serde_path_to_error::Error<serde_json::Error> },
+
     #[error("completion prompt {prompt} undeclared")]
     Completion { prompt: String },
 }
@@ -96,6 +100,7 @@ pub enum RouterError {
         #[serde(skip)]
         errors: NEVec<DeclarationError>,
     },
+
     #[error("tool {tool} not found, nearest {}", nearest.iter().format(", "))]
     ToolNotFound { tool: Cow<'static, str>, nearest: Vec<Cow<'static, str>> },
     #[error("{tool} arguments refused{}", fmt::from_fn(|formatter| {
@@ -106,6 +111,7 @@ pub enum RouterError {
         #[serde(skip)]
         violations: NEVec<(Location, Violation)>,
     },
+
     #[error("resource {uri} variable not UTF-8")]
     Encoding {
         uri: String,
@@ -118,8 +124,10 @@ pub enum RouterError {
         #[serde(skip)]
         source: serde_path_to_error::Error<value::Error>,
     },
+
     #[error("{REQUEST_STATE} matches no paused call")]
     RequestState,
+
     #[error("elicitation {}", match action {
         ElicitationAction::Accept => "accepted empty",
         ElicitationAction::Decline => "declined",
@@ -170,8 +178,6 @@ impl From<RouterError> for ErrorData {
     fn from(value: RouterError) -> Self { ToolError(value).into() }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 #[derive_where(Debug, Default)]
 pub struct CompletionRouter<A> {
     #[derive_where(skip(Debug))]
@@ -189,21 +195,6 @@ where A: 'static
     }
 }
 
-#[derive_where(Clone, Debug)]
-pub struct Routers<A> {
-    notifier: broadcast::Sender<ServerNotification>,
-    tracker: TaskTracker,
-    always_load: bool,
-    #[derive_where(skip(Debug))]
-    tools: Arc<ArcSwapOption<Catalog<ToolRouter<A>>>>,
-    #[derive_where(skip(Debug))]
-    prompts: Arc<ArcSwapOption<Catalog<PromptRouter<A>>>>,
-    #[derive_where(skip(Debug))]
-    resources: Arc<ArcSwapOption<Resources<A>>>,
-    #[derive_where(skip(Debug))]
-    completions: Arc<ArcSwapOption<CompletionRouter<A>>>,
-}
-
 struct Catalog<R> {
     names: Arc<[Cow<'static, str>]>,
     router: R,
@@ -216,9 +207,30 @@ impl<R> Catalog<R> {
     }
 }
 
+#[derive_where(Clone, Debug)]
+pub struct Routers<A> {
+    notifier: broadcast::Sender<ServerNotification>,
+    tracker: TaskTracker,
+
+    always_load: bool,
+    #[derive_where(skip(Debug))]
+    tools: Arc<ArcSwapOption<Catalog<ToolRouter<A>>>>,
+    #[derive_where(skip(Debug))]
+    prompts: Arc<ArcSwapOption<Catalog<PromptRouter<A>>>>,
+    #[derive_where(skip(Debug))]
+    resources: Arc<ArcSwapOption<Resources<A>>>,
+    #[derive_where(skip(Debug))]
+    completions: Arc<ArcSwapOption<CompletionRouter<A>>>,
+}
+
 impl<A> Routers<A>
 where A: Server
 {
+    #[must_use]
+    pub fn tracker(&self) -> TaskTracker { self.tracker.clone() }
+
+    // --- [REGISTRATION]
+
     pub fn tools(&self, mut router: ToolRouter<A>) -> Result<(), RouterError> {
         let compiled = mem::take(&mut router.map).into_values().map(|mut route| {
             drop(self.always_load.then(|| route.attr.meta.get_or_insert_default().insert("anthropic/alwaysLoad".to_owned(), true.into())));
@@ -237,18 +249,24 @@ where A: Server
 
     pub fn disable(&self, tool: &str) { self.edit_tools(|router| router.has_route(tool), |router| router.disable_route(tool.to_owned())); }
 
+    fn edit_tools(&self, changes: impl Fn(&ToolRouter<A>) -> bool, apply: impl Fn(&mut ToolRouter<A>) -> bool) {
+        let previous = self.tools.rcu(|current| match current {
+            Some(catalog) if changes(&catalog.router) => {
+                let mut updated = catalog.router.clone();
+                apply(&mut updated);
+                Some(Arc::new(Catalog { names: catalog.names.clone(), router: updated }))
+            }
+            unchanged => unchanged.clone(),
+        });
+        previous.as_deref().is_some_and(|previous| changes(&previous.router)).then(|| self.notify(ToolListChangedNotification::default()));
+    }
+
     pub fn prompts(&self, router: PromptRouter<A>) {
         let listed = Arc::new(Catalog { names: router.map.keys().sorted_unstable().cloned().collect(), router });
         let previous = self.prompts.swap(Some(listed.clone()));
         let previous_prompts = previous.iter().flat_map(|previous| previous.after(None).filter_map(|name| previous.router.map.get(name).map(|route| &route.attr)));
         let listed_prompts = listed.after(None).filter_map(|name| listed.router.map.get(name).map(|route| &route.attr));
         (!previous_prompts.eq(listed_prompts)).then(|| self.notify(PromptListChangedNotification::default()));
-    }
-
-    pub fn resources(&self, router: ResourceRouter<A>) -> Result<(), RouterError> {
-        self.resources.store(Some(Arc::new(Resources::try_from(router)?)));
-        self.notify_resource_list_changed();
-        Ok(())
     }
 
     pub fn completions(&self, router: CompletionRouter<A>) -> Result<(), RouterError> {
@@ -264,26 +282,19 @@ where A: Server
         Ok(())
     }
 
-    fn notify(&self, message: impl Into<ServerNotification>) { drop(self.notifier.send(message.into())); }
+    pub fn resources(&self, router: ResourceRouter<A>) -> Result<(), RouterError> {
+        self.resources.store(Some(Arc::new(Resources::try_from(router)?)));
+        self.notify_resource_list_changed();
+        Ok(())
+    }
+
+    // --- [NOTIFICATIONS]
 
     pub fn notify_resource_list_changed(&self) { self.notify(ResourceListChangedNotification::default()); }
 
     pub fn notify_resource_updated(&self, uri: String) { self.notify(ResourceUpdatedNotification::new(ResourceUpdatedNotificationParam::new(uri))); }
 
-    #[must_use]
-    pub fn tracker(&self) -> TaskTracker { self.tracker.clone() }
-
-    fn edit_tools(&self, changes: impl Fn(&ToolRouter<A>) -> bool, apply: impl Fn(&mut ToolRouter<A>) -> bool) {
-        let previous = self.tools.rcu(|current| match current {
-            Some(catalog) if changes(&catalog.router) => {
-                let mut updated = catalog.router.clone();
-                apply(&mut updated);
-                Some(Arc::new(Catalog { names: catalog.names.clone(), router: updated }))
-            }
-            unchanged => unchanged.clone(),
-        });
-        previous.as_deref().is_some_and(|previous| changes(&previous.router)).then(|| self.notify(ToolListChangedNotification::default()));
-    }
+    fn notify(&self, message: impl Into<ServerNotification>) { drop(self.notifier.send(message.into())); }
 }
 
 #[derive_where(Debug)]
@@ -292,12 +303,14 @@ pub struct Router<A> {
     app: A,
     info: ServerConfig,
     routers: Routers<A>,
+
     page: NonZero<usize>,
     retention: Duration,
     task_after: Option<Duration>,
     versions: &'static [ProtocolVersion],
     ttl_ms: Option<u64>,
     cache_scope: Option<CacheScope>,
+
     #[derive_where(skip)]
     paused: Arc<Mutex<BTreeMap<String, (ToolCall, AbortOnDropHandle<()>)>>>,
     #[derive_where(skip)]
@@ -373,9 +386,7 @@ where A: Server
             .map_err(|message| ErrorData::internal_error(message, None))
     }
 
-    fn get_tool(&self, name: &str) -> Option<Tool> { self.routers.tools.load().as_deref().and_then(|tools| tools.router.get(name)).cloned() }
-
-    async fn call_tool(&self, request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> { tools::call(self, request, context).await }
+    // --- [TOOLS]
 
     fn list_tools(&self, request: Option<PaginatedRequestParams>, _: RequestContext<RoleServer>) -> impl Future<Output = Result<ListToolsResult, ErrorData>> + Send {
         let cursor = request.and_then(|params| params.cursor);
@@ -385,10 +396,11 @@ where A: Server
         ready(Ok(ListToolsResult { next_cursor, ttl_ms: self.ttl_ms, cache_scope: self.cache_scope, ..ListToolsResult::with_all_items(tools) }))
     }
 
-    async fn get_prompt(&self, request: GetPromptRequestParams, context: RequestContext<RoleServer>) -> Result<GetPromptResponse, ErrorData> {
-        let prompts = self.routers.prompts.load_full().ok_or_else(ErrorData::method_not_found::<GetPromptRequestMethod>)?;
-        prompts.router.get_prompt(PromptContext::new(&self.app, request.name, request.arguments, context)).await
-    }
+    fn get_tool(&self, name: &str) -> Option<Tool> { self.routers.tools.load().as_deref().and_then(|tools| tools.router.get(name)).cloned() }
+
+    async fn call_tool(&self, request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> { tools::call(self, request, context).await }
+
+    // --- [PROMPTS]
 
     fn list_prompts(&self, request: Option<PaginatedRequestParams>, _: RequestContext<RoleServer>) -> impl Future<Output = Result<ListPromptsResult, ErrorData>> + Send {
         let cursor = request.and_then(|params| params.cursor);
@@ -397,6 +409,13 @@ where A: Server
         let (prompts, next_cursor) = self.paginate(listed, |prompt| &prompt.name);
         ready(Ok(ListPromptsResult { next_cursor, ttl_ms: self.ttl_ms, cache_scope: self.cache_scope, ..ListPromptsResult::with_all_items(prompts) }))
     }
+
+    async fn get_prompt(&self, request: GetPromptRequestParams, context: RequestContext<RoleServer>) -> Result<GetPromptResponse, ErrorData> {
+        let prompts = self.routers.prompts.load_full().ok_or_else(ErrorData::method_not_found::<GetPromptRequestMethod>)?;
+        prompts.router.get_prompt(PromptContext::new(&self.app, request.name, request.arguments, context)).await
+    }
+
+    // --- [RESOURCES]
 
     async fn list_resources(&self, request: Option<PaginatedRequestParams>, _: RequestContext<RoleServer>) -> Result<ListResourcesResult, ErrorData> {
         let registered = self.routers.resources.load_full();
@@ -429,6 +448,8 @@ where A: Server
         let cached = self.ttl_ms.into_iter().fold(ReadResourceResult::new(contents), ReadResourceResult::with_ttl_ms);
         Ok(self.cache_scope.into_iter().fold(cached, ReadResourceResult::with_cache_scope).into())
     }
+
+    // --- [TASKS]
 
     fn get_task(&self, request: GetTaskParams, _: RequestContext<RoleServer>) -> impl Future<Output = Result<GetTaskResult, ErrorData>> + Send {
         ready(self.tasks.get_task(&request.task_id).map(GetTaskResult::new))
@@ -482,8 +503,3 @@ fn box_completer<A, Q>(
 where Q: TryFuture<Ok = Vec<String>, Error: Into<ErrorData>> + Send + 'static {
     Box::new(move |app, argument, context| complete(app, argument, context).map_err(Into::into).boxed())
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-pub mod resources;
-pub mod tools;

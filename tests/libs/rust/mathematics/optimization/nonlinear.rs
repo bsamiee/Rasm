@@ -15,9 +15,9 @@ use typed_floats::as_const;
 
 use crate::errors::Failure;
 
-const SQUARE_BOUNDS: [RangeInclusive<f64>; 2] = [RangeInclusive { start: -5.0, last: 5.0 }; 2];
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+const SQUARE_BOUNDS: [RangeInclusive<f64>; 2] = [RangeInclusive { start: -5.0, last: 5.0 }; 2];
 
 fn settings(algorithm: Algorithm) -> Settings<'static> {
     Settings { optimizer: Optimizer { algorithm, maxeval: BoundedU32::const_new::<5_000>(), xtol_rel: Some(as_const!(StrictlyPositiveFinite, 1.0e-9)), .. }, seed: 17, .. }
@@ -27,18 +27,9 @@ fn constrained(algorithm: Algorithm, relation: Relation, evaluate: &(dyn MObjFn<
     Settings { constraints: vec![Constraint { relation, tolerances: nev![Some(as_const!(StrictlyPositiveFinite, 1.0e-8))], evaluate }], ..settings(algorithm) }
 }
 
-#[test]
-fn lbfgs_minimizes_rosenbrock_valley() -> Result<(), Failure> {
-    let solution = settings(Algorithm::Lbfgs).optimize(SQUARE_BOUNDS, dvector![-1.2, 1.0], Target::Minimize, |point, gradient| {
-        let [x, y] = [point[0], point[1]];
-        let residual = x.mul_add(-x, y);
-        gradient.into_iter().for_each(|output| output.copy_from_slice(&[(-400.0 * x).mul_add(residual, 2.0 * (x - 1.0)), 200.0 * residual]));
-        Ok::<_, !>(100.0_f64.mul_add(residual.powi(2), (1.0 - x).powi(2)))
-    })?;
-    assert_abs_diff_eq!(solution.point.as_slice(), [1.0, 1.0].as_slice(), epsilon = 1.0e-6);
-    assert_abs_diff_eq!(solution.objective, 0.0, epsilon = 1.0e-10);
-    Ok(())
-}
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [OPTIMA]
 
 #[rstest]
 #[case::cobyla(Algorithm::Cobyla)]
@@ -75,6 +66,19 @@ fn equality_constrained_minimum_is_orthogonal_projection() -> Result<(), Failure
 }
 
 #[test]
+fn lbfgs_minimizes_rosenbrock_valley() -> Result<(), Failure> {
+    let solution = settings(Algorithm::Lbfgs).optimize(SQUARE_BOUNDS, dvector![-1.2, 1.0], Target::Minimize, |point, gradient| {
+        let [x, y] = [point[0], point[1]];
+        let residual = x.mul_add(-x, y);
+        gradient.into_iter().for_each(|output| output.copy_from_slice(&[(-400.0 * x).mul_add(residual, 2.0 * (x - 1.0)), 200.0 * residual]));
+        Ok::<_, !>(100.0_f64.mul_add(residual.powi(2), (1.0 - x).powi(2)))
+    })?;
+    assert_abs_diff_eq!(solution.point.as_slice(), [1.0, 1.0].as_slice(), epsilon = 1.0e-6);
+    assert_abs_diff_eq!(solution.objective, 0.0, epsilon = 1.0e-10);
+    Ok(())
+}
+
+#[test]
 fn bounded_global_search_escapes_inferior_local_well() -> Result<(), Failure> {
     let solution = settings(Algorithm::Direct).optimize([RangeInclusive { start: -2.0, last: 2.0 }], dvector![-1.0], Target::Minimize, |point, _| {
         let x = point[0];
@@ -85,19 +89,7 @@ fn bounded_global_search_escapes_inferior_local_well() -> Result<(), Failure> {
     Ok(())
 }
 
-#[test]
-fn objective_error_is_returned_without_reinvoking_user_callback() {
-    #[derive(Debug)]
-    struct DomainFailure;
-
-    let calls = Cell::new(0_u32);
-    let outcome = settings(Algorithm::Cobyla).optimize(SQUARE_BOUNDS, dvector![0.0, 0.0], Target::Minimize, |_, _| {
-        calls.set(calls.get() + 1);
-        Err(DomainFailure)
-    });
-    assert_matches!(outcome, Err(Either::Left(DomainFailure)));
-    assert_eq!(calls.get(), 1);
-}
+// --- [CALLBACKS]
 
 #[test]
 fn input_validation_aggregates_start_and_step_refusals_before_callback() {
@@ -112,4 +104,18 @@ fn input_validation_aggregates_start_and_step_refusals_before_callback() {
         && errors.iter().any(|err| matches!(err, OptimizeError::Entry { input: Input::Start, index: 0 }))
         && errors.iter().any(|err| matches!(err, OptimizeError::Entry { input: Input::InitialStep, index: 0 })));
     assert_eq!(calls.get(), 0);
+}
+
+#[test]
+fn objective_error_is_returned_without_reinvoking_user_callback() {
+    #[derive(Debug)]
+    struct DomainFailure;
+
+    let calls = Cell::new(0_u32);
+    let outcome = settings(Algorithm::Cobyla).optimize(SQUARE_BOUNDS, dvector![0.0, 0.0], Target::Minimize, |_, _| {
+        calls.set(calls.get() + 1);
+        Err(DomainFailure)
+    });
+    assert_matches!(outcome, Err(Either::Left(DomainFailure)));
+    assert_eq!(calls.get(), 1);
 }

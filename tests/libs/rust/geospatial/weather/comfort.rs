@@ -30,6 +30,22 @@ use crate::fixtures::{observation, place};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#[track_caller]
+fn assert_limit(limit: Limit, [low, high]: [f64; 2], acceptable: bool) {
+    assert_abs_diff_eq!(limit.operative.start.get::<degree_celsius>(), low, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(limit.operative.last.get::<degree_celsius>(), high, epsilon = 1.0e-10);
+    assert_eq!(limit.acceptable, Some(acceptable));
+}
+
+fn observed(hour: &Hour, exposure: Exposure) -> Result<Option<Conditions>, Failure> {
+    let hours = Hours::try_new(place(0.0, 0.0, 0.0)?, vec![hour.clone()])?.lit(None, None)?;
+    let (source, found) = outdoor(&hours, |_, _| exposure).next().ok_or(Location::caller())??;
+    assert_eq!(source, hour);
+    Ok(found)
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 fn conditions([air, radiant, wind, rh]: [f64; 4]) -> Conditions {
     Conditions {
         dry_bulb: ThermodynamicTemperature::new::<degree_celsius>(air),
@@ -40,26 +56,31 @@ fn conditions([air, radiant, wind, rh]: [f64; 4]) -> Conditions {
     }
 }
 
-// --- [PSYCHROMETRICS]
-
-#[rstest]
-#[case::ice([-10.0, 0.5, 101_325.0], [259.9029, 129.9514, 0.000_798_68, -11.6376, -17.5814, -8077.3523, 0.746_431])]
-#[case::hot_humid([35.0, 0.8, 101_325.0], [5627.8194, 4502.2556, 0.028_920_43, 31.8142, 31.0246, 109_422.713_6, 0.913_546])]
-#[case::altitude([20.0, 0.5, 85_000.0], [2338.8037, 1169.4019, 0.008_675_87, 13.3578, 9.2724, 42_141.101_2, 1.003_767])]
-#[case::saturation([20.0, 1.0, 101_325.0], [2338.8037, 2338.8037, 0.014_695_05, 20.0, 20.0, 57_418.980_1, 0.850_082])]
-fn psychrolib_ashrae_2017_moist_air_properties(#[case] input: [f64; 3], #[case] expected: [f64; 7]) -> Result<(), Failure> {
-    let [air, rh, pascals] = input;
-    let [saturation, vapour, humidity, wet, dew, enthalpy, volume] = expected;
-    let got = psychrometrics(ThermodynamicTemperature::new::<degree_celsius>(air), Ratio::new::<ratio>(rh), Pressure::new::<pascal>(pascals))?.ok_or(Location::caller())?;
-    assert_abs_diff_eq!(got.saturation_pressure.get::<pascal>(), saturation, epsilon = 0.01);
-    assert_abs_diff_eq!(got.vapour_pressure.get::<pascal>(), vapour, epsilon = 0.01);
-    assert_abs_diff_eq!(got.humidity_ratio.get::<ratio>(), humidity, epsilon = 2.0e-6);
-    assert_abs_diff_eq!(got.wet_bulb.get::<degree_celsius>(), wet, epsilon = 0.002);
-    assert_abs_diff_eq!(got.dew_point.ok_or(Location::caller())?.get::<degree_celsius>(), dew, epsilon = 0.002);
-    assert_abs_diff_eq!(got.enthalpy.get::<joule_per_kilogram>(), enthalpy, epsilon = 5.0);
-    assert_abs_diff_eq!(got.specific_volume.get::<cubic_meter_per_kilogram>(), volume, epsilon = 1.0e-4);
-    Ok(())
+fn exposure(sky_view: f64, surfaces: Option<ThermodynamicTemperature>) -> Exposure {
+    Exposure {
+        facing: Angle::new::<degree>(0.0),
+        transmittance: Ratio::new::<ratio>(1.0),
+        sky_view: Ratio::new::<ratio>(sky_view),
+        sunlit: Ratio::new::<ratio>(1.0),
+        surfaces,
+        air_speed: Velocity::new::<meter_per_second>(0.8),
+        options: SolarGainOptions::default(),
+    }
 }
+
+fn outdoors(instant: &str) -> Result<Hour, Failure> {
+    Ok(Hour {
+        dry_bulb: Some(ThermodynamicTemperature::new::<kelvin>(300.0)),
+        relative_humidity: Some(Ratio::new::<ratio>(0.5)),
+        pressure: Some(Pressure::new::<pascal>(99_000.0)),
+        infrared: Some(HeatFluxDensity::new::<watt_per_square_meter>(5.670_374_419e-8 * 250.0_f64.powi(4))),
+        ..observation(instant.parse()?, SignedDuration::from_hours(1))?
+    })
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [PSYCHROMETRICS]
 
 #[test]
 fn perfectly_dry_air_has_wet_bulb_but_no_dew_point() -> Result<(), Failure> {
@@ -85,6 +106,32 @@ fn psychrometrics_refuses_nonphysical_state(#[case] input: [f64; 3]) {
     assert_matches!(psychrometrics(dry_bulb, relative_humidity, pressure), Err(WeatherError::Refused { refusals }) if refusals.iter().copied().eq([expected]));
 }
 
+#[rstest]
+#[case::ice([-10.0, 0.5, 101_325.0], [259.9029, 129.9514, 0.000_798_68, -11.6376, -17.5814, -8077.3523, 0.746_431])]
+#[case::hot_humid([35.0, 0.8, 101_325.0], [5627.8194, 4502.2556, 0.028_920_43, 31.8142, 31.0246, 109_422.713_6, 0.913_546])]
+#[case::altitude([20.0, 0.5, 85_000.0], [2338.8037, 1169.4019, 0.008_675_87, 13.3578, 9.2724, 42_141.101_2, 1.003_767])]
+#[case::saturation([20.0, 1.0, 101_325.0], [2338.8037, 2338.8037, 0.014_695_05, 20.0, 20.0, 57_418.980_1, 0.850_082])]
+fn psychrolib_ashrae_2017_moist_air_properties(#[case] input: [f64; 3], #[case] expected: [f64; 7]) -> Result<(), Failure> {
+    let [air, rh, pascals] = input;
+    let [saturation, vapour, humidity, wet, dew, enthalpy, volume] = expected;
+    let got = psychrometrics(ThermodynamicTemperature::new::<degree_celsius>(air), Ratio::new::<ratio>(rh), Pressure::new::<pascal>(pascals))?.ok_or(Location::caller())?;
+    assert_abs_diff_eq!(got.saturation_pressure.get::<pascal>(), saturation, epsilon = 0.01);
+    assert_abs_diff_eq!(got.vapour_pressure.get::<pascal>(), vapour, epsilon = 0.01);
+    assert_abs_diff_eq!(got.humidity_ratio.get::<ratio>(), humidity, epsilon = 2.0e-6);
+    assert_abs_diff_eq!(got.wet_bulb.get::<degree_celsius>(), wet, epsilon = 0.002);
+    assert_abs_diff_eq!(got.dew_point.ok_or(Location::caller())?.get::<degree_celsius>(), dew, epsilon = 0.002);
+    assert_abs_diff_eq!(got.enthalpy.get::<joule_per_kilogram>(), enthalpy, epsilon = 5.0);
+    assert_abs_diff_eq!(got.specific_volume.get::<cubic_meter_per_kilogram>(), volume, epsilon = 1.0e-4);
+    Ok(())
+}
+
+// --- [DEW_POINT]
+
+#[test]
+fn dew_point_above_dry_bulb_is_capped_at_saturation() {
+    assert_abs_diff_eq!(relative_humidity(ThermodynamicTemperature::new::<degree_celsius>(20.0), ThermodynamicTemperature::new::<degree_celsius>(25.0)).get::<ratio>(), 1.0);
+}
+
 #[property_test]
 fn dew_point_and_relative_humidity_are_inverses(#[strategy = -50.0_f64..50.0] air: f64, #[strategy = 0.01_f64..=1.0] rh: f64) -> Result<(), TestCaseError> {
     let dew = dew_point(ThermodynamicTemperature::new::<degree_celsius>(air), Ratio::new::<ratio>(rh))?.ok_or_else(|| TestCaseError::fail("a finite dew point"))?;
@@ -104,37 +151,7 @@ fn psychrolib_dew_point_at_freezing_transition() -> Result<(), Failure> {
     Ok(())
 }
 
-#[test]
-fn dew_point_above_dry_bulb_is_capped_at_saturation() {
-    assert_abs_diff_eq!(relative_humidity(ThermodynamicTemperature::new::<degree_celsius>(20.0), ThermodynamicTemperature::new::<degree_celsius>(25.0)).get::<ratio>(), 1.0);
-}
-
-// --- [ADAPTIVE]
-
-#[track_caller]
-fn assert_limit(limit: Limit, [low, high]: [f64; 2], acceptable: bool) {
-    assert_abs_diff_eq!(limit.operative.start.get::<degree_celsius>(), low, epsilon = 1.0e-10);
-    assert_abs_diff_eq!(limit.operative.last.get::<degree_celsius>(), high, epsilon = 1.0e-10);
-    assert_eq!(limit.acceptable, Some(acceptable));
-}
-
-#[rstest]
-#[case::neutral(24.0, 0.1, 0.0, [true, true])]
-#[case::outside_both(28.0, 0.1, 0.0, [false, false])]
-#[case::cooling_06(28.0, 0.6, 1.2, [true, false])]
-fn ashrae_55_adaptive_acceptability(#[case] air: f64, #[case] wind: f64, #[case] cooling: f64, #[case] acceptance: [bool; 2]) -> Result<(), Failure> {
-    let [ok_80, ok_90] = acceptance;
-    let got = adaptive(conditions([air, air, wind, 0.5]), ThermodynamicTemperature::new::<degree_celsius>(20.0), Standard::Ashrae, AdaptiveOptions::default()).ok_or(Location::caller())?;
-    assert_abs_diff_eq!(got.comfort.get::<degree_celsius>(), 24.0, epsilon = 1.0e-10);
-    assert_abs_diff_eq!(got.operative.get::<degree_celsius>(), air, epsilon = 1.0e-10);
-    let (acceptability_80, acceptability_90) = match got.limits {
-        Limits::Ashrae { acceptability_80, acceptability_90 } => Ok((acceptability_80, acceptability_90)),
-        Limits::En { .. } => Err(Failure::Missing(Location::caller())),
-    }?;
-    assert_limit(acceptability_80, [20.5, 27.5 + cooling], ok_80);
-    assert_limit(acceptability_90, [21.5, 26.5 + cooling], ok_90);
-    Ok(())
-}
+// --- [ADAPTIVE_COMFORT]
 
 #[rstest]
 #[case::category_i(25.0, [true, true, true])]
@@ -157,6 +174,24 @@ fn en_16798_asymmetric_acceptability(#[case] air: f64, #[case] acceptance: [bool
 }
 
 #[rstest]
+#[case::neutral(24.0, 0.1, 0.0, [true, true])]
+#[case::outside_both(28.0, 0.1, 0.0, [false, false])]
+#[case::cooling_06(28.0, 0.6, 1.2, [true, false])]
+fn ashrae_55_adaptive_acceptability(#[case] air: f64, #[case] wind: f64, #[case] cooling: f64, #[case] acceptance: [bool; 2]) -> Result<(), Failure> {
+    let [ok_80, ok_90] = acceptance;
+    let got = adaptive(conditions([air, air, wind, 0.5]), ThermodynamicTemperature::new::<degree_celsius>(20.0), Standard::Ashrae, AdaptiveOptions::default()).ok_or(Location::caller())?;
+    assert_abs_diff_eq!(got.comfort.get::<degree_celsius>(), 24.0, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(got.operative.get::<degree_celsius>(), air, epsilon = 1.0e-10);
+    let (acceptability_80, acceptability_90) = match got.limits {
+        Limits::Ashrae { acceptability_80, acceptability_90 } => Ok((acceptability_80, acceptability_90)),
+        Limits::En { .. } => Err(Failure::Missing(Location::caller())),
+    }?;
+    assert_limit(acceptability_80, [20.5, 27.5 + cooling], ok_80);
+    assert_limit(acceptability_90, [21.5, 26.5 + cooling], ok_90);
+    Ok(())
+}
+
+#[rstest]
 #[case::ashrae(Standard::Ashrae, 24.6)]
 #[case::en(Standard::En, 24.333_333_333)]
 fn adaptive_operative_temperature_weights_radiation_by_standard(#[case] standard: Standard, #[case] want: f64) -> Result<(), Failure> {
@@ -172,36 +207,7 @@ fn adaptive_is_unavailable_outside_running_mean_bounds(#[case] standard: Standar
     assert_eq!(adaptive(conditions([24.0, 24.0, 0.1, 0.5]), ThermodynamicTemperature::new::<degree_celsius>(running_mean), standard, AdaptiveOptions::default()), None);
 }
 
-// --- [OUTDOOR]
-
-fn outdoors(instant: &str) -> Result<Hour, Failure> {
-    Ok(Hour {
-        dry_bulb: Some(ThermodynamicTemperature::new::<kelvin>(300.0)),
-        relative_humidity: Some(Ratio::new::<ratio>(0.5)),
-        pressure: Some(Pressure::new::<pascal>(99_000.0)),
-        infrared: Some(HeatFluxDensity::new::<watt_per_square_meter>(5.670_374_419e-8 * 250.0_f64.powi(4))),
-        ..observation(instant.parse()?, SignedDuration::from_hours(1))?
-    })
-}
-
-fn observed(hour: &Hour, exposure: Exposure) -> Result<Option<Conditions>, Failure> {
-    let hours = Hours::try_new(place(0.0, 0.0, 0.0)?, vec![hour.clone()])?.lit(None, None)?;
-    let (source, found) = outdoor(&hours, |_, _| exposure).next().ok_or(Location::caller())??;
-    assert_eq!(source, hour);
-    Ok(found)
-}
-
-fn exposure(sky_view: f64, surfaces: Option<ThermodynamicTemperature>) -> Exposure {
-    Exposure {
-        facing: Angle::new::<degree>(0.0),
-        transmittance: Ratio::new::<ratio>(1.0),
-        sky_view: Ratio::new::<ratio>(sky_view),
-        sunlit: Ratio::new::<ratio>(1.0),
-        surfaces,
-        air_speed: Velocity::new::<meter_per_second>(0.8),
-        options: SolarGainOptions::default(),
-    }
-}
+// --- [OUTDOOR_EXPOSURE]
 
 #[rstest]
 #[case::enclosed(0.0, Some(310.0), 310.0)]
@@ -289,18 +295,18 @@ fn pmv_is_unavailable_outside_standard_ranges(#[case] options: Either<PmvPpdIsoO
 // --- [UNIVERSAL_THERMAL_CLIMATE_INDEX]
 
 #[test]
-fn pythermalcomfort_utci_reference_temperature_and_stress_band() -> Result<(), Failure> {
-    let (got, stress) = utci(conditions([35.0, 45.0, 0.1, 0.5]), Velocity::new::<meter_per_second>(1.0)).ok_or(Location::caller())?;
-    assert_abs_diff_eq!(got.get::<degree_celsius>(), 38.887_683, epsilon = 0.01);
-    assert_eq!(stress, StressCategory::VeryStrongHeatStress);
-    Ok(())
-}
-
-#[test]
 fn broede_2021_zenodo_5503968_sunny_cold_reference_vector() -> Result<(), Failure> {
     let (got, stress) = utci(conditions([-30.5, 19.9, 0.1, 0.84]), Velocity::new::<meter_per_second>(2.0)).ok_or(Location::caller())?;
     assert_abs_diff_eq!(got.get::<degree_celsius>(), -21.4, epsilon = 0.6);
     assert_eq!(stress, StressCategory::StrongColdStress);
+    Ok(())
+}
+
+#[test]
+fn pythermalcomfort_utci_reference_temperature_and_stress_band() -> Result<(), Failure> {
+    let (got, stress) = utci(conditions([35.0, 45.0, 0.1, 0.5]), Velocity::new::<meter_per_second>(1.0)).ok_or(Location::caller())?;
+    assert_abs_diff_eq!(got.get::<degree_celsius>(), 38.887_683, epsilon = 0.01);
+    assert_eq!(stress, StressCategory::VeryStrongHeatStress);
     Ok(())
 }
 

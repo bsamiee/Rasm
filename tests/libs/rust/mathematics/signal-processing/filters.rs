@@ -12,7 +12,20 @@ use uom::si::frequency::hertz;
 
 use crate::fixtures::{band, close, rate, series};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [FREQUENCY_RESPONSES]
+
+#[rstest]
+#[case::low(Pass::Low(Frequency::new::<hertz>(1000.0)), 1.0, 0.0)]
+#[case::high(Pass::High(Frequency::new::<hertz>(1000.0)), 0.0, 1.0)]
+#[case::band(Pass::Band(band(1000.0, 3000.0)?), 0.0, 0.0)]
+#[case::stop(Pass::Stop(band(1000.0, 3000.0)?), 1.0, 1.0)]
+fn butterworth_dc_and_nyquist_limits_follow_pass_type(#[case] pass: Pass, #[case] dc: f64, #[case] nyquist: f64) -> Result<(), SpectraError> {
+    let actual = response(rate(16_000.0)?, [0.0, 8000.0].map(Frequency::new::<hertz>), [Stage::Butterworth { pass, order: const { NonZero::new(5).unwrap() } }], Direction::Forward)?;
+    close(actual.iter().map(|gain| gain.norm()), [dc, nyquist], 1.0e-11);
+    Ok(())
+}
 
 #[rstest]
 #[case(Pass::Low(Frequency::new::<hertz>(1000.0)), &[1000.0])]
@@ -33,15 +46,17 @@ fn butterworth_is_half_power_at_each_cutoff(#[case] pass: Pass, #[case] cutoffs:
 }
 
 #[rstest]
-#[case::low(Pass::Low(Frequency::new::<hertz>(1000.0)), 1.0, 0.0)]
-#[case::high(Pass::High(Frequency::new::<hertz>(1000.0)), 0.0, 1.0)]
-#[case::band(Pass::Band(band(1000.0, 3000.0)?), 0.0, 0.0)]
-#[case::stop(Pass::Stop(band(1000.0, 3000.0)?), 1.0, 1.0)]
-fn butterworth_dc_and_nyquist_limits_follow_pass_type(#[case] pass: Pass, #[case] dc: f64, #[case] nyquist: f64) -> Result<(), SpectraError> {
-    let actual = response(rate(16_000.0)?, [0.0, 8000.0].map(Frequency::new::<hertz>), [Stage::Butterworth { pass, order: const { NonZero::new(5).unwrap() } }], Direction::Forward)?;
-    close(actual.iter().map(|gain| gain.norm()), [dc, nyquist], 1.0e-11);
+#[case::a(Weighting::A, &[-19.1, 0.0, 1.0, -2.5])]
+#[case::c(Weighting::C, &[-0.3, 0.0, -0.8, -4.4])]
+fn weighting_matches_iec_61672_nominal_frequency_table(#[case] weighting: Weighting, #[case] decibels: &[f64]) -> Result<(), SpectraError> {
+    let actual = response(rate(192_000.0)?, [100.0, 1000.0, 4000.0, 10_000.0].map(Frequency::new::<hertz>), [Stage::Weighting(weighting)], Direction::Forward)?;
+    let levels = actual.iter().map(|gain| 20.0 * gain.norm().log10());
+    assert_abs_diff_eq!(20.0 * actual[1].norm().log10(), 0.0, epsilon = 1.0e-11);
+    close(levels, decibels.iter().copied(), 0.12);
     Ok(())
 }
+
+// --- [ZERO_PHASE_FILTERING]
 
 #[test]
 fn zero_phase_impulse_is_symmetric_and_has_squared_butterworth_response() -> Result<(), SpectraError> {
@@ -77,16 +92,7 @@ fn zero_phase_initialization_preserves_constant_for_lowpass_and_rejects_dc_for_h
     Ok(())
 }
 
-#[rstest]
-#[case::a(Weighting::A, &[-19.1, 0.0, 1.0, -2.5])]
-#[case::c(Weighting::C, &[-0.3, 0.0, -0.8, -4.4])]
-fn weighting_matches_iec_61672_nominal_frequency_table(#[case] weighting: Weighting, #[case] decibels: &[f64]) -> Result<(), SpectraError> {
-    let actual = response(rate(192_000.0)?, [100.0, 1000.0, 4000.0, 10_000.0].map(Frequency::new::<hertz>), [Stage::Weighting(weighting)], Direction::Forward)?;
-    let levels = actual.iter().map(|gain| 20.0 * gain.norm().log10());
-    assert_abs_diff_eq!(20.0 * actual[1].norm().log10(), 0.0, epsilon = 1.0e-11);
-    close(levels, decibels.iter().copied(), 0.12);
-    Ok(())
-}
+// --- [FRACTIONAL_OCTAVE_BANDS]
 
 #[rstest]
 #[case(1, 1000.0, 707.945_784_384_138, 1_412.537_544_622_754)]
@@ -112,17 +118,7 @@ fn filter_bank_reports_physical_energy_and_selects_frequency_band() -> Result<()
     Ok(())
 }
 
-#[rstest]
-#[case::band_zero(Pass::Band(band(0.0, 500.0)?), Errors::NegativeFrequency, 0.0)]
-#[case::stop_negative(Pass::Stop(band(-1.0, 500.0)?), Errors::NegativeFrequency, -1.0)]
-#[case::band_nyquist(Pass::Band(band(100.0, 4000.0)?), Errors::OutsideNyquist, 4000.0)]
-#[case::stop_above(Pass::Stop(band(100.0, 4001.0)?), Errors::OutsideNyquist, 4001.0)]
-fn band_filter_edge_refusal_identifies_stage_and_frequency(#[case] pass: Pass, #[case] expected: Errors, #[case] rejected: f64) -> Result<(), SpectraError> {
-    let sampling = rate(8000.0)?;
-    let actual = response(sampling, [Frequency::new::<hertz>(100.0)], [Stage::Butterworth { pass, order: const { NonZero::new(2).unwrap() } }], Direction::Forward);
-    assert_matches!(actual, Err(SpectraError::Filter { stage: 0, f0, rate, refusal }) if f0.value.to_bits() == rejected.to_bits() && rate == sampling && refusal == expected);
-    Ok(())
-}
+// --- [STAGE_REFUSALS]
 
 #[test]
 fn arbitrary_biquad_q_refusal_names_second_stage() -> Result<(), SpectraError> {
@@ -137,5 +133,17 @@ fn arbitrary_biquad_q_refusal_names_second_stage() -> Result<(), SpectraError> {
         Direction::Forward,
     );
     assert_matches!(actual, Err(SpectraError::Filter { stage: 1, f0, refusal: Errors::NegativeQ, .. }) if (f0.value - 500.0).abs() < 1e-12);
+    Ok(())
+}
+
+#[rstest]
+#[case::band_zero(Pass::Band(band(0.0, 500.0)?), Errors::NegativeFrequency, 0.0)]
+#[case::stop_negative(Pass::Stop(band(-1.0, 500.0)?), Errors::NegativeFrequency, -1.0)]
+#[case::band_nyquist(Pass::Band(band(100.0, 4000.0)?), Errors::OutsideNyquist, 4000.0)]
+#[case::stop_above(Pass::Stop(band(100.0, 4001.0)?), Errors::OutsideNyquist, 4001.0)]
+fn band_filter_edge_refusal_identifies_stage_and_frequency(#[case] pass: Pass, #[case] expected: Errors, #[case] rejected: f64) -> Result<(), SpectraError> {
+    let sampling = rate(8000.0)?;
+    let actual = response(sampling, [Frequency::new::<hertz>(100.0)], [Stage::Butterworth { pass, order: const { NonZero::new(2).unwrap() } }], Direction::Forward);
+    assert_matches!(actual, Err(SpectraError::Filter { stage: 0, f0, rate, refusal }) if f0.value.to_bits() == rejected.to_bits() && rate == sampling && refusal == expected);
     Ok(())
 }

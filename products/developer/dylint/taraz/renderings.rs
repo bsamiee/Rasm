@@ -11,16 +11,11 @@ use rustc_hir::def_id::{DefId, LocalDefId, LocalDefIdMap};
 use rustc_hir::{Expr, ExprKind, HirId, HirIdSet};
 use rustc_lint::{EarlyContext, EarlyLintPass, LateContext};
 use rustc_middle::ty::{self, TyCtxt};
-use rustc_span::{MacroKind, Span};
+use rustc_span::{MacroKind, ParentlessSpan, Span};
 
 use crate::definitions::paths;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-pub(crate) struct FormatArgsCollector {
-    pub(crate) format_args: FxHashMap<Span, FormatArgs>,
-    pub(crate) storage: FormatArgsStorage,
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 pub(crate) struct Recorded {
     pub(crate) value: FxHashSet<DefId>,
@@ -83,12 +78,17 @@ pub(crate) fn displayed<'tcx>(cx: &LateContext<'tcx>, format_args: &FormatArgsSt
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+pub(crate) struct FormatArgsCollector {
+    pub(crate) format_args: FxHashMap<ParentlessSpan, FormatArgs>,
+    pub(crate) storage: FormatArgsStorage,
+}
+
 rustc_lint::impl_lint_pass!(FormatArgsCollector => []);
 
 impl EarlyLintPass for FormatArgsCollector {
     fn check_expr(&mut self, _: &EarlyContext<'_>, expr: &rustc_ast::Expr) {
         self.format_args.extend(match &expr.kind {
-            rustc_ast::ExprKind::FormatArgs(args) => Some((expr.span.with_parent(None), (**args).clone())),
+            rustc_ast::ExprKind::FormatArgs(args) => Some((ParentlessSpan::new(expr.span), (**args).clone())),
             _ => None,
         });
     }

@@ -5,6 +5,8 @@ use uom::si::f64::{Frequency, Time};
 
 use crate::SpectraError;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[nutype::nutype(
     validate(with = |&rate: &Frequency| -> Result<(), SpectraError> { (rate.is_normal() && rate.is_sign_positive()).ok_or(SpectraError::Rate { rate }) }, error = SpectraError),
     derive(Debug, Clone, Copy, PartialEq, Deref)

@@ -11,49 +11,14 @@ use rustc_middle::hir::nested_filter;
 use rustc_middle::mir::FakeReadCause;
 use rustc_middle::ty::{self, TyCtxt, UpvarId, UpvarPath};
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 pub(super) struct Uses<'tcx> {
     tcx: TyCtxt<'tcx>,
     ends: FxHashMap<HirId, usize>,
     reads: FxHashMap<HirId, Vec<(usize, &'tcx Expr<'tcx>)>>,
     position: usize,
     mutations: FxHashMap<LocalDefId, Mutations>,
-}
-
-#[derive(Default)]
-struct Mutations(HirIdMap<Vec<HirId>>);
-
-impl<'tcx> Delegate<'tcx> for Mutations {
-    fn consume(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
-
-    fn use_cloned(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
-
-    fn borrow(&mut self, place_with_id: &PlaceWithHirId<'tcx>, diag_expr_id: HirId, bk: ty::BorrowKind) { _ = matches!(bk, ty::BorrowKind::Mutable).then(|| self.mutate(place_with_id, diag_expr_id)); }
-
-    fn mutate(&mut self, assignee_place: &PlaceWithHirId<'tcx>, diag_expr_id: HirId) {
-        match assignee_place.place.base {
-            PlaceBase::Local(binding) | PlaceBase::Upvar(UpvarId { var_path: UpvarPath { hir_id: binding }, .. }) => Some(binding),
-            PlaceBase::Rvalue | PlaceBase::StaticItem => None,
-        }
-        .into_iter()
-        .for_each(|binding| self.0.entry(binding).or_default().push(diag_expr_id));
-    }
-
-    fn bind(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
-
-    fn fake_read(&mut self, _: &PlaceWithHirId<'tcx>, _: FakeReadCause, _: HirId) {}
-}
-
-impl<'tcx> Visitor<'tcx> for Uses<'tcx> {
-    type NestedFilter = nested_filter::OnlyBodies;
-
-    fn maybe_tcx(&mut self) -> Self::MaybeTyCtxt { self.tcx }
-
-    fn visit_expr(&mut self, ex: &'tcx Expr<'tcx>) {
-        ex.res_local_id().into_iter().for_each(|local| self.reads.entry(local).or_default().push((self.position, ex)));
-        self.position += 1;
-        intravisit::walk_expr(self, ex);
-        self.ends.insert(ex.hir_id, self.position);
-    }
 }
 
 impl<'tcx> Uses<'tcx> {
@@ -89,4 +54,41 @@ impl<'tcx> Uses<'tcx> {
     }
 
     pub(super) fn read(&self, binding: HirId, index: usize) -> &'tcx Expr<'tcx> { self.reads[&binding][index].1 }
+}
+
+impl<'tcx> Visitor<'tcx> for Uses<'tcx> {
+    type NestedFilter = nested_filter::OnlyBodies;
+
+    fn maybe_tcx(&mut self) -> Self::MaybeTyCtxt { self.tcx }
+
+    fn visit_expr(&mut self, ex: &'tcx Expr<'tcx>) {
+        ex.res_local_id().into_iter().for_each(|local| self.reads.entry(local).or_default().push((self.position, ex)));
+        self.position += 1;
+        intravisit::walk_expr(self, ex);
+        self.ends.insert(ex.hir_id, self.position);
+    }
+}
+
+#[derive(Default)]
+struct Mutations(HirIdMap<Vec<HirId>>);
+
+impl<'tcx> Delegate<'tcx> for Mutations {
+    fn consume(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
+
+    fn use_cloned(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
+
+    fn borrow(&mut self, place_with_id: &PlaceWithHirId<'tcx>, diag_expr_id: HirId, bk: ty::BorrowKind) { _ = matches!(bk, ty::BorrowKind::Mutable).then(|| self.mutate(place_with_id, diag_expr_id)); }
+
+    fn mutate(&mut self, assignee_place: &PlaceWithHirId<'tcx>, diag_expr_id: HirId) {
+        match assignee_place.place.base {
+            PlaceBase::Local(binding) | PlaceBase::Upvar(UpvarId { var_path: UpvarPath { hir_id: binding }, .. }) => Some(binding),
+            PlaceBase::Rvalue | PlaceBase::StaticItem => None,
+        }
+        .into_iter()
+        .for_each(|binding| self.0.entry(binding).or_default().push(diag_expr_id));
+    }
+
+    fn bind(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
+
+    fn fake_read(&mut self, _: &PlaceWithHirId<'tcx>, _: FakeReadCause, _: HirId) {}
 }

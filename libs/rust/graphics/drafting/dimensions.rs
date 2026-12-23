@@ -24,10 +24,55 @@ use crate::{DraftingError, Graphics, symbols};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+trait Span: ParamCurve + Shape {
+    fn span_length(&self, accuracy: f64) -> f64;
+    fn direction(&self, at: f64) -> Vec2;
+}
+
+impl Span for Line {
+    fn span_length(&self, _: f64) -> f64 { self.length() }
+
+    fn direction(&self, _: f64) -> Vec2 { (self.p1 - self.p0).normalize() }
+}
+
+impl Span for kurbo::Arc {
+    fn span_length(&self, accuracy: f64) -> f64 {
+        let sweep = self.sweep_angle.abs();
+        match (self.radii.x.abs(), self.radii.y.abs()) {
+            (major, minor) if (major - minor).abs() * sweep <= 2.0 * accuracy => major.midpoint(minor) * sweep,
+            _ => self.path_segments(accuracy).map(|segment| segment.arclen(accuracy)).sum(),
+        }
+    }
+
+    fn direction(&self, at: f64) -> Vec2 {
+        let (sine, cosine) = self.sweep_angle.mul_add(at, self.start_angle).sin_cos();
+        Vec2::from_angle(self.x_rotation).rotate_scale(Vec2::new(-self.radii.x * sine, self.radii.y * cosine).normalize()) * self.sweep_angle.signum()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Orientation {
     Aligned,
     Unidirectional,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Style {
+    pub terminator: Terminator,
+    pub orientation: Orientation = Orientation::Aligned,
+    pub overshoot: PositiveFinite,
+    pub overrun: Option<PositiveFinite> = None,
+    pub substitute: Option<Head> = None,
+
+    pub stack_size: Option<StrictlyPositiveFinite> = None,
+    pub alternate: Option<notation::Linear> = None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arrangement {
+    Chain,
+    Parallel { spacing: PositiveFinite },
+    Running,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display)]
@@ -50,37 +95,10 @@ pub enum Sweep {
     Reflex,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Style {
-    pub terminator: Terminator,
-    pub orientation: Orientation = Orientation::Aligned,
-    pub overshoot: PositiveFinite,
-    pub overrun: Option<PositiveFinite> = None,
-    pub substitute: Option<Head> = None,
-    pub stack_size: Option<StrictlyPositiveFinite> = None,
-    pub alternate: Option<notation::Linear> = None,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Arrangement {
-    Chain,
-    Parallel { spacing: PositiveFinite },
-    Running,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tolerancing<Q> {
     Deviations([Q; 2]),
     Limits([Q; 2]),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Extension {
-    Drawn,
-    Fixed(PositiveFinite),
-    Suppressed,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -127,14 +145,23 @@ pub enum Measure {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Extension {
+    Drawn,
+    Fixed(PositiveFinite),
+    Suppressed,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dimension {
     pub measure: Measure,
+
     pub stated: Option<Arc<str>> = None,
     pub prefix: Option<Arc<str>> = None,
     pub suffix: Option<Arc<str>> = None,
     pub frame: Option<Frame> = None,
     pub position: Option<Point> = None,
+
     pub extensions: [Extension; 2] = [Extension::Drawn; 2],
 }
 
@@ -181,6 +208,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
         };
         [dimension.prefix.clone().map(plain), head, stack, dimension.suffix.clone().map(plain)]
     }
+
     fn spanned<C>(
         typesetter: &mut Typesetter,
         style: &crate::Style,
@@ -213,6 +241,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
         let [before, after] = endpoints.map(|arrow| arrow.map_or_default(|()| extent));
         let end = 1.0 + after;
         let middle = curve.eval(0.5);
+
         let (basis, underline) = match position {
             Some(at) => (place(at, Anchor::Middle), None),
             None if text_inside => (place(middle, Anchor::Middle), None),
@@ -224,6 +253,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             }
         };
         let text = transformed(strip, basis)?;
+
         let crossing = position.is_none() && text_inside && settings.orientation == Orientation::Unidirectional;
         let leader = position.map(|at| Line::new(middle, at));
         let region = (crossing || leader.is_some()).then(|| Region::union(&text.masks, style.tolerance)).transpose().map_err(DraftingError::from)?;
@@ -242,6 +272,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             .filter_map(|(arrow, (at, sign))| arrow.map(|()| terminated(&settings.terminator, head, curve.eval(at), curve.direction(at) * sign, style.tolerance)));
         joined(iter::once(line).chain(leg).chain(arrows), [Ok(text)])
     }
+
     let nominal = |length: Length| {
         fmt::from_fn(move |formatter| {
             write!(formatter, "{}", notation::linear(&style.linear, length, Sign::Negative))?;
@@ -251,6 +282,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     let lengths = |symbol: Option<&dyn fmt::Display>, tolerancing: Option<&Tolerancing<Length>>, measured: Length| {
         written(style, dimension, symbol, tolerancing, measured, nominal, |length, sign| notation::linear(&style.linear, length, sign))
     };
+
     let position = dimension.position.map(|at| *placement * at);
     let [gap, overshoot] = [style.gap, style.dimension.overshoot].each_ref().map(PositiveFinite::get);
     let extended = |extension: Extension, feature: Point, foot: Point| {
@@ -268,6 +300,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             transformed(strip, place(at, Anchor::Start))
         })
     };
+
     match &dimension.measure {
         Measure::Linear { origin, ends, direction, oblique, offset, arrangement, tolerancing } => {
             let measuring = direction.map_or_else(|| (*ends.last() - *origin).normalize(), |angle| Vec2::from_angle(angle.get::<radian>()));
@@ -282,6 +315,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 let at = *placement * point;
                 at + leaning * ((level - normal.dot(at - start)) / lean)
             };
+
             let labels = |first: Point, second: Point| lengths(None, tolerancing.as_ref(), *style.unit * measuring.dot(second - first).abs());
             let mut span =
                 |first: Point, second: Point, level: f64| spanned(typesetter, style, &labels(first, second), &Line::new(foot(first, level), foot(second, level)), EitherOrBoth::Both((), ()), position);
@@ -317,6 +351,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                     (flush(), spans)
                 }
             };
+
             let [first, rest] = dimension.extensions;
             joined(
                 reaches.enumerate().filter_map(|(index, (point, level))| {
@@ -401,6 +436,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 _ => (side * from.cross(to).atan2(from.dot(to))).rem_euclid(TAU),
             };
             let sweep = arc.sweep_angle.abs().div_euclid(TAU).mul_add(TAU, tail).copysign(side);
+
             let bisector = match (end - start).normalize().turn_90() {
                 across if across.is_finite() => across * across.dot(middle - center).signum(),
                 _ => (middle - center).normalize(),
@@ -420,6 +456,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             let [opening, closing] = [near, far].map(|point| point - center);
             let amount = parallel.map_or(sweep, |_| opening.cross(closing).atan2(opening.dot(closing)));
             let curve = kurbo::Arc::new(center, Vec2::splat(radius), opening.atan2(), amount, 0.0);
+
             let model_accuracy = accuracy / placement.spectral_norm();
             let length = arc.span_length(model_accuracy);
             let labels = lengths(Some(&"⌒"), tolerancing.as_ref(), *style.unit * length);
@@ -487,30 +524,4 @@ fn text_basis(graphics: &Graphics, orientation: Orientation, line: Vec2) -> (f64
         }
     };
     (width, move |at, anchor| rotation.then_translate((at - line * width.mul_add(fraction(anchor), start) + rise).to_vec2()))
-}
-
-trait Span: ParamCurve + Shape {
-    fn span_length(&self, accuracy: f64) -> f64;
-    fn direction(&self, at: f64) -> Vec2;
-}
-
-impl Span for Line {
-    fn span_length(&self, _: f64) -> f64 { self.length() }
-
-    fn direction(&self, _: f64) -> Vec2 { (self.p1 - self.p0).normalize() }
-}
-
-impl Span for kurbo::Arc {
-    fn span_length(&self, accuracy: f64) -> f64 {
-        let sweep = self.sweep_angle.abs();
-        match (self.radii.x.abs(), self.radii.y.abs()) {
-            (major, minor) if (major - minor).abs() * sweep <= 2.0 * accuracy => major.midpoint(minor) * sweep,
-            _ => self.path_segments(accuracy).map(|segment| segment.arclen(accuracy)).sum(),
-        }
-    }
-
-    fn direction(&self, at: f64) -> Vec2 {
-        let (sine, cosine) = self.sweep_angle.mul_add(at, self.start_angle).sin_cos();
-        Vec2::from_angle(self.x_rotation).rotate_scale(Vec2::new(-self.radii.x * sine, self.radii.y * cosine).normalize()) * self.sweep_angle.signum()
-    }
 }

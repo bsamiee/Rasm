@@ -4,17 +4,23 @@ use std::io;
 use crate::errors::{CounterFault, Fault};
 use crate::{BenchError, Id};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 pub(crate) const METRICS: [&str; 4] = ["instructions", "cycles", "p_cycles", "energy_nj"];
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[repr(C)]
 struct RusageInfoV6 {
     uuid: [u8; 16],
     leading: [u64; 29],
+
     instructions: u64,
     cycles: u64,
     between: [u64; 8],
     p_cycles: u64,
     energy_nj: u64,
+
     trailing: [u64; 15],
 }
 
@@ -31,6 +37,8 @@ impl RusageInfoV6 {
 
     const fn counters(self) -> [u64; METRICS.len()] { [self.instructions, self.cycles, self.p_cycles, self.energy_nj] }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[expect(unsafe_code, reason = "getpid has no inputs and returns the current process identity")]
 pub(crate) fn measure(id: Id, operation: impl FnOnce()) -> Result<[u64; METRICS.len()], BenchError> {

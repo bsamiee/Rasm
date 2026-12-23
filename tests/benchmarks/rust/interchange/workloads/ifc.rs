@@ -25,6 +25,21 @@ use uom::si::length::meter;
 use uuid::Uuid;
 use uuid::fmt::Hyphenated;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const CLASSIFICATION: &str = "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3";
+const NODES: [u32; 2] = [1_000, 100_000];
+
+const EDITED: &str = "Façade revised – fire-rated";
+const LEFT_STRIDE: u32 = 97;
+const RIGHT_STRIDE: u32 = 89;
+
+const ALIGNMENT: &str = "Align";
+const NEAR: f64 = 1.0e-6;
+const OFFSET: f64 = 2.0;
+const PITCH: f64 = 3.0;
+const TANGENT: f64 = 100.0;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(strum::VariantArray)]
@@ -50,20 +65,13 @@ impl Depth {
     }
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const NODES: [u32; 2] = [1_000, 100_000];
-const CLASSIFICATION: &str = "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3";
-const EDITED: &str = "Façade revised – fire-rated";
-const LEFT_STRIDE: u32 = 97;
-const RIGHT_STRIDE: u32 = 89;
-const PITCH: f64 = 3.0;
-const ALIGNMENT: &str = "Align";
-const TANGENT: f64 = 100.0;
-const OFFSET: f64 = 2.0;
-const NEAR: f64 = 1.0e-6;
-
-// --- [MODELS] --------------------------------------------------------------------------
+struct Row<'node, Find> {
+    path: &'node Path,
+    class: Class,
+    label: &'node str,
+    child_count: usize,
+    find: Find,
+}
 
 #[derive(Clone, Copy)]
 struct Schedule {
@@ -73,18 +81,10 @@ struct Schedule {
     title: &'static str,
 }
 
-struct Row<'node, Find> {
-    path: &'node Path,
-    class: Class,
-    label: &'node str,
-    child_count: usize,
-    find: Find,
-}
-
 impl Schedule {
-    // --- [STRUCTURE]
-
     const fn new(count: u32, depth: u32, title: &'static str) -> Self { Self { count, depth, storeys: count / 100, title } }
+
+    // --- [HIERARCHY]
 
     const fn first_wall(self) -> u32 { self.depth + 1 + self.storeys }
 
@@ -109,6 +109,8 @@ impl Schedule {
         }
     }
 
+    // --- [LAYER_DATA]
+
     fn edited(self, stride: u32, skip: u32) -> impl Fn(u32) -> &'static str {
         move |index| match index.checked_sub(self.first_wall() + skip) {
             Some(step) if step.is_multiple_of(stride) => EDITED,
@@ -116,7 +118,7 @@ impl Schedule {
         }
     }
 
-    // --- [ENCODING]
+    fn layer(self, parts: &[Part], label: impl Fn(u32) -> &'static str) -> Layer { layer("schedule", schemas(), self.data(parts, label)) }
 
     fn data(self, parts: &[Part], label: impl Fn(u32) -> &'static str) -> Vec<Value> {
         (0..self.count)
@@ -135,9 +137,7 @@ impl Schedule {
             .collect()
     }
 
-    fn layer(self, parts: &[Part], label: impl Fn(u32) -> &'static str) -> Layer { layer("schedule", schemas(), self.data(parts, label)) }
-
-    // --- [ORACLES]
+    // --- [COMPARISONS]
 
     fn matched<'node, Find>(self, rows: impl ExactSizeIterator<Item = Result<Row<'node, Find>, Refused>>) -> Result<u64, Refused>
     where Find: Fn(&str) -> Option<(&'node Name, &'node Path)> {
@@ -214,6 +214,39 @@ struct Aligned {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn named(path: &Path, name: &str) -> bool {
+    let names: &[Name] = path.borrow();
+    matches!(names, [only] if Borrow::<str>::borrow(only) == name)
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn guid(index: u32) -> Hyphenated { Uuid::from_u128(u128::from(index) + 1).hyphenated() }
+
+fn layer(id: &str, schemas: Value, data: Vec<Value>) -> Layer { must(serde_path_to_error::deserialize(document(id, schemas, data))) }
+
+fn document(id: &str, schemas: Value, data: Vec<Value>) -> Value {
+    Value::Object(Map::from_iter([
+        ("header".into(), json!({ "id": id, "ifcxVersion": "ifcx_alpha", "dataVersion": "1", "author": "Rasm", "timestamp": "2026-01-01T00:00:00Z" })),
+        ("imports".into(), Value::Array(Vec::new())),
+        ("schemas".into(), schemas),
+        ("data".into(), Value::Array(data)),
+    ]))
+}
+
+fn schemas() -> Value { json!({ (Class::ID): { "value": { "dataType": "Object" } }, (NAME.id): { "value": { "dataType": "String" } } }) }
+
+fn links(children: impl Iterator<Item = u32>) -> Map<String, Value> {
+    children
+        .map(|child| {
+            let name = guid(child).to_string();
+            (name.clone(), Value::String(name))
+        })
+        .collect()
+}
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::new(
@@ -437,33 +470,4 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
                 .process_results(|stations| digest(stations.map(|station| (station * 1.0e6).round().to_le_bytes())))
         },
     ))
-}
-
-fn guid(index: u32) -> Hyphenated { Uuid::from_u128(u128::from(index) + 1).hyphenated() }
-
-fn links(children: impl Iterator<Item = u32>) -> Map<String, Value> {
-    children
-        .map(|child| {
-            let name = guid(child).to_string();
-            (name.clone(), Value::String(name))
-        })
-        .collect()
-}
-
-fn named(path: &Path, name: &str) -> bool {
-    let names: &[Name] = path.borrow();
-    matches!(names, [only] if Borrow::<str>::borrow(only) == name)
-}
-
-fn schemas() -> Value { json!({ (Class::ID): { "value": { "dataType": "Object" } }, (NAME.id): { "value": { "dataType": "String" } } }) }
-
-fn layer(id: &str, schemas: Value, data: Vec<Value>) -> Layer { must(serde_path_to_error::deserialize(document(id, schemas, data))) }
-
-fn document(id: &str, schemas: Value, data: Vec<Value>) -> Value {
-    Value::Object(Map::from_iter([
-        ("header".into(), json!({ "id": id, "ifcxVersion": "ifcx_alpha", "dataVersion": "1", "author": "Rasm", "timestamp": "2026-01-01T00:00:00Z" })),
-        ("imports".into(), Value::Array(Vec::new())),
-        ("schemas".into(), schemas),
-        ("data".into(), Value::Array(data)),
-    ]))
 }

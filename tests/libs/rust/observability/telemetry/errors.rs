@@ -3,6 +3,8 @@ use std::io;
 
 use opentelemetry_sdk::error::OTelSdkError;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
 pub(super) enum Failure {
     Io(io::Error),

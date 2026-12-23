@@ -10,7 +10,7 @@ use rasm_telemetry::process::{Options, Program};
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::Identity;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Parser)]
 #[command(name = "telemetry-fixture", version = "1.2.3")]
@@ -23,12 +23,13 @@ struct Fixture {
     panic_after_start: bool,
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     #[expect(clippy::panic, reason = "fixture intentionally panics when --panic-after-start is passed to test panic logging")]
     fn trigger_panic() -> ! { panic!("fixture panic") }
+
     let Fixture { options, folder, panic_after_start } = Fixture::parse();
     let program = Program { scopes: vec![("fixture", None), ("fixed", Some(LevelFilter::ERROR))], .. };
     let worked = options
@@ -49,6 +50,7 @@ async fn main() -> ExitCode {
             reloaded.map_err(io::Error::other).map_err(NEVec::new)
         })
         .await;
+
     match worked {
         Ok(()) => ExitCode::SUCCESS,
         Err(_) => ExitCode::FAILURE,

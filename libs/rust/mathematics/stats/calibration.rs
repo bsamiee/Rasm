@@ -9,7 +9,7 @@ use itertools::{EitherOrBoth, Itertools as _};
 use nalgebra::{DMatrix, DMatrixView};
 use nonempty_collections::{NEBTreeMap, NEVec, NonEmptyIterator as _};
 use num_complex::Complex64;
-use nuts_rs::{Chain as _, CpuLogpFunc, CpuMath, CpuMathError, EuclideanAdaptOptions, HasDims, LogpError, NutsSettings, Progress, Settings};
+use nuts_rs::{Chain as _, CpuLogpFunc, CpuMath, CpuMathError, EuclideanAdaptOptions, HasDims, NutsSettings, Progress, Settings};
 use rand::rngs::ChaCha8Rng;
 use rand_core::{Rng, SeedableRng as _};
 use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
@@ -23,7 +23,9 @@ use crate::descriptive::type8;
 use crate::errors::{Moment, Sample};
 use crate::{Bounds, StatsError};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [CHAIN_SAMPLING]
 
 #[derive(Debug, Clone)]
 pub struct Trace {
@@ -31,34 +33,12 @@ pub struct Trace {
     pub progress: Vec<Progress>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Convergence {
-    pub rhat: f64,
-    pub ess_bulk: f64,
-    pub ess_tail: f64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Fit {
-    pub nmbe: f64,
-    pub cv_rmse: f64,
-    pub non_finite: u64,
-}
-
-impl Fit {
-    #[must_use]
-    pub const fn within(self, nmbe: StrictlyPositiveFinite, cv_rmse: StrictlyPositiveFinite) -> bool { self.nmbe.abs() <= nmbe.get() && self.cv_rmse <= cv_rmse.get() }
-}
-
 struct Posterior<'call, F> {
     coordinates: &'call [(Bounds, f64)],
     density: &'call F,
+
     constrained: Vec<f64>,
     jacobians: Vec<(f64, f64)>,
-}
-
-impl LogpError for StatsError {
-    fn is_recoverable(&self) -> bool { matches!(self, Self::NotFinite) }
 }
 
 impl<F> HasDims for Posterior<'_, F>
@@ -102,9 +82,30 @@ where F: Fn(&[f64], &mut [f64]) -> f64
     }
 }
 
+// --- [DIAGNOSTICS]
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Convergence {
+    pub rhat: f64,
+    pub ess_bulk: f64,
+    pub ess_tail: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fit {
+    pub nmbe: f64,
+    pub cv_rmse: f64,
+    pub non_finite: u64,
+}
+
+impl Fit {
+    #[must_use]
+    pub const fn within(self, nmbe: StrictlyPositiveFinite, cv_rmse: StrictlyPositiveFinite) -> bool { self.nmbe.abs() <= nmbe.get() && self.cv_rmse <= cv_rmse.get() }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [POSTERIOR]
+// --- [CHAIN_SAMPLING]
 
 pub fn calibrate<K, F, S, M>(
     space: &NEBTreeMap<K, Bounds>,
@@ -136,6 +137,7 @@ where
         })
         .collect::<Validated<Vec<_>, StatsError>>()
         .ok()?;
+
     let coordinates = space.values().into_iter().map(|&bounds| (bounds, (bounds.last - bounds.start).ln())).collect::<Vec<_>>();
     let span = settings.hint_num_tune().saturating_add(settings.hint_num_draws());
     positions
@@ -191,7 +193,7 @@ fn bounded(z: f64, bounds: Bounds, log_span: f64) -> (f64, f64, f64) {
     (x.clamp(bounds.start.next_up(), bounds.last.next_down()), log_span - log_denominator.mul_add(2.0, magnitude), (-0.5 * z).tanh())
 }
 
-// --- [DIAGNOSTICS]
+// --- [CHAIN_DIAGNOSTICS]
 
 pub fn convergence<'space, K>(space: &'space NEBTreeMap<K, Bounds>, traces: &[Trace]) -> Result<NEBTreeMap<&'space K, Convergence>, StatsError>
 where K: Ord {
@@ -219,6 +221,7 @@ where K: Ord {
         let within = within.mean();
         (within, within.mul_add((half - 1) as f64 / half as f64, between.sample_variance()))
     };
+
     let mut workspace = None;
     let mut effective = |values: &[f64], (within, plus)| {
         let centered = DMatrixView::from_slice(values, half, chains);
@@ -255,6 +258,7 @@ where K: Ord {
             _ => 0.0,
         }
     };
+
     let mut sorted = Vec::with_capacity(total);
     let mut centered = vec![0.0; total];
     space
@@ -274,9 +278,11 @@ where K: Ord {
                 .process_results(|draws| sorted.extend(draws))?;
             sorted.sort_unstable_by(|(_, left), (_, right)| left.total_cmp(right));
             let tied = |left: &(usize, f64), right: &(usize, f64)| left.1.partial_cmp(&right.1).is_some_and(core::cmp::Ordering::is_eq);
+
             rank_scores(&mut centered, sorted.chunk_by(tied).map(|group| (group, &[][..])));
             let bulk = split(&mut centered);
             let ess_bulk = effective(&centered, bulk);
+
             let neighbors = |lower: u128, upper: u128| Some((sorted[lower.strict_cast::<usize>()].1, sorted[upper.strict_cast::<usize>()].1));
             let [low, median, high] = [0.05, 0.5, 0.95].map(|tail| type8(total.strict_cast::<u128>(), tail, neighbors).unwrap_or(f64::NAN));
             let [below, above] = [low, high].map(|quantile| {
@@ -286,6 +292,7 @@ where K: Ord {
                 let moments = split(&mut centered);
                 effective(&centered, moments)
             });
+
             let scale = match (sorted[0].1 - median).abs().max((sorted[total - 1].1 - median).abs()) {
                 f64::INFINITY => 0.5,
                 _ => 1.0,
@@ -328,7 +335,7 @@ fn add_power(fft: &dyn Fft<f64>, pair: &[f64], buffer: &mut [Complex64], power: 
     iter::zip(power, buffer).for_each(|(sum, sample)| sum.re += sample.norm_sqr());
 }
 
-// --- [GRADING]
+// --- [GOODNESS_OF_FIT]
 
 pub fn fit(pairs: impl IntoIterator<Item = (f64, f64)>, parameters: u32) -> Result<Fit, StatsError> {
     let inspected = Cell::new(0_u64);

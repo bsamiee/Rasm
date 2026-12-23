@@ -19,10 +19,17 @@ use zip::{CompressionMethod, ZipWriter};
 
 use crate::errors::Failure;
 
-pub(super) const JPEG_1X1: &[u8] = &[
-    0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x01, 0x00, 0x48, 0x00, 0x48, 0x00, 0x00, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11,
-    0x00, 0xFF, 0xD9,
-];
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(super) fn roundtrip(issues: &Issues) -> Result<Issues, Failure> { Ok(Issues::read(issues.write(Cursor::new(Vec::new()))?)?) }
+
+pub(super) fn markup_entry(topic: TypedUuid<Topic>) -> String { format!("{topic}/markup.bcf") }
+
+pub(super) fn timestamp(value: &str) -> Result<Either<Timestamp, civil::DateTime>, Failure> { Ok(Either::Left(value.parse()?)) }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [ARCHIVES]
 
 pub(super) fn zip_fixture(version: Option<&str>, entries: &[(&str, &[u8])]) -> Result<Cursor<Vec<u8>>, Failure> {
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
@@ -35,7 +42,11 @@ pub(super) fn zip_fixture(version: Option<&str>, entries: &[(&str, &[u8])]) -> R
     Ok(writer.finish()?)
 }
 
-pub(super) fn markup_entry(topic: TypedUuid<Topic>) -> String { format!("{topic}/markup.bcf") }
+pub(super) fn viewpoint_fixture(topic: TypedUuid<Topic>, viewpoint: TypedUuid<Viewpoint>, title: &str, visualization: &str) -> Result<Cursor<Vec<u8>>, Failure> {
+    let file = format!("{viewpoint}.bcfv");
+    let markup = markup_fixture(topic, title, "2026-03-15T10:30:00Z", &format!(r#"<Viewpoints><ViewPoint Guid="{viewpoint}"><Viewpoint>{file}</Viewpoint></ViewPoint></Viewpoints>"#));
+    zip_fixture(Some("3.0"), &[(&markup_entry(topic), markup.as_bytes()), (&format!("{topic}/{file}"), visualization.as_bytes())])
+}
 
 pub(super) fn markup_fixture(topic: TypedUuid<Topic>, title: &str, created: &str, viewpoints: &str) -> String {
     format!(
@@ -43,12 +54,6 @@ pub(super) fn markup_fixture(topic: TypedUuid<Topic>, title: &str, created: &str
   <CreationDate>{created}</CreationDate><CreationAuthor>a@b.c</CreationAuthor>{viewpoints}
 </Topic></Markup>"#
     )
-}
-
-pub(super) fn viewpoint_fixture(topic: TypedUuid<Topic>, viewpoint: TypedUuid<Viewpoint>, title: &str, visualization: &str) -> Result<Cursor<Vec<u8>>, Failure> {
-    let file = format!("{viewpoint}.bcfv");
-    let markup = markup_fixture(topic, title, "2026-03-15T10:30:00Z", &format!(r#"<Viewpoints><ViewPoint Guid="{viewpoint}"><Viewpoint>{file}</Viewpoint></ViewPoint></Viewpoints>"#));
-    zip_fixture(Some("3.0"), &[(&markup_entry(topic), markup.as_bytes()), (&format!("{topic}/{file}"), visualization.as_bytes())])
 }
 
 pub(super) fn perspective_camera_xml(eye: [&str; 3], direction: [&str; 3], up: [&str; 3], aspect_ratio: Option<f64>) -> String {
@@ -61,14 +66,10 @@ pub(super) fn perspective_camera_xml(eye: [&str; 3], direction: [&str; 3], up: [
     )
 }
 
-pub(super) fn roundtrip(issues: &Issues) -> Result<Issues, Failure> { Ok(Issues::read(issues.write(Cursor::new(Vec::new()))?)?) }
+// --- [ISSUES]
 
-pub(super) fn minimal_camera() -> Result<Camera, Failure> {
-    Ok(Camera {
-        placement: Isometry3::translation(1.0, 2.0, 3.0),
-        projection: Projection::Perspective(FieldOfView::try_new(Angle::new::<degree>(60.0))?),
-        aspect_ratio: StrictlyPositiveFinite::new(16.0 / 9.0)?,
-    })
+pub(super) fn sample_issues(topic_id: TypedUuid<Topic>, topic: Topic) -> Result<Issues, Failure> {
+    Ok(Issues::new(Some(Project { id: Text::try_new("PRJ-01")?, name: Some(Text::try_new("Tower")?) }), EnumMap::default(), IndexMap::new(), IndexMap::from([(topic_id, topic)]))?)
 }
 
 pub(super) fn sample_topic(title: &str) -> Result<Topic, Failure> {
@@ -98,9 +99,9 @@ pub(super) fn sample_topic(title: &str) -> Result<Topic, Failure> {
     })
 }
 
-pub(super) fn sample_issues(topic_id: TypedUuid<Topic>, topic: Topic) -> Result<Issues, Failure> {
-    Ok(Issues::new(Some(Project { id: Text::try_new("PRJ-01")?, name: Some(Text::try_new("Tower")?) }), EnumMap::default(), IndexMap::new(), IndexMap::from([(topic_id, topic)]))?)
-}
+pub(super) fn doc_with(name: &str, content: &[u8]) -> Result<Document, Failure> { Ok(Document { filename: Text::try_new(name)?, description: None, content: content.into() }) }
+
+// --- [VISUALIZATIONS]
 
 pub(super) fn sample_viewpoint(camera: Camera) -> Result<Viewpoint, Failure> {
     Ok(Viewpoint { visualization: Some(sample_visualization(camera)), snapshot: Some(Image::try_from(Box::<[u8]>::from(PNG_1X1))?) })
@@ -108,6 +109,15 @@ pub(super) fn sample_viewpoint(camera: Camera) -> Result<Viewpoint, Failure> {
 
 pub(super) fn sample_visualization(camera: Camera) -> Visualization { Visualization { components: Components::default(), camera, lines: Vec::new(), clipping_planes: Vec::new(), bitmaps: Vec::new() } }
 
-pub(super) fn doc_with(name: &str, content: &[u8]) -> Result<Document, Failure> { Ok(Document { filename: Text::try_new(name)?, description: None, content: content.into() }) }
+pub(super) fn minimal_camera() -> Result<Camera, Failure> {
+    Ok(Camera {
+        placement: Isometry3::translation(1.0, 2.0, 3.0),
+        projection: Projection::Perspective(FieldOfView::try_new(Angle::new::<degree>(60.0))?),
+        aspect_ratio: StrictlyPositiveFinite::new(16.0 / 9.0)?,
+    })
+}
 
-pub(super) fn timestamp(value: &str) -> Result<Either<Timestamp, civil::DateTime>, Failure> { Ok(Either::Left(value.parse()?)) }
+pub(super) const JPEG_1X1: &[u8] = &[
+    0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x01, 0x00, 0x48, 0x00, 0x48, 0x00, 0x00, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11,
+    0x00, 0xFF, 0xD9,
+];

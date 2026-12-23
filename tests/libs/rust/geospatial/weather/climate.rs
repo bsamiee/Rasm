@@ -22,15 +22,37 @@ use uom::si::velocity::meter_per_second;
 use crate::errors::Failure;
 use crate::fixtures::{reading, station};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [FIXTURES]
+fn climate_day(date: civil::Date, [temperature, irradiance, humidity, speed]: [f64; 4]) -> Result<Hour, jiff::Error> {
+    Ok(Hour {
+        flags: Some(date.year().to_string()),
+        global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(irradiance)),
+        relative_humidity: Some(Ratio::new::<ratio>(humidity)),
+        wind_speed: Some(Velocity::new::<meter_per_second>(speed)),
+        ..reading(date, 0, 24, Some(temperature))?
+    })
+}
 
 fn series(readings: &[(i8, i8, i64, Option<f64>)]) -> Result<Hours, Failure> {
     station(40.0, readings.iter().map(|&(day, start, duration, temperature)| reading(civil::Date::new(2024, 1, day)?, start, duration, temperature)))
 }
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 // --- [SUMMARIES]
+
+#[test]
+fn integral_multiplies_intensity_by_seconds_of_coverage() -> Result<(), Failure> {
+    let records = [(1, 0, 1, Some(100.0)), (1, 1, 2, Some(250.0)), (1, 3, 1, None), (2, 0, 1, Some(80.0))].into_iter().map(|(day, start, duration, intensity)| -> Result<_, jiff::Error> {
+        Ok(Hour { global_irradiance: intensity.map(HeatFluxDensity::new::<watt_per_square_meter>), ..reading(civil::Date::new(2024, 1, day)?, start, duration, None)? })
+    });
+    let got = station(40.0, records)?.integral(|date, _| Some(date.day()), |record| record.global_irradiance)?;
+    assert_eq!(got.keys().copied().collect::<Vec<_>>(), vec![1, 2]);
+    assert_abs_diff_eq!(got[&1].value, 2_160_000.0, epsilon = 1.0e-8);
+    assert_abs_diff_eq!(got[&2].value, 288_000.0, epsilon = 1.0e-8);
+    Ok(())
+}
 
 #[rstest]
 #[case::weighted_mean(Statistic::Mean, 25.0)]
@@ -67,19 +89,18 @@ fn summary_rejects_nonfinite_values_returned_by_field_selector() -> Result<(), F
     Ok(())
 }
 
+// --- [DAILY_TEMPERATURES]
+
 #[test]
-fn integral_multiplies_intensity_by_seconds_of_coverage() -> Result<(), Failure> {
-    let records = [(1, 0, 1, Some(100.0)), (1, 1, 2, Some(250.0)), (1, 3, 1, None), (2, 0, 1, Some(80.0))].into_iter().map(|(day, start, duration, intensity)| -> Result<_, jiff::Error> {
-        Ok(Hour { global_irradiance: intensity.map(HeatFluxDensity::new::<watt_per_square_meter>), ..reading(civil::Date::new(2024, 1, day)?, start, duration, None)? })
-    });
-    let got = station(40.0, records)?.integral(|date, _| Some(date.day()), |record| record.global_irradiance)?;
-    assert_eq!(got.keys().copied().collect::<Vec<_>>(), vec![1, 2]);
-    assert_abs_diff_eq!(got[&1].value, 2_160_000.0, epsilon = 1.0e-8);
-    assert_abs_diff_eq!(got[&2].value, 288_000.0, epsilon = 1.0e-8);
+fn daily_aggregation_refuses_missing_temperature_in_included_days() -> Result<(), Failure> {
+    let hours = series(&[(1, 0, 1, Some(10.0)), (1, 1, 3, None), (2, 0, 1, None)])?;
+    let expected = [Refusal::Hour { index: 1, defect: HourDefect::Incomplete }, Refusal::Hour { index: 2, defect: HourDefect::Incomplete }];
+    let degree_days_result = hours.degree_days(Some, ThermodynamicTemperature::new::<degree_celsius>(20.0), DegreeDays::Heating, DegreeDayMethod::Integration);
+    let running_mean_result = hours.running_mean(NonZero::<usize>::MIN, RunningMeanOutdoorTemperatureOptions::default());
+    assert_matches!(degree_days_result, Err(WeatherError::Refused { refusals }) if refusals.as_ref() == &expected);
+    assert_matches!(running_mean_result, Err(WeatherError::Refused { refusals }) if refusals.as_ref() == &expected);
     Ok(())
 }
-
-// --- [DEGREE_DAYS]
 
 #[rstest]
 #[case::heating_mean(DegreeDays::Heating, DegreeDayMethod::MeanTemperature, 0.0)]
@@ -91,6 +112,14 @@ fn degree_days_distinguish_daily_mean_from_hourly_excess(#[case] kind: DegreeDay
     let got = hours.degree_days(|date| (date.day() == 1).then_some(date.day()), ThermodynamicTemperature::new::<degree_celsius>(20.0), kind, method)?;
     assert_eq!(got.keys().copied().collect::<Vec<_>>(), vec![1]);
     assert_abs_diff_eq!(got[&1].value, degree_hours * 3600.0, epsilon = 1.0e-7);
+    Ok(())
+}
+
+#[test]
+fn degree_days_refuse_nonfinite_base() -> Result<(), Failure> {
+    let hours = series(&[])?;
+    let got = hours.degree_days(Some, ThermodynamicTemperature::new::<degree_celsius>(f64::INFINITY), DegreeDays::Heating, DegreeDayMethod::MeanTemperature);
+    assert_matches!(got, Err(WeatherError::Refused { refusals }) if matches!(refusals.as_ref(), [Refusal::Base(base)] if base.value.is_infinite()));
     Ok(())
 }
 
@@ -110,27 +139,6 @@ fn signed_difference_of_degree_hours_is_integrated_deviation_from_base(
     prop_assert!((hourly_difference - expected).abs() < 1.0e-7, "integrated degree-hour difference {} vs {}", hourly_difference, expected);
     Ok(())
 }
-
-#[test]
-fn daily_aggregation_refuses_missing_temperature_in_included_days() -> Result<(), Failure> {
-    let hours = series(&[(1, 0, 1, Some(10.0)), (1, 1, 3, None), (2, 0, 1, None)])?;
-    let expected = [Refusal::Hour { index: 1, defect: HourDefect::Incomplete }, Refusal::Hour { index: 2, defect: HourDefect::Incomplete }];
-    let degree_days_result = hours.degree_days(Some, ThermodynamicTemperature::new::<degree_celsius>(20.0), DegreeDays::Heating, DegreeDayMethod::Integration);
-    let running_mean_result = hours.running_mean(NonZero::<usize>::MIN, RunningMeanOutdoorTemperatureOptions::default());
-    assert_matches!(degree_days_result, Err(WeatherError::Refused { refusals }) if refusals.as_ref() == &expected);
-    assert_matches!(running_mean_result, Err(WeatherError::Refused { refusals }) if refusals.as_ref() == &expected);
-    Ok(())
-}
-
-#[test]
-fn degree_days_refuse_nonfinite_base() -> Result<(), Failure> {
-    let hours = series(&[])?;
-    let got = hours.degree_days(Some, ThermodynamicTemperature::new::<degree_celsius>(f64::INFINITY), DegreeDays::Heating, DegreeDayMethod::MeanTemperature);
-    assert_matches!(got, Err(WeatherError::Refused { refusals }) if matches!(refusals.as_ref(), [Refusal::Base(base)] if base.value.is_infinite()));
-    Ok(())
-}
-
-// --- [RUNNING_MEAN]
 
 #[rstest]
 #[case::latest_only(0.0, 22.0)]
@@ -166,17 +174,7 @@ fn running_mean_refuses_invalid_decay(#[case] alpha: f64) -> Result<(), Failure>
     Ok(())
 }
 
-// --- [TYPICAL]
-
-fn climate_day(date: civil::Date, [temperature, irradiance, humidity, speed]: [f64; 4]) -> Result<Hour, jiff::Error> {
-    Ok(Hour {
-        flags: Some(date.year().to_string()),
-        global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(irradiance)),
-        relative_humidity: Some(Ratio::new::<ratio>(humidity)),
-        wind_speed: Some(Velocity::new::<meter_per_second>(speed)),
-        ..reading(date, 0, 24, Some(temperature))?
-    })
-}
+// --- [TYPICAL_YEARS]
 
 #[test]
 fn typical_year_applies_fs_ranking_before_secondary_wind_selection() -> Result<(), Failure> {
@@ -255,7 +253,7 @@ fn typical_year_reports_every_missing_month() -> Result<(), Failure> {
     Ok(())
 }
 
-// --- [WIND_ROSE]
+// --- [WIND_ROSES]
 
 #[test]
 fn rose_bins_duration_at_speed_and_direction_boundaries() -> Result<(), Failure> {
@@ -294,7 +292,7 @@ fn rose_refuses_invalid_speed_edges(#[case] edges: &[f64]) -> Result<(), Failure
     Ok(())
 }
 
-// --- [WIND_PROFILE]
+// --- [WIND_PROFILES]
 
 #[rstest]
 #[case::country(Terrain::Country, 7.285_169_306_370_281)]

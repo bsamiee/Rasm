@@ -18,6 +18,8 @@ use crate::issues::Document;
 use crate::markup::{DOCUMENT_REFERENCE, DOCUMENT_REFERENCES, FILE, TOPIC};
 use crate::{BcfError, Text};
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Default)]
 pub(crate) struct Upgrade {
     documents: RefCell<IndexMap<TypedUuid<Document>, Document>>,
@@ -65,6 +67,7 @@ pub(super) fn convert(xot: &mut Xot, root: Node, entry: &Utf8UnixPath) -> Result
         (&["Components"], "ViewSetupHints", "ViewSetupHints", &["Visibility"]),
         (&["Components", "Coloring", "Color"], "Component", "Component", &["Components"]),
     ];
+
     let default_visibility = xot.add_name(DEFAULT_VISIBILITY);
     let group = |tree: &mut Xot, parent, child, renamed, ancestors: &[&str]| {
         let moved = NEVec::try_from_vec(named(tree, parent, child).collect());
@@ -77,6 +80,7 @@ pub(super) fn convert(xot: &mut Xot, root: Node, entry: &Utf8UnixPath) -> Result
             moved.into_iter().try_for_each(|node| tree.append(holder, node))
         })
     };
+
     UPGRADES
         .iter()
         .try_for_each(|&(parents, child, renamed, ancestors)| {

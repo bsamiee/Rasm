@@ -13,15 +13,7 @@ use fs_err::PathExt as _;
 use fs_err::tokio::read_to_string;
 use tokio::task;
 
-// --- [MACROS] --------------------------------------------------------------------------
-
-macro_rules! both {
-    ($path:expr) => {
-        fs_err::read($path).and_then(|_| fs_err::read($path))
-    };
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Memory<T> {
     bytes: io::Cursor<Vec<u8>>,
@@ -34,11 +26,49 @@ impl<T> io::Read for Memory<T> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-async fn slept() { thread::sleep(Duration::ZERO); } //~ blocking_call_in_async
+macro_rules! both {
+    ($path:expr) => {
+        fs_err::read($path).and_then(|_| fs_err::read($path))
+    };
+}
 
 fn called<F: FnOnce() + 'static>(call: F) { call(); }
 
+// --- [THREADS_AND_CALLBACKS]
+
+async fn slept() { thread::sleep(Duration::ZERO); } //~ blocking_call_in_async
+
 async fn inline_callback() { called(|| thread::sleep(Duration::ZERO)); }
+
+async fn scoped() {
+    //~v blocking_call_in_async
+    thread::scope(|scope| {
+        scope.spawn(|| thread::sleep(Duration::ZERO));
+    });
+}
+
+async fn rayon_offloaded() { rayon::spawn(|| thread::sleep(Duration::ZERO)); }
+
+async fn deferred_callback() -> impl FnOnce() { || thread::sleep(Duration::ZERO) }
+
+async fn parallel_callback() {
+    use rayon::prelude::*;
+
+    [0_u8].par_iter().for_each(|_| thread::sleep(Duration::ZERO));
+}
+
+async fn blocked_frame() {
+    //~v blocking_call_in_async
+    futures::executor::block_on(async {
+        let state = std::rc::Rc::new(());
+        core::future::pending::<()>().await;
+        black_box(state);
+    });
+}
+
+fn spawned_frame() -> task::JoinHandle<()> { task::spawn(blocked_frame()) }
+
+// --- [FILES]
 
 async fn module_function(path: &Path) -> io::Result<String> { fs_err::read_to_string(path) } //~ blocking_call_in_async
 
@@ -58,14 +88,19 @@ async fn doubled(path: &Path) -> io::Result<Vec<u8>> { both!(path) } //~ blockin
 
 async fn offloaded(path: PathBuf) -> io::Result<String> { task::spawn_blocking(move || fs_err::read_to_string(path)).await? }
 
-async fn scoped() {
-    //~v blocking_call_in_async
-    thread::scope(|scope| {
-        scope.spawn(|| thread::sleep(Duration::ZERO));
-    });
-}
-
 async fn awaited(path: &Path) -> io::Result<String> { read_to_string(path).await }
+
+async fn qualified_read(file: &mut File) -> io::Result<usize> { File::read(file, &mut [0; 1]) } //~ blocking_call_in_async
+
+async fn buffered_lines(reader: BufReader<File>) -> io::Lines<BufReader<File>> { reader.lines() }
+
+async fn capabilities(file: &File) -> bool { file.is_read_vectored() }
+
+async fn copied_to_file(mut reader: &[u8], writer: &mut File) -> io::Result<u64> { io::copy(&mut reader, writer) } //~ blocking_call_in_async
+
+fn size(path: &Path) -> io::Result<u64> { Ok(fs_err::metadata(path)?.len()) }
+
+// --- [MEMORY]
 
 async fn in_memory() -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
@@ -75,57 +110,30 @@ async fn in_memory() -> io::Result<Vec<u8>> {
 
 async fn copied_in_memory(mut reader: &[u8], mut writer: &mut [u8]) -> io::Result<(String, u64)> { Ok((io::read_to_string(reader)?, io::copy(&mut reader, &mut writer)?)) }
 
-async fn copied_to_file(mut reader: &[u8], writer: &mut File) -> io::Result<u64> { io::copy(&mut reader, writer) } //~ blocking_call_in_async
+async fn metadata_file(memory: &mut Memory<File>) -> io::Result<usize> { memory.read(&mut [0; 1]) }
+
+// --- [CHANNELS]
+
+async fn drained(received: std::sync::mpsc::Receiver<u8>) -> usize { received.iter().count() } //~ blocking_call_in_async
+
+async fn polled(received: &std::sync::mpsc::Receiver<u8>) -> (usize, usize) { (received.try_iter().count(), received.iter().take(0).count()) }
+
+async fn prepared(received: &std::sync::mpsc::Receiver<u8>) -> std::sync::mpsc::Iter<'_, u8> { received.iter() }
+
+async fn timed_received(received: &std::sync::mpsc::Receiver<u8>) -> Result<u8, std::sync::mpsc::RecvTimeoutError> { received.recv_timeout(Duration::from_secs(1)) } //~ blocking_call_in_async
+
+// --- [NETWORK]
 
 async fn addresses(host: (&str, u16), fixed: std::net::SocketAddr) -> io::Result<usize> {
     let remote = host.to_socket_addrs()?; //~ blocking_call_in_async
     Ok(remote.count().strict_add(fixed.to_socket_addrs()?.count()))
 }
 
-fn size(path: &Path) -> io::Result<u64> { Ok(fs_err::metadata(path)?.len()) }
-
-async fn drained(received: std::sync::mpsc::Receiver<u8>) -> usize { received.iter().count() } //~ blocking_call_in_async
-
-async fn polled(received: &std::sync::mpsc::Receiver<u8>) -> (usize, usize) { (received.try_iter().count(), received.iter().take(0).count()) }
-
 async fn served(listener: std::net::TcpListener) -> usize { listener.incoming().take(1).count() } //~ blocking_call_in_async
-
-async fn qualified_read(file: &mut File) -> io::Result<usize> { File::read(file, &mut [0; 1]) } //~ blocking_call_in_async
-
-async fn rayon_offloaded() { rayon::spawn(|| thread::sleep(Duration::ZERO)); }
-
-async fn metadata_file(memory: &mut Memory<File>) -> io::Result<usize> { memory.read(&mut [0; 1]) }
-
-async fn prepared(received: &std::sync::mpsc::Receiver<u8>) -> std::sync::mpsc::Iter<'_, u8> { received.iter() }
-
-async fn buffered_lines(reader: BufReader<File>) -> io::Lines<BufReader<File>> { reader.lines() }
-
-async fn capabilities(file: &File) -> bool { file.is_read_vectored() }
-
-async fn timed_received(received: &std::sync::mpsc::Receiver<u8>) -> Result<u8, std::sync::mpsc::RecvTimeoutError> { received.recv_timeout(Duration::from_secs(1)) } //~ blocking_call_in_async
 
 async fn timed_connect(address: &std::net::SocketAddr) -> io::Result<std::net::TcpStream> { std::net::TcpStream::connect_timeout(address, Duration::from_secs(1)) } //~ blocking_call_in_async
 
-async fn deferred_callback() -> impl FnOnce() { || thread::sleep(Duration::ZERO) }
-
-async fn blocked_frame() {
-    //~v blocking_call_in_async
-    futures::executor::block_on(async {
-        let state = std::rc::Rc::new(());
-        core::future::pending::<()>().await;
-        black_box(state);
-    });
-}
-
-fn spawned_frame() -> task::JoinHandle<()> { task::spawn(blocked_frame()) }
-
-async fn parallel_callback() {
-    use rayon::prelude::*;
-
-    [0_u8].par_iter().for_each(|_| thread::sleep(Duration::ZERO));
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 #[tokio::main]
 async fn main() {

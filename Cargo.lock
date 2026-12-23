@@ -1882,7 +1882,7 @@ dependencies = [
 [[package]]
 name = "clippy_utils"
 version = "0.1.102"
-source = "git+https://github.com/rust-lang/rust-clippy?rev=2dd71153b54873bce06a89b65653f346fb528d13#2dd71153b54873bce06a89b65653f346fb528d13"
+source = "git+https://github.com/rust-lang/rust-clippy?rev=d1368e7c01761e5e737124ac3724b2d6f86bd04d#d1368e7c01761e5e737124ac3724b2d6f86bd04d"
 dependencies = [
  "arrayvec",
  "itertools 0.15.0",

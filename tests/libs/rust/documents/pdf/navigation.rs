@@ -12,7 +12,7 @@ use rstest::rstest;
 use crate::errors::Failure;
 use crate::fixtures::{base_options, filled_layer, simple_page};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::alpha_upper_first(PageLabelStyle::AlphaUpper, 1, None, 0, Some("A"))]

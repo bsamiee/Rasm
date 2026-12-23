@@ -17,6 +17,23 @@ use crate::{Failure, composed, described, layer, links, node, object, objects, p
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#[track_caller]
+fn point_cloud(model: &Model) -> Result<Arc<Points>, Failure> {
+    match single_instance(model, None)?.shape {
+        Shape::Points(points) => Ok(points),
+        Shape::Mesh(_) | Shape::Curve(_) => Err(Location::caller().into()),
+    }
+}
+
+#[track_caller]
+fn single_instance(model: &Model, scope: Option<&[Path]>) -> Result<Instance, Failure> {
+    let caller = Location::caller();
+    let [instance]: [Instance; 1] = instances(model, scope, TriMeshFlags::empty())?.try_into().map_err(|_| Failure::Missing(caller))?;
+    Ok(instance)
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 fn geometry_model(id: &str, base64: DataType, pcd: DataType, nodes: Vec<Node>) -> Result<Model, Failure> {
     let object_types = objects(["usd::xformop", "usd::usdgeom::mesh", "usd::usdgeom::basiscurves", "usd::usdgeom::visibility", "points::array", "gltf::material"]);
     let positions = described(base64);
@@ -31,20 +48,9 @@ fn geometry_model(id: &str, base64: DataType, pcd: DataType, nodes: Vec<Node>) -
     composed(layer(id, definitions, nodes))
 }
 
-#[track_caller]
-fn single_instance(model: &Model, scope: Option<&[Path]>) -> Result<Instance, Failure> {
-    let caller = Location::caller();
-    let [instance]: [Instance; 1] = instances(model, scope, TriMeshFlags::empty())?.try_into().map_err(|_| Failure::Missing(caller))?;
-    Ok(instance)
-}
+// --- [TESTS] ---------------------------------------------------------------------------
 
-#[track_caller]
-fn point_cloud(model: &Model) -> Result<Arc<Points>, Failure> {
-    match single_instance(model, None)?.shape {
-        Shape::Points(points) => Ok(points),
-        Shape::Mesh(_) | Shape::Curve(_) => Err(Location::caller().into()),
-    }
-}
+// --- [ENCODINGS]
 
 #[test]
 fn usd_row_vector_transform_mesh_and_curve_are_encoded_in_wire_coordinates() -> Result<(), Failure> {
@@ -111,43 +117,7 @@ fn pcd_decodes_pcl_packed_float_rgb_and_coordinates(#[case] encoding: pcd_rs::Da
     Ok(())
 }
 
-#[rstest]
-#[case::singular("usd::xformop", json!({"transform": [[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]]}), Fault::Singular)]
-#[case::partial_face("usd::usdgeom::mesh", json!({"points": [[0,0,0]], "faceVertexIndices": [0]}), Fault::Partial { count: 1 })]
-#[case::out_of_range_face("usd::usdgeom::mesh", json!({"points": [[0,0,0]], "faceVertexIndices": [0,1,0]}), Fault::Face { index: 1, points: 1 })]
-#[case::curve_counts("usd::usdgeom::basiscurves", json!({"points": [[0,0,0], [1,0,0]], "curveVertexCounts": [3]}), Fault::Counts { points: 2 })]
-#[case::point_color_count("points::array", json!({"positions": [[0,0,0]], "colors": []}), Fault::Colors { colors: 0, points: 1 })]
-#[case::point_color_range("points::array", json!({"positions": [[0,0,0]], "colors": [[1,2,0]]}), Fault::Range { value: 2.0 })]
-#[case::partial_blob("points::base64", json!({"positions": "AQ=="}), Fault::Partial { count: 1 })]
-fn invalid_geometry_reports_the_exact_node_attribute_and_fault(#[case] id: &str, #[case] value: serde_json::Value, #[case] want: Fault) -> Result<(), Failure> {
-    let subject = path("Bad")?;
-    let invalid = node(subject.clone(), [(id, value)]);
-    let model = geometry_model("invalid", DataType::Blob, DataType::Blob, vec![invalid])?;
-    let got = instances(&model, None, TriMeshFlags::empty());
-    assert_matches!(got, Err(errors) if matches!(errors.first(), IfcError::Attribute { node: location, attribute, reason } if *location == subject && &**attribute == id && *reason == want));
-    Ok(())
-}
-
-#[rstest]
-#[case::opacity_on_child("bsi::ifc::presentation::diffuseColor", json!([1.0, 0.0, 0.0]), "bsi::ifc::presentation::opacity", json!(0.4))]
-#[case::opacity_on_parent("bsi::ifc::presentation::opacity", json!(0.4), "bsi::ifc::presentation::diffuseColor", json!([1.0, 0.0, 0.0]))]
-fn opacity_and_diffuse_color_inherit_independently(
-    #[case] parent_id: &str,
-    #[case] parent_value: serde_json::Value,
-    #[case] child_id: &str,
-    #[case] child_value: serde_json::Value,
-) -> Result<(), Failure> {
-    let parent = Node { children: links([("child", "Child")])?, ..node(path("Parent")?, [(parent_id, parent_value)]) };
-    let mesh = json!({ "points": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], "faceVertexIndices": [0, 1, 2] });
-    let child = node(path("Child")?, [(child_id, child_value), ("usd::usdgeom::mesh", mesh)]);
-    let model = geometry_model("op", DataType::Blob, DataType::Blob, vec![parent, child])?;
-    let instance = single_instance(&model, None)?;
-    assert_eq!(instance.path, path("Parent/child")?);
-    let col = instance.placement.color.ok_or(Location::caller())?;
-    assert_abs_diff_eq!(col.components[0], 1.0, epsilon = 1.0e-6);
-    assert_abs_diff_eq!(col.components[3], 0.4, epsilon = 1.0e-6);
-    Ok(())
-}
+// --- [INHERITANCE]
 
 #[test]
 fn geometry_instances_inherit_parent_placement_visibility_and_gltf_material_under_scope() -> Result<(), Failure> {
@@ -173,5 +143,45 @@ fn geometry_instances_inherit_parent_placement_visibility_and_gltf_material_unde
     assert_eq!((material.alpha_mode, material.double_sided), (Some(rasm_ifc::geometry::AlphaMode::Blend), Some(true)));
     let pbr = material.pbr_metallic_roughness.as_ref().ok_or(Location::caller())?;
     assert_eq!((pbr.base_color_factor, pbr.metallic_factor, pbr.roughness_factor), (Some([0.2, 0.4, 0.6, 1.0]), Some(0.75), Some(0.25)));
+    Ok(())
+}
+
+#[rstest]
+#[case::opacity_on_child("bsi::ifc::presentation::diffuseColor", json!([1.0, 0.0, 0.0]), "bsi::ifc::presentation::opacity", json!(0.4))]
+#[case::opacity_on_parent("bsi::ifc::presentation::opacity", json!(0.4), "bsi::ifc::presentation::diffuseColor", json!([1.0, 0.0, 0.0]))]
+fn opacity_and_diffuse_color_inherit_independently(
+    #[case] parent_id: &str,
+    #[case] parent_value: serde_json::Value,
+    #[case] child_id: &str,
+    #[case] child_value: serde_json::Value,
+) -> Result<(), Failure> {
+    let parent = Node { children: links([("child", "Child")])?, ..node(path("Parent")?, [(parent_id, parent_value)]) };
+    let mesh = json!({ "points": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], "faceVertexIndices": [0, 1, 2] });
+    let child = node(path("Child")?, [(child_id, child_value), ("usd::usdgeom::mesh", mesh)]);
+    let model = geometry_model("op", DataType::Blob, DataType::Blob, vec![parent, child])?;
+    let instance = single_instance(&model, None)?;
+    assert_eq!(instance.path, path("Parent/child")?);
+    let col = instance.placement.color.ok_or(Location::caller())?;
+    assert_abs_diff_eq!(col.components[0], 1.0, epsilon = 1.0e-6);
+    assert_abs_diff_eq!(col.components[3], 0.4, epsilon = 1.0e-6);
+    Ok(())
+}
+
+// --- [DIAGNOSTICS]
+
+#[rstest]
+#[case::singular("usd::xformop", json!({"transform": [[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]]}), Fault::Singular)]
+#[case::partial_face("usd::usdgeom::mesh", json!({"points": [[0,0,0]], "faceVertexIndices": [0]}), Fault::Partial { count: 1 })]
+#[case::out_of_range_face("usd::usdgeom::mesh", json!({"points": [[0,0,0]], "faceVertexIndices": [0,1,0]}), Fault::Face { index: 1, points: 1 })]
+#[case::curve_counts("usd::usdgeom::basiscurves", json!({"points": [[0,0,0], [1,0,0]], "curveVertexCounts": [3]}), Fault::Counts { points: 2 })]
+#[case::point_color_count("points::array", json!({"positions": [[0,0,0]], "colors": []}), Fault::Colors { colors: 0, points: 1 })]
+#[case::point_color_range("points::array", json!({"positions": [[0,0,0]], "colors": [[1,2,0]]}), Fault::Range { value: 2.0 })]
+#[case::partial_blob("points::base64", json!({"positions": "AQ=="}), Fault::Partial { count: 1 })]
+fn invalid_geometry_reports_the_exact_node_attribute_and_fault(#[case] id: &str, #[case] value: serde_json::Value, #[case] want: Fault) -> Result<(), Failure> {
+    let subject = path("Bad")?;
+    let invalid = node(subject.clone(), [(id, value)]);
+    let model = geometry_model("invalid", DataType::Blob, DataType::Blob, vec![invalid])?;
+    let got = instances(&model, None, TriMeshFlags::empty());
+    assert_matches!(got, Err(errors) if matches!(errors.first(), IfcError::Attribute { node: location, attribute, reason } if *location == subject && &**attribute == id && *reason == want));
     Ok(())
 }

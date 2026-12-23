@@ -35,7 +35,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let call = matching_root_macro_call(cx, expr.span, sym::format_macro).filter(|call| parent != call.expn && !expanded_externally(cx, call.span))?;
             let value = displayed(cx, &self.format_args, expr, &call)?;
             let held = cx.typeck_results().expr_ty(value).peel_refs();
-            (!held.is_str() && !held.is_lang_item(cx, LangItem::String)).then_some(())?;
+            (!held.is_str() && !held.is_lang_item(cx.tcx, LangItem::String)).then_some(())?;
             let borrowed = get_parent_expr(cx, value)?;
             let shadowed = held
                 .opt_def_id()

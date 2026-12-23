@@ -28,13 +28,15 @@ pub enum Baseline {
     Bottom,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[nutype::nutype(const_fn, validate(finite, greater_or_equal = 1.0, less_or_equal = 1000.0), derive(Debug, Clone, Copy, PartialEq, PartialOrd))]
 pub struct FontWeight(f32);
 
 impl FontWeight {
     pub const NORMAL: Self = Self::try_new(parlance::FontWeight::NORMAL.value()).ok().unwrap();
+}
+
+impl From<FontWeight> for parlance::FontWeight {
+    fn from(value: FontWeight) -> Self { Self::new(value.into_inner()) }
 }
 
 #[nutype::nutype(validate(predicate = |slant: &Angle| (-Angle::HALF_TURN / 2.0..=Angle::HALF_TURN / 2.0).contains(slant)), derive(Debug, Clone, Copy, PartialEq, PartialOrd))]
@@ -57,8 +59,12 @@ impl From<FontStyle> for parlance::FontStyle {
     }
 }
 
-impl From<FontWeight> for parlance::FontWeight {
-    fn from(value: FontWeight) -> Self { Self::new(value.into_inner()) }
+#[derive(Debug, Clone, PartialEq)]
+pub struct Span {
+    pub range: Range<usize>,
+    pub weight: Option<FontWeight> = None,
+    pub style: Option<FontStyle> = None,
+    pub features: Vec<FontFeature> = Vec::new(),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -67,24 +73,20 @@ pub struct Text {
     pub family: FontFamily<'static>,
     pub size: StrictlyPositiveFinite,
     pub placement: Placement,
+
     pub weight: FontWeight = FontWeight::NORMAL,
     pub width: tf32::StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::NORMAL.ratio()),
     pub style: FontStyle = FontStyle::Normal,
+
     pub anchor: Anchor = Anchor::Start,
     pub baseline: Baseline = Baseline::Alphabetic,
     pub max_advance: Option<PositiveFinite> = None,
     pub line_height: Option<PositiveFinite> = None,
+
     pub features: Vec<FontFeature> = Vec::new(),
     pub spans: Vec<Span> = Vec::new(),
-    pub target: Target = Target::Model,
-}
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Span {
-    pub range: Range<usize>,
-    pub weight: Option<FontWeight> = None,
-    pub style: Option<FontStyle> = None,
-    pub features: Vec<FontFeature> = Vec::new(),
+    pub target: Target = Target::Model,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -101,8 +103,10 @@ pub struct GlyphRun {
     pub family: Arc<str>,
     pub size: StrictlyPositiveFinite,
     pub variations: Arc<[FontVariation]>,
+
     pub glyphs: Vec<Glyph>,
     pub text: Arc<str>,
+
     pub placement: Placement,
     pub target: Target,
 }

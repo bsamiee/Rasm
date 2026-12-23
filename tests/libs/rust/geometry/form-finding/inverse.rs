@@ -17,41 +17,7 @@ use typed_floats::as_const;
 use crate::errors::Failure;
 use crate::fixtures::{nodal_residuals, star_network};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const LBFGS: Settings<'static> = Settings {
-    optimizer: Optimizer {
-        algorithm: Algorithm::Lbfgs,
-        maxeval: BoundedU32::const_new::<400>(),
-        ftol_abs: Some(as_const!(StrictlyPositiveFinite, 1.0e-14)),
-        xtol_rel: Some(as_const!(StrictlyPositiveFinite, 1.0e-12)),
-        ..
-    },
-    seed: 7,
-    ..
-};
-const TENT_SUPPORTS: [Point3<f64>; 4] = [Point3::new(-1.0, -1.0, 0.0), Point3::new(1.0, -1.0, 0.0), Point3::new(1.0, 1.0, 0.0), Point3::new(-1.0, 1.0, 0.0)];
-const TENT_LOAD: Vector3<f64> = Vector3::new(0.4, -0.2, -3.0);
-const UNIFORM_TENT_CENTER: Point3<f64> = Point3::new(0.05, -0.025, -0.375);
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Group {
-    Left,
-    Right,
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn reference_geometry<T>(densities: Vector2<T>) -> (Point3<T>, [T; 4], [T; 4])
-where T: DualNum<Primitive = f64> + RealField + Copy {
-    let weights = [densities.x, densities.y, densities.y, densities.x];
-    let supports = TENT_SUPPORTS.map(|support| support.map(T::from));
-    let weighted_supports = iter::zip(supports, weights).map(|(support, weight)| support.coords * weight).sum::<Vector3<T>>();
-    let center = Point3::from((weighted_supports + TENT_LOAD.map(T::from)) / weights.into_iter().sum::<T>());
-    let lengths = supports.map(|support| (center - support).norm());
-    let forces = core::array::from_fn(|edge| weights[edge] * lengths[edge]);
-    (center, lengths, forces)
-}
 
 fn reference_cost<T>(densities: Vector2<T>, goals: &[Goal]) -> T
 where T: DualNum<Primitive = f64> + RealField + Copy {
@@ -73,11 +39,48 @@ where T: DualNum<Primitive = f64> + RealField + Copy {
         .sum()
 }
 
+fn reference_geometry<T>(densities: Vector2<T>) -> (Point3<T>, [T; 4], [T; 4])
+where T: DualNum<Primitive = f64> + RealField + Copy {
+    let weights = [densities.x, densities.y, densities.y, densities.x];
+    let supports = TENT_SUPPORTS.map(|support| support.map(T::from));
+    let weighted_supports = iter::zip(supports, weights).map(|(support, weight)| support.coords * weight).sum::<Vector3<T>>();
+    let center = Point3::from((weighted_supports + TENT_LOAD.map(T::from)) / weights.into_iter().sum::<T>());
+    let lengths = supports.map(|support| (center - support).norm());
+    let forces = core::array::from_fn(|edge| weights[edge] * lengths[edge]);
+    (center, lengths, forces)
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const LBFGS: Settings<'static> = Settings {
+    optimizer: Optimizer {
+        algorithm: Algorithm::Lbfgs,
+        maxeval: BoundedU32::const_new::<400>(),
+        ftol_abs: Some(as_const!(StrictlyPositiveFinite, 1.0e-14)),
+        xtol_rel: Some(as_const!(StrictlyPositiveFinite, 1.0e-12)),
+        ..
+    },
+    seed: 7,
+    ..
+};
+
+const TENT_LOAD: Vector3<f64> = Vector3::new(0.4, -0.2, -3.0);
+const TENT_SUPPORTS: [Point3<f64>; 4] = [Point3::new(-1.0, -1.0, 0.0), Point3::new(1.0, -1.0, 0.0), Point3::new(1.0, 1.0, 0.0), Point3::new(-1.0, 1.0, 0.0)];
+const UNIFORM_TENT_CENTER: Point3<f64> = Point3::new(0.05, -0.025, -0.375);
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Group {
+    Left,
+    Right,
+}
+
 fn inclined_plane(center: Point3<f64>, offset: f64) -> Isometry3<f64> {
     let rotation = UnitQuaternion::from_axis_angle(&Vector3::y_axis(), 0.4);
     let translation = center.coords + rotation * Vector3::z() * offset;
     Isometry3::from_parts(translation.into(), rotation)
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::position(|offset| Measure::Position { node: TENT_SUPPORTS.len(), target: UNIFORM_TENT_CENTER + Vector3::new(1.0, 0.5, 2.0) * offset }, 0.315)]
@@ -118,6 +121,7 @@ fn grouped_adjoint_recovers_two_independent_densities_from_mixed_measures() -> R
     let bounds = Bounds::try_new(RangeInclusive { start: 0.5, last: 8.0 })?;
     let space = nebtm! {Group::Left => bounds, Group::Right => bounds};
     let groups = [Group::Left, Group::Right, Group::Right, Group::Left];
+
     let [optimum] = Failure::start_outcomes(optima(&network, &goals, &space, &groups, matrix![1.5; 4.5].as_view(), &LBFGS)?)?;
     let optimum = optimum?;
     let densities = Vector2::new(optimum.solution.point[0], optimum.solution.point[1]);
@@ -126,10 +130,12 @@ fn grouped_adjoint_recovers_two_independent_densities_from_mixed_measures() -> R
     assert_abs_diff_eq!(optimum.form.positions[TENT_SUPPORTS.len()].coords.as_slice(), center.coords.as_slice(), epsilon = 1.0e-6);
     assert_abs_diff_eq!(optimum.form.lengths.as_slice(), lengths.as_slice(), epsilon = 1.0e-6);
     assert_abs_diff_eq!(optimum.form.forces.as_slice(), forces.as_slice(), epsilon = 1.0e-6);
+
     let (cost, slopes, curvature) = hessian(|at| reference_cost(at, &goals), &densities);
     assert_abs_diff_eq!(cost, optimum.solution.objective, epsilon = 1.0e-12);
     assert_abs_diff_eq!(slopes.as_slice(), [0.0; 2].as_slice(), epsilon = 1.0e-7);
     assert_matches!(curvature.cholesky(), Some(_));
+
     let residuals = nodal_residuals(&network, &optimum.form);
     assert_abs_diff_eq!(residuals.column(TENT_SUPPORTS.len()).norm(), 0.0, epsilon = 1.0e-10);
     residuals.column_iter().zip(&optimum.form.reactions).for_each(|(expected, actual)| {

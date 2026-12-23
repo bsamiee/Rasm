@@ -46,9 +46,13 @@ use crate::{ObservabilityError, metrics};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-pub trait MakeWriter = for<'writer> fmt::MakeWriter<'writer> + Clone + Send + Sync + 'static;
+// --- [ALIASES]
 
 pub trait Layer = layer::Layer<Layered<reload::Layer<EnvFilter, Registry>, Registry>> + Send + Sync + 'static;
+
+pub trait MakeWriter = for<'writer> fmt::MakeWriter<'writer> + Clone + Send + Sync + 'static;
+
+// --- [ARGUMENT_PARSING]
 
 #[derive(Clone, Copy, Debug)]
 pub enum Variable {
@@ -58,19 +62,36 @@ pub enum Variable {
 
 impl clap::builder::ArgExt for Variable {}
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
-enum Target {
-    #[default]
-    File,
-    Stderr,
+#[derive(Clone, Debug)]
+pub struct Refusal {
+    setting: Option<Box<str>>,
+    error: Arc<clap::Error>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-#[value(rename_all = "lowercase")]
-enum Exporter {
-    None,
-    Otlp,
+#[derive(Clone, Debug)]
+pub struct Lenient<P>(pub P);
+
+impl<P> TypedValueParser for Lenient<P>
+where P: TypedValueParser
+{
+    type Value = Result<Option<P::Value>, Refusal>;
+
+    fn parse_ref(&self, cmd: &Command, arg: Option<&Arg>, value: &OsStr) -> Result<Self::Value, clap::Error> { self.parse_ref_(cmd, arg, value, ValueSource::CommandLine) }
+
+    fn parse_ref_(&self, cmd: &Command, arg: Option<&Arg>, value: &OsStr, source: ValueSource) -> Result<Self::Value, clap::Error> {
+        Ok((!value.is_empty()).then(|| self.0.parse_ref_(cmd, arg, value, source)).transpose().map_err(|error| Refusal {
+            setting: arg.map(|arg| match source {
+                ValueSource::EnvVariable if let Some(variable) = arg.get_env().and_then(OsStr::to_str) => variable.into(),
+                _ => arg.to_string().into(),
+            }),
+            error: Arc::new(error),
+        }))
+    }
+
+    fn possible_values(&self) -> Option<Box<dyn Iterator<Item = PossibleValue> + '_>> { self.0.possible_values() }
 }
+
+// --- [PROPAGATION]
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, ValueEnum)]
 #[value(rename_all = "lowercase")]
@@ -104,7 +125,21 @@ impl Extractor for Parent {
     fn keys(&self) -> Vec<&str> { self.fields().map(|(key, _)| key).collect() }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [SETTINGS]
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+#[value(rename_all = "lowercase")]
+enum Exporter {
+    None,
+    Otlp,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+enum Target {
+    #[default]
+    File,
+    Stderr,
+}
 
 #[derive(Debug)]
 pub struct Program {
@@ -112,35 +147,6 @@ pub struct Program {
     pub level: LevelFilter = LevelFilter::INFO,
     pub attributes: Vec<KeyValue> = Vec::new(),
     pub refused: Vec<Refusal> = Vec::new(),
-}
-
-#[derive(Clone, Debug)]
-pub struct Refusal {
-    setting: Option<Box<str>>,
-    error: Arc<clap::Error>,
-}
-
-#[derive(Clone, Debug)]
-pub struct Lenient<P>(pub P);
-
-impl<P> TypedValueParser for Lenient<P>
-where P: TypedValueParser
-{
-    type Value = Result<Option<P::Value>, Refusal>;
-
-    fn parse_ref(&self, cmd: &Command, arg: Option<&Arg>, value: &OsStr) -> Result<Self::Value, clap::Error> { self.parse_ref_(cmd, arg, value, ValueSource::CommandLine) }
-
-    fn parse_ref_(&self, cmd: &Command, arg: Option<&Arg>, value: &OsStr, source: ValueSource) -> Result<Self::Value, clap::Error> {
-        Ok((!value.is_empty()).then(|| self.0.parse_ref_(cmd, arg, value, source)).transpose().map_err(|error| Refusal {
-            setting: arg.map(|arg| match source {
-                ValueSource::EnvVariable if let Some(variable) = arg.get_env().and_then(OsStr::to_str) => variable.into(),
-                _ => arg.to_string().into(),
-            }),
-            error: Arc::new(error),
-        }))
-    }
-
-    fn possible_values(&self) -> Option<Box<dyn Iterator<Item = PossibleValue> + '_>> { self.0.possible_values() }
 }
 
 #[derive(Args, Debug)]
@@ -166,6 +172,7 @@ pub struct Options {
     #[arg(long, global = true, add = Variable::Prefixed, value_name = "COUNT", value_parser = Lenient(NonZero::<usize>::from_str))]
     #[arg(help = format!("Rotated log files kept, oldest removed first, default {}", Rotation { .. }.files))]
     log_files: Option<Result<Option<NonZero<usize>>, Refusal>>,
+
     #[arg(long, global = true, add = Variable::Standard, env = "OTEL_SERVICE_NAME", value_name = "NAME", help = "Service name over program defaults and OTEL_RESOURCE_ATTRIBUTES")]
     service_name: Option<String>,
     #[arg(long, global = true, add = Variable::Standard, env = "OTEL_PROPAGATORS", value_name = "PROPAGATORS", value_delimiter = ',', value_parser = Lenient(value_parser!(Propagator)))]
@@ -183,6 +190,7 @@ pub struct Options {
     #[arg(long, global = true, add = Variable::Standard, env = "OTEL_SDK_DISABLED", value_name = "BOOL", value_parser = Lenient(|text: &str| text.to_ascii_lowercase().parse::<bool>()))]
     #[arg(help = "Disable every signal's exporter")]
     sdk_disabled: Option<Result<Option<bool>, Refusal>>,
+
     #[command(flatten)]
     parent: Parent,
 }
@@ -214,6 +222,7 @@ impl Options {
                 }
             }
         }
+
         fn written<S, W>(json: &Json, file: Option<&Arc<Appender>>, stderr: W) -> impl layer::Layer<S> + Send + Sync + 'static
         where
             S: Subscriber + for<'span> LookupSpan<'span>,
@@ -228,6 +237,7 @@ impl Options {
             });
             layer::Layer::with_filter(layer::Layer::and_then(records, text), export::diagnostics())
         }
+
         fn reported<F>(errors: &NEVec<F>)
         where F: Error + 'static {
             errors.into_iter().for_each(|error| {
@@ -235,10 +245,12 @@ impl Options {
                 tracing::error!({ EXCEPTION_TYPE } = any::type_name::<F>(), { EXCEPTION_MESSAGE } = %Report::new(error), { EXCEPTION_STACKTRACE } = chain, "command failed");
             });
         }
+
         fn stopped((providers, local): (Providers, Dispatch)) {
             const LIMIT: Duration = Duration::from_millis(900);
             providers.shutdown(LIMIT).unwrap_or_else(|errors| dispatcher::with_default(&local, || reported(&errors)));
         }
+
         let (Program { scopes, level, attributes, mut refused }, bounds) = (program, Rotation { .. });
         let level = stated(self.log_level, &mut refused).unwrap_or(level);
         let directives = Vec::from_iter(self.log_filter.into_iter().filter_map(|directive| stated(Some(directive), &mut refused)));
@@ -267,6 +279,7 @@ impl Options {
         let described = [KeyValue::new(SERVICE_NAME, command.get_name().to_owned())];
         let versioned = command.get_version().map(|version| KeyValue::new(SERVICE_VERSION, version.to_owned()));
         let resource = export::resource(exported, iter::chain(described, versioned).chain(attributes)).with_attributes(self.service_name.map(|name| KeyValue::new(SERVICE_NAME, name))).build();
+
         let json = Json::new(|key| resource.get(key));
         let target = stated(self.log_target, &mut refused).unwrap_or_default();
         let file = directory.filter(|_| target == Target::File).map(|directory| {
@@ -275,6 +288,7 @@ impl Options {
         });
         let local = Dispatch::new(tracing_subscriber::registry().with(LevelFilter::WARN).with(written(&json, file.as_deref(), stderr.clone())));
         let scoped = dispatcher::set_default(&local);
+
         let started = (try bikeshed Result<_, NEVec<ObservabilityError>> {
             (target == Target::Stderr || file.is_some()).ok_or(ObservabilityError::Folder)?;
             let settings = FilterSettings { scopes, directives, level: Mutex::new(level) };
@@ -306,12 +320,14 @@ impl Options {
         .inspect_err(reported);
         drop(scoped);
         let (filter, parent, exporting, hook) = started.map_err(Either::Left)?;
+
         refused.iter().for_each(|Refusal { setting, error }| {
             let (value, accepted) = (error.get(ContextKind::InvalidValue).map(field::display), error.get(ContextKind::ValidValue).map(field::display));
             tracing::warn!(setting = setting.as_deref(), value, accepted, { EXCEPTION_MESSAGE } = error.source().map(|source| field::display(Report::new(source))), "setting ignored, default stands");
         });
         let active = parent.clone();
         let worked = async move { work(filter, parent).await.inspect_err(reported) }.with_context(active).await;
+
         drop(hook);
         match (exporting, file) {
             (None, None) => Ok(()),
@@ -327,10 +343,7 @@ impl Options {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-#[derive(Debug)]
-struct Appender(Mutex<Writer>);
+// --- [LOG_WRITING]
 
 #[derive(Debug)]
 enum Writer {
@@ -338,6 +351,9 @@ enum Writer {
     Running { lines: SyncSender<Vec<u8>>, worker: JoinHandle<io::Result<()>> },
     Closed,
 }
+
+#[derive(Debug)]
+struct Appender(Mutex<Writer>);
 
 impl Appender {
     fn append(&self, record: Vec<u8>) -> io::Result<()> {
@@ -380,11 +396,7 @@ impl Appender {
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct Filter {
-    handle: reload::Handle<EnvFilter, Registry>,
-    settings: Arc<FilterSettings>,
-}
+// --- [LOG_FILTERING]
 
 #[derive(Debug)]
 struct FilterSettings {
@@ -398,6 +410,12 @@ impl FilterSettings {
         let own = self.scopes.iter().map(|&(scope, fixed)| format!("{scope}={}", fixed.unwrap_or(level)).parse::<Directive>().map_err(|source| ObservabilityError::Scope { scope, source }));
         own.chain(self.directives.iter().cloned().map(Ok)).try_fold(EnvFilter::default().add_directive(LevelFilter::WARN.into()), |filter, directive| Ok(filter.add_directive(directive?)))
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct Filter {
+    handle: reload::Handle<EnvFilter, Registry>,
+    settings: Arc<FilterSettings>,
 }
 
 impl Filter {

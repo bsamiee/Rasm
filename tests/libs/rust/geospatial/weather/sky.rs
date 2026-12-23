@@ -31,46 +31,17 @@ use uom::si::time::second;
 use crate::errors::Failure;
 use crate::fixtures::place;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SPA_UNREFRACTED_ZENITH: f64 = 50.127_954;
-const DIFFUSE: f64 = 100.0;
-const CIE_UNIFORM: Model = Model::Cie(BoundedU8::const_new::<5>());
-const RADIANCE_PEREZ_NREL_RATIOS: [[f64; 3]; 8] = [
-    [0.613_943_477, 0.671_376_159, 0.938_937_720],
-    [1.465_822_601, 3.921_915_149, 4.812_266_165],
-    [1.739_957_878, 4.122_440_717, 6.281_521_916],
-    [1.600_109_056, 4.292_284_046, 6.414_681_451],
-    [1.500_990_821, 4.032_856_227, 6.287_152_204],
-    [3.303_354_464, 7.738_217_710, 7.246_728_534],
-    [3.032_374_347, 6.252_710_123, 6.739_397_949],
-    [3.842_497_224, 6.053_031_291, 6.884_284_433],
-];
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn golden() -> Result<Sun, Failure> { Sun::new(place(39.742_476, -105.1786, 1830.14)?, None, Some(SignedDuration::from_secs(67))).map_err(Into::into) }
-
-fn interval() -> Result<Range<Timestamp>, Failure> { Ok(Range { start: "2003-10-17T19:00:30Z".parse()?, end: "2003-10-17T20:00:30Z".parse()? }) }
-
-fn clearness_to_dni(clearness: f64, diffuse: f64) -> f64 { (clearness - 1.0) * 1.041_f64.mul_add(SPA_UNREFRACTED_ZENITH.to_radians().powi(3), 1.0) * diffuse }
-
-fn stated(sun: &Sun, interval: Range<Timestamp>, diffuse: f64, normal: f64) -> Result<(Hour, f64), Failure> {
-    let (_, at_midpoint) = sun.position(at(interval, 0.5)?)?;
-    let global = normal.mul_add(at_midpoint.elevation_angle().to_radians().sin().max(0.0), diffuse);
-    let hour = Hour {
-        interval,
-        diffuse_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(diffuse)),
-        direct_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(normal)),
-        global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(global)),
-        precipitable_water: Some(Length::new::<centimeter>(1.5)),
-        albedo: Some(Ratio::new::<ratio>(0.25)),
-        ..
-    };
-    Ok((hour, global))
+#[track_caller]
+fn assert_distribution(sky: &Matrix, expected: [f64; 3]) {
+    let radiance = &sky.radiance;
+    assert_eq!(radiance.dim(), (146, 1));
+    let zenith = radiance[(145, 0)];
+    assert_abs_diff_eq!([1, 16, 97].map(|patch| radiance[(patch, 0)] / zenith), expected, epsilon = 3.0e-6);
 }
 
-fn hour_matrix(sun: Sun, hour: Hour, sky: Sky) -> Result<(Vec<(u8, Time)>, Matrix), Failure> { matrix(&Hours::try_new(sun, vec![hour])?, sky, |_, _| Some(0)).map_err(Into::into) }
+fn clearness_to_dni(clearness: f64, diffuse: f64) -> f64 { (clearness - 1.0) * 1.041_f64.mul_add(SPA_UNREFRACTED_ZENITH.to_radians().powi(3), 1.0) * diffuse }
 
 fn golden_matrix(diffuse: f64, normal: f64, sky: Sky) -> Result<(Vec<(u8, Time)>, Matrix, f64), Failure> {
     let sun = golden()?;
@@ -78,6 +49,8 @@ fn golden_matrix(diffuse: f64, normal: f64, sky: Sky) -> Result<(Vec<(u8, Time)>
     let (groups, sky) = hour_matrix(sun, hour, sky)?;
     Ok((groups, sky, global))
 }
+
+fn hour_matrix(sun: Sun, hour: Hour, sky: Sky) -> Result<(Vec<(u8, Time)>, Matrix), Failure> { matrix(&Hours::try_new(sun, vec![hour])?, sky, |_, _| Some(0)).map_err(Into::into) }
 
 fn diffuse_horizontal(sky: &Matrix, column: usize) -> f64 {
     sky.radiance
@@ -101,12 +74,70 @@ fn horizontal_received(sky: &Matrix) -> Result<Vec<f64>, Failure> {
     }
 }
 
-#[track_caller]
-fn assert_distribution(sky: &Matrix, expected: [f64; 3]) {
-    let radiance = &sky.radiance;
-    assert_eq!(radiance.dim(), (146, 1));
-    let zenith = radiance[(145, 0)];
-    assert_abs_diff_eq!([1, 16, 97].map(|patch| radiance[(patch, 0)] / zenith), expected, epsilon = 3.0e-6);
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const CIE_UNIFORM: Model = Model::Cie(BoundedU8::const_new::<5>());
+
+const DIFFUSE: f64 = 100.0;
+
+const RADIANCE_PEREZ_NREL_RATIOS: [[f64; 3]; 8] = [
+    [0.613_943_477, 0.671_376_159, 0.938_937_720],
+    [1.465_822_601, 3.921_915_149, 4.812_266_165],
+    [1.739_957_878, 4.122_440_717, 6.281_521_916],
+    [1.600_109_056, 4.292_284_046, 6.414_681_451],
+    [1.500_990_821, 4.032_856_227, 6.287_152_204],
+    [3.303_354_464, 7.738_217_710, 7.246_728_534],
+    [3.032_374_347, 6.252_710_123, 6.739_397_949],
+    [3.842_497_224, 6.053_031_291, 6.884_284_433],
+];
+
+const SPA_UNREFRACTED_ZENITH: f64 = 50.127_954;
+
+fn golden() -> Result<Sun, Failure> { Sun::new(place(39.742_476, -105.1786, 1830.14)?, None, Some(SignedDuration::from_secs(67))).map_err(Into::into) }
+
+fn interval() -> Result<Range<Timestamp>, Failure> { Ok(Range { start: "2003-10-17T19:00:30Z".parse()?, end: "2003-10-17T20:00:30Z".parse()? }) }
+
+fn stated(sun: &Sun, interval: Range<Timestamp>, diffuse: f64, normal: f64) -> Result<(Hour, f64), Failure> {
+    let (_, at_midpoint) = sun.position(at(interval, 0.5)?)?;
+    let global = normal.mul_add(at_midpoint.elevation_angle().to_radians().sin().max(0.0), diffuse);
+    let hour = Hour {
+        interval,
+        diffuse_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(diffuse)),
+        direct_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(normal)),
+        global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(global)),
+        precipitable_water: Some(Length::new::<centimeter>(1.5)),
+        albedo: Some(Ratio::new::<ratio>(0.25)),
+        ..
+    };
+    Ok((hour, global))
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [SKY_DISTRIBUTIONS]
+
+#[rstest]
+#[case::sky_1(BoundedU8::const_new::<1>(), [0.336_512_022, 0.336_512_022, 0.805_391_386])]
+#[case::sky_2(BoundedU8::const_new::<2>(), [0.224_500_573, 0.401_381_901, 1.400_965_400])]
+#[case::sky_3(BoundedU8::const_new::<3>(), [0.669_575_988, 0.669_575_988, 0.891_932_601])]
+#[case::sky_4(BoundedU8::const_new::<4>(), [0.446_700_810, 0.798_651_059, 1.551_502_456])]
+#[case::sky_5(BoundedU8::const_new::<5>(), [1.0, 1.0, 1.0])]
+#[case::sky_6(BoundedU8::const_new::<6>(), [0.667_139_828, 1.192_771_355, 1.739_483_963])]
+#[case::sky_7(BoundedU8::const_new::<7>(), [0.663_809_515, 1.339_922_124, 2.699_394_626])]
+#[case::sky_8(BoundedU8::const_new::<8>(), [0.617_400_109, 1.484_793_547, 3.823_447_736])]
+#[case::sky_9(BoundedU8::const_new::<9>(), [1.568_796_853, 2.804_833_214, 2.304_364_651])]
+#[case::sky_10(BoundedU8::const_new::<10>(), [1.560_965_533, 3.150_862_117, 3.575_997_071])]
+#[case::sky_11(BoundedU8::const_new::<11>(), [1.451_832_596, 3.491_531_079, 5.065_075_618])]
+#[case::sky_12(BoundedU8::const_new::<12>(), [2.148_946_944, 5.168_030_435, 5.307_180_048])]
+#[case::sky_13(BoundedU8::const_new::<13>(), [1.639_732_069, 5.613_867_998, 6.572_232_494])]
+#[case::sky_14(BoundedU8::const_new::<14>(), [2.576_789_942, 8.822_025_784, 6.826_359_048])]
+#[case::sky_15(BoundedU8::const_new::<15>(), [1.561_229_278, 9.415_214_781, 7.544_398_856])]
+fn iso_15469_cie_distribution_and_horizontal_energy(#[case] kind: BoundedU8<1, 15>, #[case] ratios: [f64; 3]) -> Result<(), Failure> {
+    let (_, sky, global) = golden_matrix(DIFFUSE, 400.0, Sky { model: Model::Cie(kind), .. })?;
+    assert_distribution(&sky, ratios);
+    assert_abs_diff_eq!(diffuse_horizontal(&sky, 0), DIFFUSE, epsilon = 1.0e-9);
+    assert_abs_diff_eq!(horizontal_received(&sky)?[0], global, epsilon = 1.0e-9);
+    Ok(())
 }
 
 #[rstest]
@@ -135,6 +166,17 @@ fn perez_1993_distribution_and_horizontal_energy(#[case] clearness: f64, #[case]
     Ok(())
 }
 
+#[test]
+fn clipped_perez_distribution_falls_back_to_uniform_conservative_sky() -> Result<(), Failure> {
+    let diffuse = 1800.0;
+    let (_, sky, _) = golden_matrix(diffuse, clearness_to_dni(1.03, diffuse), Sky { .. })?;
+    assert_distribution(&sky, [1.0; 3]);
+    assert_abs_diff_eq!(diffuse_horizontal(&sky, 0), diffuse, epsilon = 1.0e-9);
+    Ok(())
+}
+
+// --- [LUMINOUS_EFFICACY]
+
 #[rstest]
 #[case::bin_1(1.03, 12_366.292_680, 308.543_642)]
 #[case::bin_2(1.15, 11_793.256_026, 2_392.312_105)]
@@ -156,51 +198,6 @@ fn perez_1990_efficacy_uses_measured_brightness(#[case] clearness: f64, #[case] 
 }
 
 #[rstest]
-#[case::sky_1(BoundedU8::const_new::<1>(), [0.336_512_022, 0.336_512_022, 0.805_391_386])]
-#[case::sky_2(BoundedU8::const_new::<2>(), [0.224_500_573, 0.401_381_901, 1.400_965_400])]
-#[case::sky_3(BoundedU8::const_new::<3>(), [0.669_575_988, 0.669_575_988, 0.891_932_601])]
-#[case::sky_4(BoundedU8::const_new::<4>(), [0.446_700_810, 0.798_651_059, 1.551_502_456])]
-#[case::sky_5(BoundedU8::const_new::<5>(), [1.0, 1.0, 1.0])]
-#[case::sky_6(BoundedU8::const_new::<6>(), [0.667_139_828, 1.192_771_355, 1.739_483_963])]
-#[case::sky_7(BoundedU8::const_new::<7>(), [0.663_809_515, 1.339_922_124, 2.699_394_626])]
-#[case::sky_8(BoundedU8::const_new::<8>(), [0.617_400_109, 1.484_793_547, 3.823_447_736])]
-#[case::sky_9(BoundedU8::const_new::<9>(), [1.568_796_853, 2.804_833_214, 2.304_364_651])]
-#[case::sky_10(BoundedU8::const_new::<10>(), [1.560_965_533, 3.150_862_117, 3.575_997_071])]
-#[case::sky_11(BoundedU8::const_new::<11>(), [1.451_832_596, 3.491_531_079, 5.065_075_618])]
-#[case::sky_12(BoundedU8::const_new::<12>(), [2.148_946_944, 5.168_030_435, 5.307_180_048])]
-#[case::sky_13(BoundedU8::const_new::<13>(), [1.639_732_069, 5.613_867_998, 6.572_232_494])]
-#[case::sky_14(BoundedU8::const_new::<14>(), [2.576_789_942, 8.822_025_784, 6.826_359_048])]
-#[case::sky_15(BoundedU8::const_new::<15>(), [1.561_229_278, 9.415_214_781, 7.544_398_856])]
-fn iso_15469_cie_distribution_and_horizontal_energy(#[case] kind: BoundedU8<1, 15>, #[case] ratios: [f64; 3]) -> Result<(), Failure> {
-    let (_, sky, global) = golden_matrix(DIFFUSE, 400.0, Sky { model: Model::Cie(kind), .. })?;
-    assert_distribution(&sky, ratios);
-    assert_abs_diff_eq!(diffuse_horizontal(&sky, 0), DIFFUSE, epsilon = 1.0e-9);
-    assert_abs_diff_eq!(horizontal_received(&sky)?[0], global, epsilon = 1.0e-9);
-    Ok(())
-}
-
-#[rstest]
-#[case::zero(0.0, 0.0)]
-#[case::sub_threshold(0.000_04, 0.000_05)]
-#[case::only_beam(0.0, 400.0)]
-#[case::only_diffuse(100.0, 0.0)]
-fn horizontal_energy_is_conserved_even_at_zero_and_sub_threshold(#[case] diffuse: f64, #[case] normal: f64) -> Result<(), Failure> {
-    let (_, sky, global) = golden_matrix(diffuse, normal, Sky { .. })?;
-    assert_abs_diff_eq!(diffuse_horizontal(&sky, 0), diffuse, epsilon = 1.0e-9);
-    assert_abs_diff_eq!(horizontal_received(&sky)?[0], global, epsilon = 1.0e-9);
-    Ok(())
-}
-
-#[test]
-fn clipped_perez_distribution_falls_back_to_uniform_conservative_sky() -> Result<(), Failure> {
-    let diffuse = 1800.0;
-    let (_, sky, _) = golden_matrix(diffuse, clearness_to_dni(1.03, diffuse), Sky { .. })?;
-    assert_distribution(&sky, [1.0; 3]);
-    assert_abs_diff_eq!(diffuse_horizontal(&sky, 0), diffuse, epsilon = 1.0e-9);
-    Ok(())
-}
-
-#[rstest]
 #[case::diffuse(Light::Diffuse, 10_000.0)]
 #[case::direct(Light::Direct, 20_000.0 * SPA_UNREFRACTED_ZENITH.to_radians().cos())]
 #[case::global(Light::Global, 20_000.0_f64.mul_add(SPA_UNREFRACTED_ZENITH.to_radians().cos(), 10_000.0))]
@@ -212,6 +209,8 @@ fn visible_measured_illuminance_takes_precedence_and_respects_light_kind(#[case]
     assert_abs_diff_eq!(horizontal_received(&sky)?[0], expected, epsilon = 1.0e-3);
     Ok(())
 }
+
+// --- [ENERGY_ACCOUNTING]
 
 #[test]
 fn cie_diffuse_needs_no_direct_measurement_but_global_does() -> Result<(), Failure> {
@@ -245,6 +244,18 @@ fn groups_are_sorted_and_weighted_by_elapsed_time_instead_of_sample_count() -> R
     assert_eq!(groups, [(1, Time::new::<second>(1200.0)), (2, Time::new::<second>(1800.0))]);
     let expected = [90.0, 200.0];
     assert_abs_diff_eq!(horizontal_received(&sky)?.as_slice(), expected.as_slice(), epsilon = 1.0e-9);
+    Ok(())
+}
+
+#[rstest]
+#[case::zero(0.0, 0.0)]
+#[case::sub_threshold(0.000_04, 0.000_05)]
+#[case::only_beam(0.0, 400.0)]
+#[case::only_diffuse(100.0, 0.0)]
+fn horizontal_energy_is_conserved_even_at_zero_and_sub_threshold(#[case] diffuse: f64, #[case] normal: f64) -> Result<(), Failure> {
+    let (_, sky, global) = golden_matrix(diffuse, normal, Sky { .. })?;
+    assert_abs_diff_eq!(diffuse_horizontal(&sky, 0), diffuse, epsilon = 1.0e-9);
+    assert_abs_diff_eq!(horizontal_received(&sky)?[0], global, epsilon = 1.0e-9);
     Ok(())
 }
 

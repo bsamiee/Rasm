@@ -17,7 +17,7 @@ use uom::si::{self, Quantity, SI};
 use crate::errors::refused;
 use crate::{HourDefect, Refusal, WeatherError};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Ceiling {
@@ -30,32 +30,41 @@ pub enum Ceiling {
 pub struct Hour {
     pub interval: Range<Timestamp>,
     pub flags: Option<String> = None,
+
     pub dry_bulb: Option<ThermodynamicTemperature> = None,
     pub dew_point: Option<ThermodynamicTemperature> = None,
     pub relative_humidity: Option<Ratio> = None,
     pub pressure: Option<Pressure> = None,
+
     pub extraterrestrial_horizontal: Option<HeatFluxDensity> = None,
     pub extraterrestrial_normal: Option<HeatFluxDensity> = None,
     pub infrared: Option<HeatFluxDensity> = None,
     pub global_irradiance: Option<HeatFluxDensity> = None,
     pub direct_irradiance: Option<HeatFluxDensity> = None,
     pub diffuse_irradiance: Option<HeatFluxDensity> = None,
+
     pub global_illuminance: Option<Illuminance> = None,
     pub direct_illuminance: Option<Illuminance> = None,
     pub diffuse_illuminance: Option<Illuminance> = None,
     pub zenith_luminance: Option<Luminance> = None,
+
     pub wind_direction: Option<Angle> = None,
     pub wind_speed: Option<Velocity> = None,
+
     pub total_sky_cover: Option<Ratio> = None,
     pub opaque_sky_cover: Option<Ratio> = None,
     pub visibility: Option<Length> = None,
     pub ceiling: Option<Ceiling> = None,
+
     pub present_weather: Option<[u8; 9]> = None,
+
     pub precipitable_water: Option<Length> = None,
     pub aerosol_optical_depth: Option<Ratio> = None,
+
     pub snow_depth: Option<Length> = None,
     pub since_snowfall: Option<Time> = None,
     pub albedo: Option<Ratio> = None,
+
     pub precipitation: Option<Length> = None,
     pub precipitation_period: Option<Time> = None,
 }
@@ -106,8 +115,6 @@ impl<S> Hours<S> {
 impl Hours {
     pub fn lit(self, refraction: Option<Refraction>, delta_t: Option<SignedDuration>) -> Result<Hours<Sun>, SiteError> { Sun::new(self.site, refraction, delta_t).map(|site| Hours { site, ..self }) }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 impl<S: Clone> Hours<S> {
     pub fn resampled(&self, step: SignedDuration, gap: SignedDuration) -> Result<Self, WeatherError> {
@@ -164,6 +171,7 @@ impl<S: Clone> Hours<S> {
             })
         }};
         }
+
         refused(runs(&self.records).filter_map(|(_, interval)| (!(step.is_positive() && aligned(length(interval), step))).then_some(Refusal::Resolution { start: interval.start, step })))?;
         let records = runs(&self.records)
             .flat_map(|(run, interval)| {
@@ -179,6 +187,23 @@ impl<S: Clone> Hours<S> {
         Self::try_new(self.site.clone(), records)
     }
 }
+
+#[derive(Clone, Copy)]
+pub(crate) struct WeightedMean {
+    pub(super) value: f64,
+    pub(super) time: f64,
+}
+
+impl WeightedMean {
+    pub(super) fn merge(self, later: Self) -> Self {
+        let time = self.time + later.time;
+        Self { value: blend(self.value, later.value, later.time / time), time }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [RESAMPLING]
 
 fn instant<T>(run: &[Hour], node: impl Fn(&Hour) -> i128, gap: SignedDuration, field: impl Fn(&Hour) -> Option<T>, interpolate: impl Fn(T, T, f64) -> T) -> impl FnMut(i128) -> Option<T>
 where T: Copy {
@@ -211,22 +236,7 @@ fn averaged(items: &[Hour], interval: Range<Timestamp>, gap: SignedDuration, fie
     (length(interval) - covered <= gap).then_some(mean)
 }
 
-pub(crate) fn weighted(readings: impl IntoIterator<Item = (f64, f64)>) -> Option<f64> {
-    readings.into_iter().filter(|&(_, weight)| weight > 0.0).map(|(value, time)| WeightedMean { value, time }).reduce(WeightedMean::merge).map(|mean| mean.value)
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct WeightedMean {
-    pub(super) value: f64,
-    pub(super) time: f64,
-}
-
-impl WeightedMean {
-    pub(super) fn merge(self, later: Self) -> Self {
-        let time = self.time + later.time;
-        Self { value: blend(self.value, later.value, later.time / time), time }
-    }
-}
+fn overlap_length(hour: &Hour, interval: Range<Timestamp>) -> SignedDuration { hour.interval.end.min(interval.end).duration_since(hour.interval.start.max(interval.start)) }
 
 fn blend_quantity<D>(first: Quantity<D, SI<f64>, f64>, last: Quantity<D, SI<f64>, f64>, share: f64) -> Quantity<D, SI<f64>, f64>
 where D: si::Dimension + ?Sized {
@@ -238,6 +248,12 @@ fn blend(first: f64, last: f64, fraction: f64) -> f64 {
         delta if delta.is_finite() => delta.mul_add(fraction, first),
         _ => last.mul_add(fraction, first * (1.0 - fraction)),
     }
+}
+
+// --- [STATISTICS]
+
+pub(crate) fn weighted(readings: impl IntoIterator<Item = (f64, f64)>) -> Option<f64> {
+    readings.into_iter().filter(|&(_, weight)| weight > 0.0).map(|(value, time)| WeightedMean { value, time }).reduce(WeightedMean::merge).map(|mean| mean.value)
 }
 
 pub(crate) fn quantile(count: u64, share: f64, mut at: impl FnMut(u64) -> f64) -> Option<f64> {
@@ -253,30 +269,32 @@ pub(crate) fn quantile(count: u64, share: f64, mut at: impl FnMut(u64) -> f64) -
     })
 }
 
+// --- [TIME]
+
+pub(crate) fn aligned(duration: SignedDuration, step: SignedDuration) -> bool { duration.as_nanos().checked_rem_euclid(step.as_nanos()) == Some(0) }
+
 pub(crate) fn runs(records: &[Hour]) -> impl Iterator<Item = (&[Hour], Range<Timestamp>)> {
     records.chunk_by(|earlier, later| earlier.interval.end == later.interval.start).map(|run| (run, Range { start: run[0].interval.start, end: run[run.len() - 1].interval.end }))
 }
 
-pub(crate) fn aligned(duration: SignedDuration, step: SignedDuration) -> bool { duration.as_nanos().checked_rem_euclid(step.as_nanos()) == Some(0) }
-
 pub(crate) fn length(interval: Range<Timestamp>) -> SignedDuration { interval.end.duration_since(interval.start) }
-
-fn overlap_length(hour: &Hour, interval: Range<Timestamp>) -> SignedDuration { hour.interval.end.min(interval.end).duration_since(hour.interval.start.max(interval.start)) }
-
-pub(crate) fn zone<S>(hours: &Hours<S>) -> &TimeZone
-where S: AsRef<Place> {
-    &hours.site.as_ref().zone
-}
 
 pub(crate) fn local<S>(hours: &Hours<S>, hour: &Hour) -> civil::DateTime
 where S: AsRef<Place> {
     zone(hours).to_datetime(hour.interval.start)
 }
 
+pub(crate) fn zone<S>(hours: &Hours<S>) -> &TimeZone
+where S: AsRef<Place> {
+    &hours.site.as_ref().zone
+}
+
 pub(crate) fn redated(interval: Range<Timestamp>, zone: &TimeZone, year: i16) -> Result<Range<Timestamp>, jiff::Error> {
     let start = zone.to_timestamp(zone.to_datetime(interval.start).with().year(year).build()?)?;
     Ok(Range { start, end: start.checked_add(length(interval))? })
 }
+
+// --- [MEASUREMENTS]
 
 pub(crate) fn heading(direction: Angle) -> Vector2<f64> {
     let (east, north) = direction.get::<radian>().sin_cos();

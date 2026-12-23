@@ -20,6 +20,10 @@ use crate::fixtures::{reading, station};
 
 fn celsius(temperature: Option<ThermodynamicTemperature>) -> Option<f64> { temperature.map(|value| value.get::<degree_celsius>()) }
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [DESIGN_DAY_PROFILES]
+
 #[test]
 fn design_day_profile_matches_ashrae_fundamentals_table_6() {
     let got = profile(ThermodynamicTemperature::new::<degree_celsius>(40.0), TemperatureInterval::new::<kelvin>(20.0)).map(|temperature| temperature.get::<degree_celsius>());
@@ -33,6 +37,8 @@ fn design_day_zero_range_is_constant() {
     let got = profile(ThermodynamicTemperature::new::<degree_celsius>(17.0), TemperatureInterval::new::<kelvin>(0.0));
     assert_eq!(got, [ThermodynamicTemperature::new::<degree_celsius>(17.0); 24]);
 }
+
+// --- [ANNUAL_EXTREMES]
 
 #[test]
 fn design_returns_gumbel_levels_of_annual_maxima_and_minima() -> Result<(), Failure> {
@@ -70,6 +76,26 @@ fn design_without_multiple_years_returns_no_sample_deviation_or_recurrence(#[cas
     Ok(())
 }
 
+// --- [SEASONAL_CONDITIONS]
+
+#[test]
+fn design_heating_cooling_and_extreme_wind_percentiles_interpolate_inside_sample() -> Result<(), Failure> {
+    let records = (0_u16..1000).map(|index| -> Result<_, Failure> {
+        let date = civil::date(2024, 1, 1).checked_add(jiff::Span::new().days(i64::from(index / 24)))?;
+        let start = i8::try_from(index % 24)?;
+        let observation = f64::from(index);
+        Ok(Hour { wind_speed: Some(Velocity::new::<meter_per_second>(0.01 * observation)), ..reading(date, start, 1, Some(0.05_f64.mul_add(observation, -20.0)))? })
+    });
+    let design = computed(&station(40.0, records)?, "Linear sample".to_owned(), Ratio::new::<ratio>(0.0))?;
+    let heating = design.heating.dry_bulb.map(celsius);
+    let cooling = design.cooling.dry_bulb.map(|(temperature, _)| celsius(temperature));
+    let wind = design.extremes.wind.map(|speed| speed.map(|value| value.get::<meter_per_second>()));
+    assert_abs_diff_eq!(heating, [-19.833_266_666_666_667, -19.533_166_666_666_666].map(Some), epsilon = 1.0e-9);
+    assert_abs_diff_eq!(cooling, [29.783_266_666_666_67, 29.483_166_666_666_676, 28.983].map(Some), epsilon = 1.0e-9);
+    assert_abs_diff_eq!(wind, [9.896_633_333_333_334, 9.746_583_333_333_334, 9.4965].map(Some), epsilon = 1.0e-9);
+    Ok(())
+}
+
 #[test]
 fn design_identifies_hot_month_range_and_wraps_coincident_wind_bearing() -> Result<(), Failure> {
     let records = [(1, 1, 0, 0.0, 350.0, 2.0), (1, 1, 1, 4.0, 10.0, 4.0), (7, 1, 0, 20.0, 350.0, 6.0), (7, 1, 1, 32.0, 10.0, 8.0), (7, 2, 0, 22.0, 350.0, 10.0), (7, 2, 1, 30.0, 10.0, 12.0)]
@@ -102,24 +128,6 @@ fn design_rejects_undefined_resultant_of_opposed_coincident_winds() -> Result<()
     let design = computed(&station(40.0, records)?, "Opposed winds".to_owned(), Ratio::new::<ratio>(1.0))?;
     assert_eq!(design.heating.coincident, (Some(Velocity::new::<meter_per_second>(5.0)), None));
     assert_eq!(design.cooling.coincident, (Some(Velocity::new::<meter_per_second>(5.0)), None));
-    Ok(())
-}
-
-#[test]
-fn design_heating_cooling_and_extreme_wind_percentiles_interpolate_inside_sample() -> Result<(), Failure> {
-    let records = (0_u16..1000).map(|index| -> Result<_, Failure> {
-        let date = civil::date(2024, 1, 1).checked_add(jiff::Span::new().days(i64::from(index / 24)))?;
-        let start = i8::try_from(index % 24)?;
-        let observation = f64::from(index);
-        Ok(Hour { wind_speed: Some(Velocity::new::<meter_per_second>(0.01 * observation)), ..reading(date, start, 1, Some(0.05_f64.mul_add(observation, -20.0)))? })
-    });
-    let design = computed(&station(40.0, records)?, "Linear sample".to_owned(), Ratio::new::<ratio>(0.0))?;
-    let heating = design.heating.dry_bulb.map(celsius);
-    let cooling = design.cooling.dry_bulb.map(|(temperature, _)| celsius(temperature));
-    let wind = design.extremes.wind.map(|speed| speed.map(|value| value.get::<meter_per_second>()));
-    assert_abs_diff_eq!(heating, [-19.833_266_666_666_667, -19.533_166_666_666_666].map(Some), epsilon = 1.0e-9);
-    assert_abs_diff_eq!(cooling, [29.783_266_666_666_67, 29.483_166_666_666_676, 28.983].map(Some), epsilon = 1.0e-9);
-    assert_abs_diff_eq!(wind, [9.896_633_333_333_334, 9.746_583_333_333_334, 9.4965].map(Some), epsilon = 1.0e-9);
     Ok(())
 }
 

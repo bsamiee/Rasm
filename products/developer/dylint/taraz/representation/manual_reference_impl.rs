@@ -46,7 +46,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && !find_attr!(tcx, *method, CfgTrace(..) | CfgAttrTrace(..) | TrackCaller(..))
             && let attributes = tcx.codegen_fn_attrs(*method)
             && !attributes.contains_extern_indicator()
-            && attributes.foreign_item_symbol_aliases.is_empty()
+            && attributes.foreign_item_symbol_alias.is_none()
             && let (body, typeck) = (tcx.hir_body_owned_by(function), tcx.typeck(function))
             && let value = peel_blocks_with_stmt(body.value)
             && typeck.expr_ty(value) == typeck.expr_ty_adjusted(value)
@@ -60,14 +60,14 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && match value.kind {
                 ExprKind::MethodCall(_, receiver, [], _) | ExprKind::Call(_, [receiver]) if held != target && reads_field(receiver) => (match value.kind {
                     ExprKind::MethodCall(..) => typeck.type_dependent_def_id(value.hir_id).map(|called| (called, typeck.node_args(value.hir_id))),
-                    ExprKind::Call(callee, _) if let ty::FnDef(called, args) = *typeck.expr_ty(callee).kind() => Some((called, args.skip_binder())),
+                    ExprKind::Call(callee, _) if let ty::FnDef(called, args) = typeck.expr_ty(callee).kind() => Some((called, args.skip_binder())),
                     _ => None,
                 })
                 .filter(|&(called, _)| associated_trait(tcx, called) == Some(implemented))
                 .is_some_and(|(called, args)| {
                     let selected = tcx.fn_sig(called).instantiate(tcx, args).skip_normalization().skip_binder();
                     matches!((selected.inputs().len(), selected.inputs().first().copied().map(Ty::kind), selected.output().kind()), (1, Some(ty::Ref(_, owner, _)), ty::Ref(_, output, _))
-                            if tcx.erase_and_anonymize_regions(*owner) == tcx.erase_and_anonymize_regions(held) && tcx.erase_and_anonymize_regions(*output) == tcx.erase_and_anonymize_regions(target))
+                            if tcx.erase_and_anonymize_regions(owner) == tcx.erase_and_anonymize_regions(held) && tcx.erase_and_anonymize_regions(output) == tcx.erase_and_anonymize_regions(target))
                 }),
                 _ => held == target && reads_field(value),
             }

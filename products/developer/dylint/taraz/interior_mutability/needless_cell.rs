@@ -31,6 +31,7 @@ lint!(|tcx, _| Pass {
             ("core::cell::Cell::into_inner", false),
         ],
     ),
+
     locals: FxHashMap<BodyId, FxIndexMap<HirId, (HirId, Span, Ident)>> = FxHashMap::default(),
     captures: FxHashMap<LocalDefId, UnordSet<HirId>> = FxHashMap::default(),
 }; NEEDLESS_CELL: "uncaptured local cells over copyable values used only for native value access and replacement");

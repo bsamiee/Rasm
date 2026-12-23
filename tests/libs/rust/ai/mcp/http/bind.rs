@@ -12,7 +12,18 @@ use tracing_test::traced_test;
 
 use crate::errors::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn localhost_binds_every_resolved_address_on_one_port() -> Result<(), Failure> {
+    let expected = lookup_host(("localhost", 0)).await?.map(|address| address.ip()).collect::<BTreeSet<_>>();
+    let bound = bind("localhost".parse()?, 0).await?;
+    let port = bound.first().0.port();
+    assert_eq!(bound.len().get(), expected.len(), "every resolved address has exactly one listener");
+    assert_eq!(bound.iter().map(|(address, _)| (address.ip(), address.port())).collect::<(BTreeSet<_>, BTreeSet<_>)>(), (expected, BTreeSet::from([port])));
+    assert_ne!(port, 0);
+    Ok(())
+}
 
 #[rstest]
 #[case::ipv4("127.0.0.1", IpAddr::V4(Ipv4Addr::LOCALHOST))]
@@ -28,23 +39,21 @@ async fn numeric_authority_binds_the_requested_ip_with_actual_endpoint(#[case] a
 }
 
 #[tokio::test]
+async fn reserved_invalid_domain_is_a_resolution_failure() -> Result<(), Failure> {
+    let authority: Authority = "no-such-name.invalid".parse()?;
+    let result = bind(authority.clone(), 0).await;
+    assert_matches!(&result, Err(ServeError::Resolve { authority: refused, .. }) if *refused == authority);
+    assert_matches!(result.map_err(ExitCode::from), Err(ExitCode::NoHost));
+    Ok(())
+}
+
+#[tokio::test]
 async fn embedded_zero_port_overrides_occupied_default_port() -> Result<(), Failure> {
     let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let fallback = occupied.local_addr()?;
     let bound = bind("127.0.0.1:0".parse()?, fallback.port()).await?;
     assert_ne!(bound.first().0.port(), fallback.port(), "explicit zero selects a free ephemeral port instead of the occupied fallback");
     assert_eq!(bound.first().0, bound.first().1.local_addr()?);
-    Ok(())
-}
-
-#[tokio::test]
-async fn localhost_binds_every_resolved_address_on_one_port() -> Result<(), Failure> {
-    let expected = lookup_host(("localhost", 0)).await?.map(|address| address.ip()).collect::<BTreeSet<_>>();
-    let bound = bind("localhost".parse()?, 0).await?;
-    let port = bound.first().0.port();
-    assert_eq!(bound.len().get(), expected.len(), "every resolved address has exactly one listener");
-    assert_eq!(bound.iter().map(|(address, _)| (address.ip(), address.port())).collect::<(BTreeSet<_>, BTreeSet<_>)>(), (expected, BTreeSet::from([port])));
-    assert_ne!(port, 0);
     Ok(())
 }
 
@@ -59,15 +68,6 @@ async fn occupied_port_is_refused_with_address_in_use(#[case] destination: fn(So
     let result = bind(authority.parse()?, fallback).await;
     assert_matches!(&result, Err(ServeError::Endpoint { stage: Stage::Listen, address: refused, source }) if *refused == address && source.kind() == ErrorKind::AddrInUse);
     assert_matches!(result.map_err(ExitCode::from), Err(ExitCode::Unavailable));
-    Ok(())
-}
-
-#[tokio::test]
-async fn reserved_invalid_domain_is_a_resolution_failure() -> Result<(), Failure> {
-    let authority: Authority = "no-such-name.invalid".parse()?;
-    let result = bind(authority.clone(), 0).await;
-    assert_matches!(&result, Err(ServeError::Resolve { authority: refused, .. }) if *refused == authority);
-    assert_matches!(result.map_err(ExitCode::from), Err(ExitCode::NoHost));
     Ok(())
 }
 

@@ -23,7 +23,13 @@ use crate::places::{Access, Place, access, place};
 use crate::report::emit;
 use crate::types::is_text;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn tag<'tcx>(cx: &LateContext<'tcx>, value: &'tcx Expr<'tcx>) -> Option<Symbol> {
+    if let Constant::Str(text) = ConstEvalCtxt::new(cx).eval(peel_hir_expr_while(peel_blocks(value), |inner| text_view(cx, inner)))? { Some(Symbol::intern(&text)) } else { None }
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, _| Pass {
     collections: FxHashSet<DefId> = [sym::HashMap, sym::BTreeMap, sym::HashSet, sym::BTreeSet]
@@ -40,6 +46,7 @@ lint!(|tcx, _| Pass {
             ("xot::Xot::prefix_str", "look up the prefix through `Xot::prefix` and compare its `PrefixId`"),
         ],
     ),
+
     branches: FxIndexMap<Place, (Vec<Span>, FxIndexSet<Symbol>)>,
     written: FxHashMap<Place, Option<FxIndexSet<Symbol>>>,
     keyed: FxIndexMap<Place, (Vec<Span>, FxIndexSet<Symbol>)>,
@@ -60,14 +67,6 @@ impl Pass {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn tag<'tcx>(cx: &LateContext<'tcx>, value: &'tcx Expr<'tcx>) -> Option<Symbol> {
-    if let Constant::Str(text) = ConstEvalCtxt::new(cx).eval(peel_hir_expr_while(peel_blocks(value), |inner| text_view(cx, inner)))? { Some(Symbol::intern(&text)) } else { None }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         let typeck = cx.typeck_results();
@@ -81,18 +80,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             sites.push(site);
             stated.extend(tags);
         };
-        let decoded = |body: &'tcx Expr<'tcx>| {
-            let value = peel_hir_expr_while(peel_blocks(body), |inner| match inner.kind {
-                ExprKind::Ret(Some(returned)) | ExprKind::Break(_, Some(returned)) => Some(peel_blocks(returned)),
-                ExprKind::Call(_, [argument])
-                    if let Some(variant) = fn_def_id(cx, inner).ctor_parent(cx)
-                        && let Some(LangItem::OptionSome | LangItem::ResultOk) = cx.tcx.lang_items().from_def_id(variant) =>
-                    Some(argument),
-                _ => None,
-            });
-            matches!(value.kind, ExprKind::Lit(Spanned { node: LitKind::Bool(_), .. }))
-                || typeck.expr_ty(value).ty_adt_def().is_some_and(AdtDef::is_enum) && (constructed(typeck, value).is_some() || literal_or_const(typeck, value))
-        };
+
         let listed = |list: &'tcx Expr<'tcx>| {
             let list = peel_hir_expr_while(list.peel_borrows(), |inner| match inner.kind {
                 ExprKind::MethodCall(segment, receiver, [], _) if matches!(segment.ident.name, sym::iter | sym::into_iter) => Some(receiver.peel_borrows()),
@@ -115,6 +103,18 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 .collect::<Option<Vec<_>>>()
         };
 
+        let decoded = |body: &'tcx Expr<'tcx>| {
+            let value = peel_hir_expr_while(peel_blocks(body), |inner| match inner.kind {
+                ExprKind::Ret(Some(returned)) | ExprKind::Break(_, Some(returned)) => Some(peel_blocks(returned)),
+                ExprKind::Call(_, [argument])
+                    if let Some(variant) = fn_def_id(cx, inner).ctor_parent(cx)
+                        && let Some(LangItem::OptionSome | LangItem::ResultOk) = cx.tcx.lang_items().from_def_id(variant) =>
+                    Some(argument),
+                _ => None,
+            });
+            matches!(value.kind, ExprKind::Lit(Spanned { node: LitKind::Bool(_), .. }))
+                || typeck.expr_ty(value).ty_adt_def().is_some_and(AdtDef::is_enum) && (constructed(typeck, value).is_some() || literal_or_const(typeck, value))
+        };
         let literals = |pat: &'tcx Pat<'tcx>| {
             let mut tags = Vec::new();
             pat.walk_short(|inner| match inner.kind {
@@ -167,11 +167,12 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 (None, None) => {}
             }
         });
+
         let keyed = || {
             if let ExprKind::MethodCall(_, collection, [key, ..], _) | ExprKind::Index(collection, key, _) = expr.kind
                 && let ty::Adt(keyed, args) = typeck.expr_ty_adjusted(collection).peel_refs().kind()
                 && self.collections.contains(&keyed.did())
-                && (matches!(expr.kind, ExprKind::Index(..)) || method_owner().and_then(Ty::ty_adt_def) == Some(*keyed))
+                && (matches!(expr.kind, ExprKind::Index(..)) || method_owner().and_then(Ty::ty_adt_def) == Some(keyed))
                 && is_text(cx, args.type_at(0))
                 && let Some(held) = place(cx, peel_hir_expr_while(collection, operand))
                 && let Some(keys) = tag(cx, key).map(|literal| vec![literal]).or_else(|| match cx.tcx.hir_parent_iter(peel_hir_expr_while(key, operand).res_local_id()?).next_chunk() {
@@ -230,12 +231,14 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 (held, message, sites, "branched on here", help)
             })
         });
+
         let addressed = self.keyed.drain(..).filter(|(_, (_, keys))| keys.len() > 1).map(|(held, (sites, keys))| {
             let name = held.name(cx);
             let message = format!("text-keyed `{name}` is addressed by fixed keys `\"{}\"`", keys.iter().format("\"`, `\""));
             let help = format!("replace `{name}` with a struct holding a field per key, or key it by the value each key stands for");
             (held, message, sites, "addressed here", help)
         });
+
         branched.chain(addressed).for_each(|(held, message, sites, note, help)| {
             emit(cx, STRINGLY_TYPED_VALUE, held.hir_id(cx), held.span(cx), message, |diag| {
                 diag.span_note(sites, note);

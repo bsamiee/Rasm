@@ -15,8 +15,6 @@ pub enum Pane {
     Keys,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, derive_more::Display)]
 #[serde(rename_all = "kebab-case")]
 #[display(rename_all = "kebab-case")]
@@ -24,11 +22,13 @@ pub enum Action<K> {
     Quit,
     #[cfg(unix)]
     Suspend,
+
     Older,
     Newer,
     Newest,
     Verbose,
     Quiet,
+
     #[serde(untagged)]
     Toggle(Pane),
     #[serde(untagged)]
@@ -43,23 +43,20 @@ pub struct Binding<K> {
     pub action: Action<K>,
 }
 
+impl<K> Binding<K> {
+    pub(super) fn chord(&self) -> impl fmt::Display {
+        fmt::from_fn(|formatter| match self.modifiers {
+            KeyModifiers::NONE => fmt::Display::fmt(&self.code, formatter),
+            modifiers => write!(formatter, "{modifiers}+{}", self.code),
+        })
+    }
+}
+
 impl<K> From<&Binding<K>> for KeyEvent {
     fn from(value: &Binding<K>) -> Self { normalized(Self::new(value.code, value.modifiers)) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-#[must_use]
-pub(super) fn normalized(key: KeyEvent) -> KeyEvent {
-    match key.code {
-        KeyCode::Char(typed)
-            if key.modifiers.contains(KeyModifiers::SHIFT)
-                && let Some([upper]) = typed.to_uppercase().collect_array() =>
-            KeyEvent::new(KeyCode::Char(upper), key.modifiers.difference(KeyModifiers::SHIFT)),
-        KeyCode::BackTab => KeyEvent::new(key.code, key.modifiers.difference(KeyModifiers::SHIFT)),
-        _ => KeyEvent::new(key.code, key.modifiers),
-    }
-}
 
 pub(super) fn resolved<K>(program: &[Binding<K>], shown: Option<Pane>) -> impl Iterator<Item = (KeyEvent, Cow<'_, Binding<K>>, bool)>
 where K: Clone {
@@ -84,15 +81,6 @@ where K: Clone {
     .map(|(chord, active, row)| (chord, row, active))
 }
 
-impl<K> Binding<K> {
-    pub(super) fn chord(&self) -> impl fmt::Display {
-        fmt::from_fn(|formatter| match self.modifiers {
-            KeyModifiers::NONE => fmt::Display::fmt(&self.code, formatter),
-            modifiers => write!(formatter, "{modifiers}+{}", self.code),
-        })
-    }
-}
-
 #[must_use]
 fn active<K>(action: &Action<K>, shown: Option<Pane>) -> bool {
     match action {
@@ -100,5 +88,17 @@ fn active<K>(action: &Action<K>, shown: Option<Pane>) -> bool {
         #[cfg(unix)]
         Action::Suspend => true,
         Action::Quit | Action::Toggle(_) | Action::Program(_) => true,
+    }
+}
+
+#[must_use]
+pub(super) fn normalized(key: KeyEvent) -> KeyEvent {
+    match key.code {
+        KeyCode::Char(typed)
+            if key.modifiers.contains(KeyModifiers::SHIFT)
+                && let Some([upper]) = typed.to_uppercase().collect_array() =>
+            KeyEvent::new(KeyCode::Char(upper), key.modifiers.difference(KeyModifiers::SHIFT)),
+        KeyCode::BackTab => KeyEvent::new(key.code, key.modifiers.difference(KeyModifiers::SHIFT)),
+        _ => KeyEvent::new(key.code, key.modifiers),
     }
 }

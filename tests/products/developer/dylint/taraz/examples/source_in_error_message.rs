@@ -4,7 +4,7 @@ use core::hint::black_box;
 use core::num::ParseIntError;
 use std::io;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 enum Failure {
@@ -54,7 +54,7 @@ struct LoadError {
     source: io::Error,
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let missing = || io::Error::from(io::ErrorKind::NotFound);

@@ -25,7 +25,7 @@ use rasm_pdf::{Document, PdfError, Subject};
 use crate::errors::Failure;
 use crate::fixtures::{RAW_SIZE, base_options, filled_layer, optional_content, raster, raw_pages, simple_page, text_widget};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn colored_doc(colors: impl IntoIterator<Item = [f32; 3]>, layer_name: &str, visibility: Visibility) -> Result<Document, Failure> {
     let name: Arc<str> = Arc::from(layer_name);
@@ -51,6 +51,7 @@ fn tagged_document(size: [f32; 2], paint: &[u8], layer: Option<&str>, field: &st
             page.resources().insert(Name(b"Properties")).dict().pair(Name(b"Layer"), id);
         });
     })?;
+
     let [root, child, parents, form] = core::array::from_fn(|_| ids.bump());
     let mut element = pdf.struct_element(child);
     element.kind(StructRole::P).parent(root).page(page).pair(Name(K), 0);
@@ -65,8 +66,10 @@ fn tagged_document(size: [f32; 2], paint: &[u8], layer: Option<&str>, field: &st
     numbers.item(0).push().array().item(child);
     numbers.finish();
     parent_dict.finish();
+
     text_widget(&mut pdf, widget, page, field, "initial", pdf_writer::Rect::new(10.0, 10.0, 80.0, 30.0));
     pdf.indirect(form).start::<Form<'_>>().fields([widget]).pair(Name(b"NeedAppearances"), true);
+
     let mut catalog = pdf.catalog(ids.bump());
     catalog.pages(tree).pair(Name(STRUCT_TREE_ROOT), root).pair(Name(ACRO_FORM), form);
     group.iter().for_each(|(properties, _)| {
@@ -75,6 +78,10 @@ fn tagged_document(size: [f32; 2], paint: &[u8], layer: Option<&str>, field: &st
     catalog.finish();
     Ok(Document::new(pdf.finish(), None)?)
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [ASSEMBLY]
 
 #[test]
 fn assemble_duplicates_page_stripping_annots_and_struct_parents_and_merges_layers() -> Result<(), Failure> {
@@ -106,33 +113,27 @@ fn assemble_duplicates_page_stripping_annots_and_struct_parents_and_merges_layer
 }
 
 #[test]
-fn split_drops_links_targeting_excluded_pages_and_keeps_internal_links() -> Result<(), Failure> {
-    let page_0 = Page {
-        links: vec![Link { area: Rect::new(10.0, 10.0, 40.0, 40.0), destination: Destination::Page { index: 1, area: None } }],
-        ..simple_page(Size::new(100.0, 100.0), vec![filled_layer("L".into(), [(Rect::new(10.0, 10.0, 40.0, 40.0), [0.2, 0.5, 0.8])])?])?
-    };
-    let page_1 = simple_page(Size::new(100.0, 100.0), vec![filled_layer("L".into(), [(Rect::new(50.0, 50.0, 90.0, 90.0), [0.8, 0.2, 0.2])])?])?;
-    let source = author(&[page_0, page_1], base_options()?)?;
-
-    let parts = split(&source, [nev![0], nev![1, 0]], "rasm-test")?;
-    assert_eq!(parts.len(), 2);
-
-    let [first, both] = parts.as_array::<2>().ok_or(Location::caller())?;
-    let first_only = first.structure()?;
-    let p0_only = first_only.page_iter().next().ok_or(Location::caller())?;
-    assert_matches!(first_only.get_page_annotations(p0_only)?.as_slice(), [], "link to excluded page 1");
-
-    let both = both.structure()?;
-    let pages = both.page_iter().collect::<Vec<_>>();
-    let [target, p0_both] = pages.as_array::<2>().ok_or(Location::caller())?;
-    let retained_both = both.get_page_annotations(*p0_both)?;
-    let [link_dict] = retained_both.as_array::<1>().ok_or(Location::caller())?;
-    let destination = match link_dict.get(DEST) {
-        Err(lopdf::Error::DictKey(_)) => link_dict.get_deref(b"A", both)?.as_dict()?.get(b"D"),
-        result => result,
-    }?;
-    let explicit = both.dereference(destination)?.1.as_array()?;
-    assert_eq!(explicit[0].as_reference()?, *target, "link must target original page 1 now at position 0");
+fn assemble_resolves_legacy_named_link_to_selected_page() -> Result<(), Failure> {
+    let mut pdf = Pdf::new();
+    let mut ids = Ref::new(1);
+    let [link, destinations] = core::array::from_fn(|_| ids.bump());
+    let (tree, [_, target]) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b"", b""], |index, page| {
+        [Some(link), None][index].iter().copied().for_each(|link| {
+            page.annotations([link]);
+        });
+    })?;
+    let home = Name(b"Home");
+    pdf.destinations(destinations).insert(home).page(target).fit();
+    pdf.annotation(link).subtype(AnnotationType::Link).rect(pdf_writer::Rect::new(0.0, 0.0, 20.0, 20.0)).pair(Name(DEST), home);
+    pdf.catalog(ids.bump()).pages(tree).destinations(destinations);
+    let with_named = Document::new(pdf.finish(), None)?;
+    let reassembled = assemble(nev![Part { document: with_named, pages: Some(nev![1, 0]) }], "rasm-test")?;
+    let check = reassembled.structure()?;
+    let reordered = check.page_iter().collect::<Vec<_>>();
+    let [destination, source] = reordered.as_array::<2>().ok_or(Location::caller())?;
+    let check_annots = check.get_page_annotations(*source)?;
+    let [rewritten] = check_annots.as_array::<1>().ok_or(Location::caller())?;
+    assert_eq!(rewritten.get(DEST)?.as_array()?, &[Object::Reference(*destination), Object::from("Fit")]);
     Ok(())
 }
 
@@ -149,6 +150,7 @@ fn assemble_shifts_struct_tree_parent_keys_and_merges_acroform_fields() -> Resul
     let structure = lopdf::Document::load_mem(merged.bytes())?;
     let catalog = structure.catalog()?;
     let pages = structure.page_iter().collect::<Vec<_>>();
+
     let form = catalog.get_deref(ACRO_FORM, &structure)?.as_dict()?;
     let fields = form.get(FIELDS)?.as_array()?;
     let field_and_page = fields
@@ -191,43 +193,37 @@ fn assemble_shifts_struct_tree_parent_keys_and_merges_acroform_fields() -> Resul
     Ok(())
 }
 
-#[test]
-fn assemble_and_split_refuse_out_of_bounds_page_indices() -> Result<(), Failure> {
-    let doc = colored_doc([[0.4, 0.4, 0.4]], "L", Visibility::Visible)?;
-    assert_matches!(
-        assemble(nev![Part { document: doc.clone(), pages: Some(nev![2]) }], "rasm-test"),
-        Err(PdfError::Refused(errors)) if matches!(errors.first(), (Subject::Part(0), PdfError::Refused(inner)) if matches!(inner.first(), (Subject::Page(2), PdfError::Page { index: 2, count: 1 })))
-    );
-    assert_matches!(
-        split(&doc, [nev![5]], "rasm-test"),
-        Err(PdfError::Refused(errors)) if matches!(errors.first(), (Subject::Part(0), PdfError::Refused(inner)) if matches!(inner.first(), (Subject::Page(5), PdfError::Page { index: 5, count: 1 })))
-    );
-
-    Ok(())
-}
+// --- [PAGE_SELECTION]
 
 #[test]
-fn assemble_resolves_legacy_named_link_to_selected_page() -> Result<(), Failure> {
-    let mut pdf = Pdf::new();
-    let mut ids = Ref::new(1);
-    let [link, destinations] = core::array::from_fn(|_| ids.bump());
-    let (tree, [_, target]) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b"", b""], |index, page| {
-        [Some(link), None][index].iter().copied().for_each(|link| {
-            page.annotations([link]);
-        });
-    })?;
-    let home = Name(b"Home");
-    pdf.destinations(destinations).insert(home).page(target).fit();
-    pdf.annotation(link).subtype(AnnotationType::Link).rect(pdf_writer::Rect::new(0.0, 0.0, 20.0, 20.0)).pair(Name(DEST), home);
-    pdf.catalog(ids.bump()).pages(tree).destinations(destinations);
-    let with_named = Document::new(pdf.finish(), None)?;
-    let reassembled = assemble(nev![Part { document: with_named, pages: Some(nev![1, 0]) }], "rasm-test")?;
-    let check = reassembled.structure()?;
-    let reordered = check.page_iter().collect::<Vec<_>>();
-    let [destination, source] = reordered.as_array::<2>().ok_or(Location::caller())?;
-    let check_annots = check.get_page_annotations(*source)?;
-    let [rewritten] = check_annots.as_array::<1>().ok_or(Location::caller())?;
-    assert_eq!(rewritten.get(DEST)?.as_array()?, &[Object::Reference(*destination), Object::from("Fit")]);
+fn split_drops_links_targeting_excluded_pages_and_keeps_internal_links() -> Result<(), Failure> {
+    let page_0 = Page {
+        links: vec![Link { area: Rect::new(10.0, 10.0, 40.0, 40.0), destination: Destination::Page { index: 1, area: None } }],
+        ..simple_page(Size::new(100.0, 100.0), vec![filled_layer("L".into(), [(Rect::new(10.0, 10.0, 40.0, 40.0), [0.2, 0.5, 0.8])])?])?
+    };
+    let page_1 = simple_page(Size::new(100.0, 100.0), vec![filled_layer("L".into(), [(Rect::new(50.0, 50.0, 90.0, 90.0), [0.8, 0.2, 0.2])])?])?;
+    let source = author(&[page_0, page_1], base_options()?)?;
+
+    let parts = split(&source, [nev![0], nev![1, 0]], "rasm-test")?;
+    assert_eq!(parts.len(), 2);
+
+    let [first, both] = parts.as_array::<2>().ok_or(Location::caller())?;
+
+    let first_only = first.structure()?;
+    let p0_only = first_only.page_iter().next().ok_or(Location::caller())?;
+    assert_matches!(first_only.get_page_annotations(p0_only)?.as_slice(), [], "link to excluded page 1");
+
+    let both = both.structure()?;
+    let pages = both.page_iter().collect::<Vec<_>>();
+    let [target, p0_both] = pages.as_array::<2>().ok_or(Location::caller())?;
+    let retained_both = both.get_page_annotations(*p0_both)?;
+    let [link_dict] = retained_both.as_array::<1>().ok_or(Location::caller())?;
+    let destination = match link_dict.get(DEST) {
+        Err(lopdf::Error::DictKey(_)) => link_dict.get_deref(b"A", both)?.as_dict()?.get(b"D"),
+        result => result,
+    }?;
+    let explicit = both.dereference(destination)?.1.as_array()?;
+    assert_eq!(explicit[0].as_reference()?, *target, "link must target original page 1 now at position 0");
     Ok(())
 }
 
@@ -256,5 +252,20 @@ fn split_of_assemble_round_trips_page_counts_and_renders_identically(
         .map(|(original, part, index)| compare([(original, index), (part, index)], &raster, &Algorithm::MSSIMSimple).map(|score| score.score))
         .collect::<Result<Vec<_>, _>>()?;
     prop_assert!(scores.iter().all(|&score| score > 0.999), "all corresponding page scores: {:?}", scores);
+    Ok(())
+}
+
+#[test]
+fn assemble_and_split_refuse_out_of_bounds_page_indices() -> Result<(), Failure> {
+    let doc = colored_doc([[0.4, 0.4, 0.4]], "L", Visibility::Visible)?;
+    assert_matches!(
+        assemble(nev![Part { document: doc.clone(), pages: Some(nev![2]) }], "rasm-test"),
+        Err(PdfError::Refused(errors)) if matches!(errors.first(), (Subject::Part(0), PdfError::Refused(inner)) if matches!(inner.first(), (Subject::Page(2), PdfError::Page { index: 2, count: 1 })))
+    );
+    assert_matches!(
+        split(&doc, [nev![5]], "rasm-test"),
+        Err(PdfError::Refused(errors)) if matches!(errors.first(), (Subject::Part(0), PdfError::Refused(inner)) if matches!(inner.first(), (Subject::Page(5), PdfError::Page { index: 5, count: 1 })))
+    );
+
     Ok(())
 }

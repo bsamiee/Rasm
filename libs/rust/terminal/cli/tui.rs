@@ -29,6 +29,11 @@ use tui_logger::TuiTracingSubscriberLayer;
 use self::session::Held;
 use crate::command::{self, Failure, Invocation};
 
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod keymap;
+mod session;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 pub trait Program {
@@ -47,6 +52,30 @@ pub trait Program {
     fn view(&mut self, frame: &mut Frame<'_>, area: Rect, styles: &Styles);
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum Mode {
+    Mouse,
+    Focus,
+}
+
+#[derive(Debug)]
+pub enum Input<K, I> {
+    Action(K),
+    Event(Event),
+    Item(I),
+    Tick(Instant),
+    End,
+}
+
+#[derive(derive_more::Debug)]
+pub struct Effects<I, E>(UnboundedSender<LocalBoxStream<'static, Result<I, E>>>);
+
+impl<I, E> Effects<I, E> {
+    pub fn spawn(&self, effect: impl Stream<Item = Result<I, E>> + 'static) -> Result<(), ScreenError> {
+        self.0.unbounded_send(effect.boxed_local()).map_err(|source| ScreenError::Ended { source: source.into_send_error() })
+    }
+}
+
 #[derive(Clone, Copy, Debug, derive_more::Display)]
 #[display(rename_all = "lowercase")]
 pub enum Operation {
@@ -58,25 +87,6 @@ pub enum Operation {
     Suspend,
     Leave,
 }
-
-#[derive(Clone, Copy, Debug)]
-pub enum Mode {
-    Mouse,
-    Focus,
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug)]
-pub enum Input<K, I> {
-    Action(K),
-    Event(Event),
-    Item(I),
-    Tick(Instant),
-    End,
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScreenError {
@@ -98,15 +108,6 @@ impl From<ScreenError> for ExitCode {
             ScreenError::Ended { .. } => Self::Software,
             ScreenError::Worker(_) => Self::TempFail,
         }
-    }
-}
-
-#[derive(derive_more::Debug)]
-pub struct Effects<I, E>(UnboundedSender<LocalBoxStream<'static, Result<I, E>>>);
-
-impl<I, E> Effects<I, E> {
-    pub fn spawn(&self, effect: impl Stream<Item = Result<I, E>> + 'static) -> Result<(), ScreenError> {
-        self.0.unbounded_send(effect.boxed_local()).map_err(|source| ScreenError::Ended { source: source.into_send_error() })
     }
 }
 
@@ -140,13 +141,11 @@ where
             Some(Either::Left((started, _))) => started.and_then(|(program, items)| held.interact(program, items, signals, &filter, level, styles)),
         }
     };
+
     command::run(telemetry, subscriber, TuiTracingSubscriberLayer.and_then(layer), runtime, async move |invocation, signals| {
         crate::worker::blocking(move || interact(invocation, signals)).await.map_err(|source| NEVec::new(P::Error::from(ScreenError::Worker(source))))?
     })
 }
-
-mod keymap;
-mod session;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

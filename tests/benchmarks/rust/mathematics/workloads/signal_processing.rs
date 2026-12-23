@@ -25,7 +25,29 @@ use uom::si::time::second;
 
 use super::near_each;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const SAMPLE_RATE: f64 = 48_000.0;
+const SAMPLES: [usize; 2] = [10_000, 1_000_000];
+const SEED: u64 = 0x7369_676E_616C_7321;
+
+const FLOOR: f64 = 1.0e-3;
+const OCTAVE: NonZero<u8> = NonZero::<u8>::MIN;
+const SEGMENT: NonZero<usize> = NonZero::new(1024).unwrap();
+const TONE: f64 = 1.0;
+
+const BANK_OCTAVES: RangeInclusive<i32> = RangeInclusive { start: -4, last: 3 };
+const CUTOFF: f64 = 3000.0;
+const ORDER: NonZero<u8> = NonZero::new(4).unwrap();
+const TONES: [(f64, f64); 2] = [(500.0, 1.0), (9000.0, 0.5)];
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn band([start, last]: [f64; 2]) -> Band { must(Band::try_new(RangeInclusive { start: Frequency::new::<hertz>(start), last: Frequency::new::<hertz>(last) })) }
+
+fn series(samples: Array1<f64>) -> Series { Series { rate: must(Rate::try_new(Frequency::new::<hertz>(SAMPLE_RATE))), samples: must(Samples::try_new(samples)) } }
+
+// --- [SPECTRA]
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -43,43 +65,6 @@ enum Statistic {
     Median,
 }
 
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Filtering {
-    Forward,
-    ZeroPhase,
-}
-
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Inversion {
-    Direct,
-    Deconvolve,
-}
-
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Acoustics {
-    T30,
-    Iacc,
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SEED: u64 = 0x7369_676E_616C_7321;
-const SAMPLE_RATE: f64 = 48_000.0;
-const SEGMENT: NonZero<usize> = NonZero::new(1024).unwrap();
-const FLOOR: f64 = 1.0e-3;
-const TONE: f64 = 1.0;
-const OCTAVE: NonZero<u8> = NonZero::<u8>::MIN;
-const SAMPLES: [usize; 2] = [10_000, 1_000_000];
-const CUTOFF: f64 = 3000.0;
-const ORDER: NonZero<u8> = NonZero::new(4).unwrap();
-const TONES: [(f64, f64); 2] = [(500.0, 1.0), (9000.0, 0.5)];
-const BANK_OCTAVES: RangeInclusive<i32> = RangeInclusive { start: -4, last: 3 };
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 struct Periodogram {
     series: Series,
     welch: Welch,
@@ -92,38 +77,53 @@ struct Banded {
     expected: Vec<f64>,
 }
 
-struct Response {
-    expected: Vec<f64>,
-    series: Series,
-    direction: Direction,
-    margin: usize,
-    tolerance: f64,
+fn fourier(length: usize) -> (Array1<f64>, Array1<Complex<f64>>) {
+    let count = length as f64;
+    let tones = [(3, 0.75, 0.25_f64), (17, -0.5, 0.125), (length / 3, 0.25, -0.375)];
+    let impulses = [(length / 7, 0.75), (length / 2, -1.25), (length - 1, 0.375)];
+    let phase = |bin: usize, index: usize| TAU * ((bin * index) % length) as f64 / count;
+
+    let input = Array1::from_shape_fn(length, |index| {
+        0.25 + tones
+            .iter()
+            .map(|&(bin, cosine, sine)| {
+                let (sin, cos) = phase(bin, index).sin_cos();
+                sine.mul_add(sin, cosine * cos)
+            })
+            .sum::<f64>()
+            + impulses.iter().filter_map(|&(at, amplitude)| (at == index).then_some(amplitude)).sum::<f64>()
+    });
+
+    let expected = Array1::from_shape_fn(length / 2 + 1, |bin| {
+        let harmonic = tones.iter().filter_map(|&(at, cosine, sine)| (at == bin).then_some(Complex::new(cosine, -sine) * (count / 2.0))).sum::<Complex<f64>>();
+        let broadband = impulses.iter().map(|&(at, amplitude)| Complex::cis(-phase(bin, at)) * amplitude).sum::<Complex<f64>>();
+        Complex::from(0.25 * count * f64::from(bin == 0)) + harmonic + broadband
+    });
+    (input, expected)
 }
-
-struct Recording {
-    inversion: Inversion,
-    excitation: Series,
-    kernel: Series,
-    captured: Series,
-}
-
-struct Impulse {
-    acoustics: Acoustics,
-    response: Series,
-    reverberation: f64,
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn series(samples: Array1<f64>) -> Series { Series { rate: must(Rate::try_new(Frequency::new::<hertz>(SAMPLE_RATE))), samples: must(Samples::try_new(samples)) } }
-
-fn band([start, last]: [f64; 2]) -> Band { must(Band::try_new(RangeInclusive { start: Frequency::new::<hertz>(start), last: Frequency::new::<hertz>(last) })) }
 
 const fn sides(bin: usize, length: usize) -> f64 {
     match (bin, 2 * bin == length) {
         (0, _) | (_, true) => 1.0,
         _ => 2.0,
     }
+}
+
+// --- [FILTERS]
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Filtering {
+    Forward,
+    ZeroPhase,
+}
+
+struct Response {
+    expected: Vec<f64>,
+    series: Series,
+    direction: Direction,
+    margin: usize,
+    tolerance: f64,
 }
 
 fn excitation(length: usize) -> Series {
@@ -135,28 +135,7 @@ fn excitation(length: usize) -> Series {
     }))
 }
 
-fn fourier(length: usize) -> (Array1<f64>, Array1<Complex<f64>>) {
-    let count = length as f64;
-    let tones = [(3, 0.75, 0.25_f64), (17, -0.5, 0.125), (length / 3, 0.25, -0.375)];
-    let impulses = [(length / 7, 0.75), (length / 2, -1.25), (length - 1, 0.375)];
-    let phase = |bin: usize, index: usize| TAU * ((bin * index) % length) as f64 / count;
-    let input = Array1::from_shape_fn(length, |index| {
-        0.25 + tones
-            .iter()
-            .map(|&(bin, cosine, sine)| {
-                let (sin, cos) = phase(bin, index).sin_cos();
-                sine.mul_add(sin, cosine * cos)
-            })
-            .sum::<f64>()
-            + impulses.iter().filter_map(|&(at, amplitude)| (at == index).then_some(amplitude)).sum::<f64>()
-    });
-    let expected = Array1::from_shape_fn(length / 2 + 1, |bin| {
-        let harmonic = tones.iter().filter_map(|&(at, cosine, sine)| (at == bin).then_some(Complex::new(cosine, -sine) * (count / 2.0))).sum::<Complex<f64>>();
-        let broadband = impulses.iter().map(|&(at, amplitude)| Complex::cis(-phase(bin, at)) * amplitude).sum::<Complex<f64>>();
-        Complex::from(0.25 * count * f64::from(bin == 0)) + harmonic + broadband
-    });
-    (input, expected)
-}
+fn mixture(tones: [(f64, f64); TONES.len()], index: usize) -> f64 { tones.into_iter().map(|(frequency, amplitude)| amplitude * (TAU * frequency * index as f64 / SAMPLE_RATE).sin()).sum() }
 
 fn recursed(samples: Vec<f64>, [b0, b1, b2]: [f64; 3], [a1, a2]: [f64; 2]) -> Vec<f64> {
     samples
@@ -170,9 +149,38 @@ fn recursed(samples: Vec<f64>, [b0, b1, b2]: [f64; 3], [a1, a2]: [f64; 2]) -> Ve
         .collect()
 }
 
-fn mixture(tones: [(f64, f64); TONES.len()], index: usize) -> f64 { tones.into_iter().map(|(frequency, amplitude)| amplitude * (TAU * frequency * index as f64 / SAMPLE_RATE).sin()).sum() }
+// --- [CONVOLUTION]
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Inversion {
+    Direct,
+    Deconvolve,
+}
+
+struct Recording {
+    inversion: Inversion,
+    excitation: Series,
+    kernel: Series,
+    captured: Series,
+}
+
+// --- [DECAY]
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Acoustics {
+    T30,
+    Iacc,
+}
+
+struct Impulse {
+    acoustics: Acoustics,
+    response: Series,
+    reverberation: f64,
+}
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     let scales = [1_usize << 10, 1 << 17];

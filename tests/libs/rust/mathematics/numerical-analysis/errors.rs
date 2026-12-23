@@ -8,6 +8,8 @@ use rasm_stats::BoundsError;
 use statrs::distribution::StudentsTError;
 use typed_floats::InvalidNumber;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
 pub(super) enum Failure {
     Analysis(AnalysisError),
@@ -20,6 +22,7 @@ pub(super) enum Failure {
     Fit(EstimationError),
     Float(InvalidNumber),
     Band(StudentsTError),
+
     #[display("reference normal matrix is singular without row {_0}")]
     Singular(#[error(not(source))] usize),
     #[display("missing expected value at {_0}")]

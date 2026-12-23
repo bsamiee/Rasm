@@ -7,14 +7,27 @@ use rasm_drawing::{Cmyk, Color, Element, Path};
 use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
 
-const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 0.001);
+mod drafting;
+mod drawing;
+mod views;
+
+// --- [VALUES] --------------------------------------------------------------------------
+
 const GRID: f64 = 16.0;
 const INK: Color = Color::Cmyk(Cmyk { cyan: 0, magenta: 0, yellow: 0, black: 100 });
 const ROW: u32 = 128;
+const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 0.001);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn stroke_paths(elements: &[Element]) -> impl Iterator<Item = &Path> + Clone {
+    elements.iter().filter_map(|element| match element {
+        Element::Stroke { path, .. } => Some(path),
+        Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
+    })
+}
 
 fn key(ends: [Point; 2]) -> Option<[u64; 4]> {
     let [first, second] = ends.try_map(|point| {
@@ -35,21 +48,12 @@ fn ordered_keys<const N: usize>(keys: impl IntoIterator<Item = Option<[u64; N]>>
 
 fn key_digest<const N: usize>(keys: &[[u64; N]]) -> u64 { digest(keys.iter().flatten().map(|word| word.to_le_bytes())) }
 
-fn stroke_paths(elements: &[Element]) -> impl Iterator<Item = &Path> + Clone {
-    elements.iter().filter_map(|element| match element {
-        Element::Stroke { path, .. } => Some(path),
-        Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
-    })
-}
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn grid_origin(index: u32, pitch: f64) -> Point { Point::new(f64::from(index % ROW) * pitch, f64::from(index / ROW) * pitch) }
 
 fn stroke(shape: impl Shape, pen: Pen) -> Element { Element::Stroke { path: must(Path::try_new(shape.into_path(TOLERANCE.get()))), pen, linetype: None } }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-mod drafting;
-mod drawing;
-mod views;
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> { drawing::cases().chain(views::cases()).chain(drafting::cases()) }

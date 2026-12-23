@@ -6,12 +6,23 @@ use url::Url;
 use crate::schemas::Schema;
 use crate::{IfcError, Name, Path};
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Layer {
     pub header: Header,
     pub imports: Vec<Import>,
     pub schemas: IndexMap<Box<str>, Schema>,
     pub data: Vec<Node>,
+}
+
+impl Layer {
+    pub fn read(bytes: &[u8], url: Option<&Url>) -> Result<Self, IfcError> {
+        let mut json = serde_json::Deserializer::from_slice(bytes);
+        serde_path_to_error::deserialize(&mut json)
+            .and_then(|layer| json.end().map(|()| layer).map_err(|source| serde_path_to_error::Error::new(serde_path_to_error::Track::new().path(), source)))
+            .map_err(|source| IfcError::Decode { url: url.cloned(), source })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,14 +75,5 @@ impl<V> Node<V> {
         });
         inherits.keys().any(|name| self.inherits.contains_key(name)).then(|| self.inherits.retain(|name, _| !inherits.contains_key(name)));
         self.inherits.extend(inherits);
-    }
-}
-
-impl Layer {
-    pub fn read(bytes: &[u8], url: Option<&Url>) -> Result<Self, IfcError> {
-        let mut json = serde_json::Deserializer::from_slice(bytes);
-        serde_path_to_error::deserialize(&mut json)
-            .and_then(|layer| json.end().map(|()| layer).map_err(|source| serde_path_to_error::Error::new(serde_path_to_error::Track::new().path(), source)))
-            .map_err(|source| IfcError::Decode { url: url.cloned(), source })
     }
 }

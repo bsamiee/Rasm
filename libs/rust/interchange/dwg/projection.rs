@@ -35,12 +35,16 @@ use validated::Validated;
 
 use crate::{CadError, Refusal, Subject, Unit, curves, text};
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, Clone)]
 pub struct Projection {
     pub tolerance: StrictlyPositiveFinite,
     pub unit: Option<Unit> = None,
+
     pub plot_styles: Vec<PlotStyleTable> = Vec::new(),
     pub lineweight: Option<Length> = None,
+
     pub families: Cow<'static, [FontFamilyName<'static>]> = Cow::Borrowed(&[FontFamilyName::Generic(GenericFamily::SansSerif)]),
 }
 
@@ -75,8 +79,10 @@ impl Projection {
 pub(crate) struct Context<'source> {
     pub(crate) frame: Affine,
     pub(crate) unit: PositiveLength,
+
     pub(crate) order: &'source DrawOrder,
     pub(crate) table: Option<&'source PlotStyleTable>,
+
     pub(crate) viewport: Option<&'source Viewport>,
     pub(crate) drafting: Option<f64>,
     pub(crate) view_height: f64,
@@ -118,11 +124,11 @@ enum Expansion<'entity> {
     Reference(Either<&'entity Insert, &'entity str>),
 }
 
-#[derive(Clone, Copy)]
-enum LinetypeSource<'entity> {
-    Layer,
-    Block,
-    Named(&'entity str, Option<Handle>),
+struct Traversal<'document> {
+    document: &'document mut CadDocument,
+    order: &'document DrawOrder,
+    chain: HashSet<Handle>,
+    layers: Vec<pages::Layer>,
 }
 
 #[derive(Clone, Copy)]
@@ -134,12 +140,14 @@ struct Appearance<'entity> {
     linetype: LinetypeSource<'entity>,
 }
 
-struct Traversal<'document> {
-    document: &'document mut CadDocument,
-    order: &'document DrawOrder,
-    chain: HashSet<Handle>,
-    layers: Vec<pages::Layer>,
+#[derive(Clone, Copy)]
+enum LinetypeSource<'entity> {
+    Layer,
+    Block,
+    Named(&'entity str, Option<Handle>),
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn projected(drawing: &mut CadDocument, space: Handle, context: &Context<'_>, projection: &Projection) -> Result<Vec<pages::Layer>, NEVec<CadError>> {
     fn dashes(segments: impl IntoIterator<Item = f64>, scale: f64) -> Result<Option<(Dashes, f64)>, DashesError> {
@@ -276,6 +284,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: Handle, context: &Cont
             })
             .collect()
     }
+
     let attributed = |attribute: &AttributeEntity| Text {
         value: attribute.value.clone(),
         insertion_point: attribute.insertion_point,
@@ -303,6 +312,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: Handle, context: &Cont
         generation_flags: attribute.text_generation_flags,
         ..Text::new()
     };
+
     let overrides = RefCell::new(HashMap::new());
     let overridden = |document: &CadDocument, layer: &Layer, kind: KnownXRecordKind| -> Option<XRecordValue> {
         let viewport = context.viewport?;
@@ -438,6 +448,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: Handle, context: &Cont
             let piece = |elements| ControlFlow::Continue(Some(pages::Layer { name: Arc::from(layer.name.as_str()), print, view, elements }));
             let refusing = |reason| CadError::Refused { subject: subject.clone(), reason };
             let misshapen = |source| CadError::Geometry { subject: subject.clone(), source };
+
             let penned = || Validated::from(plot_pen(document, appearance, &layer).map_err(refusing));
             let stroked = |outline: BezPath| {
                 Validated::from(Path::try_new(outline).map_err(LineworkError::from).map_err(misshapen))
@@ -477,6 +488,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: Handle, context: &Cont
                 let plane = curves::ocs(frame, hatch.normal, hatch.elevation);
                 (plane, Validated::from(curves::boundary(hatch, plane, tolerance, subject)))
             };
+
             let hidden = layer.flags.frozen || common.invisible || context.viewport.is_some_and(|viewport| viewport.frozen_layers.contains(&layer.handle));
             match entity {
                 _ if hidden => Ok(ControlFlow::Continue(None)),

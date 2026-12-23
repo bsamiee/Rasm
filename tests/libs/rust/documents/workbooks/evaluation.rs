@@ -11,7 +11,7 @@ use umya_spreadsheet::{CellRawValue, reader};
 use crate::errors::Failure;
 use crate::fixtures::{grid, serialized_sheet};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn recalculate_patches_fresh_umya_styles_evaluates_formulas_and_caches_classic_errors() -> Result<(), Failure> {
@@ -44,15 +44,15 @@ fn recalculate_patches_fresh_umya_styles_evaluates_formulas_and_caches_classic_e
 }
 
 #[test]
-fn recalculate_reports_non_classic_circular_errors_as_uncached() -> Result<(), Failure> {
-    let mut book = umya_spreadsheet::new_file();
-    let sheet = book.sheet_mut(0)?;
-    sheet.cell_mut((1, 1)).set_formula("B1+1");
-    sheet.cell_mut((2, 1)).set_formula("A1+1");
+fn recalculate_serializes_every_spill_cell_and_dependent_sum() -> Result<(), Failure> {
+    let mut source = rust_xlsxwriter::Workbook::new();
+    source.add_worksheet().write_dynamic_formula(1, 2, "=SEQUENCE(2,3,10,2)")?.write_formula(4, 2, "=SUM(C2:E3)")?;
+    let mut book = reader::xlsx::read_reader(Cursor::new(source.save_to_buffer()?), true)?;
 
-    let mut uncached = recalculate(&mut book, "en", "UTC")?;
-    uncached.sort_by_key(|error| (error.sheet, error.cell));
-    assert_matches!(uncached.as_slice(), [Uncached { sheet: 0, cell: (1, 1), kind: Error::CIRC, .. }, Uncached { sheet: 0, cell: (1, 2), kind: Error::CIRC, .. }]);
+    assert_eq!(recalculate(&mut book, "en", "UTC")?, []);
+    let range = serialized_sheet(&book)?;
+    assert_eq!(range.range((1, 2), (2, 4)), grid((1, 2), [[10.0, 12.0, 14.0], [16.0, 18.0, 20.0]].map(|row| row.map(Data::Float)))?);
+    assert_eq!(range.get_value((4, 2)), Some(&Data::Float(90.0)));
     Ok(())
 }
 
@@ -75,14 +75,14 @@ fn recalculate_reports_exact_uncached_error_and_keeps_formula(#[case] formula: &
 }
 
 #[test]
-fn recalculate_serializes_every_spill_cell_and_dependent_sum() -> Result<(), Failure> {
-    let mut source = rust_xlsxwriter::Workbook::new();
-    source.add_worksheet().write_dynamic_formula(1, 2, "=SEQUENCE(2,3,10,2)")?.write_formula(4, 2, "=SUM(C2:E3)")?;
-    let mut book = reader::xlsx::read_reader(Cursor::new(source.save_to_buffer()?), true)?;
+fn recalculate_reports_non_classic_circular_errors_as_uncached() -> Result<(), Failure> {
+    let mut book = umya_spreadsheet::new_file();
+    let sheet = book.sheet_mut(0)?;
+    sheet.cell_mut((1, 1)).set_formula("B1+1");
+    sheet.cell_mut((2, 1)).set_formula("A1+1");
 
-    assert_eq!(recalculate(&mut book, "en", "UTC")?, []);
-    let range = serialized_sheet(&book)?;
-    assert_eq!(range.range((1, 2), (2, 4)), grid((1, 2), [[10.0, 12.0, 14.0], [16.0, 18.0, 20.0]].map(|row| row.map(Data::Float)))?);
-    assert_eq!(range.get_value((4, 2)), Some(&Data::Float(90.0)));
+    let mut uncached = recalculate(&mut book, "en", "UTC")?;
+    uncached.sort_by_key(|error| (error.sheet, error.cell));
+    assert_matches!(uncached.as_slice(), [Uncached { sheet: 0, cell: (1, 1), kind: Error::CIRC, .. }, Uncached { sheet: 0, cell: (1, 2), kind: Error::CIRC, .. }]);
     Ok(())
 }

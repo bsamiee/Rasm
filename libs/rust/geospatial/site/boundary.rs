@@ -14,6 +14,15 @@ use crate::errors::GeometryDefect;
 use crate::location::half_turn;
 use crate::{Position, SiteError};
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Survey {
+    pub mut(self) courses: Vec<(Line<f64>, Angle, Length)>,
+    pub mut(self) perimeter: Length,
+    pub mut(self) area: Area,
+}
+
 #[derive(Debug, Clone, PartialEq, derive_more::Deref, derive_more::Into, Deserialize)]
 #[serde(try_from = "MultiPolygon<f64>")]
 pub struct Boundary {
@@ -25,6 +34,28 @@ pub struct Boundary {
     area: Area,
     #[into(skip)]
     seams: [Vec<[f64; 2]>; 2],
+}
+
+impl Boundary {
+    #[must_use]
+    pub fn survey(&self) -> Survey {
+        let courses = self.courses().collect_vec();
+        let perimeter = courses.iter().map(|&(_, _, length)| length).sum();
+        Survey { courses, perimeter, area: self.area }
+    }
+
+    pub fn courses(&self) -> impl Iterator<Item = (Line<f64>, Angle, Length)> {
+        let geodesic = Geodesic::wgs84();
+        self.lines_iter()
+            .flat_map(move |line| match line {
+                seam if meridian(&seam) => Either::Left(unshared(seam, &self.seams[usize::from(seam.start.x.is_sign_positive())])),
+                _ => Either::Right(core::iter::once(line)),
+            })
+            .map(move |line| {
+                let (distance, bearing, ..): (f64, f64, f64, f64) = geodesic.inverse(line.start.y, line.start.x, line.end.y, line.end.x);
+                (line, Angle::new::<degree>(bearing.rem_euclid(Angle::FULL_TURN.get::<degree>())), Length::new::<meter>(distance))
+            })
+    }
 }
 
 impl TryFrom<MultiPolygon<f64>> for Boundary {
@@ -74,41 +105,14 @@ impl Serialize for Boundary {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Survey {
-    pub mut(self) courses: Vec<(Line<f64>, Angle, Length)>,
-    pub mut(self) perimeter: Length,
-    pub mut(self) area: Area,
-}
-
-impl Boundary {
-    #[must_use]
-    pub fn survey(&self) -> Survey {
-        let courses = self.courses().collect_vec();
-        let perimeter = courses.iter().map(|&(_, _, length)| length).sum();
-        Survey { courses, perimeter, area: self.area }
-    }
-
-    pub fn courses(&self) -> impl Iterator<Item = (Line<f64>, Angle, Length)> {
-        let geodesic = Geodesic::wgs84();
-        self.lines_iter()
-            .flat_map(move |line| match line {
-                seam if meridian(&seam) => Either::Left(unshared(seam, &self.seams[usize::from(seam.start.x.is_sign_positive())])),
-                _ => Either::Right(core::iter::once(line)),
-            })
-            .map(move |line| {
-                let (distance, bearing, ..): (f64, f64, f64, f64) = geodesic.inverse(line.start.y, line.start.x, line.end.y, line.end.x);
-                (line, Angle::new::<degree>(bearing.rem_euclid(Angle::FULL_TURN.get::<degree>())), Length::new::<meter>(distance))
-            })
-    }
-}
-
 impl From<&Boundary> for proj::Area {
     fn from(value: &Boundary) -> Self {
         let [west, south, east, north] = value.extent;
         Self::new(west, south, east, north)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn wrapped_extent(geometry: &MultiPolygon<f64>, bounds: Rect<f64>) -> [f64; 4] {
     let (min, max) = (bounds.min(), bounds.max());
@@ -126,13 +130,6 @@ fn wrapped_extent(geometry: &MultiPolygon<f64>, bounds: Rect<f64>) -> [f64; 4] {
         }
     };
     [west, min.y, east, max.y]
-}
-
-fn union(spans: impl IntoIterator<Item = [f64; 2]>) -> impl Iterator<Item = [f64; 2]> {
-    spans.into_iter().sorted_by(|left, right| left[0].total_cmp(&right[0])).coalesce(|[start, end], [next, last]| match next {
-        next if next <= end => Ok([start, end.max(last)]),
-        _ => Err(([start, end], [next, last])),
-    })
 }
 
 fn meridian(line: &Line<f64>) -> bool { line.start.x.total_cmp(&line.end.x).is_eq() && line.start.x.abs().total_cmp(&half_turn()).is_eq() }
@@ -156,4 +153,11 @@ fn unshared(line: Line<f64>, opposite: &[[f64; 2]]) -> impl Iterator<Item = Line
         })
         .flatten()
         .map(move |(start, end)| Line::new((line.start.x, sign * start), (line.start.x, sign * end)))
+}
+
+fn union(spans: impl IntoIterator<Item = [f64; 2]>) -> impl Iterator<Item = [f64; 2]> {
+    spans.into_iter().sorted_by(|left, right| left[0].total_cmp(&right[0])).coalesce(|[start, end], [next, last]| match next {
+        next if next <= end => Ok([start, end.max(last)]),
+        _ => Err(([start, end], [next, last])),
+    })
 }

@@ -26,6 +26,14 @@ pub enum Method {
     Monotone,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GridAxis<'data> {
+    pub sites: ArrayView1<'data, f64>,
+    pub weights: Option<ArrayView1<'data, f64>> = None,
+    pub method: Method = Method::Smoothing(None),
+    pub period: Option<f64> = None,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Extrapolation {
     Refuse,
@@ -41,32 +49,11 @@ pub enum Reading {
     Integral(RangeInclusive<f64>),
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct GridAxis<'data> {
-    pub sites: ArrayView1<'data, f64>,
-    pub weights: Option<ArrayView1<'data, f64>> = None,
-    pub method: Method = Method::Smoothing(None),
-    pub period: Option<f64> = None,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct SplineAxis {
-    pub breaks: Box<[f64]>,
-    pub span: RangeInclusive<f64>,
-    pub period: Option<f64>,
-    pub smooth: Option<f64>,
-    pub freedom: Option<f64>,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spline {
     pub mut(self) axes: Vec<SplineAxis>,
     pub mut(self) coefficients: ArrayD<f64>,
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 impl Spline {
     pub fn grid<D>(axes: NESlice<'_, GridAxis<'_>>, values: ArrayView<'_, f64, D>, hooks: SearchControl<'_>) -> Result<Self, NEVec<AnalysisError>>
@@ -140,6 +127,7 @@ impl Spline {
             let spline = fit.spline().ok_or(AnalysisError::Underdetermined { found: points, needed: 2 })?;
             Ok((spline.coeffs().slice_axis(Axis(0), Slice::from(points..)).to_owned(), fit.smooth(), freedom))
         };
+
         let values = values.into_dyn();
         let refused_axes = iter::zip(&axes, values.shape()).enumerate().flat_map(|(dimension, (axis, &expected))| {
             let found = axis.sites.len();
@@ -167,6 +155,7 @@ impl Spline {
             .chain(values.indexed_iter().filter(|(_, value)| !value.is_finite()).map(|(index, _)| Err(AnalysisError::Value { index: index.slice().to_vec() })))
             .collect::<Validated<(), _>>()
             .ok()?;
+
         let last = values.ndim() - 1;
         let rotation = IxDyn(&iter::once(last).chain(0..last).collect::<Vec<_>>());
         let (coefficients, mut axes) = axes.into_iter().rev().try_fold((values.to_owned(), Vec::with_capacity(last + 1)), |(current, mut fitted), axis| -> Result<_, AnalysisError> {
@@ -207,8 +196,6 @@ impl Spline {
         let axes = NEVec::new(GridAxis { sites: ArrayView1::from(sites.as_slice()), weights: Some(ArrayView1::from(weights.as_slice())), method, period });
         Self::grid(axes.as_nonempty_slice(), ArrayView1::from(values.as_slice()), hooks)
     }
-
-    // --- [READINGS]
 
     pub fn evaluate(&self, sites: DMatrixView<'_, f64>, readings: &[Reading], extrapolation: Extrapolation) -> Result<DVector<f64>, NEVec<AnalysisError>> {
         fn contract(coefficients: &ArrayViewD<'_, f64>, terms: &[Vec<(usize, f64)>], weight: f64) -> f64 {
@@ -254,6 +241,15 @@ impl Spline {
     }
 
     fn falling(exponent: usize, times: usize) -> f64 { (exponent - times + 1..=exponent).map(|factor| factor as f64).product() }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SplineAxis {
+    pub breaks: Box<[f64]>,
+    pub span: RangeInclusive<f64>,
+    pub period: Option<f64>,
+    pub smooth: Option<f64>,
+    pub freedom: Option<f64>,
 }
 
 impl SplineAxis {
@@ -304,6 +300,8 @@ impl SplineAxis {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn monomial_mean(lower: f64, upper: f64, exponent: usize) -> f64 {
     let (sum, _) = (1..exponent).fold((1.0, 1.0), |(sum, power), _| {

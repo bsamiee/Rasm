@@ -6,6 +6,8 @@ use rasm_drawing::PositiveLengthError;
 use typed_floats::InvalidNumber;
 use zip::result::ZipError;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
 pub(super) enum Failure {
     Bcf(BcfError),

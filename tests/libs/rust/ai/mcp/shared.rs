@@ -29,12 +29,10 @@ use crate::errors::Failure;
 use crate::http::endpoint;
 use crate::protocol::Client;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Default)]
 struct SharedApp(CancellationToken);
-
-impl Server for SharedApp {}
 
 #[tool_router]
 impl SharedApp {
@@ -45,7 +43,9 @@ impl SharedApp {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+impl Server for SharedApp {}
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::none(json!({}), &[], vec![])]

@@ -44,26 +44,18 @@ use tokio_util::sync::CancellationToken;
 
 use crate::dap::decoded;
 
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod inspector;
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [HOST]
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Entry<'target> {
     Plugin,
     Script { app: &'static str, folder: &'target Utf8Path, name: &'target str },
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-mod inspector;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[serde_as]
-#[derive(Debug, Deserialize)]
-struct Preferences {
-    #[serde_as(as = "Option<PickFirst<(_, DisplayFromStr)>>")]
-    #[serde(default)]
-    port: Option<u16>,
 }
 
 #[serde_as]
@@ -77,6 +69,91 @@ struct Manifest {
 struct Host {
     app: String,
 }
+
+#[serde_as]
+#[derive(Debug, Deserialize)]
+struct Preferences {
+    #[serde_as(as = "Option<PickFirst<(_, DisplayFromStr)>>")]
+    #[serde(default)]
+    port: Option<u16>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct DeveloperTools {
+    preferences: Option<PathBuf>,
+    #[cfg(target_os = "macos")]
+    launched: Arc<tokio::sync::Mutex<Weak<Retained<NSRunningApplication>>>>,
+}
+
+impl DeveloperTools {
+    pub(crate) fn new(config: Option<PathBuf>) -> Self {
+        Self {
+            preferences: config.map(|folder| folder.join("Adobe").join("Adobe UXP Developer Tool").join("app_prefs.json")),
+            #[cfg(target_os = "macos")]
+            launched: Arc::default(),
+        }
+    }
+
+    async fn connect(&self, #[cfg(target_os = "macos")] owned: &mut Option<Arc<Retained<NSRunningApplication>>>) -> Result<(TcpStream, bool), UxpError> {
+        const PORT: u16 = 14_001;
+        #[cfg(target_os = "macos")]
+        const BUNDLE: &str = "com.adobe.uxp.devtools.app";
+
+        #[cfg(target_os = "macos")]
+        let start = || {
+            let workspace = NSWorkspace::sharedWorkspace();
+            let url = workspace.URLForApplicationWithBundleIdentifier(&NSString::from_str(BUNDLE)).ok_or(UxpError::Uninstalled)?;
+            let options = NSWorkspaceOpenConfiguration::configuration();
+            options.setActivates(false);
+            options.setCreatesNewApplicationInstance(true);
+            let (notify, opened) = oneshot::channel();
+            let notify = Mutex::new(Some(notify));
+            #[expect(unsafe_code, reason = "NSWorkspace completion passes unowned Objective-C pointers")]
+            let completed = RcBlock::new(move |application: *mut NSRunningApplication, failure: *mut NSError| {
+                let (application, failure) = unsafe { (Retained::retain(application), Retained::retain(failure)) };
+                let quit: fn(Retained<NSRunningApplication>) = |app| _ = app.terminate();
+                let started = application.map(|app| DropGuard::new(app, quit)).ok_or(UxpError::Unstarted { source: failure });
+                drop(notify.replace(None).map(|notify| notify.send(started)));
+            });
+            workspace.openApplicationAtURL_configuration_completionHandler(&url, &options, Some(&completed));
+            Ok::<_, UxpError>(opened)
+        };
+
+        let written = match OptionFuture::from(self.preferences.as_ref().map(fs_err::tokio::read_to_string)).await.transpose() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            read => read?,
+        };
+        let preferences = written.zip(self.preferences.as_ref()).map(|(text, path)| decode::<Preferences>(&path.display().to_string(), &text)).transpose()?;
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, preferences.and_then(|held| held.port).unwrap_or(PORT)));
+
+        cfg_select! {
+            target_os = "macos" => {
+                let mut launched = self.launched.lock().await;
+                *owned = launched.upgrade();
+                match TcpStream::connect(address).await {
+                    Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {
+                        let launch = async {
+                            let opened = start()?;
+                            let app = Arc::new(DropGuard::dismiss(opened.await.map_err(|oneshot::error::RecvError { .. }| UxpError::Closed)??));
+                            *launched = Arc::downgrade(&app);
+                            *owned = Some(app);
+                            Ok::<_, UxpError>(())
+                        };
+                        let absent = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(BUNDLE)).is_empty();
+                        OptionFuture::from(absent.then_some(launch)).await.transpose()?;
+                        let attempts = IntervalStream::new(time::interval(Duration::from_millis(100))).then(|_| TcpStream::connect(address));
+                        let listening = attempts.filter(|attempt| ready(!matches!(attempt, Err(failure) if failure.kind() == io::ErrorKind::ConnectionRefused)));
+                        Ok((pin!(listening).next().await.ok_or(UxpError::Closed)??, true))
+                    }
+                    stream => Ok((stream?, owned.is_some())),
+                }
+            }
+            _ => Ok((TcpStream::connect(address).await?, false)),
+        }
+    }
+}
+
+// --- [PROTOCOL]
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -127,110 +204,6 @@ struct Debugged {
     wsdebug_url: String,
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum UxpError {
-    #[error("UXP Developer Tools connection")]
-    Connection(#[from] tungstenite::Error),
-    #[error("UXP Developer Tools connection")]
-    Io(#[from] io::Error),
-    #[error("UXP Developer Tools unanswered within {limit:?}")]
-    Unanswered { limit: Duration, source: time::error::Elapsed },
-    #[error("UXP Developer Tools closed the connection")]
-    Closed,
-    #[error("UXP session abandoned by its caller")]
-    Abandoned,
-    #[error("{action} refused: {error}")]
-    Refused { action: &'static str, error: String },
-    #[cfg(target_os = "macos")]
-    #[error("UXP Developer Tools is not installed")]
-    Uninstalled,
-    #[cfg(target_os = "macos")]
-    #[error("UXP Developer Tools did not start")]
-    Unstarted { source: Option<Retained<NSError>> },
-    #[error("Debugger.disable refused: {message}")]
-    Disable { message: String },
-    #[error("hosts {} unconnected, connected {}", wanted.iter().format(", "), connected.iter().format(", "))]
-    Host { wanted: Vec<String>, connected: Vec<String> },
-    #[error("{subject}")]
-    Decoded { subject: String, source: serde_path_to_error::Error<serde_json::Error> },
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-#[derive(Debug, Clone)]
-pub(crate) struct DeveloperTools {
-    preferences: Option<PathBuf>,
-    #[cfg(target_os = "macos")]
-    launched: Arc<tokio::sync::Mutex<Weak<Retained<NSRunningApplication>>>>,
-}
-
-impl DeveloperTools {
-    pub(crate) fn new(config: Option<PathBuf>) -> Self {
-        Self {
-            preferences: config.map(|folder| folder.join("Adobe").join("Adobe UXP Developer Tool").join("app_prefs.json")),
-            #[cfg(target_os = "macos")]
-            launched: Arc::default(),
-        }
-    }
-
-    async fn connect(&self, #[cfg(target_os = "macos")] owned: &mut Option<Arc<Retained<NSRunningApplication>>>) -> Result<(TcpStream, bool), UxpError> {
-        const PORT: u16 = 14_001;
-        #[cfg(target_os = "macos")]
-        const BUNDLE: &str = "com.adobe.uxp.devtools.app";
-        #[cfg(target_os = "macos")]
-        let start = || {
-            let workspace = NSWorkspace::sharedWorkspace();
-            let url = workspace.URLForApplicationWithBundleIdentifier(&NSString::from_str(BUNDLE)).ok_or(UxpError::Uninstalled)?;
-            let options = NSWorkspaceOpenConfiguration::configuration();
-            options.setActivates(false);
-            options.setCreatesNewApplicationInstance(true);
-            let (notify, opened) = oneshot::channel();
-            let notify = Mutex::new(Some(notify));
-            #[expect(unsafe_code, reason = "NSWorkspace completion passes unowned Objective-C pointers")]
-            let completed = RcBlock::new(move |application: *mut NSRunningApplication, failure: *mut NSError| {
-                let (application, failure) = unsafe { (Retained::retain(application), Retained::retain(failure)) };
-                let quit: fn(Retained<NSRunningApplication>) = |app| _ = app.terminate();
-                let started = application.map(|app| DropGuard::new(app, quit)).ok_or(UxpError::Unstarted { source: failure });
-                drop(notify.replace(None).map(|notify| notify.send(started)));
-            });
-            workspace.openApplicationAtURL_configuration_completionHandler(&url, &options, Some(&completed));
-            Ok::<_, UxpError>(opened)
-        };
-        let written = match OptionFuture::from(self.preferences.as_ref().map(fs_err::tokio::read_to_string)).await.transpose() {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            read => read?,
-        };
-        let preferences = written.zip(self.preferences.as_ref()).map(|(text, path)| decode::<Preferences>(&path.display().to_string(), &text)).transpose()?;
-        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, preferences.and_then(|held| held.port).unwrap_or(PORT)));
-        cfg_select! {
-            target_os = "macos" => {
-                let mut launched = self.launched.lock().await;
-                *owned = launched.upgrade();
-                match TcpStream::connect(address).await {
-                    Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {
-                        let launch = async {
-                            let opened = start()?;
-                            let app = Arc::new(DropGuard::dismiss(opened.await.map_err(|oneshot::error::RecvError { .. }| UxpError::Closed)??));
-                            *launched = Arc::downgrade(&app);
-                            *owned = Some(app);
-                            Ok::<_, UxpError>(())
-                        };
-                        let absent = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(BUNDLE)).is_empty();
-                        OptionFuture::from(absent.then_some(launch)).await.transpose()?;
-                        let attempts = IntervalStream::new(time::interval(Duration::from_millis(100))).then(|_| TcpStream::connect(address));
-                        let listening = attempts.filter(|attempt| ready(!matches!(attempt, Err(failure) if failure.kind() == io::ErrorKind::ConnectionRefused)));
-                        Ok((pin!(listening).next().await.ok_or(UxpError::Closed)??, true))
-                    }
-                    stream => Ok((stream?, owned.is_some())),
-                }
-            }
-            _ => Ok((TcpStream::connect(address).await?, false)),
-        }
-    }
-}
-
 struct Service {
     socket: WebSocketStream<TcpStream>,
     client: u64,
@@ -272,8 +245,6 @@ impl Service {
         Ok(Self { socket, client, requests: 0 })
     }
 
-    async fn drain(&mut self) -> Result<(), UxpError> { frames(&mut self.socket).try_for_each(|_| ready(Ok(()))).await }
-
     async fn request<T>(&mut self, action: &'static str, fields: impl Serialize) -> Result<T, UxpError>
     where T: DeserializeOwned {
         self.requests = self.requests.strict_add(1);
@@ -292,46 +263,41 @@ impl Service {
         error.is_empty().ok_or_else(|| UxpError::Refused { action, error })?;
         serde_path_to_error::deserialize(Value::Object(answer)).map_err(|source| UxpError::Decoded { subject: action.to_owned(), source })
     }
+
+    async fn drain(&mut self) -> Result<(), UxpError> { frames(&mut self.socket).try_for_each(|_| ready(Ok(()))).await }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum UxpError {
+    #[error("UXP Developer Tools connection")]
+    Connection(#[from] tungstenite::Error),
+    #[error("UXP Developer Tools connection")]
+    Io(#[from] io::Error),
+    #[error("UXP Developer Tools unanswered within {limit:?}")]
+    Unanswered { limit: Duration, source: time::error::Elapsed },
+    #[error("UXP Developer Tools closed the connection")]
+    Closed,
+    #[error("UXP session abandoned by its caller")]
+    Abandoned,
+    #[error("{action} refused: {error}")]
+    Refused { action: &'static str, error: String },
+    #[cfg(target_os = "macos")]
+    #[error("UXP Developer Tools is not installed")]
+    Uninstalled,
+    #[cfg(target_os = "macos")]
+    #[error("UXP Developer Tools did not start")]
+    Unstarted { source: Option<Retained<NSError>> },
+    #[error("Debugger.disable refused: {message}")]
+    Disable { message: String },
+    #[error("hosts {} unconnected, connected {}", wanted.iter().format(", "), connected.iter().format(", "))]
+    Host { wanted: Vec<String>, connected: Vec<String> },
+    #[error("{subject}")]
+    Decoded { subject: String, source: serde_path_to_error::Error<serde_json::Error> },
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn text(message: &Value) -> Message { Message::text(message.to_string()) }
-
-async fn answered<T>(waiting: impl Future<Output = Result<T, UxpError>>) -> Result<T, UxpError> {
-    const ANSWERED: Duration = Duration::from_secs(20);
-    time::timeout(ANSWERED, waiting).await.map_err(|source| UxpError::Unanswered { limit: ANSWERED, source })?
-}
-
-fn report(error: UxpError) {
-    tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), "UXP session ended with a failure");
-}
-
-fn decode<T>(subject: &str, text: &str) -> Result<T, UxpError>
-where T: DeserializeOwned {
-    decoded(text.as_bytes()).map_err(|source| UxpError::Decoded { subject: subject.to_owned(), source })
-}
-
-fn texts(socket: impl Stream<Item = Result<Message, tungstenite::Error>> + Unpin) -> impl Stream<Item = Result<Utf8Bytes, UxpError>> + Unpin {
-    socket.map_err(UxpError::from).try_filter_map(|message| {
-        ready(Ok(match message {
-            Message::Text(text) => Some(text),
-            Message::Binary(_) | Message::Ping(_) | Message::Pong(_) | Message::Close(_) | Message::Frame(_) => None,
-        }))
-    })
-}
-
-fn frames(socket: &mut WebSocketStream<TcpStream>) -> impl Stream<Item = Result<Frame, UxpError>> + Unpin { texts(socket).and_then(|text| ready(decode("UXP Developer Tools frame", &text))) }
-
-pub(crate) fn script_host(target: &Utf8Path) -> Entry<'_> {
-    let app = match target.extension() {
-        Some("idjs") => Some("ID"),
-        Some("psjs") => Some("PS"),
-        Some(_) | None => None,
-    };
-    let script = app.zip(target.parent()).zip(target.file_name()).map(|((app, folder), name)| Entry::Script { app, folder, name });
-    script.unwrap_or(Entry::Plugin)
-}
+// --- [SESSION_LIFECYCLE]
 
 pub(crate) async fn attach(target: Utf8PathBuf, tools: DeveloperTools, quit: CancellationToken, opened: oneshot::Sender<Result<SocketAddr, UxpError>>) {
     let entry = script_host(&target);
@@ -339,6 +305,7 @@ pub(crate) async fn attach(target: Utf8PathBuf, tools: DeveloperTools, quit: Can
     #[cfg(target_os = "macos")]
     let mut owned = None;
     let (mut loaded, mut inspector, mut waiting) = (None, None, Some(opened));
+
     let run = async {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let (action, wanted, fields) = match &entry {
@@ -350,6 +317,7 @@ pub(crate) async fn attach(target: Utf8PathBuf, tools: DeveloperTools, quit: Can
                 ("load", host.into_iter().map(|host| host.app).collect(), fields)
             }
         };
+
         let (service, session) = loaded.insert(
             answered(async {
                 let (stream, starting) = cfg_select! {
@@ -362,6 +330,7 @@ pub(crate) async fn attach(target: Utf8PathBuf, tools: DeveloperTools, quit: Can
             })
             .await?,
         );
+
         let runtime = inspector.insert(
             answered(async {
                 let Debugged { wsdebug_url } = service.request("debug", &*session).await?;
@@ -371,6 +340,7 @@ pub(crate) async fn attach(target: Utf8PathBuf, tools: DeveloperTools, quit: Can
             .await?,
         );
         answered(inspector::start(runtime, &entry)).await?;
+
         let served = listener.local_addr()?;
         waiting.take().is_some_and(|sender| sender.send(Ok(served)).is_ok()).ok_or(UxpError::Abandoned)?;
         let accepting = async { Ok(accept_async(listener.accept().await?.0).await?) };
@@ -381,6 +351,7 @@ pub(crate) async fn attach(target: Utf8PathBuf, tools: DeveloperTools, quit: Can
         OptionFuture::from(accepted.map(|client| relay_plugin(service, session, runtime, client, &reload, &quit, entry == Entry::Plugin))).await.unwrap_or(Ok(()))
     }
     .await;
+
     let disabled = OptionFuture::from(inspector.as_mut().filter(|runtime| !runtime.is_terminated()).map(|runtime| answered(inspector::disable(runtime)))).await;
     let unloading = loaded.as_mut().filter(|_| entry == Entry::Plugin);
     let unloaded = OptionFuture::from(unloading.map(|(service, session)| answered(service.request::<IgnoredAny>("unload", &*session)))).await;
@@ -396,11 +367,22 @@ pub(crate) async fn attach(target: Utf8PathBuf, tools: DeveloperTools, quit: Can
             (Some(_) | None, _) => (),
         }
     }
+
     match (run, waiting) {
         (Err(error), Some(sender)) => sender.send(Err(error)).err().and_then(Result::err).into_iter().for_each(report),
         (Err(error), None) => report(error),
         (Ok(()), _) => (),
     }
+}
+
+pub(crate) fn script_host(target: &Utf8Path) -> Entry<'_> {
+    let app = match target.extension() {
+        Some("idjs") => Some("ID"),
+        Some("psjs") => Some("PS"),
+        Some(_) | None => None,
+    };
+    let script = app.zip(target.parent()).zip(target.file_name()).map(|((app, folder), name)| Entry::Script { app, folder, name });
+    script.unwrap_or(Entry::Plugin)
 }
 
 async fn relay_plugin(
@@ -435,3 +417,32 @@ async fn relay_plugin(
         }
     }
 }
+
+async fn answered<T>(waiting: impl Future<Output = Result<T, UxpError>>) -> Result<T, UxpError> {
+    const ANSWERED: Duration = Duration::from_secs(20);
+    time::timeout(ANSWERED, waiting).await.map_err(|source| UxpError::Unanswered { limit: ANSWERED, source })?
+}
+
+fn report(error: UxpError) {
+    tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), "UXP session ended with a failure");
+}
+
+// --- [MESSAGES]
+
+fn frames(socket: &mut WebSocketStream<TcpStream>) -> impl Stream<Item = Result<Frame, UxpError>> + Unpin { texts(socket).and_then(|text| ready(decode("UXP Developer Tools frame", &text))) }
+
+fn texts(socket: impl Stream<Item = Result<Message, tungstenite::Error>> + Unpin) -> impl Stream<Item = Result<Utf8Bytes, UxpError>> + Unpin {
+    socket.map_err(UxpError::from).try_filter_map(|message| {
+        ready(Ok(match message {
+            Message::Text(text) => Some(text),
+            Message::Binary(_) | Message::Ping(_) | Message::Pong(_) | Message::Close(_) | Message::Frame(_) => None,
+        }))
+    })
+}
+
+fn decode<T>(subject: &str, text: &str) -> Result<T, UxpError>
+where T: DeserializeOwned {
+    decoded(text.as_bytes()).map_err(|source| UxpError::Decoded { subject: subject.to_owned(), source })
+}
+
+fn text(message: &Value) -> Message { Message::text(message.to_string()) }

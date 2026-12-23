@@ -23,7 +23,7 @@ use validated::Validated;
 use crate::curves::{NOISE, ocs, plane};
 use crate::{CadError, Refusal, Subject};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ATTACHMENTS: [(AttachmentPoint, Anchor, TextVerticalAlignment); 9] = [
     (AttachmentPoint::TopLeft, Anchor::Start, TextVerticalAlignment::Top),
@@ -37,7 +37,7 @@ const ATTACHMENTS: [(AttachmentPoint, Anchor, TextVerticalAlignment); 9] = [
     (AttachmentPoint::BottomRight, Anchor::End, TextVerticalAlignment::Bottom),
 ];
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 pub(crate) struct Lettering {
     pub(crate) text: rasm_drawing::text::Text,
@@ -45,6 +45,8 @@ pub(crate) struct Lettering {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PROJECTION]
 
 pub(crate) fn lifted(
     entity: Either<&Text, &MText>,
@@ -69,12 +71,14 @@ pub(crate) fn lifted(
             })
             .map_err(|(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite)| refused(Refusal::Height))
     };
+
     let align = |vertical: TextVerticalAlignment, size: StrictlyPositiveFinite| match vertical {
         TextVerticalAlignment::Baseline => (Baseline::Alphabetic, Affine::IDENTITY),
         TextVerticalAlignment::Bottom => (Baseline::Bottom, Affine::IDENTITY),
         TextVerticalAlignment::Middle => (Baseline::Middle, Affine::IDENTITY),
         TextVerticalAlignment::Top => (Baseline::Alphabetic, Affine::translate((0.0, -size.get()))),
     };
+
     let single = |text: &Text| -> Result<rasm_drawing::text::Text, CadError> {
         let (size, family, weight, style) = typeface(styles.get(&text.style), text.height)?;
         let planar = |vector: Vector3| Point::new(vector.x, vector.y);
@@ -108,6 +112,7 @@ pub(crate) fn lifted(
         .map(|placement| rasm_drawing::text::Text { content: Arc::from(parse_plain_text(&text.value).to_plain_text()), family, size, placement, weight, style, anchor, baseline, .. })
         .map_err(misshapen)
     };
+
     let multi = |mtext: &MText| -> Result<Lettering, NEVec<CadError>> {
         let entry = styles.get(&mtext.style);
         let (size, family, weight, style) = typeface(entry, mtext.height)?;
@@ -125,12 +130,14 @@ pub(crate) fn lifted(
         };
         let widening = entry.map(|found| found.width_factor).filter(|&factor| factor > 0.0).unwrap_or(1.0) * properties().map(|span| span.width_factor.unwrap_or(1.0)).all_equal_value().unwrap_or(1.0);
         let oblique = properties().map(|span| span.oblique_angle.unwrap_or_default()).all_equal_value().unwrap_or_default().to_radians();
+
         let (_, anchor, vertical) = ATTACHMENTS.into_iter().find(|&(point, ..)| point == mtext.attachment_point).unwrap_or(ATTACHMENTS[0]);
         let (baseline, shift) = align(vertical, size);
         let direction = mtext.dwg_x_direction.unwrap_or_else(|| Vector3::new(mtext.rotation.cos(), mtext.rotation.sin(), 0.0));
         let direction = Matrix3::arbitrary_axis(mtext.normal).transpose() * direction;
         let angle = direction.y.atan2(direction.x);
         let plane = plane(frame, mtext.normal, mtext.insertion_point) * Affine::rotate(angle);
+
         let (mut content, mut spans) = (String::with_capacity(mtext.value.len()), Vec::new());
         paragraphs
             .into_iter()
@@ -151,6 +158,7 @@ pub(crate) fn lifted(
                     ..
                 }));
             });
+
         let fill = match (mtext.background_fill_flags & 2, mtext.background_fill_flags & 1) {
             (0, 0) => None,
             (0, _) => Some(mtext.background_color),
@@ -179,6 +187,7 @@ pub(crate) fn lifted(
             })
             .transpose()
             .map_err(misshapen);
+
         Validated::from(background)
             .map4(
                 Validated::from(Placement::try_new(plane * Affine::skew(oblique.tan(), 0.0) * Affine::scale_non_uniform(widening, 1.0) * shift * Affine::FLIP_Y).map_err(misshapen)),
@@ -191,8 +200,11 @@ pub(crate) fn lifted(
             )
             .ok()
     };
+
     entity.either(|text| single(text).map(|text| Lettering { text, background: None }).map_err(NEVec::new), multi)
 }
+
+// --- [AUTHORING]
 
 #[must_use]
 pub(crate) fn written(text: &rasm_drawing::text::Text, frame: Affine) -> (EntityType, TextStyle) {
@@ -211,6 +223,7 @@ pub(crate) fn written(text: &rasm_drawing::text::Text, frame: Affine) -> (Entity
         Baseline::Alphabetic => TextVerticalAlignment::Baseline,
         Baseline::Bottom => TextVerticalAlignment::Bottom,
     };
+
     let face = match &text.family {
         FontFamily::Source(source) => FontFamilyName::parse(source).map(FontFamilyName::into_owned),
         FontFamily::Single(name) => Some(name.clone()),
@@ -220,6 +233,7 @@ pub(crate) fn written(text: &rasm_drawing::text::Text, frame: Affine) -> (Entity
         Some(FontFamilyName::Named(face)) => TextStyle { font_file: String::new(), ..TextStyle::with_truetype(face.clone(), face) },
         Some(FontFamilyName::Generic(_)) | None => TextStyle::standard(),
     };
+
     let typography = |range: Range<usize>| {
         let covering = || text.spans.iter().rev().filter(move |span| span.range.start <= range.start && range.end <= span.range.end);
         (
@@ -235,6 +249,7 @@ pub(crate) fn written(text: &rasm_drawing::text::Text, frame: Affine) -> (Entity
             .tuple_windows()
             .filter_map(move |(low, high)| content.get(low..high).filter(|piece| !piece.is_empty()).map(|piece| (piece, typography(Range { start: low, end: high }))))
     };
+
     let entity = match text.max_advance {
         None if !content.contains('\n') && runs(Range { start: 0, end: content.len() }).all(|(_, (bold, italic))| !bold && !italic) => {
             let horizontal = match text.anchor {

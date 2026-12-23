@@ -22,7 +22,7 @@ use crate::places::{Place, access, pattern_fields, place};
 use crate::report::emit;
 use crate::types::{is_error, is_text};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
 enum FieldPair {
@@ -30,7 +30,11 @@ enum FieldPair {
     Outcome { value: LocalDefId, error: LocalDefId },
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn combinations(states: impl IntoIterator<Item = (bool, bool)>) -> u8 { states.into_iter().fold(0, |seen, (first, second)| seen | (1 << ((u8::from(first) << 1) | u8::from(second)))) }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|_, _| Pass {
     observed: FxIndexMap<DefId, Vec<(FieldPair, Option<u8>)>>,
@@ -40,12 +44,6 @@ lint!(|_, _| Pass {
     REDUNDANT_OPTION_FLAG: "private `bool` fields that every construction sets from whether an `Option` field is `Some`",
     OPTION_FIELDS_AS_RESULT: "private `Option` value and `Option` error field pairs when every construction sets exactly one of them",
 );
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn combinations(states: impl IntoIterator<Item = (bool, bool)>) -> u8 { states.into_iter().fold(0, |seen, (first, second)| seen | (1 << ((u8::from(first) << 1) | u8::from(second)))) }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
@@ -107,6 +105,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             .map(combinations);
             *observed = observed.zip(states).map(|(prior, added)| prior | added);
         });
+
         if let Some(Place::Field(field)) = place(cx, expr)
             && access(cx, expr).writes()
         {
@@ -115,8 +114,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     }
 
     fn check_pat(&mut self, cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) {
-        let typeck = cx.typeck_results();
-        self.written.extend(pattern_fields(typeck, pat).filter(|(_, bound)| matches!(typeck.pat_ty(bound).kind(), ty::Ref(_, _, Mutability::Mut))).filter_map(|(field, _)| field.as_local()));
+        self.written.extend(cx.typeck_results.into_iter().flat_map(|typeck| {
+            pattern_fields(typeck, pat).filter(|(_, bound)| matches!(typeck.pat_ty(bound).kind(), ty::Ref(_, _, Mutability::Mut))).filter_map(|(field, _)| field.as_local())
+        }));
     }
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
@@ -127,6 +127,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let mirrored = states == combinations([(true, true), (false, false)]);
             (!written.contains(&first) && !written.contains(&second) && (mirrored || states == combinations([(true, false), (false, true)]))).then_some((pair, mirrored))
         });
+
         let held = |field: LocalDefId| option_arg_ty(cx, cx.tcx.type_of(field).instantiate_identity().skip_normalization());
         let name = |field: LocalDefId| cx.tcx.item_name(field);
         decided.for_each(|(pair, mirrored)| match pair {

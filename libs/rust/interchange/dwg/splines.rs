@@ -5,6 +5,8 @@ use kurbo::{BezPath, Line, ParamCurveNearest as _, PathEl, Point};
 
 use crate::curves::NOISE;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 pub(crate) fn nurbs(degree: usize, control: &(impl ExactSizeIterator<Item = (Point, f64)> + Clone), knots: &[f64], tolerance: f64) -> Option<BezPath> {
     fn polynomial<T>(piece: &[T], point: impl Fn(&T) -> Point) -> Option<PathEl> {
         match piece {
@@ -58,6 +60,7 @@ pub(crate) fn nurbs(degree: usize, control: &(impl ExactSizeIterator<Item = (Poi
         && knots.is_sorted();
     let domain = knots.get(degree..=count).filter(|_| valid)?;
     let rational = !control.clone().map(|(_, weight)| weight).all_equal();
+
     let clamped = |span: &[f64], low, high| matches!(span, [first, .., last] if *first >= low && *last <= high);
     let blended = |first: [f128; 3], second: [f128; 3], [left, at, right]: [f64; 3]| {
         let [left, at, right] = [left, at, right].map(f128::from);
@@ -79,6 +82,7 @@ pub(crate) fn nurbs(degree: usize, control: &(impl ExactSizeIterator<Item = (Poi
         piece.clear();
         piece.extend((0..=degree).map(|index| pole(work, local_points, local_knots, bounds, index)));
     };
+
     let converted = || {
         let points = control
             .clone()
@@ -104,6 +108,7 @@ pub(crate) fn nurbs(degree: usize, control: &(impl ExactSizeIterator<Item = (Poi
         })?;
         (!matches!(path.elements(), [] | [PathEl::MoveTo(_)])).then_some(path)
     };
+
     match *domain {
         [low, high] if low < high && !rational && width <= 4 && clamped(knots, low, high) => {
             let mut points = control.clone().map(|(point, _)| point);

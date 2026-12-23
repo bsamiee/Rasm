@@ -14,7 +14,7 @@ use typed_floats::as_const;
 
 use crate::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn roots_from_gaps(start: f64, gaps: Vec<f64>) -> Vec<f64> {
     let subsequent = gaps.into_iter().scan(start, |root, gap| {
@@ -23,6 +23,8 @@ fn roots_from_gaps(start: f64, gaps: Vec<f64>) -> Vec<f64> {
     });
     iter::once(start).chain(subsequent).collect()
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[property_test]
 fn companion_roots_recover_the_factors_of_an_expanded_product(#[strategy = -8.0_f64..-4.0] start: f64, #[strategy = proptest::collection::vec(0.5_f64..3.0, 0..5)] gaps: Vec<f64>) {
@@ -61,19 +63,6 @@ fn polynomial_and_real_handle_complex_zero_constant_scaled_and_invalid_inputs() 
     Ok(())
 }
 
-#[property_test]
-fn bracketed_roots_recover_each_sign_change_of_a_factored_product(#[strategy = -8.0_f64..-4.0] start: f64, #[strategy = proptest::collection::vec(0.5_f64..3.0, 0..5)] gaps: Vec<f64>) {
-    let factors = roots_from_gaps(start, gaps);
-    let product = |at: f64| factors.iter().map(|factor| at - factor).product::<f64>();
-    let interval = Bounds::try_new(RangeInclusive { start: -10.0, last: 20.0 })?;
-    let found = roots::bracketed(product, interval, const { NonZero::new(600).unwrap() }, None, SearchControl::default()).map_err(Failure::from)?;
-    proptest::prop_assert_eq!(found.len(), factors.len(), "one root per factor of {:?}: {:?}", factors, found);
-    iter::zip(&factors, &found).try_for_each(|(factor, root)| {
-        proptest::prop_assert!((root - factor).abs() <= 1.0e-9 * factor.abs().max(1.0), "root {} for factor {}", root, factor);
-        Ok(())
-    })?;
-}
-
 #[test]
 fn bracketed_handles_tangent_root_simple_pole_exact_node_and_nan_function() -> Result<(), Failure> {
     let interval = Bounds::try_new(RangeInclusive { start: 0.0, last: 3.0 })?;
@@ -90,6 +79,19 @@ fn bracketed_handles_tangent_root_simple_pole_exact_node_and_nan_function() -> R
     let non_finite = roots::bracketed(|_| f64::NAN, interval, const { NonZero::new(4).unwrap() }, None, SearchControl::default());
     assert_matches!(non_finite, Err(errors) if errors.iter().any(|error| matches!(error, AnalysisError::Function { .. })), "non-finite function refused");
     Ok(())
+}
+
+#[property_test]
+fn bracketed_roots_recover_each_sign_change_of_a_factored_product(#[strategy = -8.0_f64..-4.0] start: f64, #[strategy = proptest::collection::vec(0.5_f64..3.0, 0..5)] gaps: Vec<f64>) {
+    let factors = roots_from_gaps(start, gaps);
+    let product = |at: f64| factors.iter().map(|factor| at - factor).product::<f64>();
+    let interval = Bounds::try_new(RangeInclusive { start: -10.0, last: 20.0 })?;
+    let found = roots::bracketed(product, interval, const { NonZero::new(600).unwrap() }, None, SearchControl::default()).map_err(Failure::from)?;
+    proptest::prop_assert_eq!(found.len(), factors.len(), "one root per factor of {:?}: {:?}", factors, found);
+    iter::zip(&factors, &found).try_for_each(|(factor, root)| {
+        proptest::prop_assert!((root - factor).abs() <= 1.0e-9 * factor.abs().max(1.0), "root {} for factor {}", root, factor);
+        Ok(())
+    })?;
 }
 
 #[test]

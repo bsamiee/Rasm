@@ -4,54 +4,12 @@ use core::cell::{Cell, RefCell};
 use core::hint::black_box;
 use core::iter::FusedIterator;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [FINITE_ITERATORS]
 
 //~v manual_gen_block
 struct Countdown {
-    left: u8,
-}
-
-#[derive(Clone)]
-struct Repeated {
-    left: u8,
-}
-
-//~v manual_gen_block
-struct Restart {
-    left: u8,
-}
-
-struct Hinted {
-    left: u8,
-}
-
-struct Alternating {
-    ready: bool,
-}
-
-struct Token;
-
-struct Tokens {
-    ready: bool,
-}
-
-struct Finished<'count>(&'count Cell<u8>);
-
-struct Branch {
-    left: u8,
-}
-
-struct Events<'events> {
-    log: &'events RefCell<Vec<u8>>,
-    tag: u8,
-}
-
-impl Drop for Events<'_> {
-    fn drop(&mut self) { self.log.borrow_mut().push(self.tag); }
-}
-
-struct Dropped<'events> {
-    events: Events<'events>,
     left: u8,
 }
 
@@ -64,6 +22,25 @@ impl Iterator for Countdown {
     }
 }
 
+#[derive(Clone)]
+struct Repeated {
+    left: u8,
+}
+
+impl Iterator for Repeated {
+    type Item = u8;
+
+    fn next(&mut self) -> Option<u8> {
+        self.left = self.left.checked_sub(1)?;
+        Some(self.left)
+    }
+}
+
+//~v manual_gen_block
+struct Restart {
+    left: u8,
+}
+
 impl Iterator for Restart {
     type Item = u8;
 
@@ -71,6 +48,10 @@ impl Iterator for Restart {
         *self = Self { left: self.left.checked_sub(1)? };
         Some(self.left)
     }
+}
+
+struct Hinted {
+    left: u8,
 }
 
 impl Iterator for Hinted {
@@ -85,13 +66,10 @@ impl Iterator for Hinted {
     fn size_hint(&self) -> (usize, Option<usize>) { (usize::from(self.left), Some(usize::from(self.left))) }
 }
 
-impl Iterator for Repeated {
-    type Item = u8;
+// --- [ITERATOR_CONTRACTS]
 
-    fn next(&mut self) -> Option<u8> {
-        self.left = self.left.checked_sub(1)?;
-        Some(self.left)
-    }
+struct Alternating {
+    ready: bool,
 }
 
 impl Iterator for Alternating {
@@ -101,6 +79,12 @@ impl Iterator for Alternating {
         self.ready = !self.ready;
         self.ready.then_some(1)
     }
+}
+
+struct Token;
+
+struct Tokens {
+    ready: bool,
 }
 
 impl Iterator for Tokens {
@@ -119,6 +103,8 @@ impl FromIterator<Token> for Vec<u8> {
     }
 }
 
+struct Finished<'count>(&'count Cell<u8>);
+
 impl Iterator for Finished<'_> {
     type Item = u8;
 
@@ -130,6 +116,10 @@ impl Iterator for Finished<'_> {
 
 impl FusedIterator for Finished<'_> {}
 
+struct Branch {
+    left: u8,
+}
+
 impl Iterator for Branch {
     type Item = Self;
 
@@ -137,6 +127,22 @@ impl Iterator for Branch {
         self.left = self.left.checked_sub(1)?;
         Some(Self { left: self.left })
     }
+}
+
+// --- [DROP_ORDER]
+
+struct Events<'events> {
+    log: &'events RefCell<Vec<u8>>,
+    tag: u8,
+}
+
+impl Drop for Events<'_> {
+    fn drop(&mut self) { self.log.borrow_mut().push(self.tag); }
+}
+
+struct Dropped<'events> {
+    events: Events<'events>,
+    left: u8,
 }
 
 impl Iterator for Dropped<'_> {
@@ -149,7 +155,7 @@ impl Iterator for Dropped<'_> {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let counted: u8 = Countdown { left: 3 }.sum();

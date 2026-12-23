@@ -68,6 +68,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             } else {
                 let principal = ty::TraitRef::identity(tcx, subtrait);
                 let projections = supertraits(tcx, ty::Binder::dummy(principal))
+                    .map(|bound| obligations.normalize(&cause, param_env, bound))
                     .flat_map(|bound| tcx.associated_items(bound.def_id()).in_definition_order().map(move |member| (bound, member)))
                     .filter(|(_, member)| member.can_have_equality_constraint(tcx) && !member.is_impl_trait_in_trait() && !tcx.generics_require_sized_self(member.def_id))
                     .map(|(bound, member)| {
@@ -78,7 +79,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                             term: alias.to_term(tcx, ty::IsRigid::No),
                         })))
                     });
-                let auto_traits = elaborate(tcx, param_env.caller_bounds().all_clauses(tcx).iter())
+                let auto_traits = elaborate(tcx, param_env.caller_bounds().all_clauses_interned(tcx).iter())
                     .filter_only_self()
                     .filter_map(Clause::as_trait_clause)
                     .filter(|bound| bound.skip_binder().polarity == ty::ClausePolarity::Positive && bound.self_ty().skip_binder().is_self_param() && tcx.trait_is_auto(bound.def_id()))
@@ -90,11 +91,13 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                         .unique_with_hasher(FxBuildHasher)
                         .sorted_by(|left, right| left.skip_binder().stable_cmp(tcx, &right.skip_binder())),
                 );
+
                 let object = Ty::new_dynamic(tcx, predicates, region);
                 let args = ty::GenericArgs::for_item(tcx, method_id, |parameter, _| {
                     let argument = tcx.mk_param_from_def(parameter);
                     if argument.as_type().is_some_and(Ty::is_self_param) { object.into() } else { argument }
                 });
+
                 let conditions = tcx.clauses_of(method).instantiate_identity(tcx).clauses;
                 let original = conditions.iter().copied().map(Unnormalized::skip_normalization);
                 let substituted = original

@@ -18,7 +18,91 @@ use crate::bodies::receiver_and_arguments;
 use crate::template::{Rewrite, Templates, compile};
 use crate::types::{collects_vec, signature, uses_global_allocator};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Borrows {
+    local: HirId,
+    expected: HirId,
+
+    found: bool,
+    others: bool,
+}
+
+impl<'tcx> Delegate<'tcx> for Borrows {
+    fn consume(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
+
+    fn use_cloned(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
+
+    fn borrow(&mut self, place_with_id: &PlaceWithHirId<'tcx>, _: HirId, _: ty::BorrowKind) {
+        if matches!(place_with_id.place.base, PlaceBase::Local(local) if local == self.local) {
+            self.found |= place_with_id.hir_id == self.expected;
+            self.others |= place_with_id.hir_id != self.expected;
+        }
+    }
+
+    fn mutate(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
+
+    fn fake_read(&mut self, _: &PlaceWithHirId<'tcx>, _: FakeReadCause, _: HirId) {}
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn last_read<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, holes: &[&'tcx Expr<'tcx>]) -> bool {
+    let typeck = cx.typeck_results();
+    if let &[bytes] = holes
+        && typeck.expr_ty(expr).is_lang_item(cx.tcx, LangItem::String)
+        && let ty::Adt(vector, arguments) = typeck.expr_ty(bytes).kind()
+        && uses_global_allocator(cx, vector, arguments)
+        && let Some(root) = iter::successors(Some(bytes), |place| match place.kind {
+            ExprKind::Field(base, _) => Some(base),
+            _ => None,
+        })
+        .skip(1)
+        .try_fold(bytes, |_, base| (typeck.expr_adjustments(base).is_empty() && typeck.expr_ty(base).ty_adt_def().is_some_and(|owner| owner.destructor(cx.tcx).is_none())).then_some(base))
+        && let Some(local) = root.res_local_id()
+        && let owner = cx.tcx.hir_enclosing_body_owner(expr.hir_id)
+        && cx.tcx.hir_enclosing_body_owner(local) == owner
+        && !local_used_after_expr(cx, local, expr)
+    {
+        let mut borrows = Borrows { local, expected: bytes.hir_id, found: false, others: false };
+        ExprUseVisitor::for_clippy(cx, owner, &mut borrows).consume_body(cx.tcx.hir_body_owned_by(owner)).into_ok();
+        borrows.found && !borrows.others
+    } else {
+        false
+    }
+}
+
+fn typed<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, holes: &[&'tcx Expr<'tcx>]) -> bool {
+    let typeck = cx.typeck_results();
+    let inferred = |called: DefId| matches!(signature(cx.tcx, called).output().kind(), ty::Param(_));
+    match holes {
+        [_, Expr { kind: ExprKind::Closure(closure), .. }] => for_each_expr_without_closures(cx.tcx.hir_body(closure.body).value, |part| {
+            if typeck.expr_ty(part) == typeck.expr_ty(expr) && fn_def_id(cx, part).is_some_and(inferred) { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+        })
+        .is_none(),
+        [_, map] => !matches!(typeck.expr_ty(map).kind(), ty::FnDef(called, _) if inferred(called)),
+        _ => true,
+    }
+}
+
+fn same_set<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, holes: &[&'tcx Expr<'tcx>]) -> bool {
+    let typeck = cx.typeck_results();
+    let collected = typeck.expr_ty(expr);
+    holes.iter().all(|set| typeck.expr_ty_adjusted(set).peel_refs() == collected)
+        && receiver_and_arguments(expr).and_then(|(_, cloned, _)| fn_def_id(cx, cloned)).is_some_and(|clone| {
+            clone.is_diag_item(cx, sym::iter_cloned)
+                || matches!(collected.kind(), ty::Adt(_, arguments) if cx.tcx.lang_items().get(LangItem::TrivialClone).is_some_and(|trivial| implements_trait(cx, arguments.type_at(0), trivial, &[])))
+        })
+}
+
+fn indexed<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, holes: &[&'tcx Expr<'tcx>]) -> bool {
+    !matches!(holes, [_, Expr { kind: ExprKind::Closure(closure), .. }] if matches!(cx.tcx.hir_body(closure.body).params, [parameter] if matches!(parameter.pat.kind, PatKind::Wild)))
+        && receiver_and_arguments(expr)
+            .and_then(|(_, mapped, _)| get_iterator_item_ty(cx, cx.typeck_results().expr_ty(mapped)))
+            .is_some_and(|item| collects_vec(cx, item, cx.typeck_results().expr_ty(expr)))
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 macro_rules! rewrites {
     (@when) => { None };
@@ -92,91 +176,6 @@ rewrites! {
         "`(0..{length}).map(..).collect()` builds a `Vec` from each index" (length: usize, producer) [(0..length).map(producer).collect()] if indexed => ::std::vec::Vec::from_fn(length, producer);
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-struct Borrows {
-    local: HirId,
-    expected: HirId,
-    found: bool,
-    others: bool,
-}
-
-impl<'tcx> Delegate<'tcx> for Borrows {
-    fn consume(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
-
-    fn use_cloned(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
-
-    fn borrow(&mut self, place_with_id: &PlaceWithHirId<'tcx>, _: HirId, _: ty::BorrowKind) {
-        if matches!(place_with_id.place.base, PlaceBase::Local(local) if local == self.local) {
-            self.found |= place_with_id.hir_id == self.expected;
-            self.others |= place_with_id.hir_id != self.expected;
-        }
-    }
-
-    fn mutate(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
-
-    fn fake_read(&mut self, _: &PlaceWithHirId<'tcx>, _: FakeReadCause, _: HirId) {}
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn last_read<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, holes: &[&'tcx Expr<'tcx>]) -> bool {
-    let typeck = cx.typeck_results();
-    if let &[bytes] = holes
-        && typeck.expr_ty(expr).is_lang_item(cx, LangItem::String)
-        && let &ty::Adt(vector, arguments) = typeck.expr_ty(bytes).kind()
-        && uses_global_allocator(cx, vector, arguments)
-        && let Some(root) = iter::successors(Some(bytes), |place| match place.kind {
-            ExprKind::Field(base, _) => Some(base),
-            _ => None,
-        })
-        .skip(1)
-        .try_fold(bytes, |_, base| (typeck.expr_adjustments(base).is_empty() && typeck.expr_ty(base).ty_adt_def().is_some_and(|owner| owner.destructor(cx.tcx).is_none())).then_some(base))
-        && let Some(local) = root.res_local_id()
-        && let owner = cx.tcx.hir_enclosing_body_owner(expr.hir_id)
-        && cx.tcx.hir_enclosing_body_owner(local) == owner
-        && !local_used_after_expr(cx, local, expr)
-    {
-        let mut borrows = Borrows { local, expected: bytes.hir_id, found: false, others: false };
-        ExprUseVisitor::for_clippy(cx, owner, &mut borrows).consume_body(cx.tcx.hir_body_owned_by(owner)).into_ok();
-        borrows.found && !borrows.others
-    } else {
-        false
-    }
-}
-
-fn typed<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, holes: &[&'tcx Expr<'tcx>]) -> bool {
-    let typeck = cx.typeck_results();
-    let inferred = |called: DefId| matches!(signature(cx.tcx, called).output().kind(), ty::Param(_));
-    match holes {
-        [_, Expr { kind: ExprKind::Closure(closure), .. }] => for_each_expr_without_closures(cx.tcx.hir_body(closure.body).value, |part| {
-            if typeck.expr_ty(part) == typeck.expr_ty(expr) && fn_def_id(cx, part).is_some_and(inferred) { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
-        })
-        .is_none(),
-        [_, map] => !matches!(typeck.expr_ty(map).kind(), &ty::FnDef(called, _) if inferred(called)),
-        _ => true,
-    }
-}
-
-fn same_set<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, holes: &[&'tcx Expr<'tcx>]) -> bool {
-    let typeck = cx.typeck_results();
-    let collected = typeck.expr_ty(expr);
-    holes.iter().all(|set| typeck.expr_ty_adjusted(set).peel_refs() == collected)
-        && receiver_and_arguments(expr).and_then(|(_, cloned, _)| fn_def_id(cx, cloned)).is_some_and(|clone| {
-            clone.is_diag_item(cx, sym::iter_cloned)
-                || matches!(collected.kind(), ty::Adt(_, arguments) if cx.tcx.lang_items().get(LangItem::TrivialClone).is_some_and(|trivial| implements_trait(cx, arguments.type_at(0), trivial, &[])))
-        })
-}
-
-fn indexed<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, holes: &[&'tcx Expr<'tcx>]) -> bool {
-    !matches!(holes, [_, Expr { kind: ExprKind::Closure(closure), .. }] if matches!(cx.tcx.hir_body(closure.body).params, [parameter] if matches!(parameter.pat.kind, PatKind::Wild)))
-        && receiver_and_arguments(expr)
-            .and_then(|(_, mapped, _)| get_iterator_item_ty(cx, cx.typeck_results().expr_ty(mapped)))
-            .is_some_and(|item| collects_vec(cx, item, cx.typeck_results().expr_ty(expr)))
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) { self.templates.check(cx, expr); }

@@ -7,6 +7,8 @@ use rasm_typst::TypstError;
 use typst::diag::{EcoString, FileError, PackageError};
 use typst::syntax::PathError;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
 pub(super) enum Failure {
     Typeset(TypstError),

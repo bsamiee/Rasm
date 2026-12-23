@@ -32,17 +32,13 @@ use windows::Win32::Foundation::{ERROR_INVALID_PARAMETER, HANDLE, INVALID_HANDLE
 #[cfg(windows)]
 use windows::Win32::System::Threading::{INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, RegisterWaitForSingleObject, UnregisterWaitEx, WT_EXECUTEINWAITTHREAD, WT_EXECUTEONLYONCE, WaitForSingleObject};
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[cfg(windows)]
 struct Waiting {
     registration: HANDLE,
     held: ManuallyDrop<(OwnedHandle, Arc<Notify>)>,
 }
-
-#[cfg(windows)]
-#[expect(unsafe_code, reason = "Win32 wait registration handle crosses threads with its owned process and signal")]
-unsafe impl Send for Waiting {}
 
 #[cfg(windows)]
 #[expect(unsafe_code, reason = "Win32 RegisterWaitForSingleObject registers a callback over the process handle")]
@@ -64,6 +60,10 @@ impl Waiting {
         Ok(Self { registration, held: ManuallyDrop::new((process, exit)) })
     }
 }
+
+#[cfg(windows)]
+#[expect(unsafe_code, reason = "Win32 wait registration handle crosses threads with its owned process and signal")]
+unsafe impl Send for Waiting {}
 
 #[cfg(windows)]
 #[expect(unsafe_code, reason = "Win32 UnregisterWaitEx releases the wait registration before dropping owned handles")]
@@ -125,6 +125,7 @@ pub async fn exited(pid: NonZero<u32>) -> io::Result<()> {
                 },
             };
             let registered = watched.map(|watched| unsafe { AsyncFd::register_with_interest(watched, Interest::READABLE) }).transpose()?;
+
             OptionFuture::from(registered.as_ref().map(async |ready| {
                 ready
                     .async_io(Interest::READABLE, |fd| {

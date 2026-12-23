@@ -44,7 +44,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && let ty::Ref(_, slice, mutability) = typeck.expr_ty_adjusted(source).kind()
             && slice.is_slice()
             && let Some((target, _)) = result_parts(cx, typeck.expr_ty(expr))
-            && let &ty::Array(_, array) = target.peel_refs().kind()
+            && let ty::Array(_, array) = target.peel_refs().kind()
             && let Some(length) = match array.kind() {
                 ty::ConstKind::Param(parameter) => Some(Either::Left(cx.tcx.generics_of(typeck.hir_owner).const_param(parameter, cx.tcx).def_id)),
                 _ => array.try_to_target_usize(cx.tcx).map(Either::Right),
@@ -52,7 +52,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && let viewed = source.peel_borrows()
             && let bounded = match viewed.kind {
                 ExprKind::Index(base, index, _)
-                    if let &ty::Array(_, capacity) = typeck.expr_ty(base).peel_refs().kind()
+                    if let ty::Array(_, capacity) = typeck.expr_ty(base).peel_refs().kind()
                         && (capacity == array || matches!((length, capacity.try_to_target_usize(cx.tcx)), (Either::Right(size), Some(capacity)) if capacity >= size)) =>
                     Range::hir(cx, index).map(|range| (base, range)),
                 _ => None,
@@ -73,7 +73,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     (base, self.last),
                 Some(_) | None => (viewed, self.whole),
             }
-            && let Some(member) = methods[usize::from(*mutability == Mutability::Mut)].filter(|&member| available(member) && (target.is_ref() || self.copied.is_some_and(available)))
+            && let Some(member) = methods[usize::from(mutability == Mutability::Mut)].filter(|&member| available(member) && (target.is_ref() || self.copied.is_some_and(available)))
         {
             let borrowed: fn(_) -> _ = match mutability {
                 Mutability::Mut => Sugg::mut_addr,

@@ -9,11 +9,18 @@ use petgraph::visit::{EdgeRef as _, GraphBase, GraphProp, IntoEdgeReferences, In
 use typed_floats::InvalidNumber;
 use validated::Validated;
 
+// --- [MODULES] -------------------------------------------------------------------------
+
+pub mod centrality;
+pub mod connectivity;
+pub mod flows;
+pub mod partition;
+pub mod paths;
+pub mod spanning;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 pub trait Network = IntoNodeIdentifiers + IntoEdgeReferences + GraphProp + GraphBase<NodeId: Ord + Hash + fmt::Debug, EdgeId: Ord + Hash + fmt::Debug>;
-
-// --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
 pub enum Refusal<N> {
@@ -51,13 +58,6 @@ where
     Partition(#[from] LeidenError),
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn present<G>(graph: G, node: G::NodeId) -> Result<(), NetworkError<G::NodeId, G::EdgeId>>
-where G: Network {
-    graph.node_identifiers().contains(&node).ok_or_else(|| NetworkError::Refused(NEVec::new(Refusal::Missing(node))))
-}
-
 #[derive(Debug)]
 struct Topology<G: Network> {
     graph: G,
@@ -74,11 +74,9 @@ impl<G: Network> Topology<G> {
     fn locate(&self, node: G::NodeId) -> Validated<usize, Refusal<G::NodeId>> { self.nodes.get_index_of(&node).ok_or(Refusal::Missing(node)).into() }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub mod centrality;
-pub mod connectivity;
-pub mod flows;
-pub mod partition;
-pub mod paths;
-pub mod spanning;
+fn present<G>(graph: G, node: G::NodeId) -> Result<(), NetworkError<G::NodeId, G::EdgeId>>
+where G: Network {
+    graph.node_identifiers().contains(&node).ok_or_else(|| NetworkError::Refused(NEVec::new(Refusal::Missing(node))))
+}

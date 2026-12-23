@@ -25,6 +25,10 @@ use crate::curves::NOISE;
 use crate::projection::{Context, DrawOrder, Projection, projected};
 use crate::{Authoring, CadError, Operation, Refusal, Subject, Unit, curves};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const REFERENCE: &str = "Layout";
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(strum::IntoStaticStr, strum::VariantNames)]
@@ -35,10 +39,6 @@ enum SheetField {
     Description,
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const REFERENCE: &str = "Layout";
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn project_pages(document: &mut CadDocument, projection: &Projection, sheets: Option<(&SheetSetDatabase, &str)>) -> Result<Vec<(Arc<str>, Page)>, NEVec<CadError>> {
@@ -48,6 +48,7 @@ pub fn project_pages(document: &mut CadDocument, projection: &Projection, sheets
     let millimeters = PositiveLength::try_new(Length::from(Unit::Millimeters)).ok();
     let nearest = |proportion: f64| NonZero::new(proportion.round().to_int_saturating()).unwrap_or(NonZero::<u32>::MIN);
     let whole = |value: f64| NonZero::new(value.to_int_saturating::<u32>()).filter(|integer| f64::from(integer.get()).total_cmp(&value).is_eq());
+
     let mut matched_sheets = HashMap::new();
     sheets.into_iter().for_each(|(database, drawing)| {
         let drawing = path_key(drawing);
@@ -63,6 +64,7 @@ pub fn project_pages(document: &mut CadDocument, projection: &Projection, sheets
             });
         });
     });
+
     let layouts = document
         .objects
         .iter()
@@ -107,6 +109,7 @@ pub fn project_pages(document: &mut CadDocument, projection: &Projection, sheets
                 drafting: None,
                 view_height: layout.max_extents.1 - layout.min_extents.1,
             };
+
             let ports = document
                 .block_records
                 .iter()
@@ -118,6 +121,7 @@ pub fn project_pages(document: &mut CadDocument, projection: &Projection, sheets
                     _ => None,
                 })
                 .collect::<Vec<_>>();
+
             let sheet = matched_sheets.get(&Either::Left(layout_handle)).or_else(|| matched_sheets.get(&Either::Right(name.to_ascii_uppercase())));
             let fields = sheet.map_or_default(|sheet| {
                 SheetField::VARIANTS
@@ -127,6 +131,7 @@ pub fn project_pages(document: &mut CadDocument, projection: &Projection, sheets
                     .chain(custom_properties(sheet).into_iter().map(|(field, value, _)| (Arc::from(field), Arc::from(value))))
                     .collect()
             });
+
             let drawn = projected(document, owner, &paper, projection).map_or_else(Validated::Fail, Validated::Good);
             let viewports = ports
                 .iter()
@@ -188,6 +193,7 @@ pub fn author_pages(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Resu
     let mut document = authoring.document();
     document.header.paper_space_linetype_scaling = false;
     let insertion = Length::from(authoring.unit);
+
     let mut distinct = Vec::<(pages::Layer, PositiveLength)>::new();
     let mut candidates = HashMap::<_, Vec<usize>>::new();
     let mut indexed = |layer: (pages::Layer, PositiveLength)| {
@@ -217,6 +223,7 @@ pub fn author_pages(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Resu
         })
         .collect::<Validated<Vec<_>, _>>()
         .ok()?;
+
     let model = document.header.model_space_block_handle;
     let default_paper = document.header.paper_space_block_handle;
     let first = document.block_records.iter().find(|record| record.handle == default_paper).map(|record| record.layout);
@@ -250,6 +257,7 @@ pub fn author_pages(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Resu
         })
         .collect::<Validated<Vec<_>, _>>()
         .ok()?;
+
     let taken = distinct.iter().map(|(layer, _)| normalize_name(&layer.name)).collect::<HashSet<_>>();
     let handles = distinct
         .into_iter()
@@ -270,6 +278,7 @@ pub fn author_pages(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Resu
         .map(|(unit, run)| authoring.write_layers(&mut document, (model, "Model"), run.map(|(layer, _)| layer), unit))
         .flatten_ok()
         .collect::<Result<Vec<_>, _>>()?;
+
     iter::zip(sheets, owners)
         .map(|((key, size, unit, layers, viewports), owner)| {
             let factor = (insertion / *unit).get::<ratio>();
@@ -287,6 +296,7 @@ pub fn author_pages(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Resu
                     _ => Err(refused(index, Refusal::Boundary)),
                 }
             };
+
             let drawn = layers
                 .into_iter()
                 .map(|layer| {
@@ -302,6 +312,7 @@ pub fn author_pages(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Resu
                 .ok()
                 .and_then(|layers| authoring.write_layers(&mut document, (owner, &key), layers, unit))
                 .map_or_else(Validated::Fail, Validated::Good);
+
             let paper = Affine::scale(factor.recip()) * flip;
             let ports = viewports
                 .into_iter()

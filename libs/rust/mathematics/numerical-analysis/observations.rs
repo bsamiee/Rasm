@@ -8,12 +8,13 @@ use validated::Validated;
 
 use crate::errors::{AnalysisError, Input, finite, refused_sites};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Observations {
     pub mut(self) sites: DMatrix<f64>,
     pub mut(self) values: DMatrix<f64>,
+
     pub(crate) mut(self) scales: DVector<f64>,
     pub mut(self) weights: DVector<f64>,
 }

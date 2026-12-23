@@ -17,7 +17,7 @@ use crate::origins::expanded_externally;
 use crate::places::pattern_fields;
 use crate::report::{emit, suggest};
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, shared| Pass {
     views: FxHashSet<DefId> = [sym::string_as_str, sym::vec_as_slice]
@@ -68,6 +68,7 @@ impl Pass {
             let optional = method.is_some_and(|_| option_arg_ty(cx, original.peel_refs()).is_some());
             patterns.into_iter().all(|pat| preserves_view(typeck, optional, pat)).then_some((receiver, method, original))
         };
+
         viewed().into_iter().for_each(|(receiver, method, original)| {
             let mut applicability = Applicability::MaybeIncorrect;
             let receiver = Sugg::hir_with_context(cx, receiver, scrutinee.span.ctxt(), "..", &mut applicability);
@@ -80,8 +81,6 @@ impl Pass {
         });
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_local(&mut self, cx: &LateContext<'tcx>, local: &'tcx LetStmt<'tcx>) {

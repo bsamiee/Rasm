@@ -18,25 +18,7 @@ use typst_kit::packages::{FsPackages, SystemPackages, UniversePackages};
 
 use crate::errors::Failure;
 
-// --- [STATE] ---------------------------------------------------------------------------
-
-pub(super) fn embedded() -> Arc<FontStore> {
-    let mut fonts = FontStore::new();
-    fonts.extend(typst_kit::fonts::embedded());
-    Arc::new(fonts)
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Offline;
-
-impl Downloader for Offline {
-    fn stream(&self, _: &dyn Any, _: &str) -> io::Result<(Option<usize>, Box<dyn Read>)> { Err(io::ErrorKind::NotConnected.into()) }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-pub(super) fn file_id(text: &str) -> Result<FileId, Failure> { Ok(RootedPath::new(VirtualRoot::Project, VirtualPath::new(text)?).intern()) }
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 pub(super) fn project(source: impl AsRef<str> + Send + Sync + 'static) -> Result<Project, Failure> { project_at("main.typ", source, Features::default()) }
 
@@ -47,9 +29,19 @@ pub(super) fn project_at(path: &str, source: impl AsRef<str> + Send + Sync + 'st
     Ok(Project::from_library(Library::builder().with_features(features).build(), embedded(), files, main, now))
 }
 
-pub(super) fn tempdir() -> io::Result<tempfile::TempDir> { tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")) }
+pub(super) fn file_id(text: &str) -> Result<FileId, Failure> { Ok(RootedPath::new(VirtualRoot::Project, VirtualPath::new(text)?).intern()) }
 
-pub(super) fn local_packages(data: Option<FsPackages>) -> SystemPackages { SystemPackages::from_parts(data, None, UniversePackages::new(Offline)) }
+pub(super) fn embedded() -> Arc<FontStore> {
+    let mut fonts = FontStore::new();
+    fonts.extend(typst_kit::fonts::embedded());
+    Arc::new(fonts)
+}
+
+struct Offline;
+
+impl Downloader for Offline {
+    fn stream(&self, _: &dyn Any, _: &str) -> io::Result<(Option<usize>, Box<dyn Read>)> { Err(io::ErrorKind::NotConnected.into()) }
+}
 
 pub(super) fn local_package(folder: &Path, spec: &PackageSpec, entries: &[(&str, &[u8])]) -> Result<SystemPackages, Failure> {
     let data = FsPackages::new(folder);
@@ -65,3 +57,7 @@ pub(super) fn local_package(folder: &Path, spec: &PackageSpec, entries: &[(&str,
     })?;
     Ok(local_packages(Some(data)))
 }
+
+pub(super) fn local_packages(data: Option<FsPackages>) -> SystemPackages { SystemPackages::from_parts(data, None, UniversePackages::new(Offline)) }
+
+pub(super) fn tempdir() -> io::Result<tempfile::TempDir> { tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")) }

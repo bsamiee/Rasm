@@ -11,7 +11,7 @@ use rustc_trait_selection::traits::{Obligation, ObligationCause, ObligationCtxt}
 
 use crate::duplication::equivalence::normalized;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 pub(crate) struct Case<'tcx> {
     pub(crate) variant: &'tcx VariantDef,
@@ -25,10 +25,6 @@ pub(crate) struct Shape<'tcx> {
 }
 
 impl<'tcx> Shape<'tcx> {
-    pub(crate) fn record(&self) -> bool { matches!(&self.cases, [case] if case.variant.def_id == self.item) }
-
-    pub(crate) fn unit(&self) -> bool { !self.record() && self.cases.iter().all(|case| case.fields.is_empty()) }
-
     pub(crate) fn read(tcx: TyCtxt<'tcx>, item: DefId) -> Option<Self> {
         let adt = tcx.adt_def(item);
         (!adt.variant_list_has_applicable_non_exhaustive() && !adt.variants().iter().any(VariantDef::field_list_has_applicable_non_exhaustive)).then_some(())?;
@@ -51,6 +47,10 @@ impl<'tcx> Shape<'tcx> {
         }?;
         Some(Self { item, cases })
     }
+
+    pub(crate) fn record(&self) -> bool { matches!(&self.cases, [case] if case.variant.def_id == self.item) }
+
+    pub(crate) fn unit(&self) -> bool { !self.record() && self.cases.iter().all(|case| case.fields.is_empty()) }
 }
 
 pub(crate) struct Comparison<'tcx> {
@@ -64,94 +64,6 @@ pub(crate) struct Comparison<'tcx> {
 impl<'tcx> Comparison<'tcx> {
     pub(crate) fn new(tcx: TyCtxt<'tcx>, pair: (LocalDefId, DefId), lenient: bool) -> Self {
         Self { tcx, pair, bound: FxHashMap::default(), differences: lenient.then(Default::default), shared: false }
-    }
-
-    pub(crate) fn field(&mut self, (left_field, source_ty): (&ty::FieldDef, Ty<'tcx>), (right_field, target_ty): (&ty::FieldDef, Ty<'tcx>)) -> bool {
-        let tcx = self.tcx;
-        let defaulted = |left_default: Option<DefId>, right_default: Option<DefId>| match (left_default, right_default) {
-            (None, None) => true,
-            (Some(left_value), Some(right_value)) => {
-                matches!((tcx.const_eval_poly(left_value), tcx.const_eval_poly(right_value)), (Ok(left_value), Ok(right_value)) if left_value == right_value)
-            }
-            (Some(_), None) | (None, Some(_)) => false,
-        };
-        let compatible = right_field.vis.partial_cmp(left_field.vis, tcx).is_some_and(Ordering::is_ge)
-            && left_field.safety == right_field.safety
-            && left_field.mut_restriction == right_field.mut_restriction
-            && defaulted(left_field.value, right_field.value);
-        let identity = |item: DefId| GenericArgs::identity_for_item(tcx, item);
-        let arguments = |(source, target): (Ty<'tcx>, Ty<'tcx>)| (GenericArg::from(source), GenericArg::from(target));
-        let mut first = Some(arguments((source_ty, target_ty)));
-        let mut pending = Vec::new();
-        let differences = &mut self.differences;
-        let mut differing = |left, right| {
-            let (forward, backward) = differences.as_mut()?;
-            (*forward.entry(left).or_insert(right) == right && *backward.entry(right).or_insert(left) == left).then_some(false)
-        };
-        let matched = |equal: bool| equal.then_some(true);
-        let mut compared = iter::from_fn(|| {
-            let (left, right) = first.take().or_else(|| pending.pop())?;
-            let bind = |bound: &mut FxHashMap<_, _>, index| matched(*bound.entry(index).or_insert(left) == left);
-            Some(match (left.kind(), right.kind()) {
-                _ if left == right && !right.has_param() => Some(true),
-                (GenericArgKind::Lifetime(_), GenericArgKind::Lifetime(right)) if let ty::ReEarlyParam(param) = right.kind() => bind(&mut self.bound, param.index),
-                (GenericArgKind::Const(_), GenericArgKind::Const(right)) if let ty::ConstKind::Param(param) = right.kind() => bind(&mut self.bound, param.index),
-                (GenericArgKind::Type(left_ty), GenericArgKind::Type(right_ty)) => match (left_ty.kind(), right_ty.kind()) {
-                    (_, ty::Param(param)) => bind(&mut self.bound, param.index),
-                    (ty::Adt(left_adt, left_args), ty::Adt(right_adt, right_args)) if left_adt == right_adt => {
-                        pending.extend(iter::zip(*left_args, *right_args).rev());
-                        Some(true)
-                    }
-                    (ty::Adt(left_adt, left_args), ty::Adt(right_adt, right_args)) if (left_adt.did(), right_adt.did()) == (self.pair.0.to_def_id(), self.pair.1) =>
-                        matched(*left_args == identity(left_adt.did()) && *right_args == identity(right_adt.did())),
-                    (&ty::Ref(left_region, left_inner, left_mutability), &ty::Ref(right_region, right_inner, right_mutability)) if left_mutability == right_mutability => {
-                        pending.extend([(left_inner.into(), right_inner.into()), (left_region.into(), right_region.into())]);
-                        Some(true)
-                    }
-                    (&ty::RawPtr(left_inner, left_mutability), &ty::RawPtr(right_inner, right_mutability)) if left_mutability == right_mutability => {
-                        pending.push((left_inner.into(), right_inner.into()));
-                        Some(true)
-                    }
-                    (&ty::Slice(left_inner), &ty::Slice(right_inner)) => {
-                        pending.push((left_inner.into(), right_inner.into()));
-                        Some(true)
-                    }
-                    (&ty::Array(left_inner, left_length), &ty::Array(right_inner, right_length)) => {
-                        pending.extend([(left_inner.into(), right_inner.into()), (left_length.into(), right_length.into())]);
-                        Some(true)
-                    }
-                    (ty::Tuple(left_items), ty::Tuple(right_items)) if left_items.len() == right_items.len() => {
-                        pending.extend(iter::zip(left_items.iter(), right_items.iter()).rev().map(arguments));
-                        Some(true)
-                    }
-                    _ => differing(left_ty, right_ty),
-                },
-                _ => matched(left == right),
-            })
-        });
-        let equal = compatible.then(|| compared.try_fold(true, |shared, step| Some(step? && shared))).flatten();
-        self.shared |= equal == Some(true);
-        equal.is_some()
-    }
-
-    pub(crate) fn fields(&mut self, left: &[(&ty::FieldDef, Ty<'tcx>)], right: &[(&ty::FieldDef, Ty<'tcx>)]) -> bool {
-        left.len() == right.len() && iter::zip(left, right).all(|(&left, &right)| left.0.name == right.0.name && self.field(left, right))
-    }
-
-    pub(crate) fn shapes(&mut self, left: &Shape<'tcx>, right: &Shape<'tcx>) -> Option<Ty<'tcx>> {
-        (left.record() == right.record()
-            && nameable_visibility(self.tcx, right.item).partial_cmp(nameable_visibility(self.tcx, left.item), self.tcx).is_some_and(Ordering::is_ge)
-            && self.tcx.adt_def(left.item).repr().equal_up_to_seed(&self.tcx.adt_def(right.item).repr())
-            && self.tcx.adt_def(left.item).is_variant_list_non_exhaustive() == self.tcx.adt_def(right.item).is_variant_list_non_exhaustive()
-            && left.cases.len() == right.cases.len()
-            && iter::zip(&left.cases, &right.cases).all(|(left_case, right_case)| {
-                (left.record() || left_case.variant.name == right_case.variant.name)
-                    && left_case.variant.ctor_kind() == right_case.variant.ctor_kind()
-                    && left_case.variant.is_field_list_non_exhaustive() == right_case.variant.is_field_list_non_exhaustive()
-                    && left_case.discriminant == right_case.discriminant
-                    && self.fields(&left_case.fields, &right_case.fields)
-            }))
-        .then(|| self.well_formed())?
     }
 
     pub(crate) fn converted(&mut self, pairs: &FxHashMap<DefId, DefId>) -> bool {
@@ -177,6 +89,98 @@ impl<'tcx> Comparison<'tcx> {
             && self.well_formed().is_some()
     }
 
+    pub(crate) fn shapes(&mut self, left: &Shape<'tcx>, right: &Shape<'tcx>) -> Option<Ty<'tcx>> {
+        (left.record() == right.record()
+            && nameable_visibility(self.tcx, right.item).partial_cmp(nameable_visibility(self.tcx, left.item), self.tcx).is_some_and(Ordering::is_ge)
+            && self.tcx.adt_def(left.item).repr().equal_up_to_seed(&self.tcx.adt_def(right.item).repr())
+            && self.tcx.adt_def(left.item).is_variant_list_non_exhaustive() == self.tcx.adt_def(right.item).is_variant_list_non_exhaustive()
+            && left.cases.len() == right.cases.len()
+            && iter::zip(&left.cases, &right.cases).all(|(left_case, right_case)| {
+                (left.record() || left_case.variant.name == right_case.variant.name)
+                    && left_case.variant.ctor_kind() == right_case.variant.ctor_kind()
+                    && left_case.variant.is_field_list_non_exhaustive() == right_case.variant.is_field_list_non_exhaustive()
+                    && left_case.discriminant == right_case.discriminant
+                    && self.fields(&left_case.fields, &right_case.fields)
+            }))
+        .then(|| self.well_formed())?
+    }
+
+    pub(crate) fn fields(&mut self, left: &[(&ty::FieldDef, Ty<'tcx>)], right: &[(&ty::FieldDef, Ty<'tcx>)]) -> bool {
+        left.len() == right.len() && iter::zip(left, right).all(|(&left, &right)| left.0.name == right.0.name && self.field(left, right))
+    }
+
+    pub(crate) fn field(&mut self, (left_field, source_ty): (&ty::FieldDef, Ty<'tcx>), (right_field, target_ty): (&ty::FieldDef, Ty<'tcx>)) -> bool {
+        let tcx = self.tcx;
+        let defaulted = |left_default: Option<DefId>, right_default: Option<DefId>| match (left_default, right_default) {
+            (None, None) => true,
+            (Some(left_value), Some(right_value)) => {
+                matches!((tcx.const_eval_poly(left_value), tcx.const_eval_poly(right_value)), (Ok(left_value), Ok(right_value)) if left_value == right_value)
+            }
+            (Some(_), None) | (None, Some(_)) => false,
+        };
+        let compatible = right_field.vis.partial_cmp(left_field.vis, tcx).is_some_and(Ordering::is_ge)
+            && left_field.safety == right_field.safety
+            && left_field.mut_restriction == right_field.mut_restriction
+            && defaulted(left_field.value, right_field.value);
+
+        let identity = |item: DefId| GenericArgs::identity_for_item(tcx, item);
+        let arguments = |(source, target): (Ty<'tcx>, Ty<'tcx>)| (GenericArg::from(source), GenericArg::from(target));
+        let mut first = Some(arguments((source_ty, target_ty)));
+        let mut pending = Vec::new();
+        let differences = &mut self.differences;
+        let mut differing = |left, right| {
+            let (forward, backward) = differences.as_mut()?;
+            (*forward.entry(left).or_insert(right) == right && *backward.entry(right).or_insert(left) == left).then_some(false)
+        };
+        let matched = |equal: bool| equal.then_some(true);
+        let mut compared = iter::from_fn(|| {
+            let (left, right) = first.take().or_else(|| pending.pop())?;
+            let bind = |bound: &mut FxHashMap<_, _>, index| matched(*bound.entry(index).or_insert(left) == left);
+            Some(match (left.kind(), right.kind()) {
+                _ if left == right && !right.has_param() => Some(true),
+                (GenericArgKind::Lifetime(_), GenericArgKind::Lifetime(right)) if let ty::ReEarlyParam(param) = right.kind() => bind(&mut self.bound, param.index),
+                (GenericArgKind::Const(_), GenericArgKind::Const(right)) if let ty::ConstKind::Param(param) = right.kind() => bind(&mut self.bound, param.index),
+                (GenericArgKind::Type(left_ty), GenericArgKind::Type(right_ty)) => match (left_ty.kind(), right_ty.kind()) {
+                    (_, ty::Param(param)) => bind(&mut self.bound, param.index),
+                    (ty::Adt(left_adt, left_args), ty::Adt(right_adt, right_args)) if left_adt == right_adt => {
+                        pending.extend(iter::zip(left_args, right_args).rev());
+                        Some(true)
+                    }
+                    (ty::Adt(left_adt, left_args), ty::Adt(right_adt, right_args)) if (left_adt.did(), right_adt.did()) == (self.pair.0.to_def_id(), self.pair.1) =>
+                        matched(left_args == identity(left_adt.did()) && right_args == identity(right_adt.did())),
+                    (ty::Ref(left_region, left_inner, left_mutability), ty::Ref(right_region, right_inner, right_mutability)) if left_mutability == right_mutability => {
+                        pending.extend([(left_inner.into(), right_inner.into()), (left_region.into(), right_region.into())]);
+                        Some(true)
+                    }
+                    (ty::RawPtr(left_inner, left_mutability), ty::RawPtr(right_inner, right_mutability)) if left_mutability == right_mutability => {
+                        pending.push((left_inner.into(), right_inner.into()));
+                        Some(true)
+                    }
+                    (ty::Slice(left_inner), ty::Slice(right_inner)) => {
+                        pending.push((left_inner.into(), right_inner.into()));
+                        Some(true)
+                    }
+                    (ty::Array(left_inner, left_length), ty::Array(right_inner, right_length)) => {
+                        pending.extend([(left_inner.into(), right_inner.into()), (left_length.into(), right_length.into())]);
+                        Some(true)
+                    }
+                    (ty::Tuple(left_items), ty::Tuple(right_items)) if left_items.len() == right_items.len() => {
+                        pending.extend(iter::zip(left_items.iter(), right_items.iter()).rev().map(arguments));
+                        Some(true)
+                    }
+                    _ => differing(left_ty, right_ty),
+                },
+                _ => matched(left == right),
+            })
+        });
+
+        let equal = compatible.then(|| compared.try_fold(true, |shared, step| Some(step? && shared))).flatten();
+        self.shared |= equal == Some(true);
+        equal.is_some()
+    }
+
+    pub(crate) const fn shared(&self) -> bool { self.shared }
+
     pub(crate) fn well_formed(&self) -> Option<Ty<'tcx>> {
         let tcx = self.tcx;
         let (source, target) = self.pair;
@@ -196,12 +200,17 @@ impl<'tcx> Comparison<'tcx> {
         .then_some(held)
     }
 
-    pub(crate) const fn shared(&self) -> bool { self.shared }
-
     pub(crate) fn into_differences(self) -> Option<FxIndexMap<Ty<'tcx>, Ty<'tcx>>> { self.differences.map(|(forward, _)| forward) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(crate) fn fields<'tcx>(tcx: TyCtxt<'tcx>, owner: DefId, variant: &'tcx VariantDef) -> Option<Vec<(&'tcx ty::FieldDef, Ty<'tcx>)>> {
+    let args = GenericArgs::identity_for_item(tcx, owner);
+    let declared = tcx.mk_type_list_from_iter(variant.fields.iter().map(|field| field.ty(tcx, args).skip_normalization()));
+    let held = normalized(tcx, owner, Unnormalized::new(declared))?;
+    Some(iter::zip(variant.fields.iter(), held.iter()).collect())
+}
 
 pub(crate) fn nameable_visibility(tcx: TyCtxt<'_>, item: DefId) -> ty::Visibility<ModId> {
     item.as_local().map_or_else(
@@ -213,11 +222,4 @@ pub(crate) fn nameable_visibility(tcx: TyCtxt<'_>, item: DefId) -> ty::Visibilit
                 .to_mod_id()
         },
     )
-}
-
-pub(crate) fn fields<'tcx>(tcx: TyCtxt<'tcx>, owner: DefId, variant: &'tcx VariantDef) -> Option<Vec<(&'tcx ty::FieldDef, Ty<'tcx>)>> {
-    let args = GenericArgs::identity_for_item(tcx, owner);
-    let declared = tcx.mk_type_list_from_iter(variant.fields.iter().map(|field| field.ty(tcx, args).skip_normalization()));
-    let held = normalized(tcx, owner, Unnormalized::new(declared))?;
-    Some(iter::zip(variant.fields.iter(), held.iter()).collect())
 }

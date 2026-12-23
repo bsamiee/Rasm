@@ -21,7 +21,7 @@ use toml::map::Entry;
 use validated::Validated;
 use yoke::{Yoke, Yokeable};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Args, Debug)]
 #[group(skip)]
@@ -56,6 +56,20 @@ struct Layer {
     start: usize,
 }
 
+impl Layer {
+    fn overlay<'text>(&'text self, root: &mut DeTable<'text>) -> Validated<(), LoadError> {
+        let (table, errors) = DeTable::parse_recoverable(&self.text);
+        overlay(root, table.into_inner(), self.start);
+        let failures = errors.into_iter().map(|mut source| {
+            source.set_input(None);
+            LoadError::Parse { origin: self.at(source.span()), source: Box::new(source) }
+        });
+        NEVec::try_from_vec(failures.collect()).map_or(Validated::Good(()), Validated::Fail)
+    }
+
+    fn at(&self, span: Option<Range<usize>>) -> Origin { Origin { path: self.path.clone(), text: self.text.clone(), span } }
+}
+
 #[derive(Debug, Yokeable)]
 struct Effective<'text>(Spanned<DeValue<'text>>);
 
@@ -81,6 +95,7 @@ impl Documents {
                 Some((Layer { path, text, start }, error))
             })
             .unzip();
+
         Yoke::try_attach_to_cart(layers.into_boxed_slice(), |layers| {
             let mut root = DeTable::new();
             iter::zip(layers, unread)
@@ -93,6 +108,13 @@ impl Documents {
                 .map(|()| Effective(Spanned::new(0..0, DeValue::Table(root))))
         })
         .map(Self)
+    }
+
+    pub fn decode<'text, S>(&'text self) -> Result<S, LoadError>
+    where S: Deserialize<'text> {
+        let root = &self.0.get().0;
+        let local = |span: Range<usize>| self.layer(span.start).map_or(span.clone(), |layer| span.start - layer.start..span.end - layer.start);
+        serde_path_to_error::deserialize(ValueDeserializer::from(borrowed(root, &local))).map_err(|source| LoadError::Decode { origin: self.origin(source.path()), source: Box::new(source) })
     }
 
     #[must_use]
@@ -113,13 +135,6 @@ impl Documents {
         Some(layer.at(Some(span.start - layer.start..span.end - layer.start)))
     }
 
-    pub fn decode<'text, S>(&'text self) -> Result<S, LoadError>
-    where S: Deserialize<'text> {
-        let root = &self.0.get().0;
-        let local = |span: Range<usize>| self.layer(span.start).map_or(span.clone(), |layer| span.start - layer.start..span.end - layer.start);
-        serde_path_to_error::deserialize(ValueDeserializer::from(borrowed(root, &local))).map_err(|source| LoadError::Decode { origin: self.origin(source.path()), source: Box::new(source) })
-    }
-
     fn layer(&self, offset: usize) -> Option<&Layer> {
         let layers = self.0.backing_cart();
         let next = layers.partition_point(|layer| layer.start <= offset);
@@ -127,19 +142,32 @@ impl Documents {
     }
 }
 
-impl Layer {
-    fn overlay<'text>(&'text self, root: &mut DeTable<'text>) -> Validated<(), LoadError> {
-        let (table, errors) = DeTable::parse_recoverable(&self.text);
-        overlay(root, table.into_inner(), self.start);
-        let failures = errors.into_iter().map(|mut source| {
-            source.set_input(None);
-            LoadError::Parse { origin: self.at(source.span()), source: Box::new(source) }
-        });
-        NEVec::try_from_vec(failures.collect()).map_or(Validated::Good(()), Validated::Fail)
-    }
-
-    fn at(&self, span: Option<Range<usize>>) -> Origin { Origin { path: self.path.clone(), text: self.text.clone(), span } }
+#[derive(Debug, thiserror::Error)]
+pub enum LoadError {
+    #[error(transparent)]
+    File(#[from] io::Error),
+    #[error("{}", origin.excerpt("cannot parse settings"))]
+    Parse { origin: Origin, source: Box<de::Error> },
+    #[error("{}", {
+        let title = format!("cannot decode settings key `{}`", source.path());
+        match origin {
+            Some(site) => site.excerpt(&title),
+            None => title,
+        }
+    })]
+    Decode { origin: Option<Origin>, source: Box<serde_path_to_error::Error<de::Error>> },
 }
+
+impl From<LoadError> for sysexits::ExitCode {
+    fn from(value: LoadError) -> Self {
+        match value {
+            LoadError::File(source) => source.into(),
+            LoadError::Parse { .. } | LoadError::Decode { .. } => Self::Config,
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn overlay<'text>(table: &mut DeTable<'text>, fields: DeTable<'text>, offset: usize) {
     fields.into_iter().for_each(|(key, field)| match table.entry(key) {
@@ -178,31 +206,4 @@ fn borrowed<'text>(field: &'text Spanned<DeValue<'text>>, local: &impl Fn(Range<
         scalar => scalar.clone(),
     };
     Spanned::new(local(field.span()), value)
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-#[derive(Debug, thiserror::Error)]
-pub enum LoadError {
-    #[error(transparent)]
-    File(#[from] io::Error),
-    #[error("{}", origin.excerpt("cannot parse settings"))]
-    Parse { origin: Origin, source: Box<de::Error> },
-    #[error("{}", {
-        let title = format!("cannot decode settings key `{}`", source.path());
-        match origin {
-            Some(site) => site.excerpt(&title),
-            None => title,
-        }
-    })]
-    Decode { origin: Option<Origin>, source: Box<serde_path_to_error::Error<de::Error>> },
-}
-
-impl From<LoadError> for sysexits::ExitCode {
-    fn from(value: LoadError) -> Self {
-        match value {
-            LoadError::File(source) => source.into(),
-            LoadError::Parse { .. } | LoadError::Decode { .. } => Self::Config,
-        }
-    }
 }

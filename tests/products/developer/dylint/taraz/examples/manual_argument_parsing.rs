@@ -5,7 +5,7 @@ use std::process::Command;
 
 use clap::Parser;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Parser)]
 struct Arguments {
@@ -42,6 +42,6 @@ fn forwarded() -> Command {
     command
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() { black_box(&(first, raw, reader, compared, split, indexed, indirect, parsed, forwarded)); }

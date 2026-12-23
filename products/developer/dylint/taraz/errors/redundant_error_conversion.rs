@@ -20,12 +20,6 @@ use crate::origins::{derived_impl, expanded_externally};
 use crate::report::{emit, suggest};
 use crate::types::{awaited_output, is_error, result_parts};
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-lint!(|tcx, shared| Pass {
-    heterogeneous: Gate = Gate::language(tcx, shared.msrv, sym::try_blocks_heterogeneous),
-}; REDUNDANT_ERROR_CONVERSION: "`map_err` conversions that `?` applies, and hand-written `From` impls that a `#[from]` field replaces");
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn wrapped_variant<'tcx>(cx: &LateContext<'tcx>, implementation: DefId) -> Option<(&'tcx VariantDef, &'tcx FieldDef)> {
@@ -44,6 +38,10 @@ fn wrapped_variant<'tcx>(cx: &LateContext<'tcx>, implementation: DefId) -> Optio
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+lint!(|tcx, shared| Pass {
+    heterogeneous: Gate = Gate::language(tcx, shared.msrv, sym::try_blocks_heterogeneous),
+}; REDUNDANT_ERROR_CONVERSION: "`map_err` conversions that `?` applies, and hand-written `From` impls that a `#[from]` field replaces");
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
@@ -66,7 +64,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     && let ExprKind::Call(_, [argument]) | ExprKind::MethodCall(_, argument, [], _) = value.kind
                     && parameter(body, argument) == Some(0) =>
                 fn_def_id(cx, value),
-            _ if let ty::FnDef(function, _) = *typeck.expr_ty(handler).kind() => Some(function),
+            _ if let ty::FnDef(function, _) = typeck.expr_ty(handler).kind() => Some(function),
             _ => None,
         };
         if let ExprKind::Match(branch, arms, MatchSource::TryDesugar(_)) = expr.kind

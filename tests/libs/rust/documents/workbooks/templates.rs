@@ -15,7 +15,7 @@ use umya_spreadsheet::{Cell, CellRawValue, DefinedName, Font, Workbook};
 use crate::errors::Failure;
 use crate::fixtures::{grid, serialized_sheet};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn add_named(book: &mut Workbook, name: &str, areas: impl IntoIterator<Item = impl AsRef<str>>, local_sheet: Option<usize>) -> Result<(), Failure> {
     let sheet_name = book.sheet(local_sheet.unwrap_or_default())?.name();
@@ -31,6 +31,25 @@ fn add_named(book: &mut Workbook, name: &str, areas: impl IntoIterator<Item = im
         }
         None => book.add_defined_names(defined),
     }
+    Ok(())
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [ROW_INSERTION]
+
+#[test]
+fn fill_grows_rows_without_invalidating_a_formula_on_another_sheet() -> Result<(), Failure> {
+    let mut book = umya_spreadsheet::new_file();
+    let sheet_name = book.sheet(0)?.name().to_owned();
+    book.sheet_mut(0)?.cell_mut((1, 4)).set_value_number(99);
+    book.new_sheet("Summary")?.cell_mut((1, 1)).set_formula(format!("{sheet_name}!A4"));
+    add_named(&mut book, "Data", ["$A$2:$A$2"], None)?;
+
+    let block = grid((0, 0), [[Data::Int(1)], [Data::Int(2)], [Data::Int(3)]])?;
+    fill(&mut book, "Data", &block)?;
+    assert_eq!(recalculate(&mut book, "en", "UTC")?, []);
+    assert_eq!(book.sheet_by_name("Summary")?.value_number((1, 1)), Some(99.0));
     Ok(())
 }
 
@@ -68,69 +87,6 @@ fn fill_grows_template_shifts_below_rows_clones_style_and_updates_sum_formula() 
     Ok(())
 }
 
-#[rstest]
-#[case::wide_range("A2:E3", (6, 2), (1, 4), (5, 3))]
-#[case::tall_range("A2:B6", (3, 2), (1, 7), (2, 6))]
-fn fill_clears_only_interior_of_nonsquare_ranges_preserving_adjacent_cells(
-    #[case] area: &str,
-    #[case] outside_right: (u32, u32),
-    #[case] outside_below: (u32, u32),
-    #[case] interior_corner: (u32, u32),
-) -> Result<(), Failure> {
-    let mut book = umya_spreadsheet::new_file();
-    let template = book.sheet_mut(0)?;
-    template.cell_mut(interior_corner).set_value_string("stale-corner");
-    template.cell_mut(outside_right).set_value_string("keep-right");
-    template.cell_mut(outside_below).set_value_string("keep-below");
-    add_named(&mut book, "Area", [area], Some(0))?;
-
-    fill(&mut book, "area", &grid((0, 0), [["fresh".into()]])?)?;
-
-    let sheet = book.sheet(0)?;
-    assert_eq!(sheet.value((1, 2)), "fresh");
-    assert_matches!(sheet.cell(interior_corner).map(Cell::raw_value), Some(CellRawValue::Empty));
-    assert_eq!(sheet.value(outside_right), "keep-right", "adjacent right cell untouched");
-    assert_eq!(sheet.value(outside_below), "keep-below", "adjacent below cell untouched");
-    Ok(())
-}
-
-#[test]
-fn fill_refuses_missing_non_area_too_wide_and_past_excel_max_row() -> Result<(), Failure> {
-    let mut book = umya_spreadsheet::new_file();
-    add_named(&mut book, "Multi", ["$A$1:$A$2", "$C$1:$C$2"], None)?;
-    add_named(&mut book, "Narrow", ["$A$1:$A$2"], None)?;
-    add_named(&mut book, "NearBottom", ["$A$1048575:$A$1048575"], None)?;
-
-    let single = grid((0, 0), [[Data::Int(1)]])?;
-    assert_matches!(fill(&mut book, "Absent", &single), Err(WorkbooksError::Template { name, refusal: Refusal::Missing }) if name == "Absent");
-    assert_matches!(fill(&mut book, "Multi", &single), Err(WorkbooksError::Template { name, refusal: Refusal::Area }) if name == "Multi");
-
-    let wide = grid((0, 0), [[Data::Int(1), Data::Int(2)]])?;
-    assert_matches!(fill(&mut book, "Narrow", &wide), Err(WorkbooksError::Template { name, refusal: Refusal::Width }) if name == "Narrow");
-
-    let tall = grid((0, 0), [[Data::Int(1)], [Data::Int(2)], [Data::Int(3)]])?;
-    assert_matches!(
-        fill(&mut book, "NearBottom", &tall),
-        Err(WorkbooksError::Template { name, refusal: Refusal::Height }) if name == "NearBottom",
-        "growing past Excel row 1,048,576 must be refused with Refusal::Height"
-    );
-    Ok(())
-}
-
-#[test]
-fn fill_adjusts_datetime_serial_under_date1904_system() -> Result<(), Failure> {
-    let block = grid((0, 0), [[Data::DateTime(ExcelDateTime::new(45_678.0, ExcelDateTimeType::DateTime, false))]])?;
-    let serial = |date1904| -> Result<_, Failure> {
-        let mut book = umya_spreadsheet::new_file();
-        book.set_date1904(date1904);
-        add_named(&mut book, "Dates", ["$A$1:$A$1"], None)?;
-        fill(&mut book, "Dates", &block)?;
-        Ok(book.sheet(0)?.value_number((1, 1)))
-    };
-    assert_eq!((serial(false)?, serial(true)?), (Some(45_678.0), Some(44_216.0)));
-    Ok(())
-}
-
 #[property_test]
 fn fill_writes_every_non_empty_cell_and_preserves_footer_row(
     #[strategy = 1_u32..4] template_rows: u32,
@@ -160,25 +116,6 @@ fn fill_writes_every_non_empty_cell_and_preserves_footer_row(
 }
 
 #[test]
-fn fill_reaches_last_legal_excel_row_and_refuses_growing_a_footer_past_it() -> Result<(), Failure> {
-    let mut book = umya_spreadsheet::new_file();
-    let sheet_name = book.sheet(0)?.name().to_owned();
-    add_named(&mut book, "Bottom", ["$B$1048575"], None)?;
-    let block = grid((0, 0), [[Data::Int(31)], [Data::Int(42)]])?;
-    fill(&mut book, "Bottom", &block)?;
-    assert_eq!(book.sheet(0)?.value_number((2, 1_048_576)), Some(42.0));
-    let area = book.defined_names().first().ok_or(Location::caller())?;
-    assert_eq!(area.address(), format!("{sheet_name}!$B$1048575:$B$1048576"));
-
-    let mut with_footer = umya_spreadsheet::new_file();
-    with_footer.sheet_mut(0)?.cell_mut((1, 1_048_576)).set_value_string("preserved");
-    add_named(&mut with_footer, "NearEnd", ["$B$1048575"], None)?;
-    assert_matches!(fill(&mut with_footer, "NearEnd", &block), Err(WorkbooksError::Template { name, refusal: Refusal::Height }) if name == "NearEnd");
-    assert_eq!(with_footer.sheet(0)?.value((1, 1_048_576)), "preserved");
-    Ok(())
-}
-
-#[test]
 fn fill_grows_sheet_local_name_and_preserves_scope_and_hidden_state() -> Result<(), Failure> {
     let mut book = umya_spreadsheet::new_file();
     let sheet_name = book.sheet(0)?.name().to_owned();
@@ -195,18 +132,31 @@ fn fill_grows_sheet_local_name_and_preserves_scope_and_hidden_state() -> Result<
     Ok(())
 }
 
-#[test]
-fn fill_grows_rows_without_invalidating_a_formula_on_another_sheet() -> Result<(), Failure> {
-    let mut book = umya_spreadsheet::new_file();
-    let sheet_name = book.sheet(0)?.name().to_owned();
-    book.sheet_mut(0)?.cell_mut((1, 4)).set_value_number(99);
-    book.new_sheet("Summary")?.cell_mut((1, 1)).set_formula(format!("{sheet_name}!A4"));
-    add_named(&mut book, "Data", ["$A$2:$A$2"], None)?;
+// --- [CELL_CONTENTS]
 
-    let block = grid((0, 0), [[Data::Int(1)], [Data::Int(2)], [Data::Int(3)]])?;
-    fill(&mut book, "Data", &block)?;
-    assert_eq!(recalculate(&mut book, "en", "UTC")?, []);
-    assert_eq!(book.sheet_by_name("Summary")?.value_number((1, 1)), Some(99.0));
+#[rstest]
+#[case::wide_range("A2:E3", (6, 2), (1, 4), (5, 3))]
+#[case::tall_range("A2:B6", (3, 2), (1, 7), (2, 6))]
+fn fill_clears_only_interior_of_nonsquare_ranges_preserving_adjacent_cells(
+    #[case] area: &str,
+    #[case] outside_right: (u32, u32),
+    #[case] outside_below: (u32, u32),
+    #[case] interior_corner: (u32, u32),
+) -> Result<(), Failure> {
+    let mut book = umya_spreadsheet::new_file();
+    let template = book.sheet_mut(0)?;
+    template.cell_mut(interior_corner).set_value_string("stale-corner");
+    template.cell_mut(outside_right).set_value_string("keep-right");
+    template.cell_mut(outside_below).set_value_string("keep-below");
+    add_named(&mut book, "Area", [area], Some(0))?;
+
+    fill(&mut book, "area", &grid((0, 0), [["fresh".into()]])?)?;
+
+    let sheet = book.sheet(0)?;
+    assert_eq!(sheet.value((1, 2)), "fresh");
+    assert_matches!(sheet.cell(interior_corner).map(Cell::raw_value), Some(CellRawValue::Empty));
+    assert_eq!(sheet.value(outside_right), "keep-right", "adjacent right cell untouched");
+    assert_eq!(sheet.value(outside_below), "keep-below", "adjacent below cell untouched");
     Ok(())
 }
 
@@ -230,6 +180,20 @@ fn fill_with_empty_block_clears_stale_values_and_formulas_without_touching_neigh
 }
 
 #[test]
+fn fill_adjusts_datetime_serial_under_date1904_system() -> Result<(), Failure> {
+    let block = grid((0, 0), [[Data::DateTime(ExcelDateTime::new(45_678.0, ExcelDateTimeType::DateTime, false))]])?;
+    let serial = |date1904| -> Result<_, Failure> {
+        let mut book = umya_spreadsheet::new_file();
+        book.set_date1904(date1904);
+        add_named(&mut book, "Dates", ["$A$1:$A$1"], None)?;
+        fill(&mut book, "Dates", &block)?;
+        Ok(book.sheet(0)?.value_number((1, 1)))
+    };
+    assert_eq!((serial(false)?, serial(true)?), (Some(45_678.0), Some(44_216.0)));
+    Ok(())
+}
+
+#[test]
 fn fill_keeps_cell_kinds_when_reopened_and_preserves_date_and_duration_styles() -> Result<(), Failure> {
     let mut book = umya_spreadsheet::new_file();
     let template = book.sheet_mut(0)?;
@@ -245,5 +209,49 @@ fn fill_keeps_cell_kinds_when_reopened_and_preserves_date_and_duration_styles() 
     (1_u32..).zip(&expected).for_each(|(column, value)| {
         assert_eq!(range.get_value((2, column)), Some(value), "column {column}");
     });
+    Ok(())
+}
+
+// --- [RANGE_CONSTRAINTS]
+
+#[test]
+fn fill_reaches_last_legal_excel_row_and_refuses_growing_a_footer_past_it() -> Result<(), Failure> {
+    let mut book = umya_spreadsheet::new_file();
+    let sheet_name = book.sheet(0)?.name().to_owned();
+    add_named(&mut book, "Bottom", ["$B$1048575"], None)?;
+    let block = grid((0, 0), [[Data::Int(31)], [Data::Int(42)]])?;
+    fill(&mut book, "Bottom", &block)?;
+    assert_eq!(book.sheet(0)?.value_number((2, 1_048_576)), Some(42.0));
+    let area = book.defined_names().first().ok_or(Location::caller())?;
+    assert_eq!(area.address(), format!("{sheet_name}!$B$1048575:$B$1048576"));
+
+    let mut with_footer = umya_spreadsheet::new_file();
+    with_footer.sheet_mut(0)?.cell_mut((1, 1_048_576)).set_value_string("preserved");
+    add_named(&mut with_footer, "NearEnd", ["$B$1048575"], None)?;
+    assert_matches!(fill(&mut with_footer, "NearEnd", &block), Err(WorkbooksError::Template { name, refusal: Refusal::Height }) if name == "NearEnd");
+    assert_eq!(with_footer.sheet(0)?.value((1, 1_048_576)), "preserved");
+    Ok(())
+}
+
+#[test]
+fn fill_refuses_missing_non_area_too_wide_and_past_excel_max_row() -> Result<(), Failure> {
+    let mut book = umya_spreadsheet::new_file();
+    add_named(&mut book, "Multi", ["$A$1:$A$2", "$C$1:$C$2"], None)?;
+    add_named(&mut book, "Narrow", ["$A$1:$A$2"], None)?;
+    add_named(&mut book, "NearBottom", ["$A$1048575:$A$1048575"], None)?;
+
+    let single = grid((0, 0), [[Data::Int(1)]])?;
+    assert_matches!(fill(&mut book, "Absent", &single), Err(WorkbooksError::Template { name, refusal: Refusal::Missing }) if name == "Absent");
+    assert_matches!(fill(&mut book, "Multi", &single), Err(WorkbooksError::Template { name, refusal: Refusal::Area }) if name == "Multi");
+
+    let wide = grid((0, 0), [[Data::Int(1), Data::Int(2)]])?;
+    assert_matches!(fill(&mut book, "Narrow", &wide), Err(WorkbooksError::Template { name, refusal: Refusal::Width }) if name == "Narrow");
+
+    let tall = grid((0, 0), [[Data::Int(1)], [Data::Int(2)], [Data::Int(3)]])?;
+    assert_matches!(
+        fill(&mut book, "NearBottom", &tall),
+        Err(WorkbooksError::Template { name, refusal: Refusal::Height }) if name == "NearBottom",
+        "growing past Excel row 1,048,576 must be refused with Refusal::Height"
+    );
     Ok(())
 }

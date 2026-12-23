@@ -21,7 +21,7 @@ use super::hierarchy::Hierarchy;
 use super::routes::{offsets, route};
 use super::{CurveStyle, Drawing, DrawingError, Extent, Interpolation, Node, drawn};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Start {
@@ -47,11 +47,13 @@ pub struct Placement {
 pub struct Options {
     pub random_policy: FcoseRandomPolicy = FcoseRandomPolicy::seeded(FcoseRandomSource::XorShift64Star, 0),
     pub start: Start = Start::Spectral { node_separation: None },
+
     pub num_iter: Option<NonZero<usize>> = None,
     pub default_edge_length: Option<StrictlyPositiveFinite> = None,
     pub compound_padding: Option<PositiveFinite> = None,
     pub control_point_step_size: PositiveFinite = Self::STEP_SIZE,
     pub relocate_center: Option<Point> = None,
+
     pub alignment_constraint: Vec<Alignment> = Vec::new(),
     pub relative_placement_constraint: Vec<Placement> = Vec::new(),
 }
@@ -95,6 +97,7 @@ where
     let named = centers.into_iter().flat_map(|starts| starts.keys().into_iter().copied());
     let (hierarchy, edges) = Hierarchy::build(&graph, node, edge, named, constrained)?;
     let Hierarchy { nodes, titles, .. } = &hierarchy;
+
     let bounds = |center: Point| Rect::from_points(center, center);
     let start_bounds = LazyCell::new(|| hierarchy.aggregate(centers.into_iter().flatten().map(|(&index, &center)| (index, bounds(center))), Rect::union));
     let global_start_bounds = LazyCell::new(|| centers.into_iter().flat_map(|starts| starts.values().into_iter()).copied().map(bounds).reduce(|whole, rect| whole.union(rect)));
@@ -115,6 +118,7 @@ where
             .or_else(|| *global_start_bounds)
             .map(|rect| rect.center())
     };
+
     let (leaves, compounds): (IndexMap<_, _>, IndexMap<_, _>) = nodes.iter().map(|(&index, &record)| (index, record)).partition(|&(index, _)| !hierarchy.is_cluster(index));
     let title_position = |cluster| titles.get_index_of(&cluster).map(|index| leaves.len() + index);
     let leaf = |index| leaves.get_index_of(&index);
@@ -149,6 +153,7 @@ where
             .collect(),
         compounds: compounds.values().map(|&Node { parent, .. }| IndexedCompound { parent: parent.and_then(compound) }).collect(),
     };
+
     let (horizontal, vertical): (Vec<_>, Vec<_>) = options.alignment_constraint.iter().partition_map(|Alignment { axis, members }| {
         let aligned = members.iter().copied().filter_map(leaf).collect::<Vec<_>>();
         match axis {
@@ -177,6 +182,7 @@ where
             })
         }))
         .collect();
+
     let indexed_opts = IndexedFcoseOptions {
         randomize: centers.is_none(),
         node_separation,
@@ -189,6 +195,7 @@ where
         ..IndexedFcoseOptions::default()
     };
     let IndexedLayoutResult { node_positions, compound_bounds, .. } = layout_indexed_with_random_policy_and_work_control(&indexed_graph, &indexed_opts, options.random_policy, work)?;
+
     let title_frame = |cluster| {
         let (index, _, extent) = titles.get_full(&cluster)?;
         node_positions.get(leaves.len() + index).map(|&manatee::Point { x, y }| Rect::from_center_size((x, y), extent.into_inner()))
@@ -198,6 +205,7 @@ where
         iter::zip(compounds.keys(), compound_bounds).map(|(&index, LayoutRect { left, top, width, height })| (index, (Rect::from_origin_size((left, top), (width, height)), title_frame(index)))),
     )
     .collect::<HashMap<_, _>>();
+
     let spread = offsets(options.control_point_step_size.get(), &edges);
     let end = |member: NodeIndex, anchor: Option<Anchor>| frames.get(&member).zip(nodes.get(&member)).map(|(&(frame, _), &Node { shape, .. })| (frame, shape, anchor));
     let routes = edges

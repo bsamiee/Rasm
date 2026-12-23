@@ -19,13 +19,64 @@ use uom::si::length::meter;
 use crate::errors::Failure;
 use crate::fixtures::{OptionalRecord, assert_refused};
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [COLUMNS]
+
+#[derive(Debug, PartialEq, Deserialize)]
+struct NarrowRow {
+    small: i32,
+}
+
+impl Record for NarrowRow {
+    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![Field::new("small", DataType::Int32, false)])) }
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+struct NumericRow {
+    count: i64,
+    value: f64,
+    note: Option<String>,
+}
+
+impl Record for NumericRow {
+    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![Field::new("count", DataType::Int64, false), Field::new("value", DataType::Float64, false), Field::new("note", DataType::Utf8, true)])) }
+}
+
+// --- [STRUCTS]
 
 enum StructEncoding {
     Uncompressed,
     Dictionary,
     RunEnd,
 }
+
+#[derive(Debug, PartialEq, Deserialize)]
+struct InnerStruct {
+    alpha: i64,
+    beta: Option<String>,
+}
+
+impl Column for InnerStruct {
+    fn field(name: impl Into<String>) -> Field { Field::new_struct(name, vec![Field::new("alpha", DataType::Int64, false), Field::new("beta", DataType::Utf8, true)], false) }
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+struct StructRow<T> {
+    nested: T,
+}
+
+impl<T: Column> Record for StructRow<T> {
+    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![T::field("nested")])) }
+}
+
+fn nullable_struct_batch(child: [Option<i32>; 2]) -> Result<RecordBatch, ArrowError> {
+    let fields = Fields::from(vec![Field::new("alpha", DataType::Int32, true)]);
+    let array = StructArray::try_new(fields, vec![Arc::new(Int32Array::from_iter(child))], Some(NullBuffer::from(&[false, true])))?;
+    RecordBatch::try_from_iter_with_nullable([("nested", Arc::new(array) as ArrayRef, true)])
+}
+
+// --- [LISTS]
 
 enum ListEncoding {
     List,
@@ -44,6 +95,7 @@ impl ListEncoding {
             Self::View | Self::LargeView => [rows[1], rows[0]],
         };
         let values = Arc::new(stored.into_iter().flatten().collect::<PrimitiveArray<T>>());
+
         let field = Arc::new(Field::new_list_field(T::DATA_TYPE, items_nullable));
         let nullable = nulls.is_some();
         let array: ArrayRef = match self {
@@ -53,67 +105,9 @@ impl ListEncoding {
             Self::LargeView => Arc::new(LargeListViewArray::try_new(field, ScalarBuffer::from(vec![i64::from(width), 0]), ScalarBuffer::from(vec![i64::from(width); rows.len()]), values, nulls)?),
             Self::Fixed => Arc::new(FixedSizeListArray::try_new_with_length(field, width, values, nulls, rows.len())?),
         };
+
         RecordBatch::try_from_iter_with_nullable([("items", array, nullable)])
     }
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug, PartialEq, Deserialize)]
-struct NumericRow {
-    count: i64,
-    value: f64,
-    note: Option<String>,
-}
-
-impl Record for NumericRow {
-    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![Field::new("count", DataType::Int64, false), Field::new("value", DataType::Float64, false), Field::new("note", DataType::Utf8, true)])) }
-}
-
-#[derive(Debug, PartialEq, Deserialize)]
-struct NarrowRow {
-    small: i32,
-}
-
-impl Record for NarrowRow {
-    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![Field::new("small", DataType::Int32, false)])) }
-}
-
-#[derive(Debug, PartialEq, Deserialize)]
-struct UnitRow {
-    span: Length,
-}
-
-impl Record for UnitRow {
-    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![Length::field("span")])) }
-}
-
-#[derive(Debug, PartialEq, Deserialize)]
-struct InnerStruct {
-    alpha: i64,
-    beta: Option<String>,
-}
-
-#[derive(Debug, PartialEq, Deserialize)]
-struct StructRow<T> {
-    nested: T,
-}
-
-impl Column for InnerStruct {
-    fn field(name: impl Into<String>) -> Field { Field::new_struct(name, vec![Field::new("alpha", DataType::Int64, false), Field::new("beta", DataType::Utf8, true)], false) }
-}
-
-impl<T: Column> Record for StructRow<T> {
-    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![T::field("nested")])) }
-}
-
-#[derive(Debug, PartialEq, Deserialize)]
-struct MapRow {
-    pairs: BTreeMap<String, i64>,
-}
-
-impl Record for MapRow {
-    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![Field::new_map("pairs", "entries", Field::new("keys", DataType::Utf8, false), Field::new("values", DataType::Int64, false), false, false)])) }
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -129,6 +123,25 @@ impl Record for ListRow<Option<Vec<i64>>> {
     fn schema() -> SchemaRef { Arc::new(Schema::new(vec![ListRow::<Vec<i64>>::schema().field(0).clone().with_nullable(true)])) }
 }
 
+// --- [MAPS]
+
+#[derive(Debug, PartialEq, Deserialize)]
+struct MapRow {
+    pairs: BTreeMap<String, i64>,
+}
+
+impl Record for MapRow {
+    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![Field::new_map("pairs", "entries", Field::new("keys", DataType::Utf8, false), Field::new("values", DataType::Int64, false), false, false)])) }
+}
+
+fn map_batch(keys_sorted: bool) -> Result<RecordBatch, ArrowError> {
+    let entries = StructArray::try_from(vec![("keys", Arc::new(StringArray::from(vec!["k1", "k2"])) as ArrayRef), ("values", Arc::new(Int32Array::from(vec![10, 20])) as ArrayRef)])?;
+    let array = MapArray::try_new(Arc::new(Field::new("entries", entries.data_type().clone(), false)), OffsetBuffer::from_lengths([entries.len()]), entries, None, keys_sorted)?;
+    RecordBatch::try_from_iter([("pairs", Arc::new(array) as ArrayRef)])
+}
+
+// --- [EXTENSIONS]
+
 #[derive(Debug, PartialEq, Deserialize)]
 struct UnitListRow {
     spans: Vec<Length>,
@@ -138,7 +151,18 @@ impl Record for UnitListRow {
     fn schema() -> SchemaRef { Arc::new(Schema::new(vec![<Vec<Length>>::field("spans")])) }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+#[derive(Debug, PartialEq, Deserialize)]
+struct UnitRow {
+    span: Length,
+}
+
+impl Record for UnitRow {
+    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![Length::field("span")])) }
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [COLUMNS]
 
 #[test]
 fn decode_preserves_rows_of_a_zero_column_projection() -> Result<(), RecordError> {
@@ -166,13 +190,6 @@ fn decode_widens_numeric_types_and_fills_absent_nullable_columns() -> Result<(),
 }
 
 #[test]
-fn decode_refuses_overflowing_narrow_cast_strictly() -> Result<(), Failure> {
-    let batch = RecordBatch::try_from_iter([("small", Arc::new(Int64Array::from(vec![i64::MAX])) as ArrayRef)])?;
-    assert_refused!(NarrowRow::decode(&batch), [("small", RecordError::Arrow(ArrowError::CastError(_)))]);
-    Ok(())
-}
-
-#[test]
 fn decode_accumulates_all_column_failures_in_one_pass() -> Result<(), Failure> {
     let batch = RecordBatch::try_from_iter([("count", Arc::new(Int64Array::from(vec![Some(1), None])) as ArrayRef)])?;
     assert_refused!(NumericRow::decode(&batch), [("count", RecordError::Nulls { rows: 1 }), ("value", RecordError::Absent)]);
@@ -180,12 +197,13 @@ fn decode_accumulates_all_column_failures_in_one_pass() -> Result<(), Failure> {
 }
 
 #[test]
-fn decode_refuses_wrong_units_extension_metadata() -> Result<(), Failure> {
-    let wrong_unit = uom::si::f64::Time::field("span");
-    let batch = RecordBatch::try_new(Arc::new(Schema::new(vec![wrong_unit])), vec![Arc::new(Float64Array::from(vec![3.0_f64]))])?;
-    assert_refused!(UnitRow::decode(&batch), [("span", RecordError::Extension { .. })]);
+fn decode_refuses_overflowing_narrow_cast_strictly() -> Result<(), Failure> {
+    let batch = RecordBatch::try_from_iter([("small", Arc::new(Int64Array::from(vec![i64::MAX])) as ArrayRef)])?;
+    assert_refused!(NarrowRow::decode(&batch), [("small", RecordError::Arrow(ArrowError::CastError(_)))]);
     Ok(())
 }
+
+// --- [STRUCTS]
 
 #[rstest]
 #[case::struct_array(StructEncoding::Uncompressed, vec![7, 8])]
@@ -203,23 +221,21 @@ fn decode_conforms_reordered_nested_struct_encodings(#[case] encoding: StructEnc
     Ok(())
 }
 
-fn map_batch(keys_sorted: bool) -> Result<RecordBatch, ArrowError> {
-    let entries = StructArray::try_from(vec![("keys", Arc::new(StringArray::from(vec!["k1", "k2"])) as ArrayRef), ("values", Arc::new(Int32Array::from(vec![10, 20])) as ArrayRef)])?;
-    let array = MapArray::try_new(Arc::new(Field::new("entries", entries.data_type().clone(), false)), OffsetBuffer::from_lengths([entries.len()]), entries, None, keys_sorted)?;
-    RecordBatch::try_from_iter([("pairs", Arc::new(array) as ArrayRef)])
-}
-
 #[test]
-fn decode_conforms_map_entries() -> Result<(), Failure> {
-    assert_eq!(MapRow::decode(&map_batch(false)?)?, [MapRow { pairs: BTreeMap::from([("k1".to_owned(), 10), ("k2".to_owned(), 20)]) }]);
+fn decode_accepts_required_struct_child_null_masked_by_null_parent() -> Result<(), Failure> {
+    let batch = nullable_struct_batch([None, Some(7)])?;
+    assert_eq!(StructRow::<Option<InnerStruct>>::decode(&batch)?, [StructRow { nested: None }, StructRow { nested: Some(InnerStruct { alpha: 7, beta: None }) }]);
     Ok(())
 }
 
 #[test]
-fn decode_rejects_incompatible_map_order() -> Result<(), Failure> {
-    assert_refused!(MapRow::decode(&map_batch(true)?), [("pairs", RecordError::Shape { .. })]);
+fn decode_rejects_required_struct_child_null_in_present_parent() -> Result<(), Failure> {
+    let batch = nullable_struct_batch([Some(7), None])?;
+    assert_refused!(StructRow::<Option<InnerStruct>>::decode(&batch), [("nested", RecordError::Arrow(ArrowError::InvalidArgumentError(_)))]);
     Ok(())
 }
+
+// --- [LISTS]
 
 #[rstest]
 #[case::list(ListEncoding::List, false)]
@@ -233,33 +249,6 @@ fn decode_conforms_populated_list_items_across_layouts(#[case] encoding: ListEnc
     let source = [[1, 2], [3, 4]];
     let batch = encoding.batch::<Int32Type, 2>(source.map(|row| row.map(Some)), items_nullable, None)?;
     assert_eq!(ListRow::<Vec<i64>>::decode(&batch)?, source.map(|row| ListRow { items: row.map(i64::from).to_vec() }));
-    Ok(())
-}
-
-#[test]
-fn decode_conforms_null_typed_column_to_nullable_extension_fields() -> Result<(), Failure> {
-    let batch = RecordBatch::try_from_iter_with_nullable([("id", Arc::new(NullArray::new(2)) as ArrayRef, true), ("span", Arc::new(NullArray::new(2)) as ArrayRef, true)])?;
-    let rows = OptionalRecord::decode(&batch)?;
-    assert_eq!(rows, vec![OptionalRecord { id: None, span: None }, OptionalRecord { id: None, span: None }]);
-    Ok(())
-}
-
-#[test]
-fn decode_rejects_null_typed_column_when_extension_field_is_required() -> Result<(), Failure> {
-    let batch = RecordBatch::try_from_iter_with_nullable([("span", Arc::new(NullArray::new(1)) as ArrayRef, true)])?;
-    assert_refused!(UnitRow::decode(&batch), [("span", RecordError::Nulls { rows: 1 })]);
-    Ok(())
-}
-
-#[rstest]
-#[case::list(ListEncoding::List)]
-#[case::large_list(ListEncoding::Large)]
-#[case::list_view(ListEncoding::View)]
-#[case::large_list_view(ListEncoding::LargeView)]
-#[case::fixed_size_list(ListEncoding::Fixed)]
-fn decode_refuses_null_items_when_conformed_to_non_nullable_list(#[case] encoding: ListEncoding) -> Result<(), Failure> {
-    let batch = encoding.batch::<Int64Type, 2>([[Some(1), None], [Some(3), Some(4)]], true, None)?;
-    assert_refused!(ListRow::<Vec<i64>>::decode(&batch), [("items", RecordError::Arrow(ArrowError::InvalidArgumentError(_)))]);
     Ok(())
 }
 
@@ -290,36 +279,45 @@ fn decode_ignores_null_items_masked_by_null_list_parent(#[case] encoding: ListEn
 #[case::list_view(ListEncoding::View)]
 #[case::large_list_view(ListEncoding::LargeView)]
 #[case::fixed_size_list(ListEncoding::Fixed)]
+fn decode_refuses_null_items_when_conformed_to_non_nullable_list(#[case] encoding: ListEncoding) -> Result<(), Failure> {
+    let batch = encoding.batch::<Int64Type, 2>([[Some(1), None], [Some(3), Some(4)]], true, None)?;
+    assert_refused!(ListRow::<Vec<i64>>::decode(&batch), [("items", RecordError::Arrow(ArrowError::InvalidArgumentError(_)))]);
+    Ok(())
+}
+
+#[rstest]
+#[case::list(ListEncoding::List)]
+#[case::large_list(ListEncoding::Large)]
+#[case::list_view(ListEncoding::View)]
+#[case::large_list_view(ListEncoding::LargeView)]
+#[case::fixed_size_list(ListEncoding::Fixed)]
 fn decode_refuses_unmasked_null_items_even_with_nullable_list_parent(#[case] encoding: ListEncoding) -> Result<(), Failure> {
     let batch = encoding.batch::<Int64Type, 2>([[None, None], [Some(2), None]], true, Some(NullBuffer::from(&[false, true])))?;
     assert_refused!(ListRow::<Option<Vec<i64>>>::decode(&batch), [("items", RecordError::Arrow(ArrowError::InvalidArgumentError(_)))]);
     Ok(())
 }
 
-fn nullable_struct_batch(child: [Option<i32>; 2]) -> Result<RecordBatch, ArrowError> {
-    let fields = Fields::from(vec![Field::new("alpha", DataType::Int32, true)]);
-    let array = StructArray::try_new(fields, vec![Arc::new(Int32Array::from_iter(child))], Some(NullBuffer::from(&[false, true])))?;
-    RecordBatch::try_from_iter_with_nullable([("nested", Arc::new(array) as ArrayRef, true)])
-}
+// --- [MAPS]
 
 #[test]
-fn decode_accepts_required_struct_child_null_masked_by_null_parent() -> Result<(), Failure> {
-    let batch = nullable_struct_batch([None, Some(7)])?;
-    assert_eq!(StructRow::<Option<InnerStruct>>::decode(&batch)?, [StructRow { nested: None }, StructRow { nested: Some(InnerStruct { alpha: 7, beta: None }) }]);
+fn decode_conforms_map_entries() -> Result<(), Failure> {
+    assert_eq!(MapRow::decode(&map_batch(false)?)?, [MapRow { pairs: BTreeMap::from([("k1".to_owned(), 10), ("k2".to_owned(), 20)]) }]);
     Ok(())
 }
 
 #[test]
-fn decode_rejects_required_struct_child_null_in_present_parent() -> Result<(), Failure> {
-    let batch = nullable_struct_batch([Some(7), None])?;
-    assert_refused!(StructRow::<Option<InnerStruct>>::decode(&batch), [("nested", RecordError::Arrow(ArrowError::InvalidArgumentError(_)))]);
+fn decode_rejects_incompatible_map_order() -> Result<(), Failure> {
+    assert_refused!(MapRow::decode(&map_batch(true)?), [("pairs", RecordError::Shape { .. })]);
     Ok(())
 }
 
+// --- [EXTENSIONS]
+
 #[test]
-fn decode_refuses_scalar_into_extension_list() -> Result<(), Failure> {
-    let scalar = RecordBatch::try_from_iter([("spans", Arc::new(Float64Array::from(vec![1.0])) as ArrayRef)])?;
-    assert_refused!(UnitListRow::decode(&scalar), [("spans", RecordError::Shape { .. })]);
+fn decode_conforms_null_typed_column_to_nullable_extension_fields() -> Result<(), Failure> {
+    let batch = RecordBatch::try_from_iter_with_nullable([("id", Arc::new(NullArray::new(2)) as ArrayRef, true), ("span", Arc::new(NullArray::new(2)) as ArrayRef, true)])?;
+    let rows = OptionalRecord::decode(&batch)?;
+    assert_eq!(rows, vec![OptionalRecord { id: None, span: None }, OptionalRecord { id: None, span: None }]);
     Ok(())
 }
 
@@ -332,9 +330,31 @@ fn decode_preserves_nested_quantity_with_matching_units_extension() -> Result<()
 }
 
 #[test]
+fn decode_refuses_scalar_into_extension_list() -> Result<(), Failure> {
+    let scalar = RecordBatch::try_from_iter([("spans", Arc::new(Float64Array::from(vec![1.0])) as ArrayRef)])?;
+    assert_refused!(UnitListRow::decode(&scalar), [("spans", RecordError::Shape { .. })]);
+    Ok(())
+}
+
+#[test]
 fn decode_refuses_uuid_of_matching_binary_storage_but_absent_extension() -> Result<(), Failure> {
     let bytes = FixedSizeBinaryArray::try_from_iter(core::iter::once([0_u8; 16].as_slice()))?;
     let batch = RecordBatch::try_from_iter_with_nullable([("id", Arc::new(bytes) as ArrayRef, true)])?;
     assert_refused!(OptionalRecord::decode(&batch), [("id", RecordError::Extension { .. })]);
+    Ok(())
+}
+
+#[test]
+fn decode_refuses_wrong_units_extension_metadata() -> Result<(), Failure> {
+    let wrong_unit = uom::si::f64::Time::field("span");
+    let batch = RecordBatch::try_new(Arc::new(Schema::new(vec![wrong_unit])), vec![Arc::new(Float64Array::from(vec![3.0_f64]))])?;
+    assert_refused!(UnitRow::decode(&batch), [("span", RecordError::Extension { .. })]);
+    Ok(())
+}
+
+#[test]
+fn decode_rejects_null_typed_column_when_extension_field_is_required() -> Result<(), Failure> {
+    let batch = RecordBatch::try_from_iter_with_nullable([("span", Arc::new(NullArray::new(1)) as ArrayRef, true)])?;
+    assert_refused!(UnitRow::decode(&batch), [("span", RecordError::Nulls { rows: 1 })]);
     Ok(())
 }

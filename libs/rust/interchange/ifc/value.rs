@@ -10,6 +10,8 @@ use uom::si;
 
 use crate::Path;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 macro_rules! quantities {
     ($($kind:ident($quantity:ident, $module:ident::$unit:ident, $name:literal $(, $alias:literal)?)),+ $(,)?) => {
         #[derive(Debug, Clone, Copy, PartialEq, Serialize, strum::EnumDiscriminants)]
@@ -71,10 +73,6 @@ pub enum Value {
     Blob(#[serde_as(as = "Base64")] Box<[u8]>),
 }
 
-fn object(entries: &IndexMap<Box<str>, Value>) -> MapDeserializer<'_, impl Iterator<Item = (BorrowedStrDeserializer<'_, serde_json::Error>, &Value)>, serde_json::Error> {
-    MapDeserializer::new(entries.iter().map(|(key, value)| (BorrowedStrDeserializer::new(key), value)))
-}
-
 impl<'de> Deserializer<'de> for &'de Value {
     type Error = serde_json::Error;
 
@@ -94,16 +92,6 @@ impl<'de> Deserializer<'de> for &'de Value {
         }
     }
 
-    fn deserialize_option<V>(self, visitor: V) -> Result<V::Value, Self::Error>
-    where V: Visitor<'de> {
-        visitor.visit_some(self)
-    }
-
-    fn deserialize_newtype_struct<V>(self, _: &'static str, visitor: V) -> Result<V::Value, Self::Error>
-    where V: Visitor<'de> {
-        visitor.visit_newtype_struct(self)
-    }
-
     fn deserialize_enum<V>(self, _: &'static str, _: &'static [&'static str], visitor: V) -> Result<V::Value, Self::Error>
     where V: Visitor<'de> {
         match self {
@@ -118,10 +106,26 @@ impl<'de> Deserializer<'de> for &'de Value {
         bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
         bytes byte_buf unit unit_struct seq tuple tuple_struct map struct identifier ignored_any
     }
+
+    fn deserialize_newtype_struct<V>(self, _: &'static str, visitor: V) -> Result<V::Value, Self::Error>
+    where V: Visitor<'de> {
+        visitor.visit_newtype_struct(self)
+    }
+
+    fn deserialize_option<V>(self, visitor: V) -> Result<V::Value, Self::Error>
+    where V: Visitor<'de> {
+        visitor.visit_some(self)
+    }
 }
 
 impl<'de> IntoDeserializer<'de, serde_json::Error> for &'de Value {
     type Deserializer = Self;
 
     fn into_deserializer(self) -> Self { self }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn object(entries: &IndexMap<Box<str>, Value>) -> MapDeserializer<'_, impl Iterator<Item = (BorrowedStrDeserializer<'_, serde_json::Error>, &Value)>, serde_json::Error> {
+    MapDeserializer::new(entries.iter().map(|(key, value)| (BorrowedStrDeserializer::new(key), value)))
 }

@@ -42,36 +42,17 @@ use validated::Validated;
 use super::keymap::{self, Action, Pane};
 use super::{Effects, Input, Mode, Operation, Program, ScreenError};
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-pub(super) struct Held {
-    active: Mutex<Option<Active>>,
-    depth: NonZero<usize>,
-    modes: &'static [Mode],
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Active {
     lines: VecDeque<Vec<u8>>,
     restore: Vec<fn(&mut io::StdoutLock<'static>) -> io::Result<()>>,
 }
 
-impl Write for &Held {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let mut stderr = io::stderr().lock();
-        self.active.with_mut(|active| match (buf, active) {
-            ([], _) => Ok(0),
-            (_, None) => stderr.write(buf),
-            (_, Some(Active { lines, .. })) => {
-                let mut line = (lines.len() == self.depth.get()).then(|| lines.pop_front()).flatten().unwrap_or_default();
-                line.clear();
-                line.extend_from_slice(buf);
-                lines.push_back(line);
-                Ok(buf.len())
-            }
-        })
-    }
-
-    fn flush(&mut self) -> io::Result<()> { Ok(()) }
+pub(super) struct Held {
+    active: Mutex<Option<Active>>,
+    depth: NonZero<usize>,
+    modes: &'static [Mode],
 }
 
 impl Held {
@@ -123,6 +104,7 @@ impl Held {
             .run(inputs.as_mut())
             .map(|()| inputs.get_ref().is_stopped())
         });
+
         let released = screen.close().map_err(|sources| sources.into_nonempty_iter().map(P::Error::from).collect());
         outcome.map_or_else(Validated::Fail, Validated::Good).map2(released.map_or_else(Validated::Fail, Validated::Good), |stopped, ()| if stopped { ExitCode::TempFail } else { ExitCode::Ok }).ok()
     }
@@ -173,6 +155,25 @@ impl Held {
     }
 }
 
+impl Write for &Held {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let mut stderr = io::stderr().lock();
+        self.active.with_mut(|active| match (buf, active) {
+            ([], _) => Ok(0),
+            (_, None) => stderr.write(buf),
+            (_, Some(Active { lines, .. })) => {
+                let mut line = (lines.len() == self.depth.get()).then(|| lines.pop_front()).flatten().unwrap_or_default();
+                line.clear();
+                line.extend_from_slice(buf);
+                lines.push_back(line);
+                Ok(buf.len())
+            }
+        })
+    }
+
+    fn flush(&mut self) -> io::Result<()> { Ok(()) }
+}
+
 struct Screen<'held> {
     held: Option<&'held Held>,
     filter: &'held Filter,
@@ -198,10 +199,12 @@ where P: Program
     terminal: DefaultTerminal,
     program: P,
     pane: Option<Pane>,
+
     level: LevelFilter,
     logs: TuiWidgetState,
     filter: &'screen Filter,
     styles: Styles,
+
     effects: Effects<P::Item, P::Error>,
     #[cfg(unix)]
     held: &'screen Held,
@@ -225,6 +228,7 @@ impl<P: Program> Session<'_, P> {
                 ControlFlow::Continue(())
             }
         })?;
+
         tui_logger::move_events();
         let shown = self
             .terminal
@@ -238,6 +242,7 @@ impl<P: Program> Session<'_, P> {
                     if active { style } else { *styles.get_placeholder() }
                 };
                 let bordered = |shown: Pane| Block::bordered().title(Line::styled(shown.to_string(), *styles.get_header()));
+
                 let gap = Span::raw("  ");
                 let width = usize::from(frame.area().width);
                 let footer = rows
@@ -261,6 +266,7 @@ impl<P: Program> Session<'_, P> {
                     Constraint::Length(footer.height().saturating_cast::<u16>().min(frame.area().height / 2)),
                 ])
                 .areas(frame.area());
+
                 self.program.view(frame, body, styles);
                 match self.pane {
                     Some(shown @ Pane::Logs) => frame.render_widget(
@@ -291,13 +297,6 @@ impl<P: Program> Session<'_, P> {
             .map(|_| ());
         shown.map_or_else(|source| self.ended(Operation::Draw, [source]), |()| ControlFlow::Continue(()))
     }
-
-    fn ended(&mut self, operation: Operation, sources: impl IntoIterator<Item = io::Error>) -> ControlFlow<()> {
-        self.failures.extend(sources.into_iter().map(failed(operation)).map(P::Error::from));
-        ControlFlow::Break(())
-    }
-
-    fn updated(&mut self, input: Input<P::Action, P::Item>) -> ControlFlow<()> { self.program.update(input, &self.effects).map_break(|outcome| self.failures.extend(outcome.err())) }
 
     fn keyed(&mut self, event: Event) -> ControlFlow<()> {
         let paged = |navigation| {
@@ -333,11 +332,18 @@ impl<P: Program> Session<'_, P> {
         }
     }
 
+    fn updated(&mut self, input: Input<P::Action, P::Item>) -> ControlFlow<()> { self.program.update(input, &self.effects).map_break(|outcome| self.failures.extend(outcome.err())) }
+
     fn leveled(&mut self, level: LevelFilter) -> ControlFlow<()> {
         self.level = level;
         reloaded(self.filter, level);
         self.logs = mem::take(&mut self.logs).set_default_display_level(level);
         ControlFlow::Continue(())
+    }
+
+    fn ended(&mut self, operation: Operation, sources: impl IntoIterator<Item = io::Error>) -> ControlFlow<()> {
+        self.failures.extend(sources.into_iter().map(failed(operation)).map(P::Error::from));
+        ControlFlow::Break(())
     }
 }
 

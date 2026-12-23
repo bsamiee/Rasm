@@ -18,45 +18,14 @@ use crate::RecordError;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [FIELDS]
+
 pub trait Column {
     fn field(name: impl Into<String>) -> Field;
 }
 
-impl<K> Column for TypedUuid<K>
-where K: TypedUuidKind
-{
-    fn field(name: impl Into<String>) -> Field { Field::new(name, DataType::FixedSizeBinary(i32::usize_as(size_of::<uuid::Bytes>())), false).with_extension_type(Uuid) }
-}
-
 impl Column for Timestamp {
     fn field(name: impl Into<String>) -> Field { Field::new(name, DataType::Timestamp(TimeUnit::Nanosecond, TimeZone::UTC.iana_name().map(Arc::from)), false) }
-}
-
-impl<D, U> Column for Quantity<D, U, f64>
-where
-    D: Dimension + ?Sized,
-    U: si::Units<f64> + ?Sized,
-{
-    fn field(name: impl Into<String>) -> Field {
-        let units = [
-            (<D::L as Integer>::I32, U::length::abbreviation()),
-            (<D::M as Integer>::I32, U::mass::abbreviation()),
-            (<D::T as Integer>::I32, U::time::abbreviation()),
-            (<D::I as Integer>::I32, U::electric_current::abbreviation()),
-            (<D::Th as Integer>::I32, U::thermodynamic_temperature::abbreviation()),
-            (<D::N as Integer>::I32, U::amount_of_substance::abbreviation()),
-            (<D::J as Integer>::I32, U::luminous_intensity::abbreviation()),
-        ]
-        .into_iter()
-        .filter(|&(exponent, _)| exponent != 0)
-        .pad_using(1, |_| (1, "1"))
-        .format_with(" ", |(exponent, symbol), emit| match exponent {
-            1 => emit(&symbol),
-            ..=0 | 2.. => emit(&format_args!("{symbol}{exponent}")),
-        })
-        .to_string();
-        Field::new(name, DataType::Float64, false).with_extension_type(Units(units))
-    }
 }
 
 impl<C> Column for Option<C>
@@ -71,7 +40,13 @@ where C: Column
     fn field(name: impl Into<String>) -> Field { Field::new_list(name, C::field(Field::LIST_FIELD_DEFAULT_NAME), false) }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [KEYS]
+
+impl<K> Column for TypedUuid<K>
+where K: TypedUuidKind
+{
+    fn field(name: impl Into<String>) -> Field { Field::new(name, DataType::FixedSizeBinary(i32::usize_as(size_of::<uuid::Bytes>())), false).with_extension_type(Uuid) }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Key;
@@ -103,6 +78,35 @@ where K: TypedUuidKind
     fn deserialize_as<D>(deserializer: D) -> Result<TypedUuid<K>, D::Error>
     where D: Deserializer<'de> {
         Bytes::deserialize_as(deserializer).map(TypedUuid::from_bytes)
+    }
+}
+
+// --- [UNITS]
+
+impl<D, U> Column for Quantity<D, U, f64>
+where
+    D: Dimension + ?Sized,
+    U: si::Units<f64> + ?Sized,
+{
+    fn field(name: impl Into<String>) -> Field {
+        let units = [
+            (<D::L as Integer>::I32, U::length::abbreviation()),
+            (<D::M as Integer>::I32, U::mass::abbreviation()),
+            (<D::T as Integer>::I32, U::time::abbreviation()),
+            (<D::I as Integer>::I32, U::electric_current::abbreviation()),
+            (<D::Th as Integer>::I32, U::thermodynamic_temperature::abbreviation()),
+            (<D::N as Integer>::I32, U::amount_of_substance::abbreviation()),
+            (<D::J as Integer>::I32, U::luminous_intensity::abbreviation()),
+        ]
+        .into_iter()
+        .filter(|&(exponent, _)| exponent != 0)
+        .pad_using(1, |_| (1, "1"))
+        .format_with(" ", |(exponent, symbol), emit| match exponent {
+            1 => emit(&symbol),
+            ..=0 | 2.. => emit(&format_args!("{symbol}{exponent}")),
+        })
+        .to_string();
+        Field::new(name, DataType::Float64, false).with_extension_type(Units(units))
     }
 }
 

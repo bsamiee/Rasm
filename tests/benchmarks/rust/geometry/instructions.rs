@@ -1,8 +1,13 @@
 #![feature(default_field_values, integer_casts)]
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
 
 mod workloads;
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
 rasm_bench::instructions!(workloads::cases());
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 gungraun::main!(library_benchmark_groups = cases);

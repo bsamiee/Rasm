@@ -18,7 +18,7 @@ use crate::renderings::{Recorded, Renderings};
 use crate::report::{emit, suggest};
 use crate::types::is_text;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 enum Rendering<'tcx> {
     Interpolated,
@@ -39,27 +39,25 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && let typeck = cx.typeck_results()
             && let value = expr_or_init(cx, field)
             && let value_type = typeck.expr_ty(value)
-            && let Some(rendering) = match value.kind {
-                _ if value_type.is_lang_item(cx, LangItem::FormatArguments)
-                    && for_each_expr_without_closures(
-                        value,
-                        |part| {
-                            if typeck.expr_ty(part).is_lang_item(cx, LangItem::FormatArgument) { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
-                        },
-                    )
-                    .is_some() =>
-                    Some(if macro_backtrace(value.span).next().is_some_and(|format| format.span.ctxt() == call.ctxt()) { Rendering::Formatted } else { Rendering::Interpolated }),
-                _ if !is_text(cx, value_type) => None,
-                _ if matching_root_macro_call(cx, value.span, sym::format_macro).is_some() => Some(Rendering::Formatted),
-                ExprKind::MethodCall(_, receiver, [], _) | ExprKind::Call(_, [receiver])
-                    if fn_def_id(cx, value).and_then(|method| associated_trait(cx.tcx, method)).is_diag_item(cx, sym::ToString)
-                        && let converted = typeck.expr_ty(receiver)
-                        && !is_text(cx, converted)
-                        && let typed = self.recorded.value.iter().any(|&traced| implements_trait(cx, converted, traced, &[])).then_some(converted)
-                        && (typed.is_some() || cx.tcx.get_diagnostic_item(sym::Display).is_some_and(|display| implements_trait(cx, converted, display, &[]))) =>
-                    Some(Rendering::Converted { receiver, typed }),
-                _ => None,
-            }
+            && let Some(rendering) =
+                match value.kind {
+                    _ if value_type.is_lang_item(cx.tcx, LangItem::FormatArguments)
+                        && for_each_expr_without_closures(value, |part| {
+                            if typeck.expr_ty(part).is_lang_item(cx.tcx, LangItem::FormatArgument) { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+                        })
+                        .is_some() =>
+                        Some(if macro_backtrace(value.span).next().is_some_and(|format| format.span.ctxt() == call.ctxt()) { Rendering::Formatted } else { Rendering::Interpolated }),
+                    _ if !is_text(cx, value_type) => None,
+                    _ if matching_root_macro_call(cx, value.span, sym::format_macro).is_some() => Some(Rendering::Formatted),
+                    ExprKind::MethodCall(_, receiver, [], _) | ExprKind::Call(_, [receiver])
+                        if fn_def_id(cx, value).and_then(|method| associated_trait(cx.tcx, method)).is_diag_item(cx, sym::ToString)
+                            && let converted = typeck.expr_ty(receiver)
+                            && !is_text(cx, converted)
+                            && let typed = self.recorded.value.iter().any(|&traced| implements_trait(cx, converted, traced, &[])).then_some(converted)
+                            && (typed.is_some() || cx.tcx.get_diagnostic_item(sym::Display).is_some_and(|display| implements_trait(cx, converted, display, &[]))) =>
+                        Some(Rendering::Converted { receiver, typed }),
+                    _ => None,
+                }
         {
             let span = walk_span_to_context(value.span, call.ctxt()).unwrap_or(call);
             let message = match rendering {
@@ -81,6 +79,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 }
                 Rendering::Interpolated | Rendering::Formatted | Rendering::Converted { .. } => None,
             };
+
             let recorded = match expr.kind {
                 ExprKind::Cast(..) => "record the value as a field: bare for `tracing::Value`, `%value` for `Display`, `?value` for `Debug`",
                 _ => "pass `Span::record` a `tracing::Value`, `tracing::field::display(value)`, or `tracing::field::debug(value)`",

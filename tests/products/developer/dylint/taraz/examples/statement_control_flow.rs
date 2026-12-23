@@ -5,7 +5,7 @@ use cavalier_contours::static_aabb2d_index::{Control, StaticAABB2DIndexBuilder};
 use clap::Parser;
 use tokio::sync::watch;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Parser)]
 struct Arguments {
@@ -13,7 +13,7 @@ struct Arguments {
     steps: u8,
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let Arguments { steps } = Arguments::parse();

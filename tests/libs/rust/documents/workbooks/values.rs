@@ -8,7 +8,7 @@ use rstest::rstest;
 
 use crate::errors::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::integer(Data::Int(42), Value::Integer(42))]
@@ -38,6 +38,15 @@ fn value_normalizes_every_valid_cell_kind(#[case] cell: Data, #[case] want: Valu
 }
 
 #[rstest]
+#[case::nan(f64::NAN)]
+#[case::infinity(f64::INFINITY)]
+#[case::negative_infinity(f64::NEG_INFINITY)]
+fn value_preserves_nonfinite_numeric_cell_without_treating_it_as_date(#[case] number: f64) -> Result<(), Failure> {
+    assert_matches!(Value::from_cell((2, 6), &Data::Float(number))?, Value::Number(observed) if observed.to_bits() == number.to_bits());
+    Ok(())
+}
+
+#[rstest]
 #[case::excel_1900_leap_bug(Data::DateTime(ExcelDateTime::new(60.0, ExcelDateTimeType::DateTime, false)))]
 #[case::datetime_nan(Data::DateTime(ExcelDateTime::new(f64::NAN, ExcelDateTimeType::DateTime, false)))]
 #[case::datetime_infinite(Data::DateTime(ExcelDateTime::new(f64::INFINITY, ExcelDateTimeType::DateTime, false)))]
@@ -49,13 +58,4 @@ fn value_normalizes_every_valid_cell_kind(#[case] cell: Data, #[case] want: Valu
 #[case::calendar_month_duration(Data::DurationIso("P1M".to_owned()))]
 fn value_refuses_invalid_moment_cells_with_coordinates(#[case] cell: Data) {
     assert_matches!(Value::from_cell((9, 3), &cell), Err(WorkbooksError::Moment { cell: (9, 3), .. }));
-}
-
-#[rstest]
-#[case::nan(f64::NAN)]
-#[case::infinity(f64::INFINITY)]
-#[case::negative_infinity(f64::NEG_INFINITY)]
-fn value_preserves_nonfinite_numeric_cell_without_treating_it_as_date(#[case] number: f64) -> Result<(), Failure> {
-    assert_matches!(Value::from_cell((2, 6), &Data::Float(number))?, Value::Number(observed) if observed.to_bits() == number.to_bits());
-    Ok(())
 }

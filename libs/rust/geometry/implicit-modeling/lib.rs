@@ -1,6 +1,6 @@
 #![feature(array_try_map, control_flow_into_value, default_field_values, deref_patterns, float_conversions, impl_restriction, integer_casts, once_cell_try)]
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
 
 pub mod domain;
 mod errors;

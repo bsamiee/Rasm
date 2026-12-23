@@ -26,7 +26,7 @@ enum Fallback {
     Default,
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, _| Pass {
     methods: FxHashMap<DefId, Fallback> = resolve(
@@ -54,13 +54,6 @@ lint!(|tcx, _| Pass {
 );
 
 impl Pass {
-    fn textual<'tcx>(&self, cx: &LateContext<'tcx>, held: Ty<'tcx>) -> bool {
-        match held.peel_refs().kind() {
-            ty::Tuple(items) => items.iter().any(|item| self.textual(cx, item)),
-            _ => is_text(cx, held) || pointee(cx, held).ty_adt_def().is_some_and(|adt| self.paths.contains(&adt.did())),
-        }
-    }
-
     fn empty<'tcx>(&self, cx: &LateContext<'tcx>, value: &'tcx Expr<'tcx>) -> bool {
         let value = peel_blocks(value);
         match value.kind {
@@ -68,9 +61,14 @@ impl Pass {
             _ => is_default_equivalent(cx, value),
         }
     }
-}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+    fn textual<'tcx>(&self, cx: &LateContext<'tcx>, held: Ty<'tcx>) -> bool {
+        match held.peel_refs().kind() {
+            ty::Tuple(items) => items.iter().any(|item| self.textual(cx, item)),
+            _ => is_text(cx, held) || pointee(cx, held).ty_adt_def().is_some_and(|adt| self.paths.contains(&adt.did())),
+        }
+    }
+}
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
@@ -99,6 +97,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             empty.then(|| (span, tcx.item_name(method), held, option, textual, sentinel))
         };
         let found = candidate();
+
         let outer = found.and_then(|_| {
             iter::successors(get_parent_expr(cx, expr).map(|parent| (expr, parent)), |&(_, child)| get_parent_expr(cx, child).map(|parent| (child, parent)))
                 .find(|(_, outer)| !matches!(outer.kind, ExprKind::DropTemps(_)))
@@ -127,6 +126,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 .then_some(outer.span),
             _ => None,
         };
+
         if let Some((span, method, held, option, textual, sentinel)) = found {
             let foreign = |owner: DefId| !owner.is_local() && !STDLIB_STABLE_CRATES.contains(&cx.tcx.crate_name(owner.krate));
             if textual

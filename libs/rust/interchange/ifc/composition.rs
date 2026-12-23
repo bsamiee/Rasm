@@ -54,6 +54,19 @@ fn folded(layers: NEVec<Layer>) -> (Header, IndexMap<Box<str>, Schema>, IndexMap
 }
 
 #[must_use]
+pub(crate) fn flatten<V, I>(nodes: I) -> IndexMap<Path, Node<V>>
+where I: IntoIterator<Item = Node<V>> {
+    let mut flattened = IndexMap::<Path, Node<V>>::new();
+    nodes.into_iter().for_each(|node| match flattened.entry(node.path.clone()) {
+        Entry::Occupied(mut entry) => entry.get_mut().apply(node),
+        Entry::Vacant(entry) => drop(entry.insert(node)),
+    });
+    flattened
+}
+
+// --- [OPINIONS]
+
+#[must_use]
 pub fn opinions(layers: &NEVec<Layer>) -> IndexMap<(&Path, Subject<&Name, &str>), NEVec<(&Header, Option<Either<&Path, &serde_json::Value>>)>> {
     let mut held = IndexMap::<_, NEVec<_>>::new();
     layers
@@ -76,39 +89,7 @@ pub fn conflicts(layers: &NEVec<Layer>) -> impl Iterator<Item = ((&Path, Subject
     opinions(layers).into_iter().filter(|(_, stated)| stated.iter().any(|(_, opinion)| *opinion != stated.first().1))
 }
 
-#[must_use]
-pub(crate) fn flatten<V, I>(nodes: I) -> IndexMap<Path, Node<V>>
-where I: IntoIterator<Item = Node<V>> {
-    let mut flattened = IndexMap::<Path, Node<V>>::new();
-    nodes.into_iter().for_each(|node| match flattened.entry(node.path.clone()) {
-        Entry::Occupied(mut entry) => entry.get_mut().apply(node),
-        Entry::Vacant(entry) => drop(entry.insert(node)),
-    });
-    flattened
-}
-
-pub(crate) fn transcoded<V, U>(nodes: impl IntoIterator<Item = (Path, Node<V>)>, value: impl Fn(&Path, &str, V) -> Result<U, IfcError>) -> (IndexMap<Path, Node<U>>, Vec<IfcError>) {
-    let mut refused = Vec::new();
-    let held = nodes
-        .into_iter()
-        .map(|(key, Node { path, children, inherits, attributes })| {
-            let attributes = attributes
-                .into_iter()
-                .filter_map(|(id, opinion)| match opinion.map(|stated| value(&path, &id, stated)).transpose() {
-                    Ok(opinion) => Some((id, opinion)),
-                    Err(failure) => {
-                        refused.push(failure);
-                        None
-                    }
-                })
-                .collect();
-            (key, Node { path, children, inherits, attributes })
-        })
-        .collect();
-    (held, refused)
-}
-
-// --- [COMPOSITION]
+// --- [MODEL_COMPOSITION]
 
 pub fn compose(layers: NEVec<Layer>) -> Result<Model, NEVec<IfcError>> {
     let (model, failures) = compose_partial(layers);
@@ -144,13 +125,29 @@ pub fn compose_partial(layers: NEVec<Layer>) -> (Model, Vec<IfcError>) {
         }
     }
 
-    fn resolved(head: &Name, root: &Arc<Composed>, heads: &IndexMap<Name, Arc<Composed>>, target: &Path) -> Result<Arc<Composed>, IfcError> {
-        let (_, names) = target.0.split_first();
-        let found = match target.head() {
-            owner if owner == head => names.iter().try_fold(root, |node, name| node.children.get(name)),
-            _ => descend(heads, target),
-        };
-        found.cloned().ok_or_else(|| IfcError::Missing { path: target.clone() })
+    fn occurrence(
+        head: &Name,
+        order: &[&[Name]],
+        mut root: Arc<Composed>,
+        heads: &IndexMap<Name, Arc<Composed>>,
+        opinions: &IndexMap<Path, Node<Arc<Value>>>,
+        stated: &HashMap<&[Name], IndexSet<&Name>>,
+    ) -> Result<Arc<Composed>, NEVec<IfcError>> {
+        let mut failures = Vec::new();
+        order.iter().for_each(|&path| {
+            let (opinion, below) = (opinions.get(path), stated.get(path));
+            let current = &path[1..];
+            let placed = match opinion {
+                Some(opinion) => apply(&mut root, heads, current, opinion),
+                None if below.is_some() => Ok(current.iter().try_fold(root.as_ref(), |node, name| node.children.get(name).map(Arc::as_ref))),
+                None => Ok(None),
+            };
+            match placed {
+                Err(errors) => failures.extend(errors),
+                Ok(node) => failures.extend(below.zip(node).into_iter().flat_map(|(names, node)| unplaced(head, current, names, node, opinion))),
+            }
+        });
+        NEVec::try_from_vec(failures).map_or(Ok(root), Err)
     }
 
     fn apply<'root>(root: &'root mut Arc<Composed>, heads: &IndexMap<Name, Arc<Composed>>, current: &[Name], opinion: &Node<Arc<Value>>) -> Result<Option<&'root Composed>, NEVec<IfcError>> {
@@ -180,6 +177,15 @@ pub fn compose_partial(layers: NEVec<Layer>) -> (Model, Vec<IfcError>) {
         }
     }
 
+    fn resolved(head: &Name, root: &Arc<Composed>, heads: &IndexMap<Name, Arc<Composed>>, target: &Path) -> Result<Arc<Composed>, IfcError> {
+        let (_, names) = target.0.split_first();
+        let found = match target.head() {
+            owner if owner == head => names.iter().try_fold(root, |node, name| node.children.get(name)),
+            _ => descend(heads, target),
+        };
+        found.cloned().ok_or_else(|| IfcError::Missing { path: target.clone() })
+    }
+
     fn unplaced<'path>(
         head: &'path Name,
         current: &'path [Name],
@@ -193,33 +199,10 @@ pub fn compose_partial(layers: NEVec<Layer>) -> (Model, Vec<IfcError>) {
             .map(move |&name| IfcError::Missing { path: Path(NEVec::from((head.clone(), iter::chain(current, [name]).cloned().collect()))) })
     }
 
-    fn occurrence(
-        head: &Name,
-        order: &[&[Name]],
-        mut root: Arc<Composed>,
-        heads: &IndexMap<Name, Arc<Composed>>,
-        opinions: &IndexMap<Path, Node<Arc<Value>>>,
-        stated: &HashMap<&[Name], IndexSet<&Name>>,
-    ) -> Result<Arc<Composed>, NEVec<IfcError>> {
-        let mut failures = Vec::new();
-        order.iter().for_each(|&path| {
-            let (opinion, below) = (opinions.get(path), stated.get(path));
-            let current = &path[1..];
-            let placed = match opinion {
-                Some(opinion) => apply(&mut root, heads, current, opinion),
-                None if below.is_some() => Ok(current.iter().try_fold(root.as_ref(), |node, name| node.children.get(name).map(Arc::as_ref))),
-                None => Ok(None),
-            };
-            match placed {
-                Err(errors) => failures.extend(errors),
-                Ok(node) => failures.extend(below.zip(node).into_iter().flat_map(|(names, node)| unplaced(head, current, names, node, opinion))),
-            }
-        });
-        NEVec::try_from_vec(failures).map_or(Ok(root), Err)
-    }
     let (_, schemas, data) = folded(layers);
     let decode = Decoder::new(schemas.iter().map(|(id, schema)| (&**id, schema)));
     let (opinions, refused) = transcoded(data, move |path, id, value| decode.decode(path, id, value).map(Arc::new));
+
     let mut stated = HashMap::<_, IndexSet<_>>::new();
     opinions.keys().for_each(|path| {
         iter::successors(path.parts().split_last(), |&(_, parent)| parent.split_last())
@@ -242,6 +225,7 @@ pub fn compose_partial(layers: NEVec<Layer>) -> (Model, Vec<IfcError>) {
             _ => {}
         }
     });
+
     let (intra_orders, cyclic): (HashMap<_, _>, Vec<_>) = graph
         .nodes()
         .filter(|head| !matches!(&intra[head], deref!([node]) if matches!(node.path.parts(), [_]) && !local.contains_key(head)))
@@ -252,6 +236,7 @@ pub fn compose_partial(layers: NEVec<Layer>) -> (Model, Vec<IfcError>) {
     let acyclic = |members: &&Vec<_>| matches!(members, [head] if !graph.contains_edge(*head, *head));
     let cycles = components.iter().filter(|members| !acyclic(members)).flatten().map(|&head| IfcError::Cycle { head: (head).clone() });
     let mut failures = iter::chain(refused, cycles).collect::<Vec<_>>();
+
     components.iter().filter(acyclic).flatten().for_each(|&head| {
         let path = Path(NEVec::new(head.clone()));
         let base = Arc::new(Composed { path, attributes: IndexMap::new(), children: IndexMap::new() });
@@ -265,4 +250,25 @@ pub fn compose_partial(layers: NEVec<Layer>) -> (Model, Vec<IfcError>) {
     });
     heads.retain(|head, _| intra.contains_key(head));
     (Model::new(schemas, heads, &graph), failures)
+}
+
+pub(crate) fn transcoded<V, U>(nodes: impl IntoIterator<Item = (Path, Node<V>)>, value: impl Fn(&Path, &str, V) -> Result<U, IfcError>) -> (IndexMap<Path, Node<U>>, Vec<IfcError>) {
+    let mut refused = Vec::new();
+    let held = nodes
+        .into_iter()
+        .map(|(key, Node { path, children, inherits, attributes })| {
+            let attributes = attributes
+                .into_iter()
+                .filter_map(|(id, opinion)| match opinion.map(|stated| value(&path, &id, stated)).transpose() {
+                    Ok(opinion) => Some((id, opinion)),
+                    Err(failure) => {
+                        refused.push(failure);
+                        None
+                    }
+                })
+                .collect();
+            (key, Node { path, children, inherits, attributes })
+        })
+        .collect();
+    (held, refused)
 }

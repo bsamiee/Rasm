@@ -7,7 +7,7 @@ use rmcp::model::CallToolResult;
 use rmcp::service::{ClientInitializeError, ServiceError};
 use tokio::{task, time};
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
 pub(super) enum TestError {
@@ -23,6 +23,7 @@ pub(super) enum TestError {
     Sysinfo(sysinfo::Error),
     #[cfg(unix)]
     Errno(nix::errno::Errno),
+
     #[display("daemon exited with {_0}")]
     Exited(#[error(not(source))] ExitStatus),
     #[display("expected a single text response from {tool}, received {result:?}")]
@@ -35,6 +36,7 @@ pub(super) enum TestError {
         expected: usize,
         active: Vec<usize>,
     },
+
     #[display("multiple failures: {_0:?}")]
     Many(#[error(not(source))] NEVec<Self>),
 }

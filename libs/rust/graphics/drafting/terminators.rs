@@ -23,8 +23,6 @@ pub enum Arrowhead {
     Open,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[nutype::nutype(validate(predicate = |&angle: &Angle| angle.is_normal() && angle.is_sign_positive() && angle < Angle::HALF_TURN), derive(Debug, Clone, Copy, PartialEq))]
 pub struct IncludedAngle(Angle);
 
@@ -45,6 +43,16 @@ pub struct Terminator {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(crate) fn tipped(terminator: &Terminator, head: Head, segments: impl IntoIterator<Item = PathSeg>, tolerance: StrictlyPositiveFinite) -> Result<Element, DraftingError> {
+    let accuracy = tolerance.get();
+    let reach = terminator.size.get().max(accuracy);
+    let mut segments = measured(segments, accuracy);
+    let first @ (initial, ..) = segments.next().ok_or(DraftingError::Geometry(Geometry::Coincident))?;
+    let span @ (segment, ..) = iter::once(first).chain(segments).find_or_last(|&(_, _, end)| end >= reach).unwrap_or(first);
+    let tip = initial.start();
+    terminated(terminator, head, tip, tip - segment.eval(parameter(span, reach, accuracy)), tolerance)
+}
 
 pub(crate) fn terminated(terminator: &Terminator, head: Head, tip: Point, toward: Vec2, tolerance: StrictlyPositiveFinite) -> Result<Element, DraftingError> {
     (toward.is_finite() && toward != Vec2::ZERO).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
@@ -76,14 +84,4 @@ pub(crate) fn terminated(terminator: &Terminator, head: Head, tip: Point, toward
             solid(Triangle::new((0.0, half), (0.0, -half), (-length, 0.0)).to_path(accuracy))
         }
     }
-}
-
-pub(crate) fn tipped(terminator: &Terminator, head: Head, segments: impl IntoIterator<Item = PathSeg>, tolerance: StrictlyPositiveFinite) -> Result<Element, DraftingError> {
-    let accuracy = tolerance.get();
-    let reach = terminator.size.get().max(accuracy);
-    let mut segments = measured(segments, accuracy);
-    let first @ (initial, ..) = segments.next().ok_or(DraftingError::Geometry(Geometry::Coincident))?;
-    let span @ (segment, ..) = iter::once(first).chain(segments).find_or_last(|&(_, _, end)| end >= reach).unwrap_or(first);
-    let tip = initial.start();
-    terminated(terminator, head, tip, tip - segment.eval(parameter(span, reach, accuracy)), tolerance)
 }

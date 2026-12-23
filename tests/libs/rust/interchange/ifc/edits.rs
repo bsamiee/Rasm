@@ -12,7 +12,7 @@ use serde_json::json;
 
 use crate::{Failure, composed, definitions, described, header, layer, links, name, node, path, schemas};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn overlay_validates_against_model_and_prunes_unreachable_schemas() -> Result<(), Failure> {
@@ -31,24 +31,6 @@ fn overlay_validates_against_model_and_prunes_unreachable_schemas() -> Result<()
     let ov = overlay(&model, header("ov"), &extra, Vec::new(), vec![edit])?;
     assert_eq!(ov.schemas.keys().map(|key| &**key).collect::<Vec<_>>(), ["used", "refined", "basis", "extra_used", "extra_unused"]);
     assert_eq!(ov.data[0].attributes, IndexMap::from([("used".into(), Some(json!([42]))), ("extra_used".into(), Some(json!(true)))]));
-    Ok(())
-}
-
-#[test]
-fn three_way_merge_combines_disjoint_changes_and_reports_conflicts() -> Result<(), Failure> {
-    let schemas = schemas([("a", DataType::Integer), ("b", DataType::Integer)]);
-    let subject = path("N")?;
-    let revision = |id, first, second| layer(id, schemas.clone(), vec![node(subject.clone(), [("a", json!(first)), ("b", json!(second))])]);
-    let (base, left, right) = (revision("base", 1, 10), revision("left", 2, 10), revision("right", 1, 20));
-
-    let merged = merge(header("m"), &base, &left, &right)?;
-    let model = composed(merged)?;
-    let attrs = &model.get(&subject)?.attributes;
-    assert_eq!(attrs.get("a").map(Arc::as_ref), Some(&Value::Integer(2)));
-    assert_eq!(attrs.get("b").map(Arc::as_ref), Some(&Value::Integer(20)));
-
-    let got = merge(header("c"), &base, &left, &revision("cr", 3, 10));
-    assert_matches!(got, Err(errors) if matches!(errors.first(), IfcError::Conflict { path, opinion: Subject::Attribute(id) } if *path == subject && &**id == "a"));
     Ok(())
 }
 
@@ -96,4 +78,22 @@ fn federating_diff_onto_before_reconstructs_after_including_reordered_inherits(f
     let reconstructed = composed(federate(nev![patch, before]))?;
     let want = composed(after)?;
     prop_assert_eq!(reconstructed.head("Node"), want.head("Node"));
+}
+
+#[test]
+fn three_way_merge_combines_disjoint_changes_and_reports_conflicts() -> Result<(), Failure> {
+    let schemas = schemas([("a", DataType::Integer), ("b", DataType::Integer)]);
+    let subject = path("N")?;
+    let revision = |id, first, second| layer(id, schemas.clone(), vec![node(subject.clone(), [("a", json!(first)), ("b", json!(second))])]);
+    let (base, left, right) = (revision("base", 1, 10), revision("left", 2, 10), revision("right", 1, 20));
+
+    let merged = merge(header("m"), &base, &left, &right)?;
+    let model = composed(merged)?;
+    let attrs = &model.get(&subject)?.attributes;
+    assert_eq!(attrs.get("a").map(Arc::as_ref), Some(&Value::Integer(2)));
+    assert_eq!(attrs.get("b").map(Arc::as_ref), Some(&Value::Integer(20)));
+
+    let got = merge(header("c"), &base, &left, &revision("cr", 3, 10));
+    assert_matches!(got, Err(errors) if matches!(errors.first(), IfcError::Conflict { path, opinion: Subject::Attribute(id) } if *path == subject && &**id == "a"));
+    Ok(())
 }

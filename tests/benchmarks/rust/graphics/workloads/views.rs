@@ -17,6 +17,13 @@ use uom::si::f64::Angle;
 
 use super::{INK, ROW, TOLERANCE, grid_origin, key, key_digest, ordered_keys, stroke_paths};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const BAY: f64 = 16.0;
+const FIN: Rect = Rect::new(0.0, 0.0, PANEL, 1.0);
+const LAYERS: u32 = 5;
+const PANEL: f64 = 12.0;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
@@ -25,15 +32,6 @@ enum Elevation {
     Sparse,
     Overdraw,
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const BAY: f64 = 16.0;
-const PANEL: f64 = 12.0;
-const FIN: Rect = Rect::new(0.0, 0.0, PANEL, 1.0);
-const LAYERS: u32 = 5;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
 struct Panel {
@@ -91,6 +89,18 @@ impl Sunlit {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+fn spans(path: &BezPath) -> impl Iterator<Item = [Point; 2]> { path.segments().map(|segment| [segment.start(), segment.end()]).filter(|&[start, end]| start.distance(end) > TOLERANCE.get()) }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn view(bodies: Vec<Body>, bays: u32) -> View {
+    must(View::new(Isometry3::identity(), projection(bays), bodies, crease(), TOLERANCE, None).map_err(Refused::joining("view refused the fixture bodies")))
+}
+
+fn projection(bays: u32) -> Projection { Projection::Parallel { volume: Orthographic3::new(-1.0, BAY * f64::from(ROW), -1.0, BAY * f64::from(bays.div_ceil(ROW)), 1.0, 32.0), .. } }
+
+fn crease() -> Deflection { must(Deflection::try_new(Angle::new::<radian>(0.35))) }
+
 fn panels(bays: u32, layers: u32, inset: f64) -> impl Iterator<Item = (u32, Panel)> + Clone {
     (0..bays).flat_map(move |index| {
         let bounds = Rect::from_origin_size(grid_origin(index, BAY), (PANEL, PANEL));
@@ -98,21 +108,12 @@ fn panels(bays: u32, layers: u32, inset: f64) -> impl Iterator<Item = (u32, Pane
     })
 }
 
-fn projection(bays: u32) -> Projection { Projection::Parallel { volume: Orthographic3::new(-1.0, BAY * f64::from(ROW), -1.0, BAY * f64::from(bays.div_ceil(ROW)), 1.0, 32.0), .. } }
-
-fn crease() -> Deflection { must(Deflection::try_new(Angle::new::<radian>(0.35))) }
-
-fn view(bodies: Vec<Body>, bays: u32) -> View {
-    must(View::new(Isometry3::identity(), projection(bays), bodies, crease(), TOLERANCE, None).map_err(Refused::joining("view refused the fixture bodies")))
-}
-
-fn spans(path: &BezPath) -> impl Iterator<Item = [Point; 2]> { path.segments().map(|segment| [segment.start(), segment.end()]).filter(|&[start, end]| start.distance(end) > TOLERANCE.get()) }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     const EDGES: [u32; 2] = [1_000, 100_000];
     const BAYS: [u32; 2] = [10, 1_000];
+
     Case::per_call(
         iproduct!(Elevation::VARIANTS, EDGES),
         |(&elevation, count)| Id::new("hidden-line", elevation.into(), Size::new(u64::from(count), "edges")),

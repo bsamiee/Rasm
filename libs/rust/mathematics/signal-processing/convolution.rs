@@ -18,8 +18,6 @@ pub enum Product {
     Correlation,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Copy)]
 pub struct Boundary {
     pub mode: ConvMode<1> = ConvMode::Full,
@@ -59,12 +57,14 @@ pub fn convolve(data: &Series, kernel: &Series, product: Product, boundary: Boun
     let windows = padded - taps + 1;
     let step = stride.get().min(windows);
     let rate = Rate::try_new(*sampling / stride.get() as f64)?;
+
     let (oriented, reach) = match product {
         Product::Convolution => (kernel.samples.reverse(), taps - 1),
         Product::Correlation => (kernel.samples.no_reverse(), 0),
     };
     let lag = reach.checked_signed_diff(front).ok_or_else(refused)? as f64 / *sampling;
     let stencil = ConvMode::Explicit { padding: [sides], strides: [step] };
+
     let transform = padded.checked_next_power_of_two().filter(|&size| Layout::array::<f64>(size).is_ok());
     let output = match transform {
         Some(size) if windows.div_ceil(step) > (size / taps).saturating_mul(size.ilog2() as usize) => data.samples.conv_fft_par(oriented, stencil, padding).map(|output| match output.len() {
@@ -90,6 +90,7 @@ pub fn deconvolve(recording: &Series, excitation: &Series, regularization: f64) 
     let [recorded_peak, excited_peak] = [recording, excitation].map(|series| series.samples.peak());
     (excited_peak > 0.0).ok_or(SpectraError::Silent)?;
     let size = samples.checked_add(taps - 1).filter(|&size| Layout::array::<f64>(size).is_ok()).ok_or(SpectraError::Boundary { sides: [taps - 1, 0], samples, taps })?;
+
     let mut planner = RealFftPlanner::new();
     let forward = planner.plan_fft_forward(size);
     let inverse = planner.plan_fft_inverse(size);
@@ -104,6 +105,7 @@ pub fn deconvolve(recording: &Series, excitation: &Series, regularization: f64) 
         let mut spectrum = forward.make_output_vec();
         forward.process_with_scratch(&mut response, &mut spectrum, &mut scratch).map(|()| spectrum)
     })?;
+
     let peak = input.iter().map(|value| value.norm()).fold(0.0, f64::max);
     iter::zip(&mut output, input).enumerate().try_for_each(|(bin, (recorded, excited))| {
         let excited = excited.unscale(peak);
@@ -121,6 +123,7 @@ pub fn deconvolve(recording: &Series, excitation: &Series, regularization: f64) 
         }
         .map(|value| *recorded = value)
     })?;
+
     inverse.process_with_scratch(&mut output, &mut response, &mut scratch)?;
     response.rotate_right(taps - 1);
     let scale = recorded_peak / excited_peak;

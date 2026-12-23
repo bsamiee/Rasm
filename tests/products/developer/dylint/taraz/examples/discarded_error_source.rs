@@ -11,7 +11,7 @@ use clap::ColorChoice;
 use taraz_auxiliary::{DroppedError, OpenError, SingleError};
 use tokio::sync::oneshot;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 enum Failure {
@@ -33,6 +33,8 @@ struct Reserved;
 
 fn parse(text: &str) -> Result<u16, ParseIntError> { text.parse() }
 
+// --- [PARSING]
+
 fn named(text: &str) -> Result<u16, Failure> { parse(text).map_err(|_error| Failure::Missing) } //~ discarded_error_source
 
 fn ignored(text: &str) -> Result<u16, Failure> { parse(text).map_err(|_| Failure::Missing) } //~ discarded_error_source
@@ -51,15 +53,15 @@ fn kept(text: &str) -> Result<u16, Failure> { parse(text).map_err(Failure::Parse
 
 fn read(text: &str) -> Result<u16, Failure> { parse(text).map_err(|error| Failure::Parse(error)) }
 
+fn recovered(text: &str) -> Result<u16, Failure> { parse(text).or_else(|_| Ok(0)) }
+
 fn text_restated(name: &str) -> Result<ColorChoice, Failure> { name.parse().map_err(|_: String| Failure::Color { color: name.to_owned() }) }
 
 fn text_dropped(name: &str) -> Result<ColorChoice, Failure> { name.parse().map_err(|_: String| Failure::Missing) } //~ discarded_error_source
 
 fn text_retried(name: &str) -> Result<ColorChoice, Failure> { name.parse().or_else(|_: String| Err(Failure::Color { color: name.to_owned() })) }
 
-async fn received(answer: oneshot::Receiver<u16>) -> Result<u16, Failure> { answer.await.map_err(|_closed| Failure::Closed) }
-
-fn recovered(text: &str) -> Result<u16, Failure> { parse(text).or_else(|_| Ok(0)) }
+// --- [CONVERSIONS]
 
 fn port(bytes: Vec<u8>) -> Result<u16, Failure> { <[u8; 2]>::try_from(bytes).map(u16::from_be_bytes).map_err(|Vec { .. }| Failure::Missing) }
 
@@ -123,6 +125,10 @@ fn opaque(read: impl FnOnce() -> Result<u16, TryFromIntError>) -> Result<u16, Fa
 
 fn reserved(value: Result<u16, Reserved>) -> Result<u16, Failure> { value.map_err(|_| Failure::Missing) } //~ discarded_error_source
 
+// --- [ERROR_CONTRACTS]
+
+async fn received(answer: oneshot::Receiver<u16>) -> Result<u16, Failure> { answer.await.map_err(|_closed| Failure::Closed) }
+
 fn array_layout(count: usize) -> Result<usize, Failure> { Layout::array::<u8>(count).map(|layout| layout.size()).map_err(|LayoutError { .. }| Failure::Missing) }
 
 fn aligned_layout(size: usize, align: usize) -> Result<Layout, Failure> { Layout::from_size_align(size, align).map_err(|LayoutError { .. }| Failure::Missing) } //~ discarded_error_source
@@ -138,7 +144,7 @@ fn external() -> [Result<u16, Failure>; 4] {
     ]
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 #[tokio::main]
 async fn main() {

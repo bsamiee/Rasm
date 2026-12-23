@@ -19,14 +19,6 @@ use super::{CurveStyle, Drawing, DrawingError, Extent, Interpolation, Node, draw
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
-#[display(rename_all = "kebab-case")]
-pub enum Ranker {
-    NetworkSimplex,
-    TightTree,
-    LongestPath,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
 pub enum Acyclicer {
     #[display("dfs")]
     DepthFirst,
@@ -46,7 +38,13 @@ pub enum Align {
     DownRight,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
+#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
+#[display(rename_all = "kebab-case")]
+pub enum Ranker {
+    NetworkSimplex,
+    TightTree,
+    LongestPath,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Options {
@@ -56,6 +54,7 @@ pub struct Options {
     pub edgesep: Option<PositiveFinite> = None,
     pub marginx: Option<PositiveFinite> = None,
     pub marginy: Option<PositiveFinite> = None,
+
     pub ranker: Option<Ranker> = None,
     pub acyclicer: Option<Acyclicer> = None,
     pub align: Option<Align> = None,
@@ -107,6 +106,7 @@ where
         acyclicer: acyclicer.as_ref().map(ToString::to_string),
         ..defaults
     });
+
     let mut place = |index: usize, Size { width, height }: Size| layered.set_node_ref_ix(index.format_into(&mut NumBuffer::new()), NodeLabel { width, height, ..NodeLabel::default() });
     let slots = nodes
         .iter()
@@ -124,6 +124,7 @@ where
     hierarchy.titled().for_each(|((cluster, _), (member, _))| {
         layered.set_edge_by_ix(title_slots[&cluster], title_slots.get(&member).copied().unwrap_or_else(|| slots[&member]), None, EdgeLabel { weight: 1.0, ..EdgeLabel::default() });
     });
+
     let edge_label = |Label { extent, labelpos, labeloffset }: Label| {
         let (Size { width, height }, edge_defaults) = (extent.into_inner(), EdgeLabel::default());
         EdgeLabel { width, height, labelpos: labelpos.unwrap_or(edge_defaults.labelpos), labeloffset: labeloffset.map_or(edge_defaults.labeloffset, f64::from), ..edge_defaults }
@@ -138,10 +139,12 @@ where
             layered.set_edge_by_ix(slots[&tail], slots[&head], name, label).map(|slot| (entry, tail, head, slot))
         })
         .collect::<Vec<_>>();
+
     dugong::layout_controlled(&mut layered, work)?;
     let canvas = Size::new(layered.graph().width, layered.graph().height).to_rect();
     let placed = |slot| layered.node_label_by_ix(slot).and_then(|label| label.x.zip(label.y).map(|center| Rect::from_center_size(center, (label.width, label.height))));
     let frames = slots.into_iter().filter_map(|(index, slot)| placed(slot).map(|frame| (index, (frame, title_slots.get(&index).copied().and_then(placed))))).collect::<HashMap<_, _>>();
+
     let shaped = |member: NodeIndex| frames.get(&member).zip(nodes.get(&member)).map(|(&(frame, _), &Node { shape, .. })| (frame, shape));
     let outlines = ranked.iter().flat_map(|&((_, source, target, _), ..)| [source, target]).unique().map(|index| (index, OnceCell::new())).collect::<HashMap<_, _>>();
     let outline = |member| {

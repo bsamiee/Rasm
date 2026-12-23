@@ -2,7 +2,7 @@
 
 extern crate self as std; //~ needless_import_rename
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[macro_export]
 macro_rules! format {

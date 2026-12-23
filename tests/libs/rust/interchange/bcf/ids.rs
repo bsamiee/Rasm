@@ -12,11 +12,13 @@ use uuid::Uuid;
 use crate::errors::Failure;
 use crate::fixtures::JPEG_1X1;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const IFC_ALPHABET: &str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [ENCODINGS]
 
 #[rstest]
 #[case::nil("0000000000000000000000", 0_u128)]
@@ -30,6 +32,19 @@ fn ifc_guid_matches_buildingsmart_encoding_vectors(#[case] encoded: &str, #[case
     assert_eq!(guid.to_string(), encoded, "encode {uuid}");
     assert_eq!(Uuid::from(encoded.parse::<IfcGuid>()?), uuid, "round-trip {encoded}");
     Ok(())
+}
+
+#[property_test]
+fn ifc_guid_is_bijection_over_arbitrary_uuids(bytes: [u8; 16]) {
+    let uuid = Uuid::from_bytes(bytes);
+    let guid = IfcGuid::from(uuid);
+    let number = u128::from_be_bytes(bytes);
+    let expected = (0..u128::BITS.div_ceil(6)).rev().map(|position| char::from(IFC_ALPHABET.as_bytes()[usize::from((number >> (6 * position)).to_le_bytes()[0] & 63)])).collect::<String>();
+    let encoded = guid.to_string();
+    let decoded = encoded.parse::<IfcGuid>()?;
+    assert_eq!(encoded, expected, "buildingSMART radix-64 encoding for {uuid}");
+    prop_assert_eq!(decoded, guid, "Display -> FromStr round-trip for {}", uuid);
+    prop_assert_eq!(Uuid::from(decoded), uuid, "bijection for `{}`", expected);
 }
 
 #[rstest]
@@ -60,45 +75,6 @@ fn ifc_guid_refuses_non_uuid_lengths(#[case] input: &str) {
     assert_matches!(input.parse::<IfcGuid>(), Err(BcfError::Uuid { .. }), "`{input}`");
 }
 
-#[property_test]
-fn ifc_guid_is_bijection_over_arbitrary_uuids(bytes: [u8; 16]) {
-    let uuid = Uuid::from_bytes(bytes);
-    let guid = IfcGuid::from(uuid);
-    let number = u128::from_be_bytes(bytes);
-    let expected = (0..u128::BITS.div_ceil(6)).rev().map(|position| char::from(IFC_ALPHABET.as_bytes()[usize::from((number >> (6 * position)).to_le_bytes()[0] & 63)])).collect::<String>();
-    let encoded = guid.to_string();
-    let decoded = encoded.parse::<IfcGuid>()?;
-    assert_eq!(encoded, expected, "buildingSMART radix-64 encoding for {uuid}");
-    prop_assert_eq!(decoded, guid, "Display -> FromStr round-trip for {}", uuid);
-    prop_assert_eq!(Uuid::from(decoded), uuid, "bijection for `{}`", expected);
-}
-
-#[rstest]
-#[case::trimmed("  Open  ", "Open")]
-#[case::single_char("x", "x")]
-fn text_sanitizes_whitespace_and_preserves_content(#[case] input: &str, #[case] want: &str) -> Result<(), Failure> {
-    assert_eq!(Text::try_new(input)?.as_str(), want, "`{input}`");
-    Ok(())
-}
-
-#[rstest]
-#[case::empty("")]
-#[case::spaces("   ")]
-#[case::tabs_and_newlines("\t\r\n")]
-fn text_refuses_empty_or_blank_strings(#[case] input: &str) {
-    assert_matches!(Text::try_new(input), Err(BcfError::Constrained(Constraint::Text)), "`{input:?}`");
-}
-
-#[rstest]
-#[case::zero(0.0)]
-#[case::negative(-45.0)]
-#[case::half_turn(180.0)]
-#[case::past_half_turn(210.0)]
-#[case::nan(f64::NAN)]
-fn field_of_view_refuses_values_outside_open_half_turn(#[case] degrees: f64) {
-    assert_matches!(FieldOfView::try_new(Angle::new::<degree>(degrees)), Err(BcfError::Constrained(Constraint::FieldOfView(_))), "fov {degrees}");
-}
-
 #[rstest]
 #[case::png(PNG_1X1, ImageFormat::Png)]
 #[case::jpeg(JPEG_1X1, ImageFormat::Jpg)]
@@ -115,4 +91,32 @@ fn image_classifies_png_and_jpeg_signatures(#[case] bytes: &[u8], #[case] want: 
 #[case::gif(b"GIF89a\x01\x00\x01\x00\x00\x00\x00;")]
 fn image_refuses_unsupported_or_corrupt_bytes(#[case] bytes: &[u8]) {
     assert_eq!(Image::try_from(Box::<[u8]>::from(bytes)), Err(bytes.into()));
+}
+
+// --- [CONSTRAINTS]
+
+#[rstest]
+#[case::zero(0.0)]
+#[case::negative(-45.0)]
+#[case::half_turn(180.0)]
+#[case::past_half_turn(210.0)]
+#[case::nan(f64::NAN)]
+fn field_of_view_refuses_values_outside_open_half_turn(#[case] degrees: f64) {
+    assert_matches!(FieldOfView::try_new(Angle::new::<degree>(degrees)), Err(BcfError::Constrained(Constraint::FieldOfView(_))), "fov {degrees}");
+}
+
+#[rstest]
+#[case::trimmed("  Open  ", "Open")]
+#[case::single_char("x", "x")]
+fn text_sanitizes_whitespace_and_preserves_content(#[case] input: &str, #[case] want: &str) -> Result<(), Failure> {
+    assert_eq!(Text::try_new(input)?.as_str(), want, "`{input}`");
+    Ok(())
+}
+
+#[rstest]
+#[case::empty("")]
+#[case::spaces("   ")]
+#[case::tabs_and_newlines("\t\r\n")]
+fn text_refuses_empty_or_blank_strings(#[case] input: &str) {
+    assert_matches!(Text::try_new(input), Err(BcfError::Constrained(Constraint::Text)), "`{input:?}`");
 }

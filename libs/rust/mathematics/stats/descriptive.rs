@@ -19,56 +19,6 @@ pub enum Dependence {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [QUANTILES]
-
-#[must_use]
-pub fn quantile(frequencies: impl IntoIterator<Item = (f64, usize)>, probability: f64) -> Option<f64> {
-    fn adjacent(rows: &mut [(f64, usize)], lower: u128, upper: u128) -> (f64, f64) {
-        let (before, pivot, after) = rows.select_nth_unstable_by(rows.len() / 2, |left, right| left.0.total_cmp(&right.0));
-        let start = before.iter().map(|&(_, count)| count.strict_cast::<u128>()).sum::<u128>();
-        let end = start + pivot.1.strict_cast::<u128>();
-        match (lower, upper) {
-            (_, upper) if upper < start => adjacent(before, lower, upper),
-            (lower, _) if lower >= end => adjacent(after, lower - end, upper - end),
-            (lower, _) if lower < start => (before.iter().map(|&(value, _)| value).max_by(f64::total_cmp).unwrap_or(pivot.0), pivot.0),
-            (_, upper) if upper >= end => (pivot.0, after.iter().map(|&(value, _)| value).min_by(f64::total_cmp).unwrap_or(pivot.0)),
-            _ => (pivot.0, pivot.0),
-        }
-    }
-
-    (0.0..=1.0).contains(&probability).then_some(())?;
-    let mut rows = Vec::new();
-    let count = frequencies.into_iter().filter(|&(_, weight)| weight != 0).try_fold(0_u128, |count, row| {
-        (!row.0.is_nan()).then(|| {
-            rows.push(row);
-            count + row.1.strict_cast::<u128>()
-        })
-    })?;
-    type8(count, probability, |lower, upper| match (lower, upper) {
-        (0, 0) => rows.iter().map(|&(value, _)| value).min_by(f64::total_cmp).map(|value| (value, value)),
-        (lower, _) if lower + 1 == count => rows.iter().map(|&(value, _)| value).max_by(f64::total_cmp).map(|value| (value, value)),
-        _ => Some(adjacent(&mut rows, lower, upper)),
-    })
-}
-
-pub(super) fn type8(count: u128, probability: f64, locate: impl FnOnce(u128, u128) -> Option<(f64, f64)>) -> Option<f64> {
-    let last = count.checked_sub(1)?;
-    let position = (Relaxed::from(3 * count + 1) * Relaxed::from_f64(probability)? + Relaxed::ONE) / Relaxed::from(3);
-    let (whole, fraction) = position.split_at_point();
-    let rank = whole.to_u128()?;
-    let lower_rank = rank.saturating_sub(1).min(last);
-    let upper_rank = match &fraction {
-        fraction if fraction.is_zero() => lower_rank,
-        _ => rank.min(last),
-    };
-    let (lower, upper) = locate(lower_rank, upper_rank)?;
-    let estimate = match (lower, upper) {
-        (lower, upper) if lower.to_bits() == upper.to_bits() => lower,
-        (lower, upper) => Relaxed::from_f64(lower).zip(Relaxed::from_f64(upper)).map_or(lower + upper, |(low, high)| ((high - &low) * fraction + low).to_f64().value()),
-    };
-    (!estimate.is_nan()).then_some(estimate)
-}
-
 // --- [DEPENDENCE]
 
 #[must_use]
@@ -117,8 +67,6 @@ pub fn dependence(points: DMatrixView<'_, f64>, measure: Dependence) -> DMatrix<
     })
 }
 
-// --- [MATRICES]
-
 fn symmetric<T, F>(items: &[T], entry: F) -> DMatrix<f64>
 where
     T: Sync,
@@ -130,4 +78,54 @@ where
     });
     matrix.fill_lower_triangle_with_upper_triangle();
     matrix
+}
+
+// --- [QUANTILES]
+
+#[must_use]
+pub fn quantile(frequencies: impl IntoIterator<Item = (f64, usize)>, probability: f64) -> Option<f64> {
+    fn adjacent(rows: &mut [(f64, usize)], lower: u128, upper: u128) -> (f64, f64) {
+        let (before, pivot, after) = rows.select_nth_unstable_by(rows.len() / 2, |left, right| left.0.total_cmp(&right.0));
+        let start = before.iter().map(|&(_, count)| count.strict_cast::<u128>()).sum::<u128>();
+        let end = start + pivot.1.strict_cast::<u128>();
+        match (lower, upper) {
+            (_, upper) if upper < start => adjacent(before, lower, upper),
+            (lower, _) if lower >= end => adjacent(after, lower - end, upper - end),
+            (lower, _) if lower < start => (before.iter().map(|&(value, _)| value).max_by(f64::total_cmp).unwrap_or(pivot.0), pivot.0),
+            (_, upper) if upper >= end => (pivot.0, after.iter().map(|&(value, _)| value).min_by(f64::total_cmp).unwrap_or(pivot.0)),
+            _ => (pivot.0, pivot.0),
+        }
+    }
+
+    (0.0..=1.0).contains(&probability).then_some(())?;
+    let mut rows = Vec::new();
+    let count = frequencies.into_iter().filter(|&(_, weight)| weight != 0).try_fold(0_u128, |count, row| {
+        (!row.0.is_nan()).then(|| {
+            rows.push(row);
+            count + row.1.strict_cast::<u128>()
+        })
+    })?;
+    type8(count, probability, |lower, upper| match (lower, upper) {
+        (0, 0) => rows.iter().map(|&(value, _)| value).min_by(f64::total_cmp).map(|value| (value, value)),
+        (lower, _) if lower + 1 == count => rows.iter().map(|&(value, _)| value).max_by(f64::total_cmp).map(|value| (value, value)),
+        _ => Some(adjacent(&mut rows, lower, upper)),
+    })
+}
+
+pub(super) fn type8(count: u128, probability: f64, locate: impl FnOnce(u128, u128) -> Option<(f64, f64)>) -> Option<f64> {
+    let last = count.checked_sub(1)?;
+    let position = (Relaxed::from(3 * count + 1) * Relaxed::from_f64(probability)? + Relaxed::ONE) / Relaxed::from(3);
+    let (whole, fraction) = position.split_at_point();
+    let rank = whole.to_u128()?;
+    let lower_rank = rank.saturating_sub(1).min(last);
+    let upper_rank = match &fraction {
+        fraction if fraction.is_zero() => lower_rank,
+        _ => rank.min(last),
+    };
+    let (lower, upper) = locate(lower_rank, upper_rank)?;
+    let estimate = match (lower, upper) {
+        (lower, upper) if lower.to_bits() == upper.to_bits() => lower,
+        (lower, upper) => Relaxed::from_f64(lower).zip(Relaxed::from_f64(upper)).map_or(lower + upper, |(low, high)| ((high - &low) * fraction + low).to_f64().value()),
+    };
+    (!estimate.is_nan()).then_some(estimate)
 }

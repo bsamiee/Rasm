@@ -9,7 +9,7 @@ use validated::Validated;
 
 use crate::TypstError;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Face {
     data: Bytes,
@@ -21,6 +21,15 @@ impl FontSource for Face {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+#[must_use]
+pub fn discover<B>(buffers: B) -> Validated<Vec<(impl FontSource, FontInfo)>, TypstError>
+where
+    B: IntoParallelIterator<Item = Bytes>,
+    B::Iter: IndexedParallelIterator,
+{
+    faces(buffers, |data, index| FontInfo::new(data, index).map(|info| (Face { data: data.clone(), index }, info))).collect()
+}
 
 #[must_use]
 pub fn load<B>(buffers: B) -> Validated<Vec<(Font, FontInfo)>, TypstError>
@@ -35,15 +44,6 @@ where
         })
     })
     .collect()
-}
-
-#[must_use]
-pub fn discover<B>(buffers: B) -> Validated<Vec<(impl FontSource, FontInfo)>, TypstError>
-where
-    B: IntoParallelIterator<Item = Bytes>,
-    B::Iter: IndexedParallelIterator,
-{
-    faces(buffers, |data, index| FontInfo::new(data, index).map(|info| (Face { data: data.clone(), index }, info))).collect()
 }
 
 fn faces<B, T>(buffers: B, parse: impl Fn(&Bytes, u32) -> Option<T> + Copy + Send + Sync) -> impl ParallelIterator<Item = Result<T, TypstError>>

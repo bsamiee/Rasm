@@ -21,6 +21,30 @@ use crate::fixtures::{band, close, rate, series};
 
 fn dft(samples: &ArrayRef<Complex<f64>, Ix1>, cycles: f64) -> Complex<f64> { samples.iter().enumerate().map(|(index, &sample)| sample * Complex::cis(-TAU * cycles * index as f64)).sum() }
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [FOURIER_AND_COSINE_TRANSFORMS]
+
+#[property_test]
+fn real_fft_inversion_and_parseval(#[strategy = vec(-20.0_f64..20.0, 1..65)] values: Vec<f64>) {
+    let input = Array1::from_vec(values);
+    let length = input.len();
+    let bins = spectrum(&input, Axis(0), [])?;
+    let reconstructed = signal(&bins, Axis(0), length, [])?;
+    close(reconstructed, input.iter().copied(), 1.0e-11);
+    let energy = bins.iter().enumerate().map(|(index, bin)| (1.0 + f64::from(index != 0 && index * 2 != length)) * bin.norm_sqr()).sum::<f64>();
+    assert_abs_diff_eq!(energy / length as f64, input.dot(&input), epsilon = 1.0e-10);
+}
+
+#[test]
+fn transform_axis_and_half_shape_refusals_are_precise() {
+    let real = arr1(&[1.0, -2.0, 3.0]);
+    let complex = real.mapv(Complex::from);
+    assert_matches!(spectrum(&real, Axis(1), []), Err(SpectraError::Axis { axis: 1, dimensions: 1 }));
+    assert_matches!(spectrum(&real, Axis(0), [Axis(0)]), Err(SpectraError::Half { axis: 0 }));
+    assert_matches!(signal(&complex, Axis(0), 3, []), Err(SpectraError::Bins { axis: 0, expected: 2, found: 3 }));
+}
+
 #[rstest]
 fn transforms_match_direct_dft_and_dct(#[values(1, 2, 7, 8)] length: usize) -> Result<(), SpectraError> {
     let size = length as f64;
@@ -40,17 +64,6 @@ fn transforms_match_direct_dft_and_dct(#[values(1, 2, 7, 8)] length: usize) -> R
     Ok(())
 }
 
-#[property_test]
-fn real_fft_inversion_and_parseval(#[strategy = vec(-20.0_f64..20.0, 1..65)] values: Vec<f64>) {
-    let input = Array1::from_vec(values);
-    let length = input.len();
-    let bins = spectrum(&input, Axis(0), [])?;
-    let reconstructed = signal(&bins, Axis(0), length, [])?;
-    close(reconstructed, input.iter().copied(), 1.0e-11);
-    let energy = bins.iter().enumerate().map(|(index, bin)| (1.0 + f64::from(index != 0 && index * 2 != length)) * bin.norm_sqr()).sum::<f64>();
-    assert_abs_diff_eq!(energy / length as f64, input.dot(&input), epsilon = 1.0e-10);
-}
-
 #[test]
 fn two_dimensional_fft_matches_separable_direct_transform() -> Result<(), SpectraError> {
     let real = arr2(&[[1.0, 2.0, -3.0], [0.5, 7.0, 0.0]]);
@@ -64,6 +77,8 @@ fn two_dimensional_fft_matches_separable_direct_transform() -> Result<(), Spectr
     Ok(())
 }
 
+// --- [SPECTRAL_OPERATIONS]
+
 #[rstest]
 #[case(15, 4)]
 #[case(16, 3)]
@@ -71,15 +86,6 @@ fn analytic_cosine_is_positive_frequency_phasor(#[case] length: u32, #[case] har
     let phases = (0..length).map(|index| TAU * f64::from(index * harmonic) / f64::from(length));
     let input = Array1::from_iter(phases.clone().map(f64::cos));
     close(analytic(&input, Axis(0))?, phases.map(Complex::cis), 1.0e-11);
-    Ok(())
-}
-
-#[rstest]
-fn zoom_samples_arbitrary_fractional_frequencies(#[values(1, 13)] bins: usize) -> Result<(), SpectraError> {
-    let input = arr1(&[Complex::new(0.5, -1.0), Complex::new(2.0, 0.1), Complex::new(-4.1, 2.0), Complex::new(2.0, 3.0), Complex::new(-2.0, 4.0)]);
-    let (sampling, start, last) = (100.0, 3.1, 30.7);
-    let actual = zoom(&input, Axis(0), rate(sampling)?, band(start, last)?, NonZero::new(bins).ok_or(SpectraError::Empty)?)?;
-    close(actual, linspace(start, last, bins).map(|frequency| dft(&input, frequency / sampling)), 1.0e-11);
     Ok(())
 }
 
@@ -98,42 +104,23 @@ fn resample_reconstructs_periodic_sinusoid_including_nyquist_fold(#[case] count:
 }
 
 #[rstest]
+fn zoom_samples_arbitrary_fractional_frequencies(#[values(1, 13)] bins: usize) -> Result<(), SpectraError> {
+    let input = arr1(&[Complex::new(0.5, -1.0), Complex::new(2.0, 0.1), Complex::new(-4.1, 2.0), Complex::new(2.0, 3.0), Complex::new(-2.0, 4.0)]);
+    let (sampling, start, last) = (100.0, 3.1, 30.7);
+    let actual = zoom(&input, Axis(0), rate(sampling)?, band(start, last)?, NonZero::new(bins).ok_or(SpectraError::Empty)?)?;
+    close(actual, linspace(start, last, bins).map(|frequency| dft(&input, frequency / sampling)), 1.0e-11);
+    Ok(())
+}
+
+// --- [FREQUENCY_AXES]
+
+#[rstest]
 #[case::odd(5, &[0.0, 10.0, 20.0, -20.0, -10.0])]
 #[case::even(4, &[0.0, 10.0, -20.0, -10.0])]
 fn complex_frequency_order_follows_dft_bin_order(#[case] len: u8, #[case] expected: &[f64]) -> Result<(), SpectraError> {
     let actual = frequencies(rate(f64::from(len) * 10.0)?, NonZero::new(usize::from(len)).ok_or(SpectraError::Empty)?, Transform::Complex);
     close(actual.iter().map(Frequency::get::<hertz>), expected.iter().copied(), 1.0e-12);
     Ok(())
-}
-
-#[test]
-fn transform_axis_and_half_shape_refusals_are_precise() {
-    let real = arr1(&[1.0, -2.0, 3.0]);
-    let complex = real.mapv(Complex::from);
-    assert_matches!(spectrum(&real, Axis(1), []), Err(SpectraError::Axis { axis: 1, dimensions: 1 }));
-    assert_matches!(spectrum(&real, Axis(0), [Axis(0)]), Err(SpectraError::Half { axis: 0 }));
-    assert_matches!(signal(&complex, Axis(0), 3, []), Err(SpectraError::Bins { axis: 0, expected: 2, found: 3 }));
-}
-
-#[rstest]
-fn invalid_sample_rates_are_refused(#[values(0.0, -100.0, f64::NAN, f64::INFINITY)] hz: f64) {
-    assert_matches!(rate(hz), Err(SpectraError::Rate { rate }) if rate.get::<hertz>().to_bits() == hz.to_bits());
-}
-
-#[rstest]
-#[case(3.0, 3.0)]
-#[case(3.0, 1.0)]
-#[case(f64::NAN, 10.0)]
-#[case(1.0, f64::INFINITY)]
-fn invalid_band_edges_are_refused(#[case] low: f64, #[case] high: f64) {
-    let range = RangeInclusive { start: Frequency::new::<hertz>(low), last: Frequency::new::<hertz>(high) };
-    assert_matches!(Band::try_new(range), Err(SpectraError::Band { band }) if band.start.value.to_bits() == low.to_bits() && band.last.value.to_bits() == high.to_bits());
-}
-
-#[test]
-fn samples_validate_empty_and_nonfinite_input() {
-    assert_matches!(Samples::try_new(Array1::zeros(0)), Err(SpectraError::Empty));
-    assert_matches!(Samples::try_new(arr1(&[1.0, f64::NAN, 2.0])), Err(SpectraError::Sample { index: 1 }));
 }
 
 #[test]
@@ -145,4 +132,27 @@ fn real_cosine_and_zoom_frequencies_match_their_transform_domains() -> Result<()
     close(bins(Transform::Cosine), [0.0, 4.0, 8.0, 12.0, 16.0, 20.0], 1.0e-12);
     close(bins(Transform::Zoom(band(2.5, 10.0)?)), [2.5, 4.0, 5.5, 7.0, 8.5, 10.0], 1.0e-12);
     Ok(())
+}
+
+// --- [SIGNAL_INPUTS]
+
+#[rstest]
+#[case(3.0, 3.0)]
+#[case(3.0, 1.0)]
+#[case(f64::NAN, 10.0)]
+#[case(1.0, f64::INFINITY)]
+fn invalid_band_edges_are_refused(#[case] low: f64, #[case] high: f64) {
+    let range = RangeInclusive { start: Frequency::new::<hertz>(low), last: Frequency::new::<hertz>(high) };
+    assert_matches!(Band::try_new(range), Err(SpectraError::Band { band }) if band.start.value.to_bits() == low.to_bits() && band.last.value.to_bits() == high.to_bits());
+}
+
+#[rstest]
+fn invalid_sample_rates_are_refused(#[values(0.0, -100.0, f64::NAN, f64::INFINITY)] hz: f64) {
+    assert_matches!(rate(hz), Err(SpectraError::Rate { rate }) if rate.get::<hertz>().to_bits() == hz.to_bits());
+}
+
+#[test]
+fn samples_validate_empty_and_nonfinite_input() {
+    assert_matches!(Samples::try_new(Array1::zeros(0)), Err(SpectraError::Empty));
+    assert_matches!(Samples::try_new(arr1(&[1.0, f64::NAN, 2.0])), Err(SpectraError::Sample { index: 1 }));
 }

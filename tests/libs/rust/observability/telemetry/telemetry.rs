@@ -4,11 +4,7 @@ use std::io;
 
 use tempfile::TempDir;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn directory() -> io::Result<TempDir> { tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")) }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
 
 mod errors;
 mod export;
@@ -17,3 +13,7 @@ mod metrics;
 mod process;
 mod propagation;
 mod rotation;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn directory() -> io::Result<TempDir> { tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")) }

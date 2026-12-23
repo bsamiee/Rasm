@@ -23,6 +23,10 @@ fn signed_ring_area(ring: &[Point2<f64>]) -> f64 {
     ring.split_first().map_or_default(|(origin, remainder)| remainder.array_windows().map(|[start, end]| (start - origin).perp(&(end - origin))).sum::<f64>() / 2.0)
 }
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [CLIPPING]
+
 #[test]
 fn trim_on_fully_retained_side_borrows_without_cap() -> Result<(), Failure> {
     let cube = cuboid([0.0; 3], [1.0; 3])?;
@@ -55,6 +59,18 @@ fn trim_across_solid_exports_owned_cut_with_outward_tagged_cap() -> Result<(), F
     Ok(())
 }
 
+#[rstest]
+#[case::bottom(0.0)]
+#[case::near_top(0.999)]
+#[case::top(1.0)]
+#[case::ahead(1.5)]
+fn trim_matches_exact_box_volume_at_plane_boundaries(#[case] height: f64) -> Result<(), Failure> {
+    let cube = cuboid([0.0; 3], [1.0; 3])?;
+    let part = trim(&cube, &Isometry3::translation(0.0, 0.0, height), None)?;
+    assert_abs_diff_eq!(part.map(|part| volume(&part.solid)), (height < 1.0).then_some(1.0 - height), epsilon = 1.0e-10);
+    Ok(())
+}
+
 #[property_test(config = proptest::test_runner::Config::with_cases(32))]
 fn complementary_plane_trims_conserve_solid_volume(
     #[strategy = -0.8_f64..0.8] offset: f64,
@@ -75,25 +91,6 @@ fn complementary_plane_trims_conserve_solid_volume(
     Ok(())
 }
 
-#[rstest]
-#[case::prism_section([2.0, 3.0, 1.0], Isometry3::identity(), Contour::Section { height: 0.5 }, 6.0, 1.0e-10)]
-#[case::tilted_cube_silhouette([1.0; 3], Isometry3::from_parts(Translation3::identity(), UnitQuaternion::from_axis_angle(&Vector3::x_axis(), FRAC_PI_4)), Contour::Silhouette, SQRT_2, 1.0e-7)]
-fn contour_matches_analytic_area(#[case] size: [f64; 3], #[case] plane: Isometry3<f64>, #[case] contour: Contour, #[case] expected: f64, #[case] epsilon: f64) -> Result<(), Failure> {
-    let block = cuboid([0.0; 3], size)?;
-    let [polygons] = contours(&block, &plane, [contour]).collect_array().ok_or(Location::caller())?;
-    let area = polygons.iter().filter_map(|polygon| polygon.first()).map(|ring| signed_ring_area(ring).abs()).sum::<f64>();
-    assert_abs_diff_eq!(area, expected, epsilon = epsilon);
-    Ok(())
-}
-
-#[test]
-fn section_segments_have_exact_cube_perimeter() -> Result<(), Failure> {
-    let (mesh, _) = cuboid([0.0; 3], [1.0; 3])?.export()?;
-    let perimeter = segments(&mesh, &Isometry3::translation(0.0, 0.0, 0.5), None).into_iter().map(|[start, end]| nalgebra::distance(&start, &end)).sum::<f64>();
-    assert_abs_diff_eq!(perimeter, 4.0, epsilon = 1.0e-9);
-    Ok(())
-}
-
 #[test]
 fn split_returns_meshes_on_their_named_halfspaces() -> Result<(), Failure> {
     let (mesh, _) = cuboid([0.0; 3], [1.0; 3])?.export()?;
@@ -109,15 +106,24 @@ fn split_returns_meshes_on_their_named_halfspaces() -> Result<(), Failure> {
     Ok(())
 }
 
+// --- [SECTION_CURVES]
+
+#[test]
+fn section_segments_have_exact_cube_perimeter() -> Result<(), Failure> {
+    let (mesh, _) = cuboid([0.0; 3], [1.0; 3])?.export()?;
+    let perimeter = segments(&mesh, &Isometry3::translation(0.0, 0.0, 0.5), None).into_iter().map(|[start, end]| nalgebra::distance(&start, &end)).sum::<f64>();
+    assert_abs_diff_eq!(perimeter, 4.0, epsilon = 1.0e-9);
+    Ok(())
+}
+
 #[rstest]
-#[case::bottom(0.0)]
-#[case::near_top(0.999)]
-#[case::top(1.0)]
-#[case::ahead(1.5)]
-fn trim_matches_exact_box_volume_at_plane_boundaries(#[case] height: f64) -> Result<(), Failure> {
-    let cube = cuboid([0.0; 3], [1.0; 3])?;
-    let part = trim(&cube, &Isometry3::translation(0.0, 0.0, height), None)?;
-    assert_abs_diff_eq!(part.map(|part| volume(&part.solid)), (height < 1.0).then_some(1.0 - height), epsilon = 1.0e-10);
+#[case::prism_section([2.0, 3.0, 1.0], Isometry3::identity(), Contour::Section { height: 0.5 }, 6.0, 1.0e-10)]
+#[case::tilted_cube_silhouette([1.0; 3], Isometry3::from_parts(Translation3::identity(), UnitQuaternion::from_axis_angle(&Vector3::x_axis(), FRAC_PI_4)), Contour::Silhouette, SQRT_2, 1.0e-7)]
+fn contour_matches_analytic_area(#[case] size: [f64; 3], #[case] plane: Isometry3<f64>, #[case] contour: Contour, #[case] expected: f64, #[case] epsilon: f64) -> Result<(), Failure> {
+    let block = cuboid([0.0; 3], size)?;
+    let [polygons] = contours(&block, &plane, [contour]).collect_array().ok_or(Location::caller())?;
+    let area = polygons.iter().filter_map(|polygon| polygon.first()).map(|ring| signed_ring_area(ring).abs()).sum::<f64>();
+    assert_abs_diff_eq!(area, expected, epsilon = epsilon);
     Ok(())
 }
 

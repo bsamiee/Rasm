@@ -13,7 +13,7 @@ use rasm_drawing::{Element, LineworkError, Placement, Side, Visibility};
 
 use crate::{Failure, TOLERANCE, line_path, pen};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 #[stacksafe::stacksafe]

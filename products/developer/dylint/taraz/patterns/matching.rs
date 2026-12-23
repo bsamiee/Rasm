@@ -48,19 +48,20 @@ lint!(|tcx, shared| Pass {
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        fn declares(kind: ItemKind<'_>, name: Symbol) -> bool {
-            match kind {
-                ItemKind::Use(UseTree { kind: UseKind::Nested { items }, .. }) => items.iter().any(|&(nested, ..)| declares(ItemKind::Use(nested), name)),
-                kind => kind.ident().is_some_and(|ident| ident.name == name),
-            }
-        }
-
         let typeck = cx.typeck_results();
         let matched = |test: &'tcx Expr<'tcx>| match test.peel_drop_temps() {
             &Expr { kind: ExprKind::Match(value, [accepted, _], _), span, .. } if matching_root_macro_call(cx, span, sym::matches_macro).is_some() => Some((value.peel_drop_temps(), accepted)),
             _ => None,
         };
+
         let shadowed = |variant: Symbol| {
+            fn declares(kind: ItemKind<'_>, name: Symbol) -> bool {
+                match kind {
+                    ItemKind::Use(UseTree { kind: UseKind::Nested { items }, .. }) => items.iter().any(|&(nested, ..)| declares(ItemKind::Use(nested), name)),
+                    kind => kind.ident().is_some_and(|ident| ident.name == name),
+                }
+            }
+
             cx.tcx
                 .hir_parent_iter(expr.hir_id)
                 .flat_map(|(_, scope)| match scope {
@@ -102,7 +103,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     sym::is_none => Some((sym::None, "")),
                     _ => None,
                 }?;
-                (cx.tcx.inherent_impl_of_assoc(method).opt_impl_ty(cx).is_lang_item(cx, LangItem::Option) && typeck.expr_ty(receiver).peel_refs().is_lang_item(cx, LangItem::Option))
+                (cx.tcx.inherent_impl_of_assoc(method).opt_impl_ty(cx).is_lang_item(cx, LangItem::Option) && typeck.expr_ty(receiver).peel_refs().is_lang_item(cx.tcx, LangItem::Option))
                     .then_some((receiver, Either::Right(pattern)))
             })?;
             (has_debug_impl(cx, typeck.expr_ty(value))
@@ -195,6 +196,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             });
         });
     }
+
     fn check_pat(&mut self, cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) {
         let skipped = match pat.kind {
             PatKind::Struct(_, fields, Some(rest)) if !expanded_externally(cx, pat.span) => Either::Left(iter::zip(fields, fields.iter().skip(1).map(|field| field.span).chain([rest]))),

@@ -29,7 +29,12 @@ use crate::places::{accessed_field, pattern_fields};
 use crate::report::emit;
 use crate::types::signature;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod behavior;
+mod shape;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct MatchedArm<'tcx> {
     target: AdtDef<'tcx>,
@@ -52,13 +57,6 @@ enum Duplicate<'spans> {
     Parallel(DefId, bool, &'spans [Span]),
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-lint!(|_, shared| Pass<'tcx> {
-    bodies: Rc<Bodies<'tcx>> = shared.bodies.clone(),
-    conversions: FxIndexMap<DefId, FxIndexMap<DefId, Conversion>>,
-}; DUPLICATE_TYPE: "local types and variants that repeat another type's fields or variants, and variants that repeat each other's fields");
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn converted<'tcx>(cx: &LateContext<'tcx>, value: &'tcx Expr<'tcx>) -> &'tcx Expr<'tcx> {
@@ -68,10 +66,6 @@ fn converted<'tcx>(cx: &LateContext<'tcx>, value: &'tcx Expr<'tcx>) -> &'tcx Exp
         ExprKind::Call(_, [argument]) if conversion(fn_def_id(cx, inner)) => Some(argument),
         _ => None,
     })
-}
-
-fn current(tcx: TyCtxt<'_>, item: DefId) -> bool {
-    tcx.lookup_deprecation(item).is_none() && tcx.lookup_stability(item).is_none_or(|stability| !stability.level.is_unstable() || tcx.features().enabled(stability.feature))
 }
 
 fn path(tcx: TyCtxt<'_>, item: DefId) -> Option<String> {
@@ -111,7 +105,16 @@ fn external_path(tcx: TyCtxt<'_>, item: DefId) -> Option<String> {
     Some(iter::once(tcx.crate_name(root.krate)).chain(names).chain([item_name]).format("::").to_string())
 }
 
+fn current(tcx: TyCtxt<'_>, item: DefId) -> bool {
+    tcx.lookup_deprecation(item).is_none() && tcx.lookup_stability(item).is_none_or(|stability| !stability.level.is_unstable() || tcx.features().enabled(stability.feature))
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+lint!(|_, shared| Pass<'tcx> {
+    bodies: Rc<Bodies<'tcx>> = shared.bodies.clone(),
+    conversions: FxIndexMap<DefId, FxIndexMap<DefId, Conversion>>,
+}; DUPLICATE_TYPE: "local types and variants that repeat another type's fields or variants, and variants that repeat each other's fields");
 
 impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
@@ -168,6 +171,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 Some(((first.target.did(), source.did()), mapped.iter().map(|arm| (arm.built, arm.source)).collect(), mapped.iter().any(|arm| arm.copied_payload == Some(true)))),
             _ => None,
         });
+
         let copying = constructed(typeck, expr)
             .filter(|(variant, assigned)| !external && !variant.fields.is_empty() && assigned.len() == variant.fields.len())
             .and_then(|(_, assigned)| Some((typeck.expr_ty(expr).ty_adt_def().filter(|adt| adt.is_struct())?, assigned)))
@@ -193,6 +197,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                     Some(((built.did(), source.did()), reads.iter().map(|&(target, read, ..)| (target, read)).collect(), reads.iter().any(|&(.., retyped)| retyped))),
                 _ => None,
             });
+
         [matching, copying].into_iter().flatten().for_each(|((target, source), pairs, retyped)| {
             let held = self.conversions.entry(target).or_default().entry(source).and_modify(|held| held.pairs = held.pairs.take().filter(|earlier| *earlier == pairs)).or_insert_with(|| Conversion {
                 pairs: Some(pairs),
@@ -362,6 +367,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 .filter(|shape| shape.item.is_local() || path(tcx, shape.item).is_some())
                 .collect::<Vec<_>>()
         });
+
         let key = |shape: &Shape<'_>| {
             (
                 tcx.def_kind(shape.item),
@@ -376,6 +382,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             by_item.get(&source).is_some_and(|full| !full.record() && !full.unit() && full.cases.iter().map(|case| case.variant.name).eq(kind.cases.iter().map(|case| case.variant.name)))
         };
         let earlier = |right: &Shape<'_>, left: &Shape<'_>| position.get(&right.item) < position.get(&left.item);
+
         let same_dependency = |item: LocalDefId, left: &Shape<'tcx>, candidates: &[&Shape<'tcx>]| {
             candidates.iter().filter(|right| !right.item.is_local()).find_map(|right| {
                 Comparison::new(tcx, (item, right.item), false).shapes(left, right).filter(|&held| behavior.can_alias(item, held)).map(|held| Duplicate::Same(right.item, held.to_string()))
@@ -401,6 +408,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 .map(|(right, differences)| (right, differences.into_iter().collect::<Vec<_>>()))
                 .find_map(|(right, differences)| Some(Duplicate::Generalized(right.item, listify(&differences, |(from, to)| format!("`{from}` in place of `{to}`"))?)))
         };
+
         let mappings = |target| self.conversions.get(&target).into_iter().flatten().filter_map(|(&source, conversion)| Some((source, conversion, conversion.pairs.as_ref()?)));
         let subset = |item: LocalDefId, left: &Shape<'tcx>| {
             let copied = left.cases.iter().flat_map(|case| &case.fields).collect::<Vec<_>>();
@@ -444,6 +452,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                     (conversion.retyped || Comparison::new(tcx, (item, source), false).converted(pairs)).then(|| Duplicate::Parallel(source, conversion.retyped, &conversion.spans))
                 })
         };
+
         let projecting = |item: DefId| by_item.get(&item).is_some_and(|generated| generated.unit() && locals.iter().any(|other| projects(other.to_def_id(), generated)));
         let conversion = |item: DefId| {
             matches!(tcx.def_kind(item), DefKind::Impl { of_trait: true })
@@ -457,6 +466,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             })
         };
         let derives = LazyCell::new(|| (expander(&projecting), expander(&conversion)));
+
         checked
             .scan(FxHashSet::default(), |same, item| {
                 let left = by_item.get(&item.to_def_id()).copied().filter(|left| left.record() || tcx.adt_def(item).is_enum());
@@ -480,6 +490,3 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             });
     }
 }
-
-mod behavior;
-mod shape;

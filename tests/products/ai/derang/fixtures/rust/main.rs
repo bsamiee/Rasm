@@ -5,7 +5,7 @@ use std::process;
 use clap::Parser;
 use either::Either;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Parser)]
 #[command(about = "Debuggee of the derang suite, counting past a stated list")]
@@ -14,7 +14,7 @@ struct Arguments {
     paced: bool,
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() -> io::Result<()> {
     let names = ["ada", "grace", "linus"];

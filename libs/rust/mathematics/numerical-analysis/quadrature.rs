@@ -24,6 +24,8 @@ use crate::roots::TOLERANCE;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [DOMAINS]
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Domain {
     Box(NEVec<Bounds>),
@@ -42,7 +44,7 @@ pub enum Weight {
     Hermite,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [INTEGRALS]
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
@@ -58,6 +60,8 @@ pub struct Integral<T> {
     pub error: f64,
     pub evaluations: usize,
 }
+
+// --- [COORDINATE_MAPS]
 
 enum Chart {
     Cartesian,
@@ -172,15 +176,12 @@ impl Chart {
     }
 }
 
+// --- [REFINEMENT]
+
 struct Piece<'chart, T> {
     chart: &'chart Chart,
     bounds: NEVec<RangeInclusive<f64>>,
     estimate: DVector<T>,
-}
-
-struct Refinement<'chart, T> {
-    pieces: BTreeMap<(NotNan<f64>, usize, usize), Piece<'chart, T>>,
-    integral: Integral<T>,
 }
 
 impl<T: DualNum<Primitive = f64>> Piece<'_, T> {
@@ -216,6 +217,11 @@ impl<T: DualNum<Primitive = f64>> Piece<'_, T> {
     }
 }
 
+struct Refinement<'chart, T> {
+    pieces: BTreeMap<(NotNan<f64>, usize, usize), Piece<'chart, T>>,
+    integral: Integral<T>,
+}
+
 impl<'chart, T: DualNum<Primitive = f64>> Refinement<'chart, T> {
     fn update(
         mut self,
@@ -240,75 +246,7 @@ impl<'chart, T: DualNum<Primitive = f64>> Refinement<'chart, T> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn exact(value: f64) -> Option<FBig<HalfEven>> {
-    match Repr::try_from(value) {
-        Ok(repr) if repr.is_finite() => Some(FBig::from_repr_const(repr)),
-        Ok(_) | Err(ConversionError::OutOfBounds | ConversionError::LossOfPrecision) => None,
-    }
-}
-
-fn mass(factors: impl IntoIterator<Item = (f64, isize)>) -> (f64, isize) {
-    factors.into_iter().fold((1.0, 0_isize), |(mantissa, exponent), (factor, shift)| {
-        let (factor, carry) = frexp(factor);
-        let (mantissa, offset) = frexp(mantissa * factor);
-        (mantissa, exponent + shift + carry.strict_cast::<isize>() + offset.strict_cast::<isize>())
-    })
-}
-
-fn half_width(start: f64, last: f64) -> (f64, (f64, isize)) {
-    match last - start {
-        width if width.is_finite() => {
-            let (mantissa, exponent) = frexp(width);
-            (width / 2.0, (mantissa, (exponent - 1).strict_cast::<isize>()))
-        }
-        _ => {
-            let half = last / 2.0 - start / 2.0;
-            let (mantissa, exponent) = frexp(half);
-            (half, (mantissa, exponent.strict_cast::<isize>()))
-        }
-    }
-}
-
-fn magnitude<T>(values: &DVector<T>, norm: &impl Fn(&T) -> f64) -> f64
-where T: DualNum<Primitive = f64> {
-    values.iter().map(norm).fold(0.0, f64::maximum)
-}
-
-fn converged<T>(Integral { estimate, error, .. }: &Integral<T>, settings: Settings, norm: &impl Fn(&T) -> f64) -> bool
-where T: DualNum<Primitive = f64> {
-    let size = magnitude(estimate, norm);
-    size.is_finite() && error.is_finite() && *error <= settings.absolute.map_or_default(f64::from).max(settings.relative.get() * size)
-}
-
-fn accepted<T>(integral: Integral<T>, settings: Settings, norm: &impl Fn(&T) -> f64) -> Result<Integral<T>, AnalysisError>
-where T: DualNum<Primitive = f64> {
-    converged(&integral, settings, norm).ok_or_else(|| AnalysisError::Integral { estimate: magnitude(&integral.estimate, norm), error: integral.error }).map(|()| integral)
-}
-
-fn summed<T>(
-    outputs: Option<usize>,
-    nodes: impl IntoIterator<Item = (DVector<T>, (f64, isize))>,
-    interval: impl Fn() -> Vec<RangeInclusive<f64>>,
-    norm: &impl Fn(&T) -> f64,
-) -> Result<DVector<T>, AnalysisError>
-where
-    T: DualNum<Primitive = f64>,
-{
-    let mut nodes = nodes.into_iter().peekable();
-    let outputs = outputs.unwrap_or_else(|| nodes.peek().map_or(0, |(first, _)| first.len()));
-    let (low, high) = (f64::MIN_EXP.strict_cast::<isize>(), (f64::MAX_EXP - 1).strict_cast::<isize>());
-    let sum = nodes.try_fold(DVector::<T>::zeros(outputs), |sum, (output, weight)| {
-        Input::Integrand.expects(outputs, output.len())?;
-        magnitude(&output, norm).is_finite().ok_or_else(|| AnalysisError::Function { interval: interval() })?;
-        Ok::<_, AnalysisError>(
-            sum + iter::successors(Some(weight), |&(_, rest)| Some((1.0, rest - rest.clamp(low, high))).filter(|&(_, next)| next != 0)).fold(output, |values, (mantissa, rest)| {
-                let factor = mantissa * (rest.clamp(low, high) as f64).exp2();
-                values.apply_into(|value| *value *= factor)
-            }),
-        )
-    })?;
-    magnitude(&sum, norm).is_finite().ok_or_else(|| AnalysisError::Function { interval: interval() }).map(|()| sum)
-}
+// --- [INTEGRATION]
 
 pub fn integrate<F, T, I>(integrand: F, parts: I, settings: Settings, norm: impl Fn(&T) -> f64) -> Result<Integral<T>, NEVec<AnalysisError>>
 where
@@ -318,6 +256,7 @@ where
 {
     let charts = joined(parts.into_nonempty_iter().into_iter().map(Chart::domain))?;
     let rule = GaussLegendre::new(settings.degree.get()).map_err(AnalysisError::from)?;
+
     let (first, span) = &charts[0];
     let nodes = span.iter().map(|range| (f64::midpoint(range.start, range.last), (1.0, 0))).collect::<Vec<_>>();
     let refused = || AnalysisError::Function { interval: span.iter().copied().collect() };
@@ -326,6 +265,7 @@ where
     let probe = integrand(origin.column(0));
     magnitude(&probe, &norm).is_finite().ok_or_else(refused)?;
     let outputs = probe.len();
+
     let order = rule.order();
     let measured = |chart: &Chart, bounds: &NEVec<RangeInclusive<f64>>| chart.measure(bounds, &rule, outputs, &integrand, &norm);
     let initial = Refinement { pieces: BTreeMap::new(), integral: Integral { estimate: DVector::zeros(outputs), error: 0.0, evaluations: 1 } };
@@ -339,6 +279,7 @@ where
     .into_iter()
     .enumerate()
     .try_fold(initial, |state, (index, part)| state.update(index, part, None, &norm))?;
+
     let Refinement { integral, .. } = (refinement.pieces.len()..settings.limit.get())
         .try_fold(refinement, |mut state, index| match state.pieces.last_entry() {
             Some(entry) if !converged(&state.integral, settings, &norm) => {
@@ -365,6 +306,7 @@ where
         Weight::Laguerre { .. } => (RangeInclusive { start: 0.0, last: f64::INFINITY }, (1.0, (1.0, 0)), 0.0),
         Weight::Hermite => (RangeInclusive { start: f64::NEG_INFINITY, last: f64::INFINITY }, (1.0, (1.0, 0)), 0.0),
     };
+
     let measured = |degree: NonZero<usize>, width: Option<usize>| -> Result<(DVector<T>, usize), AnalysisError> {
         let summed_over = |QuadratureRule { nodes, weights }: &QuadratureRule<f64>| {
             let evaluated = iter::zip(nodes, weights).map(|(&node, &weight)| (integrand(node.mul_add(half, middle)), mass([(weight, 0), extent])));
@@ -376,6 +318,7 @@ where
             Weight::Hermite => summed_over(GaussHermite::new(degree.get())?.rule()),
         }
     };
+
     let ceiling = settings.degree.get().saturating_mul(settings.limit.get());
     let doubled = |degree: &NonZero<usize>| degree.checked_mul(const { NonZero::new(2).unwrap() }).filter(|next| next.get() <= ceiling);
     let (coarse, cost) = measured(settings.degree, None)?;
@@ -392,4 +335,78 @@ where
         })
         .map_continue(|last| accepted(last, settings, &norm))
         .into_value()
+}
+
+// --- [ESTIMATES]
+
+fn summed<T>(
+    outputs: Option<usize>,
+    nodes: impl IntoIterator<Item = (DVector<T>, (f64, isize))>,
+    interval: impl Fn() -> Vec<RangeInclusive<f64>>,
+    norm: &impl Fn(&T) -> f64,
+) -> Result<DVector<T>, AnalysisError>
+where
+    T: DualNum<Primitive = f64>,
+{
+    let mut nodes = nodes.into_iter().peekable();
+    let outputs = outputs.unwrap_or_else(|| nodes.peek().map_or(0, |(first, _)| first.len()));
+    let (low, high) = (f64::MIN_EXP.strict_cast::<isize>(), (f64::MAX_EXP - 1).strict_cast::<isize>());
+    let sum = nodes.try_fold(DVector::<T>::zeros(outputs), |sum, (output, weight)| {
+        Input::Integrand.expects(outputs, output.len())?;
+        magnitude(&output, norm).is_finite().ok_or_else(|| AnalysisError::Function { interval: interval() })?;
+        Ok::<_, AnalysisError>(
+            sum + iter::successors(Some(weight), |&(_, rest)| Some((1.0, rest - rest.clamp(low, high))).filter(|&(_, next)| next != 0)).fold(output, |values, (mantissa, rest)| {
+                let factor = mantissa * (rest.clamp(low, high) as f64).exp2();
+                values.apply_into(|value| *value *= factor)
+            }),
+        )
+    })?;
+    magnitude(&sum, norm).is_finite().ok_or_else(|| AnalysisError::Function { interval: interval() }).map(|()| sum)
+}
+
+fn accepted<T>(integral: Integral<T>, settings: Settings, norm: &impl Fn(&T) -> f64) -> Result<Integral<T>, AnalysisError>
+where T: DualNum<Primitive = f64> {
+    converged(&integral, settings, norm).ok_or_else(|| AnalysisError::Integral { estimate: magnitude(&integral.estimate, norm), error: integral.error }).map(|()| integral)
+}
+
+fn converged<T>(Integral { estimate, error, .. }: &Integral<T>, settings: Settings, norm: &impl Fn(&T) -> f64) -> bool
+where T: DualNum<Primitive = f64> {
+    let size = magnitude(estimate, norm);
+    size.is_finite() && error.is_finite() && *error <= settings.absolute.map_or_default(f64::from).max(settings.relative.get() * size)
+}
+
+fn magnitude<T>(values: &DVector<T>, norm: &impl Fn(&T) -> f64) -> f64
+where T: DualNum<Primitive = f64> {
+    values.iter().map(norm).fold(0.0, f64::maximum)
+}
+
+// --- [COORDINATES_AND_WEIGHTS]
+
+fn exact(value: f64) -> Option<FBig<HalfEven>> {
+    match Repr::try_from(value) {
+        Ok(repr) if repr.is_finite() => Some(FBig::from_repr_const(repr)),
+        Ok(_) | Err(ConversionError::OutOfBounds | ConversionError::LossOfPrecision) => None,
+    }
+}
+
+fn half_width(start: f64, last: f64) -> (f64, (f64, isize)) {
+    match last - start {
+        width if width.is_finite() => {
+            let (mantissa, exponent) = frexp(width);
+            (width / 2.0, (mantissa, (exponent - 1).strict_cast::<isize>()))
+        }
+        _ => {
+            let half = last / 2.0 - start / 2.0;
+            let (mantissa, exponent) = frexp(half);
+            (half, (mantissa, exponent.strict_cast::<isize>()))
+        }
+    }
+}
+
+fn mass(factors: impl IntoIterator<Item = (f64, isize)>) -> (f64, isize) {
+    factors.into_iter().fold((1.0, 0_isize), |(mantissa, exponent), (factor, shift)| {
+        let (factor, carry) = frexp(factor);
+        let (mantissa, offset) = frexp(mantissa * factor);
+        (mantissa, exponent + shift + carry.strict_cast::<isize>() + offset.strict_cast::<isize>())
+    })
 }

@@ -15,11 +15,23 @@ use typed_floats::tf64::PositiveFinite;
 
 use crate::{Failure, TOLERANCE};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn nested_squares() -> BezPath { rectangle_contours(&[Rect::new(0.0, 0.0, 10.0, 10.0), Rect::new(3.0, 3.0, 7.0, 7.0)]) }
 
 fn rectangle_contours(rectangles: &[Rect]) -> BezPath { rectangles.iter().flat_map(|rect| rect.path_elements(TOLERANCE.get())).collect() }
 
-fn nested_squares() -> BezPath { rectangle_contours(&[Rect::new(0.0, 0.0, 10.0, 10.0), Rect::new(3.0, 3.0, 7.0, 7.0)]) }
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [CONTOURS]
+
+#[test]
+fn region_auto_closes_unclosed_subpaths() -> Result<(), Failure> {
+    let open_tri = [PathEl::MoveTo(Point::ORIGIN), PathEl::LineTo(Point::new(6.0, 0.0)), PathEl::LineTo(Point::new(0.0, 4.0))];
+    let region = Region::new(open_tri, FillRule::NonZero, TOLERANCE)?;
+    assert_abs_diff_eq!(region.area().abs(), 12.0, epsilon = 1.0e-3);
+    Ok(())
+}
 
 #[test]
 fn region_distinguishes_nonzero_and_evenodd_on_nested_squares() -> Result<(), Failure> {
@@ -67,47 +79,7 @@ fn rectangle_recognition_is_independent_of_its_origin() -> Result<(), Failure> {
     Ok(())
 }
 
-#[rstest]
-#[case::outside_miter(Side::Outside, Join::Miter, 2.0, 196.0)]
-#[case::outside_round(Side::Outside, Join::Round, 2.0, 4.0_f64.mul_add(PI, 180.0))]
-#[case::outside_bevel(Side::Outside, Join::Bevel, 2.0, 188.0)]
-#[case::inside_shrink(Side::Inside, Join::Miter, 2.0, 36.0)]
-#[case::inside_collapse(Side::Inside, Join::Miter, 6.0, 0.0)]
-fn region_offset_matches_analytical_square_areas(#[case] side: Side, #[case] join: Join, #[case] distance: f64, #[case] want_area: f64) -> Result<(), Failure> {
-    let tolerance = as_const!(StrictlyPositiveFinite, 1.0e-3);
-    let square = Region::new(Rect::new(0.0, 0.0, 10.0, 10.0), FillRule::NonZero, tolerance)?;
-    let got = regions::offset(&square, PositiveFinite::new(distance)?, side, join, MiterLimit::DEFAULT, tolerance)?;
-    assert_abs_diff_eq!(got.area().abs(), want_area, epsilon = 0.15);
-    assert_eq!(got.contours.is_empty(), want_area == 0.0);
-    Ok(())
-}
-
-#[test]
-fn region_auto_closes_unclosed_subpaths() -> Result<(), Failure> {
-    let open_tri = [PathEl::MoveTo(Point::ORIGIN), PathEl::LineTo(Point::new(6.0, 0.0)), PathEl::LineTo(Point::new(0.0, 4.0))];
-    let region = Region::new(open_tri, FillRule::NonZero, TOLERANCE)?;
-    assert_abs_diff_eq!(region.area().abs(), 12.0, epsilon = 1.0e-3);
-    Ok(())
-}
-
-#[property_test]
-fn region_transform_scales_area_by_abs_determinant_and_preserves_winding_sign(
-    #[strategy = -10.0_f64..10.0] tx: f64,
-    #[strategy = -10.0_f64..10.0] ty: f64,
-    #[strategy = -PI..PI] angle: f64,
-    #[strategy = 0.25_f64..4.0] sx: f64,
-    #[strategy = 0.25_f64..4.0] sy: f64,
-    #[strategy = prop_oneof![Just(Affine::IDENTITY), Just(Affine::FLIP_X)]] flip: Affine,
-) {
-    let base = Region::new(Rect::new(0.0, 0.0, 5.0, 3.0), FillRule::NonZero, TOLERANCE)?;
-    let matrix = Affine::translate((tx, ty)) * Affine::rotate(angle) * Affine::scale_non_uniform(sx, sy) * flip;
-    let placement = Placement::try_new(matrix)?;
-    let moved = base.transform(placement)?;
-    assert_relative_eq!(moved.area().abs(), 15.0 * sx * sy, epsilon = 1.0e-6, max_relative = 1.0e-6);
-    assert_eq!(moved.area().is_sign_negative(), base.area().is_sign_negative());
-    assert_eq!(moved.winding(matrix * Point::new(2.5, 1.5)), base.winding(Point::new(2.5, 1.5)));
-    assert_eq!(moved.winding(matrix * Point::new(7.0, 4.0)), 0);
-}
+// --- [GEOMETRIC_OPERATIONS]
 
 #[property_test]
 fn region_booleans_obey_inclusion_exclusion_and_commutativity(
@@ -130,4 +102,38 @@ fn region_booleans_obey_inclusion_exclusion_and_commutativity(
     assert_abs_diff_eq!(intersection.map(|region| region.area().abs()), [overlap; 2], epsilon = 1.0e-2);
     assert_abs_diff_eq!(diff_ab.area().abs(), rect_a.area() - overlap, epsilon = 1.0e-2);
     assert_eq!(diff_self.contours.len(), 0);
+}
+
+#[rstest]
+#[case::outside_miter(Side::Outside, Join::Miter, 2.0, 196.0)]
+#[case::outside_round(Side::Outside, Join::Round, 2.0, 4.0_f64.mul_add(PI, 180.0))]
+#[case::outside_bevel(Side::Outside, Join::Bevel, 2.0, 188.0)]
+#[case::inside_shrink(Side::Inside, Join::Miter, 2.0, 36.0)]
+#[case::inside_collapse(Side::Inside, Join::Miter, 6.0, 0.0)]
+fn region_offset_matches_analytical_square_areas(#[case] side: Side, #[case] join: Join, #[case] distance: f64, #[case] want_area: f64) -> Result<(), Failure> {
+    let tolerance = as_const!(StrictlyPositiveFinite, 1.0e-3);
+    let square = Region::new(Rect::new(0.0, 0.0, 10.0, 10.0), FillRule::NonZero, tolerance)?;
+    let got = regions::offset(&square, PositiveFinite::new(distance)?, side, join, MiterLimit::DEFAULT, tolerance)?;
+    assert_abs_diff_eq!(got.area().abs(), want_area, epsilon = 0.15);
+    assert_eq!(got.contours.is_empty(), want_area == 0.0);
+    Ok(())
+}
+
+#[property_test]
+fn region_transform_scales_area_by_abs_determinant_and_preserves_winding_sign(
+    #[strategy = -10.0_f64..10.0] tx: f64,
+    #[strategy = -10.0_f64..10.0] ty: f64,
+    #[strategy = -PI..PI] angle: f64,
+    #[strategy = 0.25_f64..4.0] sx: f64,
+    #[strategy = 0.25_f64..4.0] sy: f64,
+    #[strategy = prop_oneof![Just(Affine::IDENTITY), Just(Affine::FLIP_X)]] flip: Affine,
+) {
+    let base = Region::new(Rect::new(0.0, 0.0, 5.0, 3.0), FillRule::NonZero, TOLERANCE)?;
+    let matrix = Affine::translate((tx, ty)) * Affine::rotate(angle) * Affine::scale_non_uniform(sx, sy) * flip;
+    let placement = Placement::try_new(matrix)?;
+    let moved = base.transform(placement)?;
+    assert_relative_eq!(moved.area().abs(), 15.0 * sx * sy, epsilon = 1.0e-6, max_relative = 1.0e-6);
+    assert_eq!(moved.area().is_sign_negative(), base.area().is_sign_negative());
+    assert_eq!(moved.winding(matrix * Point::new(2.5, 1.5)), base.winding(Point::new(2.5, 1.5)));
+    assert_eq!(moved.winding(matrix * Point::new(7.0, 4.0)), 0);
 }

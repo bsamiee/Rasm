@@ -26,6 +26,10 @@ use crate::renderings::Renderings;
 use crate::report::emit;
 use crate::types::{is_error, is_text, pointee, result_parts, signature};
 
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod uses;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, strum::IntoStaticStr)]
@@ -40,15 +44,17 @@ enum Sink {
     Source,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Rendering {
     Produced(LocalDefId),
     Deferred(DefId),
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn handed_off<'tcx>(cx: &LateContext<'tcx>, produced: Ty<'tcx>) -> bool { produced.ty_adt_def().is_some_and(|adt| !adt.did().is_local()) && is_error(cx, produced) }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, shared| {
     let calls: [(&[&str], &'static [usize], ControlFlow<Sink>); _] = [
@@ -101,12 +107,6 @@ lint!(|tcx, shared| {
     io_error: Option<DefId> = path(tcx, PathNS::Type, "std::io::Error"),
     uses: FxHashMap<LocalDefId, Uses<'tcx>> = FxHashMap::default(),
 }; STRINGIFIED_ERROR: "errors rendered to text that is stored, returned, or compared, and values rendered to text that is compared, text adapters aside");
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn handed_off<'tcx>(cx: &LateContext<'tcx>, produced: Ty<'tcx>) -> bool { produced.ty_adt_def().is_some_and(|adt| !adt.did().is_local()) && is_error(cx, produced) }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
@@ -243,7 +243,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 (Node::Expr(Expr { kind: ExprKind::Array(_) | ExprKind::Tup(_), .. }), _) => Some(ControlFlow::Break(Sink::Stored)),
                 (Node::Expr(parent), ExprUseNode::Callee) => {
                     let called = match (rendering, typeck.expr_ty(rendered).peel_refs().kind()) {
-                        (Rendering::Deferred(body), ty::Closure(callee, _) | ty::FnDef(callee, _)) if body == *callee => Rendering::Produced(cx.tcx.hir_enclosing_body_owner(parent.hir_id)),
+                        (Rendering::Deferred(body), ty::Closure(callee, _) | ty::FnDef(callee, _)) if body == callee => Rendering::Produced(cx.tcx.hir_enclosing_body_owner(parent.hir_id)),
                         (Rendering::Produced(_) | Rendering::Deferred(_), _) => rendering,
                     };
                     Some(ControlFlow::Continue(Either::Left((parent, called))))
@@ -253,6 +253,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                     consumed(cx, pass, parent, position, rendering, source).map(|flow| flow.map_continue(Either::Left)),
                 _ => None,
             }?;
+
             match flow {
                 ControlFlow::Continue(Either::Left(next)) => sink(cx, pass, visited, source, next),
                 ControlFlow::Continue(Either::Right((binding, written))) => {
@@ -294,6 +295,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                     .map(|operand| (call.span, operand)),
             _ => None,
         };
+
         if let Some((span, operand)) = rendered
             && let shown = pointee(cx, operand)
             && match shown.kind() {
@@ -326,5 +328,3 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
 
     fn check_body_post(&mut self, cx: &LateContext<'tcx>, body: &Body<'tcx>) { self.uses.remove(&cx.tcx.hir_body_owner_def_id(body.id())); }
 }
-
-mod uses;

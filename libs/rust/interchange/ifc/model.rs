@@ -12,6 +12,8 @@ use petgraph::graphmap::DiGraphMap;
 use crate::schemas::Schema;
 use crate::{IfcError, Name, Path, Value};
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, Clone)]
 pub struct Composed {
     pub path: Path,
@@ -35,42 +37,16 @@ impl Drop for Composed {
     }
 }
 
-fn equivalent<'node>(starts: impl IntoIterator<Item = (&'node Composed, Option<&'node Composed>)>) -> bool {
-    reached(
-        starts,
-        |(left, right)| (ptr::from_ref(left), right.map(ptr::from_ref)),
-        |(left, right)| left.children.iter().map(move |(name, child)| (child.as_ref(), right.and_then(|right| right.children.get(name)).map(Arc::as_ref))),
-    )
-    .all(|(left, right)| right.is_some_and(|right| left.path == right.path && left.attributes == right.attributes && left.children.len() == right.children.len()))
-}
-
 #[derive(Debug, Clone)]
 pub struct Model {
     pub mut(self) schemas: IndexMap<Box<str>, Schema>,
     pub(crate) heads: IndexMap<Name, Arc<Composed>>,
     roots: Vec<usize>,
     nodes: Vec<Arc<Composed>>,
+
     holders: HashMap<Path, Vec<(usize, usize)>>,
     incoming: Vec<Vec<(usize, usize)>>,
     holding: HashMap<Box<str>, Vec<usize>>,
-}
-
-impl PartialEq for Model {
-    fn eq(&self, other: &Self) -> bool {
-        self.schemas == other.schemas
-            && self.holders == other.holders
-            && self.incoming == other.incoming
-            && self.holding == other.holding
-            && self.heads.len() == other.heads.len()
-            && self.roots.len() == other.roots.len()
-            && self.nodes.len() == other.nodes.len()
-            && equivalent(
-                self.heads
-                    .iter()
-                    .map(|(name, left)| (left.as_ref(), other.head(name)))
-                    .chain(self.roots().zip(other.roots()).chain(self.nodes().zip(other.nodes())).map(|(left, right)| (left, Some(right)))),
-            )
-    }
 }
 
 impl Model {
@@ -83,6 +59,7 @@ impl Model {
             .filter_map(|head| heads.get(head))
             .map(|node| indices[&Arc::as_ptr(node)])
             .collect();
+
         let mut holders = HashMap::<Path, Vec<_>>::new();
         let mut incoming = vec![Vec::new(); nodes.len()];
         let mut holding = HashMap::<Box<str>, Vec<_>>::new();
@@ -105,6 +82,8 @@ impl Model {
 
     pub fn get(&self, path: &Path) -> Result<&Composed, IfcError> { descend(&self.heads, path).map(Arc::as_ref).ok_or_else(|| IfcError::Missing { path: path.clone() }) }
 
+    // --- [ATTRIBUTES]
+
     pub fn holding<'model>(&'model self, id: &str) -> impl Iterator<Item = &'model Composed> + use<'model> { self.holding.get(id).into_iter().flatten().map(|&index| self.nodes[index].as_ref()) }
 
     pub(crate) fn attributed<'model, 'id, T, I>(&'model self, attributes: I) -> impl Iterator<Item = (&'model Composed, T, &'model Value)> + use<'model, T, I>
@@ -125,6 +104,8 @@ impl Model {
                 (node, tag, node.attributes[id].as_ref())
             })
     }
+
+    // --- [OCCURRENCES]
 
     pub fn parents<'model>(&'model self, path: &Path) -> impl Iterator<Item = &'model Composed> + Clone + use<'model> {
         let (head, names) = path.0.split_first();
@@ -162,6 +143,39 @@ impl Model {
         }
     }
 }
+
+impl PartialEq for Model {
+    fn eq(&self, other: &Self) -> bool {
+        self.schemas == other.schemas
+            && self.holders == other.holders
+            && self.incoming == other.incoming
+            && self.holding == other.holding
+            && self.heads.len() == other.heads.len()
+            && self.roots.len() == other.roots.len()
+            && self.nodes.len() == other.nodes.len()
+            && equivalent(
+                self.heads
+                    .iter()
+                    .map(|(name, left)| (left.as_ref(), other.head(name)))
+                    .chain(self.roots().zip(other.roots()).chain(self.nodes().zip(other.nodes())).map(|(left, right)| (left, Some(right)))),
+            )
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [EQUALITY]
+
+fn equivalent<'node>(starts: impl IntoIterator<Item = (&'node Composed, Option<&'node Composed>)>) -> bool {
+    reached(
+        starts,
+        |(left, right)| (ptr::from_ref(left), right.map(ptr::from_ref)),
+        |(left, right)| left.children.iter().map(move |(name, child)| (child.as_ref(), right.and_then(|right| right.children.get(name)).map(Arc::as_ref))),
+    )
+    .all(|(left, right)| right.is_some_and(|right| left.path == right.path && left.attributes == right.attributes && left.children.len() == right.children.len()))
+}
+
+// --- [TRAVERSAL]
 
 pub(crate) fn descend<'nodes>(heads: &'nodes IndexMap<Name, Arc<Composed>>, path: &Path) -> Option<&'nodes Arc<Composed>> {
     let (head, names) = path.0.split_first();

@@ -35,7 +35,13 @@ use validated::Validated;
 
 use super::{ASSET, Call, Request, discovery, runtime, spoken, text};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const ACCEPTED: &str = "accepted";
+const FORM: &str = "form";
+const SUBMISSIONS: usize = 64;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -50,6 +56,64 @@ enum Arguments {
     Valid,
     Misspelled,
 }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [HTTP_ROUTING]
+
+#[derive(Deserialize, JsonSchema)]
+struct Echo {
+    text: String,
+}
+
+#[derive(Debug, Clone)]
+struct Asset {
+    text: Arc<str>,
+}
+
+#[tool_router]
+impl Asset {
+    #[tool(description = "Return the text it receives")]
+    fn echo(Parameters(Echo { text }): Parameters<Echo>) -> String { text }
+}
+
+impl Server for Asset {}
+
+struct Requests {
+    request: Request,
+    endpoint: Url,
+    calls: Vec<(Client, Call)>,
+    _server: AbortOnDropHandle<io::Result<()>>,
+}
+
+impl Requests {
+    async fn new(request: Request, clients: usize) -> Result<Self, Refused> {
+        let asset = Arc::<str>::from(text(0));
+        let resource = ResourceRouter::default().resource(Resource::new(ASSET, ASSET), |held: Asset| ready(held.text.to_string()), |_| stream::pending());
+        let hub = Hub::routed(rasm_mcp::implementation!(), Settings { .. }, async |routers: Routers<Asset>| {
+            routers.tools(Asset::tool_router())?;
+            routers.resources(resource)?;
+            Ok(Asset { text: asset.clone() })
+        })
+        .await
+        .or_refuse("asset hub routes its tool and resource")?;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.or_refuse("hub socket bound")?;
+        let address = listener.local_addr().or_refuse("hub socket reports its address")?;
+        let service = hub.http(address, Arc::new(LocalSessionManager::default()), StreamableHttpServerConfig::default());
+        let server = AbortOnDropHandle::new(tokio::spawn(axum::serve(listener, axum::Router::new().nest_service("/mcp", service)).into_future()));
+        let endpoint = Url::parse(&format!("http://{address}/mcp")).or_refuse("hub endpoint parses")?;
+        let calls = Vec::from_fn(clients, |index| {
+            let expected = match request {
+                Request::ToolCall => Arc::from(text(index + 1)),
+                Request::ResourceRead => asset.clone(),
+            };
+            (request.client(), request.call(index, &expected, expected.clone()))
+        });
+        Ok(Self { request, endpoint, calls, _server: server })
+    }
+}
+
+// --- [ARGUMENT_SUBMISSIONS]
 
 struct Submission {
     request: CallToolRequestParams,
@@ -84,77 +148,15 @@ impl Submission {
     }
 }
 
-#[derive(Deserialize, JsonSchema)]
-struct Echo {
-    text: String,
-}
-
-#[derive(Debug, Clone)]
-struct Asset {
-    text: Arc<str>,
-}
-
-impl Server for Asset {}
-
-#[tool_router]
-impl Asset {
-    #[tool(description = "Return the text it receives")]
-    fn echo(Parameters(Echo { text }): Parameters<Echo>) -> String { text }
-}
-
 #[derive(Debug, Clone)]
 struct Form;
 
 impl Server for Form {}
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-struct Requests {
-    request: Request,
-    endpoint: Url,
-    calls: Vec<(Client, Call)>,
-    _server: AbortOnDropHandle<io::Result<()>>,
-}
-
 struct Submissions {
     client: RunningService<RoleClient, ()>,
     calls: Vec<Submission>,
     _server: RunningService<RoleServer, Connection<Router<Form>>>,
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SUBMISSIONS: usize = 64;
-const FORM: &str = "form";
-const ACCEPTED: &str = "accepted";
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-impl Requests {
-    async fn new(request: Request, clients: usize) -> Result<Self, Refused> {
-        let asset = Arc::<str>::from(text(0));
-        let resource = ResourceRouter::default().resource(Resource::new(ASSET, ASSET), |held: Asset| ready(held.text.to_string()), |_| stream::pending());
-        let hub = Hub::routed(rasm_mcp::implementation!(), Settings { .. }, async |routers: Routers<Asset>| {
-            routers.tools(Asset::tool_router())?;
-            routers.resources(resource)?;
-            Ok(Asset { text: asset.clone() })
-        })
-        .await
-        .or_refuse("asset hub routes its tool and resource")?;
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.or_refuse("hub socket bound")?;
-        let address = listener.local_addr().or_refuse("hub socket reports its address")?;
-        let service = hub.http(address, Arc::new(LocalSessionManager::default()), StreamableHttpServerConfig::default());
-        let server = AbortOnDropHandle::new(tokio::spawn(axum::serve(listener, axum::Router::new().nest_service("/mcp", service)).into_future()));
-        let endpoint = Url::parse(&format!("http://{address}/mcp")).or_refuse("hub endpoint parses")?;
-        let calls = Vec::from_fn(clients, |index| {
-            let expected = match request {
-                Request::ToolCall => Arc::from(text(index + 1)),
-                Request::ResourceRead => asset.clone(),
-            };
-            (request.client(), request.call(index, &expected, expected.clone()))
-        });
-        Ok(Self { request, endpoint, calls, _server: server })
-    }
 }
 
 impl Submissions {
@@ -179,7 +181,7 @@ impl Submissions {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::awaited(

@@ -22,20 +22,6 @@ pub(crate) struct ExceptionFilter {
     pub(crate) condition: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum DebugpyFilter {
-    Raised,
-    Uncaught,
-    UserUnhandled,
-}
-
-#[derive(Debug, Default)]
-pub(super) struct ExceptionBindings {
-    pub(super) sent: Option<Vec<ExceptionFilter>>,
-    pub(super) caught: BTreeMap<String, Binding>,
-}
-
 impl TryFrom<&ExceptionFilter> for ExceptionOptions {
     type Error = Fault;
 
@@ -51,7 +37,28 @@ impl TryFrom<&ExceptionFilter> for ExceptionOptions {
     }
 }
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum DebugpyFilter {
+    Raised,
+    Uncaught,
+    UserUnhandled,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct ExceptionBindings {
+    pub(super) sent: Option<Vec<ExceptionFilter>>,
+    pub(super) caught: BTreeMap<String, Binding>,
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(super) fn effective<'filters>(session: &Core, debuggee: &Debuggee, stated: Option<&'filters [ExceptionFilter]>) -> Cow<'filters, [ExceptionFilter]> {
+    let declared = debuggee.capabilities.exception_breakpoint_filters.iter().flatten();
+    let defaults =
+        || declared.filter(|filter| session.start.language.arms_by_default(&session.start.target, filter)).map(|filter| ExceptionFilter { filter: filter.filter.clone(), condition: None }).collect();
+    stated.map_or_else(|| Cow::Owned(defaults()), Cow::Borrowed)
+}
 
 pub(super) fn admit(debuggee: &Debuggee, stated: &[ExceptionFilter]) -> Result<(), Fault> {
     let declared = debuggee.capabilities.exception_breakpoint_filters.iter().flatten().map(|held| &held.filter);
@@ -77,13 +84,6 @@ pub(super) async fn apply(session: &Core, index: usize, debuggee: &Debuggee, fil
         held.registry.programs.entry(index).or_default().exceptions = ExceptionBindings { sent: Some(filters), caught };
     });
     Ok(())
-}
-
-pub(super) fn effective<'filters>(session: &Core, debuggee: &Debuggee, stated: Option<&'filters [ExceptionFilter]>) -> Cow<'filters, [ExceptionFilter]> {
-    let declared = debuggee.capabilities.exception_breakpoint_filters.iter().flatten();
-    let defaults =
-        || declared.filter(|filter| session.start.language.arms_by_default(&session.start.target, filter)).map(|filter| ExceptionFilter { filter: filter.filter.clone(), condition: None }).collect();
-    stated.map_or_else(|| Cow::Owned(defaults()), Cow::Borrowed)
 }
 
 pub(super) fn rows(debuggee: &Debuggee, armed: &[ExceptionFilter], state: Option<&ExceptionBindings>) -> impl Iterator<Item = Row> {

@@ -16,7 +16,19 @@ use typed_floats::as_const;
 use super::{TOLERANCE, body_area, box_solid, square_projection, unit_cube, view};
 use crate::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+#[test]
+fn perspective_front_face_area_matches_inverse_square_depth_law() -> Result<(), Failure> {
+    let cube = box_solid([-0.5, -0.5, 0.0], [1.0, 1.0, 1.0])?;
+    let eye = Isometry3::look_at_rh(&Point3::new(0.0, 0.0, 3.0), &Point3::origin(), &Vector3::y());
+    let proj = Projection::Perspective { volume: Perspective3::new(1.0, FRAC_PI_2, 1.0, 20.0), shift: None };
+    let view = view(eye, proj, [Body::Solid(cube)], TOLERANCE)?;
+    let visible = view.faces()?;
+    assert_eq!(visible.len(), 1);
+    assert_abs_diff_eq!(visible[0].region.area().abs(), 0.25, epsilon = 1.0e-2);
+    Ok(())
+}
 
 #[rstest]
 #[case::front_ortho(Point3::new(0.5, 0.5, 5.0), Vector3::y(), 1, 1.0)]
@@ -34,14 +46,16 @@ fn unit_cube_visible_area_depends_on_view_direction(#[case] eye_pos: Point3<f64>
 }
 
 #[test]
-fn perspective_front_face_area_matches_inverse_square_depth_law() -> Result<(), Failure> {
+fn surface_with_near_plane_excluded_triangle_keeps_its_interior_layer() -> Result<(), Failure> {
+    let vertices = [[-3.0, -3.0, 3.025], [3.0, -3.0, 3.025], [3.0, 3.0, 3.025], [-3.0, 3.0, 3.025], [-1.0, -1.0, 2.0], [1.0, -1.0, 2.0], [1.0, 1.0, 2.0], [-1.0, 1.0, 2.0]].map(Vector::from);
+    let sheet = TriMesh::new(Vec::from(vertices), vec![[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7]])?;
     let cube = box_solid([-0.5, -0.5, 0.0], [1.0, 1.0, 1.0])?;
-    let eye = Isometry3::look_at_rh(&Point3::new(0.0, 0.0, 3.0), &Point3::origin(), &Vector3::y());
-    let proj = Projection::Perspective { volume: Perspective3::new(1.0, FRAC_PI_2, 1.0, 20.0), shift: None };
-    let view = view(eye, proj, [Body::Solid(cube)], TOLERANCE)?;
-    let visible = view.faces()?;
-    assert_eq!(visible.len(), 1);
-    assert_abs_diff_eq!(visible[0].region.area().abs(), 0.25, epsilon = 1.0e-2);
+    let eye = Isometry3::look_at_rh(&Point3::new(0.0, 0.0, 5.0), &Point3::origin(), &Vector3::y());
+    let projection = square_projection(2.0, 2.0, 10.0);
+    let view = view(eye, projection, [Body::Surface(sheet), Body::Solid(cube)], as_const!(StrictlyPositiveFinite, 0.05))?;
+    let got = view.faces()?;
+    assert_abs_diff_eq!(body_area(&got, 0), 4.0, epsilon = 0.1);
+    assert_abs_diff_eq!(body_area(&got, 1), 0.0, epsilon = 1.0e-3);
     Ok(())
 }
 
@@ -68,18 +82,4 @@ fn visible_faces_form_disjoint_partition_of_unity_within_window(#[strategy = 0.1
         prop_assert!(overlap.area().abs() <= 1.0e-3, "overlap area {} for sources {:?} and {:?}", overlap.area(), face.source, other.source);
         Ok(())
     })
-}
-
-#[test]
-fn surface_with_near_plane_excluded_triangle_keeps_its_interior_layer() -> Result<(), Failure> {
-    let vertices = [[-3.0, -3.0, 3.025], [3.0, -3.0, 3.025], [3.0, 3.0, 3.025], [-3.0, 3.0, 3.025], [-1.0, -1.0, 2.0], [1.0, -1.0, 2.0], [1.0, 1.0, 2.0], [-1.0, 1.0, 2.0]].map(Vector::from);
-    let sheet = TriMesh::new(Vec::from(vertices), vec![[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7]])?;
-    let cube = box_solid([-0.5, -0.5, 0.0], [1.0, 1.0, 1.0])?;
-    let eye = Isometry3::look_at_rh(&Point3::new(0.0, 0.0, 5.0), &Point3::origin(), &Vector3::y());
-    let projection = square_projection(2.0, 2.0, 10.0);
-    let view = view(eye, projection, [Body::Surface(sheet), Body::Solid(cube)], as_const!(StrictlyPositiveFinite, 0.05))?;
-    let got = view.faces()?;
-    assert_abs_diff_eq!(body_area(&got, 0), 4.0, epsilon = 0.1);
-    assert_abs_diff_eq!(body_area(&got, 1), 0.0, epsilon = 1.0e-3);
-    Ok(())
 }

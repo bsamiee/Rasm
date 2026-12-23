@@ -20,26 +20,29 @@ use crate::text::{Label, Lettering, Note, Typesetter};
 use crate::tolerances::FeatureControl;
 use crate::{DraftingError, Graphics, dimensions, leaders, legends, marks, notation, symbols, tables, text};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Style {
     pub pen: Pen,
     pub lettering: Lettering,
     pub gap: PositiveFinite,
+
     pub linear: notation::Linear,
     pub angular: notation::Angular,
+
     pub dimension: dimensions::Style,
     pub leader: leaders::Style,
     pub arrow: Terminator,
+
     pub unit: PositiveLength,
     pub tolerance: StrictlyPositiveFinite,
 }
 
 impl Style {
-    pub(crate) fn stroke(&self, shape: impl Shape) -> Result<Element, DraftingError> { stroked(shape.into_path(self.tolerance.get()), &self.pen, None) }
-
     pub(crate) fn mask(&self, shape: impl Shape) -> Result<Region, DraftingError> { Region::new(shape, FillRule::NonZero, self.tolerance).map_err(DraftingError::from) }
+
+    pub(crate) fn stroke(&self, shape: impl Shape) -> Result<Element, DraftingError> { stroked(shape.into_path(self.tolerance.get()), &self.pen, None) }
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -23,7 +23,9 @@ use uom::si::time::second;
 use super::{nrel_sun, nrel_time};
 use crate::errors::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [DAYLIGHT_WINDOWS]
 
 #[rstest]
 #[case::sunrise_and_sunset(0.0)]
@@ -44,6 +46,19 @@ fn sun_windows_open_and_close_where_the_sun_crosses_their_elevation(#[case] elev
     assert!(sun.position(middle)?.1.elevation_angle() > elevation, "sun stands above {elevation} degrees inside window");
     let day_events = events(&sun, day, target)?;
     assert_eq!((day_events.state_at_start, day_events.rises.len(), day_events.sets.len(), day_events.transits.len()), (HorizonState::Below, 1, 1, 1), "mid-latitude single-day event counts");
+    Ok(())
+}
+
+#[test]
+fn multi_day_and_inverted_intervals_count_transits_and_windows_accurately() -> Result<(), Failure> {
+    let sun = nrel_sun(Some(Refraction::Standard), None)?;
+    let start = nrel_time(Time::midnight())?;
+    let three_days = Range { start, end: start.checked_add(72.hours())? };
+    let found_events = events(&sun, three_days, Angle::default())?;
+    assert_eq!((found_events.rises.len(), found_events.sets.len(), found_events.transits.len()), (3, 3, 3), "three consecutive days produce 3 rises, sets, and transits");
+    assert_eq!(windows(&sun, three_days, Angle::default())?.len(), 3, "three daylight windows");
+    let inverted = Range { start: three_days.end, end: three_days.start };
+    assert_matches!(windows(&sun, inverted, Angle::default()), Err(SiteError::Positioning { operation: Operation::Search(_), .. }), "inverted interval is refused");
     Ok(())
 }
 
@@ -72,18 +87,7 @@ fn polar_extremes_produce_zero_crossings_and_exact_daylight_share(
     Ok(())
 }
 
-#[test]
-fn multi_day_and_inverted_intervals_count_transits_and_windows_accurately() -> Result<(), Failure> {
-    let sun = nrel_sun(Some(Refraction::Standard), None)?;
-    let start = nrel_time(Time::midnight())?;
-    let three_days = Range { start, end: start.checked_add(72.hours())? };
-    let found_events = events(&sun, three_days, Angle::default())?;
-    assert_eq!((found_events.rises.len(), found_events.sets.len(), found_events.transits.len()), (3, 3, 3), "three consecutive days produce 3 rises, sets, and transits");
-    assert_eq!(windows(&sun, three_days, Angle::default())?.len(), 3, "three daylight windows");
-    let inverted = Range { start: three_days.end, end: three_days.start };
-    assert_matches!(windows(&sun, inverted, Angle::default()), Err(SiteError::Positioning { operation: Operation::Search(_), .. }), "inverted interval is refused");
-    Ok(())
-}
+// --- [DAYLIGHT_SAMPLING]
 
 #[test]
 fn sampled_and_path_integrate_exact_daylight_duration() -> Result<(), Failure> {
@@ -107,17 +111,6 @@ fn sampled_and_path_integrate_exact_daylight_duration() -> Result<(), Failure> {
 }
 
 #[test]
-fn sampled_refuses_each_reversed_interval_in_a_daylight_batch() -> Result<(), Failure> {
-    let sun = nrel_sun(Some(Refraction::Standard), None)?;
-    let start = nrel_time(time(12, 0, 0, 0))?;
-    let interval = Range { start, end: start.checked_add(1.hour())? };
-    let reversed = Range { start: start.checked_add(45.minutes())?, end: start.checked_add(15.minutes())? };
-    let rule = GaussLegendre::new(NonZero::<usize>::MIN);
-    assert_matches!(sampled(&sun, [interval, reversed, reversed], &rule), Err(SiteError::SolarInputs { inputs }) if inputs == nev![Input::Duration(1), Input::Duration(2)]);
-    Ok(())
-}
-
-#[test]
 fn sampled_omits_zero_duration_cells_without_renumbering_later_cells() -> Result<(), Failure> {
     let sun = nrel_sun(Some(Refraction::Standard), None)?;
     let start = nrel_time(time(12, 0, 0, 0))?;
@@ -126,6 +119,17 @@ fn sampled_omits_zero_duration_cells_without_renumbering_later_cells() -> Result
     let rule = GaussLegendre::new(NonZero::<usize>::MIN);
     let result = sampled(&sun, [Range { start: midpoint, end: midpoint }, Range { start, end }], &rule)?;
     assert_matches!(result.as_slice(), [(1, _, _, duration)] if (duration.get::<second>() - 3600.0).abs() < 1.0e-9);
+    Ok(())
+}
+
+#[test]
+fn sampled_refuses_each_reversed_interval_in_a_daylight_batch() -> Result<(), Failure> {
+    let sun = nrel_sun(Some(Refraction::Standard), None)?;
+    let start = nrel_time(time(12, 0, 0, 0))?;
+    let interval = Range { start, end: start.checked_add(1.hour())? };
+    let reversed = Range { start: start.checked_add(45.minutes())?, end: start.checked_add(15.minutes())? };
+    let rule = GaussLegendre::new(NonZero::<usize>::MIN);
+    assert_matches!(sampled(&sun, [interval, reversed, reversed], &rule), Err(SiteError::SolarInputs { inputs }) if inputs == nev![Input::Duration(1), Input::Duration(2)]);
     Ok(())
 }
 

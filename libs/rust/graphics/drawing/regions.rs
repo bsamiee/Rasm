@@ -15,7 +15,7 @@ use crate::paths::finite;
 use crate::strokes::MiterLimit;
 use crate::{LineworkError, Placement, Side};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Region {
@@ -73,14 +73,6 @@ impl Shape for Region {
 
     fn path_elements(&self, _tolerance: f64) -> Self::PathElementsIter<'_> { self.contours.iter().flat_map(|contour| contour.path.iter()) }
 
-    fn area(&self) -> f64 { self.contours.iter().map(|contour| contour.path.area()).sum() }
-
-    fn perimeter(&self, accuracy: f64) -> f64 { self.contours.iter().map(|contour| contour.path.perimeter(accuracy)).sum() }
-
-    fn winding(&self, pt: Point) -> i32 { self.contours.iter().map(|contour| contour.path.winding(pt)).sum() }
-
-    fn bounding_box(&self) -> Rect { self.contours.iter().map(|contour| contour.path.bounding_box()).reduce(|left, right| left.union(right)).unwrap_or_default() }
-
     fn as_rect(&self) -> Option<Rect> {
         let path = match &self.contours {
             [Contour { path, outer: true, .. }] => Some(path),
@@ -93,6 +85,7 @@ impl Shape for Region {
             Rect::new(bounds.x0, bounds.y1, bounds.x1, bounds.y1),
             Rect::new(bounds.x0, bounds.y0, bounds.x0, bounds.y1),
         ];
+
         let direction = |p0: Point, p1: Point| {
             let span = Rect::from_points(p0, p1);
             iter::zip(&sides, [p1.x > p0.x, p1.y > p0.y, p1.x < p0.x, p1.y < p0.y]).find_map(|(side, forward)| side.contains_rect(span).then_some(forward))
@@ -106,6 +99,22 @@ impl Shape for Region {
             PathSeg::Quad(_) | PathSeg::Cubic(_) => None,
         })?;
         (bounds.width() > 0.0 && bounds.height() > 0.0 && corners == 1).then_some(bounds)
+    }
+
+    fn area(&self) -> f64 { self.contours.iter().map(|contour| contour.path.area()).sum() }
+
+    fn bounding_box(&self) -> Rect { self.contours.iter().map(|contour| contour.path.bounding_box()).reduce(|left, right| left.union(right)).unwrap_or_default() }
+
+    fn perimeter(&self, accuracy: f64) -> f64 { self.contours.iter().map(|contour| contour.path.perimeter(accuracy)).sum() }
+
+    fn winding(&self, pt: Point) -> i32 { self.contours.iter().map(|contour| contour.path.winding(pt)).sum() }
+}
+
+pub(crate) struct LinearRegion(FloatFlatContoursBuffer<[f64; 2]>);
+
+impl LinearRegion {
+    pub(crate) fn clip(&self, paths: &impl ShapeResource<[f64; 2]>, keep: Side) -> Vec<Vec<[f64; 2]>> {
+        paths.clip_by(&self.0, i_overlay::core::fill_rule::FillRule::EvenOdd, ClipRule { invert: keep == Side::Outside, boundary_included: true })
     }
 }
 
@@ -141,12 +150,4 @@ pub fn offset(region: &Region, distance: PositiveFinite, side: Side, join: Join,
         },
         tolerance,
     )
-}
-
-pub(crate) struct LinearRegion(FloatFlatContoursBuffer<[f64; 2]>);
-
-impl LinearRegion {
-    pub(crate) fn clip(&self, paths: &impl ShapeResource<[f64; 2]>, keep: Side) -> Vec<Vec<[f64; 2]>> {
-        paths.clip_by(&self.0, i_overlay::core::fill_rule::FillRule::EvenOdd, ClipRule { invert: keep == Side::Outside, boundary_included: true })
-    }
 }

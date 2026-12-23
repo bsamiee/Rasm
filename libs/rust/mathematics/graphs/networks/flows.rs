@@ -18,14 +18,6 @@ use super::{Network, NetworkError, Refusal, Topology};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Cardinality {
-    Any,
-    Maximum,
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Flow<N, E> {
     pub cut: Cut<N, E>,
@@ -38,6 +30,12 @@ struct Capacity(f128);
 impl PositiveMeasure for Capacity {
     fn zero() -> Self { Self(0.0) }
     fn max() -> Self { Self(f128::MAX) }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cardinality {
+    Any,
+    Maximum,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -59,6 +57,7 @@ where
     let located = |terminals: &BTreeSet<G::NodeId>| terminals.iter().map(|&node| topology.locate(node)).collect::<Validated<Vec<_>, _>>();
     let coincident = supply.intersection(&demand).map(|&node| Validated::<(), _>::fail(Refusal::Coincident(node))).collect::<Validated<(), _>>();
     let (from, to) = located(&supply).map3(located(&demand), coincident, |from, to, ()| (from, to)).ok().map_err(NetworkError::Refused)?;
+
     let [origin, terminus] = [0, 1].map(|offset| NodeIndex::new(nodes.len() + offset));
     let mut identities = Vec::new();
     let mut network = Graph::<(), Capacity, Directed>::from_elements(iter::repeat_n(Element::Node { weight: () }, nodes.len() + 2).chain(topology.arcs().map(|(source, target, edge)| {
@@ -72,6 +71,7 @@ where
     from.into_iter().map(|source| (origin, NodeIndex::new(source))).chain(to.into_iter().map(|sink| (NodeIndex::new(sink), terminus))).for_each(|(source, target)| {
         network.add_edge(source, target, Capacity(f128::INFINITY));
     });
+
     let (_, flows) = dinics(&network, origin, terminus);
     let residual = EdgeFiltered::from_fn(UndirectedAdaptor(&network), |arc| {
         let index = arc.id().index();
@@ -81,6 +81,7 @@ where
             _ => flow > Capacity::zero(),
         }
     });
+
     let mut reached = Bfs::new(&residual, origin);
     let side = (&mut reached).iter(&residual).filter_map(|node| nodes.get_index(node.index()).copied()).collect();
     let inside = |node| reached.discovered.is_visited(&node);
@@ -95,6 +96,7 @@ where
             arc.weight.0
         })
         .fold(0.0, core::ops::Add::add);
+
     let backward = undirected.then(|| &flows[identities.len()..]);
     let flows = identities
         .into_iter()

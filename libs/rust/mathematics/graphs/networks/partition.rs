@@ -7,19 +7,19 @@ use validated::Validated;
 
 use super::{Network, NetworkError, Topology};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Trace<N> {
+    Levels(Vec<(BTreeMap<N, usize>, f64)>),
+    History(Vec<f64>),
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Communities<N> {
     pub membership: BTreeMap<N, usize>,
     pub quality: f64,
     pub trace: Trace<N>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Trace<N> {
-    Levels(Vec<(BTreeMap<N, usize>, f64)>),
-    History(Vec<f64>),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -42,6 +42,7 @@ where
     topology.arcs().try_for_each(|(source, target, edge)| builder.add_edge(source, target, weight(edge).get()).map(drop))?;
     nodes.iter().enumerate().try_for_each(|(position, &node)| builder.set_node_weight(position, mass(node).get()).map(drop))?;
     let data = builder.build()?;
+
     let leiden = Leiden::new(config);
     let membership = |communities: &[usize]| nodes.iter().copied().zip(communities.iter().copied()).collect();
     Ok(match initial.first_key_value() {

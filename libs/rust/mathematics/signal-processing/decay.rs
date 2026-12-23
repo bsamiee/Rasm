@@ -15,11 +15,11 @@ use uom::si::time::second;
 use crate::convolution::{Boundary, Product, convolve};
 use crate::{Lagged, Rate, Samples, Series, SpectraError};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const HEADROOM: f64 = 10.0;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Lundeby {
@@ -33,6 +33,7 @@ pub struct Lundeby {
 pub struct Decay {
     pub mut(self) curve: Lagged,
     pub mut(self) noise: Option<Ratio>,
+
     onset: usize,
     energy: Array1<f64>,
     total: f64,
@@ -40,19 +41,6 @@ pub struct Decay {
     attenuation: Option<f64>,
     peak: f64,
     moment: f64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Reverberation {
-    pub time: Time,
-    pub nonlinearity: Ratio,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Lateral {
-    pub fraction: Ratio,
-    pub cosine: Ratio,
-    pub level: f64,
 }
 
 impl Decay {
@@ -63,6 +51,7 @@ impl Decay {
         let powers = response.samples.iter().take(signal_end + 1).map(|sample| (sample / peak).powi(2));
         let onset = powers.clone().take_while(|&power| power < ONSET).count();
         let squared = powers.skip(onset).collect::<Array1<f64>>();
+
         let crossing = |noise: f64, [intercept, slope]: [f64; 2]| (level(noise) - intercept) / slope;
         let truncated = |lundeby: Lundeby| -> Result<(f64, [f64; 2]), SpectraError> {
             [lundeby.interval.get::<second>(), lundeby.range, lundeby.drop].into_iter().all(|value| value.is_finite() && value > 0.0).ok_or(SpectraError::Lundeby { lundeby })?;
@@ -96,6 +85,7 @@ impl Decay {
                 .into_value()
         };
         let fitted = truncation.map(truncated).transpose()?;
+
         let last = squared.len() - 1;
         let end = fitted.map_or(last, |(noise, decay)| crossing(noise, decay).round().to_int_saturating::<usize>().min(last));
         let nepers = core::f64::consts::LN_10 / 10.0;
@@ -123,6 +113,11 @@ impl Decay {
         })
     }
 
+    // --- [DECAY_METRICS]
+
+    #[must_use]
+    pub fn centre(&self) -> Time { self.moment / self.total / *self.curve.series.rate }
+
     #[must_use]
     pub fn reverberation(&self, range: RangeInclusive<f64>) -> Option<Reverberation> {
         let floor = range.last - HEADROOM;
@@ -142,13 +137,52 @@ impl Decay {
 
     pub fn definition(&self, early: Time) -> Result<Ratio, SpectraError> { split(self, early).map(|[early_energy, late_energy]| Ratio::new::<ratio>(early_energy / (early_energy + late_energy))) }
 
-    #[must_use]
-    pub fn centre(&self) -> Time { self.moment / self.total / *self.curve.series.rate }
-
     pub fn strength(&self, reference: &Series) -> Result<f64, SpectraError> {
         energy_level(reference.samples.iter(), reference.rate)
             .ok_or(SpectraError::Silent)
             .map(|free| 2.0_f64.mul_add(level(self.peak), level(self.total)) - level(self.curve.series.rate.get::<hertz>()) - free)
+    }
+
+    // --- [SPATIAL_METRICS]
+
+    pub fn interaural(&self, left: &Series, right: &Series, window: Range<Time>, maximum_lag: Duration) -> Result<Ratio, SpectraError> {
+        let rate = self.curve.series.rate.matched(left.rate)?.matched(right.rate)?;
+        let count = left.samples.len().min(right.samples.len());
+        let [start, end] = window_offsets(self, window)?.map(|index| index.min(count));
+        let [(left, left_norm), (right, right_norm)] = [left, right].try_map(|series| {
+            let samples = series.samples.slice_axis(Axis(0), Slice::from(start..end));
+            let energy = samples.dot(&samples);
+            match energy {
+                energy if energy.is_normal() && energy <= f64::MAX / 4.0 => Ok((CowArray::from(samples), energy.sqrt())),
+                _ => {
+                    let scale = samples.iter().map(|sample| sample.abs()).fold(0.0, f64::max);
+                    (scale > 0.0).ok_or(SpectraError::Silent)?;
+                    let scaled = samples.mapv(|sample| sample / scale);
+                    let norm = scaled.dot(&scaled).sqrt();
+                    Ok::<_, SpectraError>((CowArray::from(scaled), norm))
+                }
+            }
+        })?;
+
+        let reach = (maximum_lag.as_secs_f64() * rate.get::<hertz>()).round().to_int_saturating::<usize>().min(end - start - 1);
+        let correlation = |lag: usize, head: ArrayView1<'_, f64>, tail: ArrayView1<'_, f64>| {
+            let overlap = tail.len() - lag;
+            head.slice_axis(Axis(0), Slice::from(..overlap)).dot(&tail.slice_axis(Axis(0), Slice::from(lag..))).abs()
+        };
+        let length = end - start;
+        let normalized = match reach {
+            reach if reach > 3 * length.ilog2() as usize => {
+                let [left, right] = [(left, left_norm), (right, right_norm)]
+                    .try_map(|(samples, norm)| Samples::try_new(samples.into_owned().mapv_into(|sample| sample / norm)).map(|samples| Series { rate, samples }))?;
+                let response = convolve(&left, &right, Product::Correlation, Boundary { .. })?;
+                response.series.samples.iter().skip(length - 1 - reach).take(2 * reach + 1).map(|sample| sample.abs()).fold(0.0, f64::max)
+            }
+            _ => {
+                let [left, right] = [left.view(), right.view()];
+                (1..=reach).fold(left.dot(&right).abs(), |peak, lag| peak.max(correlation(lag, left, right)).max(correlation(lag, right, left))) / left_norm / right_norm
+            }
+        };
+        Ok(Ratio::new::<ratio>(normalized.min(1.0)))
     }
 
     pub fn lateral(&self, figure: &Series, reference: &Series, window: Range<Time>) -> Result<Lateral, SpectraError> {
@@ -172,66 +206,24 @@ impl Decay {
             .map(|value| Ratio::new::<ratio>(value / omni));
         Ok(Lateral { fraction, cosine, level: late - free })
     }
+}
 
-    pub fn interaural(&self, left: &Series, right: &Series, window: Range<Time>, maximum_lag: Duration) -> Result<Ratio, SpectraError> {
-        let rate = self.curve.series.rate.matched(left.rate)?.matched(right.rate)?;
-        let count = left.samples.len().min(right.samples.len());
-        let [start, end] = window_offsets(self, window)?.map(|index| index.min(count));
-        let [(left, left_norm), (right, right_norm)] = [left, right].try_map(|series| {
-            let samples = series.samples.slice_axis(Axis(0), Slice::from(start..end));
-            let energy = samples.dot(&samples);
-            match energy {
-                energy if energy.is_normal() && energy <= f64::MAX / 4.0 => Ok((CowArray::from(samples), energy.sqrt())),
-                _ => {
-                    let scale = samples.iter().map(|sample| sample.abs()).fold(0.0, f64::max);
-                    (scale > 0.0).ok_or(SpectraError::Silent)?;
-                    let scaled = samples.mapv(|sample| sample / scale);
-                    let norm = scaled.dot(&scaled).sqrt();
-                    Ok::<_, SpectraError>((CowArray::from(scaled), norm))
-                }
-            }
-        })?;
-        let reach = (maximum_lag.as_secs_f64() * rate.get::<hertz>()).round().to_int_saturating::<usize>().min(end - start - 1);
-        let correlation = |lag: usize, head: ArrayView1<'_, f64>, tail: ArrayView1<'_, f64>| {
-            let overlap = tail.len() - lag;
-            head.slice_axis(Axis(0), Slice::from(..overlap)).dot(&tail.slice_axis(Axis(0), Slice::from(lag..))).abs()
-        };
-        let length = end - start;
-        let normalized = match reach {
-            reach if reach > 3 * length.ilog2() as usize => {
-                let [left, right] = [(left, left_norm), (right, right_norm)]
-                    .try_map(|(samples, norm)| Samples::try_new(samples.into_owned().mapv_into(|sample| sample / norm)).map(|samples| Series { rate, samples }))?;
-                let response = convolve(&left, &right, Product::Correlation, Boundary { .. })?;
-                response.series.samples.iter().skip(length - 1 - reach).take(2 * reach + 1).map(|sample| sample.abs()).fold(0.0, f64::max)
-            }
-            _ => {
-                let [left, right] = [left.view(), right.view()];
-                (1..=reach).fold(left.dot(&right).abs(), |peak, lag| peak.max(correlation(lag, left, right)).max(correlation(lag, right, left))) / left_norm / right_norm
-            }
-        };
-        Ok(Ratio::new::<ratio>(normalized.min(1.0)))
-    }
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reverberation {
+    pub time: Time,
+    pub nonlinearity: Ratio,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lateral {
+    pub fraction: Ratio,
+    pub cosine: Ratio,
+    pub level: f64,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn window_offsets(decay: &Decay, window: Range<Time>) -> Result<[usize; 2], SpectraError> {
-    (window.start <= window.end).ok_or(SpectraError::Split { early: window.start })?;
-    [window.start, window.end].try_map(|time| sample_offset(decay, time).map(|offset| decay.onset.saturating_add(offset.to_int_saturating::<usize>())))
-}
-
-fn sample_offset(decay: &Decay, time: Time) -> Result<f64, SpectraError> {
-    (time.is_finite() && time >= Time::default()).ok_or(SpectraError::Split { early: time })?;
-    Ok((time * *decay.curve.series.rate).get::<ratio>().round())
-}
-
-fn energy_level<'sample>(samples: impl Iterator<Item = &'sample f64> + Clone, rate: Rate) -> Option<f64> {
-    let peak = samples.clone().map(|sample| sample.abs()).fold(0.0, f64::max);
-    (peak > 0.0).then(|| {
-        let energy = samples.map(|sample| (sample / peak).powi(2)).sum();
-        2.0_f64.mul_add(level(peak), level(energy)) - level(rate.get::<hertz>())
-    })
-}
+// --- [TIME_WINDOWS]
 
 fn split(decay: &Decay, early: Time) -> Result<[f64; 2], SpectraError> {
     let boundary = sample_offset(decay, early)?;
@@ -249,6 +241,20 @@ fn split(decay: &Decay, early: Time) -> Result<[f64; 2], SpectraError> {
     Ok([prior, late])
 }
 
+fn window_offsets(decay: &Decay, window: Range<Time>) -> Result<[usize; 2], SpectraError> {
+    (window.start <= window.end).ok_or(SpectraError::Split { early: window.start })?;
+    [window.start, window.end].try_map(|time| sample_offset(decay, time).map(|offset| decay.onset.saturating_add(offset.to_int_saturating::<usize>())))
+}
+
+fn sample_offset(decay: &Decay, time: Time) -> Result<f64, SpectraError> {
+    (time.is_finite() && time >= Time::default()).ok_or(SpectraError::Split { early: time })?;
+    Ok((time * *decay.curve.series.rate).get::<ratio>().round())
+}
+
+const fn seconds(value: f64) -> Time { Time { dimension: PhantomData, units: PhantomData, value } }
+
+// --- [LEVELS]
+
 fn regression(levels: impl Iterator<Item = f64>, range: RangeInclusive<f64>) -> Option<(usize, [f64; 2], f64)> {
     let mut levels = levels.enumerate().skip_while(|&(_, level)| level.partial_cmp(&range.start).is_none_or(Ordering::is_gt)).peekable();
     let first = levels.peek()?.0;
@@ -258,6 +264,12 @@ fn regression(levels: impl Iterator<Item = f64>, range: RangeInclusive<f64>) -> 
     (slope < 0.0).then(|| (first, [intercept, slope], moments.pearson().powi(2).mul_add(-1.0, 1.0).max(0.0)))
 }
 
-const fn seconds(value: f64) -> Time { Time { dimension: PhantomData, units: PhantomData, value } }
+fn energy_level<'sample>(samples: impl Iterator<Item = &'sample f64> + Clone, rate: Rate) -> Option<f64> {
+    let peak = samples.clone().map(|sample| sample.abs()).fold(0.0, f64::max);
+    (peak > 0.0).then(|| {
+        let energy = samples.map(|sample| (sample / peak).powi(2)).sum();
+        2.0_f64.mul_add(level(peak), level(energy)) - level(rate.get::<hertz>())
+    })
+}
 
 fn level(quotient: f64) -> f64 { 10.0 * quotient.log10() }

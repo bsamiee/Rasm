@@ -21,6 +21,7 @@ use crate::WorkbooksError;
 pub struct Uncached {
     pub sheet: u32,
     pub cell: (u32, u32),
+
     pub kind: Error,
     pub origin: Option<CellReferenceIndex>,
 }
@@ -32,6 +33,7 @@ pub fn recalculate(book: &mut Workbook, locale: &str, timezone: &str) -> Result<
     writer::xlsx::write_writer(book, &mut bytes)?;
     let workbook = import::load_from_xlsx_bytes(&compatible_styles(bytes)?, book.properties().title(), locale, timezone)?;
     let mut model = Model::from_workbook(workbook, &get_default_language().code).map_err(WorkbooksError::Model)?;
+
     let strings = &model.workbook.shared_strings;
     let spills = model
         .workbook
@@ -61,6 +63,44 @@ pub fn recalculate(book: &mut Workbook, locale: &str, timezone: &str) -> Result<
     Ok(uncached)
 }
 
+fn compatible_styles(bytes: Vec<u8>) -> Result<Vec<u8>, WorkbooksError> {
+    const STYLES: &str = "xl/styles.xml";
+    let mut archive = ZipArchive::new(Cursor::new(bytes))?;
+    let entry = archive.by_name(STYLES)?;
+    let compression = entry.compression();
+    let styles = io::read_to_string(entry).map_err(ZipError::Io)?;
+    let document = Document::parse(&styles)?;
+
+    let node = |tag| document.root_element().children().find(|node| node.has_tag_name(tag));
+    let parts = match (node("cellStyleXfs"), node("cellStyles"), node("cellXfs")) {
+        (Some(_), Some(_), _) | (_, _, None) => None,
+        (formats, names, Some(cells)) => {
+            let range = cells.range();
+            let xml = styles.as_bytes();
+            Some([
+                &xml[..range.start],
+                formats.map_or(br#"<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>"#.as_slice(), |_| b""),
+                &xml[range.clone()],
+                names.map_or(br#"<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>"#.as_slice(), |_| b""),
+                &xml[range.end..],
+            ])
+        }
+    };
+
+    let cursor = archive.into_inner();
+    let xlsx = match parts {
+        Some(parts) => {
+            let mut patched = ZipWriter::new_append(cursor)?;
+            patched.hide_file(STYLES)?;
+            patched.start_file(STYLES, SimpleFileOptions::default().compression_method(compression))?;
+            parts.into_iter().try_for_each(|part| patched.write_all(part).map_err(ZipError::Io))?;
+            patched.finish()?
+        }
+        None => cursor,
+    };
+    Ok(xlsx.into_inner())
+}
+
 fn previous_spills(data: &mut SheetData, strings: &[String]) -> Vec<(i32, i32)> {
     let snapshot = &*data;
     let restored = snapshot
@@ -79,6 +119,7 @@ fn previous_spills(data: &mut SheetData, strings: &[String]) -> Vec<(i32, i32)> 
             _ => None,
         })
         .collect::<Vec<_>>();
+
     let spills = snapshot.cells().filter_map(|(row, column, cell)| matches!(cell.as_ref(), Cell::SpillCell { .. }).then_some((row, column))).chain(restored.iter().map(|&(at, _)| at)).collect();
     restored.into_iter().for_each(|((row, column), cell)| {
         data.set_cell(row, column, cell);
@@ -110,6 +151,7 @@ fn cache<'cell>(worksheet: &mut Worksheet, (row, column): (u32, u32), cell: &'ce
         Cell::CellFormula { .. } | Cell::ArrayFormula { .. } | Cell::SpillCell { .. } => Some(worksheet.cell_value_mut((column, row))),
         _ => None,
     }?;
+
     let outcome = match cell {
         Cell::CellFormula { v: FormulaValue::Error { ei, .. }, .. } | Cell::ArrayFormula { v: FormulaValue::Error { ei, .. }, .. } | Cell::SpillCell { v: SpillValue::Error(ei), .. } => match ei {
             Error::REF => Ok(target.set_formula_result_error(CellErrorType::Ref)),
@@ -129,6 +171,7 @@ fn cache<'cell>(worksheet: &mut Worksheet, (row, column): (u32, u32), cell: &'ce
             Ok(target.set_formula_result_string(value)),
         _ => Ok(target.set_formula_result_blank()),
     };
+
     let error = outcome.err()?;
     target.set_formula_result_blank();
     let origin = match cell {
@@ -136,40 +179,4 @@ fn cache<'cell>(worksheet: &mut Worksheet, (row, column): (u32, u32), cell: &'ce
         _ => None,
     };
     Some((error, origin))
-}
-
-fn compatible_styles(bytes: Vec<u8>) -> Result<Vec<u8>, WorkbooksError> {
-    const STYLES: &str = "xl/styles.xml";
-    let mut archive = ZipArchive::new(Cursor::new(bytes))?;
-    let entry = archive.by_name(STYLES)?;
-    let compression = entry.compression();
-    let styles = io::read_to_string(entry).map_err(ZipError::Io)?;
-    let document = Document::parse(&styles)?;
-    let node = |tag| document.root_element().children().find(|node| node.has_tag_name(tag));
-    let parts = match (node("cellStyleXfs"), node("cellStyles"), node("cellXfs")) {
-        (Some(_), Some(_), _) | (_, _, None) => None,
-        (formats, names, Some(cells)) => {
-            let range = cells.range();
-            let xml = styles.as_bytes();
-            Some([
-                &xml[..range.start],
-                formats.map_or(br#"<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>"#.as_slice(), |_| b""),
-                &xml[range.clone()],
-                names.map_or(br#"<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>"#.as_slice(), |_| b""),
-                &xml[range.end..],
-            ])
-        }
-    };
-    let cursor = archive.into_inner();
-    let xlsx = match parts {
-        Some(parts) => {
-            let mut patched = ZipWriter::new_append(cursor)?;
-            patched.hide_file(STYLES)?;
-            patched.start_file(STYLES, SimpleFileOptions::default().compression_method(compression))?;
-            parts.into_iter().try_for_each(|part| patched.write_all(part).map_err(ZipError::Io))?;
-            patched.finish()?
-        }
-        None => cursor,
-    };
-    Ok(xlsx.into_inner())
 }

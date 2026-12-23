@@ -67,6 +67,7 @@ pub async fn login(directory: &Path, home: &Path, limit: Duration, grace: Durati
                 .map_err(|source| ProgramError { program: format!("user {user}").into(), source })?;
             let mut command = Command::new(&account.shell);
             command.env_clear().current_dir(directory);
+
             #[cfg(target_vendor = "apple")]
             {
                 async fn printed(program: &'static str, arguments: &[&str], deadline: Instant) -> Result<String, ProgramError> {
@@ -90,6 +91,7 @@ pub async fn login(directory: &Path, home: &Path, limit: Duration, grace: Durati
                     Ok::<(), ProgramError>(())
                 })?
             };
+
             command.env("HOME", home).env("SHELL", &account.shell).envs([("USER", &account.name), ("LOGNAME", &account.name)]);
             shell(command, deadline, grace).await
         }}
@@ -100,6 +102,7 @@ pub async fn login(directory: &Path, home: &Path, limit: Duration, grace: Durati
                 unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &raw mut token) }?;
                 let token = unsafe { Owned::new(token) };
                 unsafe { CreateEnvironmentBlock(&raw mut block, Some(*token), false) }?;
+
                 let at = |start: *const u16| unsafe { slice::from_raw_parts(start, PCWSTR(start).len()) };
                 let variables = iter::successors(Some(at(block.cast_const().cast())), |held| (!held.is_empty()).then(|| at(unsafe { held.as_ptr_range().end.add(1) })))
                     .filter_map(|entry| {
@@ -107,6 +110,7 @@ pub async fn login(directory: &Path, home: &Path, limit: Duration, grace: Durati
                         Some((OsString::from_wide(&entry[..separator]), OsString::from_wide(&entry[separator + 1..])))
                     })
                     .collect();
+
                 unsafe { DestroyEnvironmentBlock(block) }?;
                 Ok::<_, io::Error>(variables)
             });
@@ -135,6 +139,7 @@ pub async fn shell(mut command: Command, deadline: Instant, grace: Duration) -> 
         (bytes, marker + 2)
     }
     .map_err(|source| ProgramError { program, source })?;
+
     Ok(captured[start..]
         .split(|&byte| byte == 0)
         .filter_map(|entry| entry.split_once(|&byte| byte == b'='))

@@ -24,6 +24,15 @@ use typst_bundle::BundleOptions;
 use typst_kit::fonts::FontStore;
 use typst_layout::PagedDocument;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const MAIN: &str = "report.typ";
+const ORIGINAL: u32 = 1;
+const PAGES: [u32; 2] = [4, 400];
+const RECORD: &str = "record";
+const REVISED: u32 = 2;
+const SECTION: &str = "section-record";
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
@@ -33,29 +42,18 @@ enum Warmth {
     Incremental,
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const PAGES: [u32; 2] = [4, 400];
-const MAIN: &str = "report.typ";
-const ORIGINAL: u32 = 1;
-const REVISED: u32 = 2;
-const SECTION: &str = "section-record";
-const RECORD: &str = "record";
-
-// --- [MODELS] --------------------------------------------------------------------------
+struct Session {
+    files: HashMap<FileId, Bytes>,
+    revision: Option<(FileId, Bytes)>,
+    pages: u32,
+    fonts: Arc<FontStore>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Sheet {
     number: u32,
     title: String,
     marks: Vec<String>,
-}
-
-struct Session {
-    files: HashMap<FileId, Bytes>,
-    revision: Option<(FileId, Bytes)>,
-    pages: u32,
-    fonts: Arc<FontStore>,
 }
 
 struct Ledger {
@@ -80,11 +78,19 @@ struct Chart {
     fonts: Arc<FontStore>,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn project(fonts: Arc<FontStore>, files: HashMap<FileId, Bytes>) -> Project {
+    Project::from_library(Library::default(), fonts, Files { overlay: files, ..Files::default() }, file_id(MAIN), must("2026-06-15T12:00:00Z[UTC]".parse()))
+}
+
+fn font_store() -> Arc<FontStore> {
+    let mut store = FontStore::new();
+    store.extend(typst_kit::fonts::embedded());
+    Arc::new(store)
+}
 
 fn file_id(path: &str) -> FileId { RootedPath::new(VirtualRoot::Project, must(VirtualPath::new(path))).intern() }
-
-fn section_id(page: u32) -> FileId { file_id(&format!("section-{page}.typ")) }
 
 fn paginated(preamble: &str, sections: Vec<(FileId, Bytes)>) -> HashMap<FileId, Bytes> {
     let includes = sections.iter().format_with("#pagebreak()\n", |(id, _), write| write(&format_args!("#include \"{}\"\n", id.vpath().get_without_slash())));
@@ -97,15 +103,7 @@ fn report(pages: u32) -> HashMap<FileId, Bytes> {
     paginated("#set page(width: 612pt, height: 792pt, margin: 36pt)\n#set text(font: \"Libertinus Serif\", size: 10pt)\n", sections)
 }
 
-fn font_store() -> Arc<FontStore> {
-    let mut store = FontStore::new();
-    store.extend(typst_kit::fonts::embedded());
-    Arc::new(store)
-}
-
-fn project(fonts: Arc<FontStore>, files: HashMap<FileId, Bytes>) -> Project {
-    Project::from_library(Library::default(), fonts, Files { overlay: files, ..Files::default() }, file_id(MAIN), must("2026-06-15T12:00:00Z[UTC]".parse()))
-}
+fn section_id(page: u32) -> FileId { file_id(&format!("section-{page}.typ")) }
 
 fn section(page: u32, revision: u32) -> String {
     let schedule = (1..=18_u32)
@@ -130,7 +128,7 @@ fn section(page: u32, revision: u32) -> String {
     )
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::per_call(

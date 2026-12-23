@@ -20,6 +20,8 @@ use validated::Validated;
 use crate::curves::NOISE;
 use crate::{CadError, Operation, Refusal, Subject, Unit, curves, text};
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, Clone, Copy)]
 pub struct Authoring {
     pub tolerance: StrictlyPositiveFinite,
@@ -86,6 +88,8 @@ impl Authoring {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 #[stacksafe::stacksafe]
 fn write_element(
     document: &mut CadDocument,
@@ -103,8 +107,10 @@ fn write_element(
             Element::Clip { elements, .. } => elements.iter().any(masked),
         }
     }
+
     let refusing = |reason| NEVec::new(CadError::Refused { subject: subject.clone(), reason });
     let misshapen = |source| NEVec::new(CadError::Geometry { subject: subject.clone(), source });
+
     let dxf_color = |color: &rasm_drawing::Color, opacity: NormalizedF64| match color {
         rasm_drawing::Color::Srgb(srgb) => {
             let Rgba8 { r, g, b, .. } = srgb.to_rgba8();
@@ -120,6 +126,7 @@ fn write_element(
             .min_by(|(_, left), (_, right)| left.total_cmp(right))
             .map_or(LineWeight::Default, |(weight, _)| weight)
     };
+
     let placed = |region: &Region| Placement::try_new(frame).and_then(|placement| region.transform(placement)).map_err(misshapen);
     let emit = |target: &mut CadDocument, mut entity: EntityType, (color, transparency): (Color, Transparency), line_weight: LineWeight, linetype: Option<&(String, Handle)>| {
         let common = entity.common_mut();
@@ -147,6 +154,7 @@ fn write_element(
         });
         emit(target, entity, colored, LineWeight::ByLayer, None)
     };
+
     match element {
         Element::Stroke { path, pen, linetype } => {
             let colored = dxf_color(&pen.color, pen.opacity)?;

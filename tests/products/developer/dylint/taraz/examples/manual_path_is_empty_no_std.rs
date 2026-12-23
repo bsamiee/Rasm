@@ -22,7 +22,7 @@ fn trim(recent: &mut VecDeque<u8>) {
 
 fn values(count: usize) -> Vec<usize> { (0..count).map(|index| index.strict_mul(2)).collect() }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 pub fn main() {
     let mut recent = VecDeque::from([1, 2, 3]);

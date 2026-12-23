@@ -26,7 +26,9 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use tokio::time;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [CONFIGURATION]
 
 #[derive(Debug, Clone, Copy, Default, ValueEnum)]
 enum Speaks {
@@ -44,35 +46,6 @@ pub(super) struct Arguments {
     speaks: Speaks,
     #[arg(long, value_name = "DURATION", default_value = "0s", value_parser = |text: &str| SpanParser::new().parse_unsigned_duration(text), help = "Time to run after stdin closes")]
     linger: Duration,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-struct Echo {
-    text: String,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-struct Slow {
-    millis: u64,
-    steps: u32,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-struct Ask {
-    question: String,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-struct Answer {
-    answer: String,
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-#[derive(Debug, Clone)]
-struct Fixture {
-    tools: ToolRouter<Self>,
-    speaks: Speaks,
 }
 
 impl Arguments {
@@ -94,6 +67,37 @@ impl Arguments {
             }
         }
     }
+}
+
+// --- [MESSAGES]
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct Ask {
+    question: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct Answer {
+    answer: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct Echo {
+    text: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct Slow {
+    millis: u64,
+    steps: u32,
+}
+
+// --- [SERVER]
+
+#[derive(Debug, Clone)]
+struct Fixture {
+    tools: ToolRouter<Self>,
+    speaks: Speaks,
 }
 
 #[tool_router]

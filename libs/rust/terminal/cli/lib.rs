@@ -5,7 +5,7 @@
 #![cfg_attr(all(feature = "process", unix), feature(exit_status_error))]
 #![cfg_attr(feature = "tui", feature(current_thread_id, lock_value_accessors, nonpoison_mutex, panic_update_hook, sync_nonpoison))]
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
 
 #[cfg(feature = "command")]
 pub mod command;

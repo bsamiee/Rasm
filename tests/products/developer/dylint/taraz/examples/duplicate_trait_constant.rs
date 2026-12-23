@@ -2,91 +2,16 @@
 
 use core::hint::black_box;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-trait Arity {
-    const ARITY: usize; //~ duplicate_trait_constant
-}
-
-trait Width {
-    const WIDTH: u32;
-}
-
-trait Depth {
-    const DEPTH: u8 = 1; //~ duplicate_trait_constant
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const RETRIES: u32 = 3;
-const WORKERS: u32 = 3;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug)]
-struct Add;
-
-#[derive(Debug)]
-struct Sub;
-
-#[derive(Debug)]
-struct Narrow;
-
-#[derive(Debug)]
-struct Wide;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-impl Arity for Add {
-    const ARITY: usize = 2;
-}
-
-impl Arity for Sub {
-    const ARITY: usize = 2;
-}
-
-impl Width for Narrow {
-    const WIDTH: u32 = 8;
-}
-
-impl Width for Wide {
-    const WIDTH: u32 = 16;
-}
-
-impl Depth for Narrow {
-    const DEPTH: u8 = 4;
-}
-
-impl Depth for Wide {
-    const DEPTH: u8 = 4;
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-fn main() {
-    black_box(&(
-        [Add::ARITY, Sub::ARITY],
-        [Narrow::WIDTH, Wide::WIDTH, RETRIES, WORKERS],
-        [Narrow::DEPTH, Wide::DEPTH],
-        associated_types::values(),
-        generic_types::values(),
-        private_paths::values(),
-        self_dependency::values(),
-        generic_dependency::values(),
-        (declaration_references::values(), lifetime_relationships::values()),
-    ));
-}
+// --- [MODULES] -------------------------------------------------------------------------
 
 mod associated_types {
 
-    // --- [TYPES]
+    // --- [TYPES] -----------------------------------------------------------------------
 
     trait Meta {
         type Value;
         const VALUE: Self::Value;
     }
-
-    // --- [OPERATIONS]
 
     impl Meta for super::Narrow {
         type Value = u8;
@@ -98,18 +23,18 @@ mod associated_types {
         const VALUE: Self::Value = 1;
     }
 
+    // --- [OPERATIONS] ------------------------------------------------------------------
+
     pub(super) fn values() -> (u8, u16) { (<super::Narrow as Meta>::VALUE, <super::Wide as Meta>::VALUE) }
 }
 
 mod generic_types {
 
-    // --- [TYPES]
+    // --- [TYPES] -----------------------------------------------------------------------
 
     trait Meta<T> {
         const VALUE: T;
     }
-
-    // --- [OPERATIONS]
 
     impl Meta<u8> for super::Narrow {
         const VALUE: u8 = 1;
@@ -119,30 +44,22 @@ mod generic_types {
         const VALUE: u16 = 1;
     }
 
+    // --- [OPERATIONS] ------------------------------------------------------------------
+
     pub(super) fn values() -> (u8, u16) { (<super::Narrow as Meta<u8>>::VALUE, <super::Wide as Meta<u16>>::VALUE) }
 }
 
 mod private_paths {
 
-    // --- [TYPES]
-
-    trait Meta {
-        const VALUE: u32; //~ duplicate_trait_constant
-    }
-
-    // --- [OPERATIONS]
-
-    pub(super) fn values() -> [u32; 2] { [<super::Narrow as Meta>::VALUE, <super::Wide as Meta>::VALUE] }
-
-    // --- [COMPOSITION]
+    // --- [MODULES] ---------------------------------------------------------------------
 
     mod first {
 
-        // --- [CONSTANTS]
+        // --- [VALUES] ------------------------------------------------------------------
 
         const LIMIT: u32 = 5;
 
-        // --- [OPERATIONS]
+        // --- [TYPES] -------------------------------------------------------------------
 
         impl super::Meta for super::super::Narrow {
             const VALUE: u32 = LIMIT;
@@ -151,21 +68,31 @@ mod private_paths {
 
     mod last {
 
-        // --- [CONSTANTS]
+        // --- [VALUES] ------------------------------------------------------------------
 
         const LIMIT: u32 = 5;
 
-        // --- [OPERATIONS]
+        // --- [TYPES] -------------------------------------------------------------------
 
         impl super::Meta for super::super::Wide {
             const VALUE: u32 = LIMIT;
         }
     }
+
+    // --- [TYPES] -----------------------------------------------------------------------
+
+    trait Meta {
+        const VALUE: u32; //~ duplicate_trait_constant
+    }
+
+    // --- [OPERATIONS] ------------------------------------------------------------------
+
+    pub(super) fn values() -> [u32; 2] { [<super::Narrow as Meta>::VALUE, <super::Wide as Meta>::VALUE] }
 }
 
 mod self_dependency {
 
-    // --- [TYPES]
+    // --- [TYPES] -----------------------------------------------------------------------
 
     trait Here {
         const VALUE: &'static str;
@@ -174,8 +101,6 @@ mod self_dependency {
     trait Other {
         const NAME: &'static str; //~ duplicate_trait_constant
     }
-
-    // --- [OPERATIONS]
 
     impl Other for super::Narrow {
         const NAME: &'static str = "shared";
@@ -193,13 +118,15 @@ mod self_dependency {
         const VALUE: &'static str = <Self as Other>::NAME;
     }
 
+    // --- [OPERATIONS] ------------------------------------------------------------------
+
     pub(super) fn values() -> [&'static str; 2] { [<super::Narrow as Here>::VALUE, <super::Wide as Here>::VALUE] }
 }
 
 mod generic_dependency {
     use core::marker::PhantomData;
 
-    // --- [TYPES]
+    // --- [TYPES] -----------------------------------------------------------------------
 
     trait Named {
         const NAME: &'static str;
@@ -209,15 +136,15 @@ mod generic_dependency {
         const VALUE: &'static str;
     }
 
-    // --- [MODELS]
-
     #[derive(Debug)]
     struct Wrapper<T>(PhantomData<T>);
 
+    impl<T: Named> Here for Wrapper<T> {
+        const VALUE: &'static str = T::NAME;
+    }
+
     #[derive(Debug)]
     struct Other<T>(PhantomData<T>);
-
-    // --- [OPERATIONS]
 
     impl Named for u8 {
         const NAME: &'static str = "byte";
@@ -227,20 +154,18 @@ mod generic_dependency {
         const NAME: &'static str = "word";
     }
 
-    impl<T: Named> Here for Wrapper<T> {
-        const VALUE: &'static str = T::NAME;
-    }
-
     impl<T: Named> Here for Other<T> {
         const VALUE: &'static str = T::NAME;
     }
+
+    // --- [OPERATIONS] ------------------------------------------------------------------
 
     pub(super) fn values() -> [&'static str; 2] { [<Wrapper<u8> as Here>::VALUE, <Other<u16> as Here>::VALUE] }
 }
 
 mod declaration_references {
 
-    // --- [TYPES]
+    // --- [TYPES] -----------------------------------------------------------------------
 
     trait Own {
         const NAME: &'static str;
@@ -266,8 +191,6 @@ mod declaration_references {
     trait Generic<T: Named> {
         const VALUE: &'static str; //~ duplicate_trait_constant
     }
-
-    // --- [OPERATIONS]
 
     impl Own for super::Narrow {
         const NAME: &'static str = "narrow";
@@ -327,6 +250,8 @@ mod declaration_references {
         const VALUE: &'static str = T::NAME;
     }
 
+    // --- [OPERATIONS] ------------------------------------------------------------------
+
     pub(super) fn values() -> [&'static str; 8] {
         [
             <super::Narrow as Own>::VALUE,
@@ -343,7 +268,7 @@ mod declaration_references {
 
 mod lifetime_relationships {
 
-    // --- [TYPES]
+    // --- [TYPES] -----------------------------------------------------------------------
 
     trait Source<'a> {
         const NAME: &'a str;
@@ -364,8 +289,6 @@ mod lifetime_relationships {
     trait Shortened<'a>: StaticSource {
         const VALUE: &'a str; //~ duplicate_trait_constant
     }
-
-    // --- [OPERATIONS]
 
     impl<'a> Source<'a> for super::Narrow {
         const NAME: &'a str = "narrow";
@@ -407,6 +330,8 @@ mod lifetime_relationships {
         const VALUE: &'a str = <Self as StaticSource>::NAME;
     }
 
+    // --- [OPERATIONS] ------------------------------------------------------------------
+
     pub(super) fn values() -> [&'static str; 6] {
         [
             <super::Narrow as Destination<'static, 'static>>::VALUE,
@@ -417,4 +342,75 @@ mod lifetime_relationships {
             <super::Wide as Shortened<'static>>::VALUE,
         ]
     }
+}
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const RETRIES: u32 = 3;
+const WORKERS: u32 = 3;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+trait Arity {
+    const ARITY: usize; //~ duplicate_trait_constant
+}
+
+trait Width {
+    const WIDTH: u32;
+}
+
+trait Depth {
+    const DEPTH: u8 = 1; //~ duplicate_trait_constant
+}
+
+#[derive(Debug)]
+struct Add;
+
+impl Arity for Add {
+    const ARITY: usize = 2;
+}
+
+#[derive(Debug)]
+struct Sub;
+
+impl Arity for Sub {
+    const ARITY: usize = 2;
+}
+
+#[derive(Debug)]
+struct Narrow;
+
+impl Width for Narrow {
+    const WIDTH: u32 = 8;
+}
+
+impl Depth for Narrow {
+    const DEPTH: u8 = 4;
+}
+
+#[derive(Debug)]
+struct Wide;
+
+impl Width for Wide {
+    const WIDTH: u32 = 16;
+}
+
+impl Depth for Wide {
+    const DEPTH: u8 = 4;
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+fn main() {
+    black_box(&(
+        [Add::ARITY, Sub::ARITY],
+        [Narrow::WIDTH, Wide::WIDTH, RETRIES, WORKERS],
+        [Narrow::DEPTH, Wide::DEPTH],
+        associated_types::values(),
+        generic_types::values(),
+        private_paths::values(),
+        self_dependency::values(),
+        generic_dependency::values(),
+        (declaration_references::values(), lifetime_relationships::values()),
+    ));
 }

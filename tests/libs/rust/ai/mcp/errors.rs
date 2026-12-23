@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use crate::protocol::completed_text;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
 pub(super) enum Failure {
@@ -46,7 +46,7 @@ pub(super) enum Failure {
     Missing(#[error(not(source))] &'static Location<'static>),
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::resource_not_found(McpError::ResourceNotFound { uri: "app://x".into() }, ErrorCode::RESOURCE_NOT_FOUND, json!({"_tag":"ResourceNotFound","uri":"app://x","next":{"method":"resources/list"}}))]

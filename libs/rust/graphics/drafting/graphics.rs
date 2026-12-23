@@ -15,7 +15,7 @@ use validated::Validated;
 
 use crate::errors::{DraftingError, Feature, validated};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Graphics {
@@ -58,18 +58,19 @@ pub(crate) fn joined(
     iter::once(elements.into_iter().collect::<Validated<Vec<_>, _>>().map(|elements| Graphics { elements, .. })).chain(graphics.into_iter().map(validated)).collect::<Validated<Graphics, _>>().ok()
 }
 
-pub(crate) fn stroked(shape: BezPath, pen: &Pen, linetype: Option<Linetype>) -> Result<Element, DraftingError> {
-    Path::try_new(shape).map(|path| Element::Stroke { path, pen: pen.clone(), linetype }).map_err(|error| LineworkError::from(error).into())
+pub(crate) fn colored(color: AlphaColor<Srgb>) -> Result<(Color, NormalizedF64), DraftingError> {
+    let (opaque, alpha) = color.split();
+    NormalizedF64::new(f64::from(alpha)).map(|opacity| (Color::Srgb(opaque), opacity)).ok_or(DraftingError::Unsupported(Feature::Opacity))
 }
 
 pub(crate) fn filled(shape: impl Shape, fill_rule: FillRule, color: Color, opacity: NormalizedF64, tolerance: StrictlyPositiveFinite) -> Result<Element, DraftingError> {
     Region::new(shape, fill_rule, tolerance).map(|region| Element::Fill { region, color, opacity }).map_err(DraftingError::from)
 }
 
-pub(crate) fn colored(color: AlphaColor<Srgb>) -> Result<(Color, NormalizedF64), DraftingError> {
-    let (opaque, alpha) = color.split();
-    NormalizedF64::new(f64::from(alpha)).map(|opacity| (Color::Srgb(opaque), opacity)).ok_or(DraftingError::Unsupported(Feature::Opacity))
+pub(crate) fn stroked(shape: BezPath, pen: &Pen, linetype: Option<Linetype>) -> Result<Element, DraftingError> {
+    Path::try_new(shape).map(|path| Element::Stroke { path, pen: pen.clone(), linetype }).map_err(|error| LineworkError::from(error).into())
 }
+
 pub(crate) fn transformed(graphics: Graphics, affine: Affine) -> Result<Graphics, NEVec<DraftingError>> {
     match affine {
         affine if affine == Affine::IDENTITY => Ok(graphics),
@@ -82,9 +83,9 @@ pub(crate) fn transformed(graphics: Graphics, affine: Affine) -> Result<Graphics
     }
 }
 
-pub(crate) fn directed(affine: Affine, direction: Vec2) -> Vec2 { (affine.with_translation(Vec2::ZERO) * direction.to_point()).to_vec2() }
-
 pub(crate) fn located(placement: Placement, at: Point, angle: Angle) -> (Point, Vec2) { (*placement * at, directed(*placement, Vec2::from_angle(angle.get::<radian>()))) }
+
+pub(crate) fn directed(affine: Affine, direction: Vec2) -> Vec2 { (affine.with_translation(Vec2::ZERO) * direction.to_point()).to_vec2() }
 
 pub(crate) fn oriented(origin: Point, direction: Vec2) -> Affine { Affine::rotate(direction.atan2()).then_translate(origin.to_vec2()) }
 

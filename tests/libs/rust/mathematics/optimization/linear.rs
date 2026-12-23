@@ -11,9 +11,44 @@ use rstest::rstest;
 
 use crate::errors::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn transport_costs() -> Matrix3x2<f64> { Matrix3x2::new(1.0, 7.0, 4.0, 5.0, 8.0, 2.0) }
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [TRANSPORTATION]
+
+#[rstest]
+#[case::continuous(Integrality::Continuous)]
+#[case::binary(Integrality::Binary)]
+fn totally_unimodular_transport_matches_exhaustive_assignments(#[case] integrality: Integrality) -> Result<(), Failure> {
+    let transport_costs = transport_costs();
+    let demands = Matrix3x2::repeat(1.0);
+    let capacities = vector![1_u8, 2];
+    let (items, sites) = transport_costs.shape();
+
+    let (oracle, cost) = iproduct!(0..sites, 0..sites, 0..sites)
+        .map(<[usize; 3]>::from)
+        .filter(|assignment| capacities.iter().enumerate().all(|(site, &capacity)| assignment.iter().filter(|&&assigned| assigned == site).count() <= usize::from(capacity)))
+        .map(|assignment| {
+            let objective = assignment.iter().enumerate().map(|(item, &site)| transport_costs[(item, site)]).sum::<f64>();
+            (assignment, objective)
+        })
+        .min_by(|(_, left), (_, right)| left.total_cmp(right))
+        .ok_or(Location::caller())?;
+    let shares = DMatrix::from_fn(items, sites, |item, site| f64::from(oracle[item] == site));
+
+    let capacities = capacities.map(f64::from);
+    let resource = Resource { demands: demands.as_view(), capacities: capacities.as_view() };
+    let result = allocation(transport_costs.as_view(), &[resource], Coverage::try_new((1.0..=1.0).into())?, integrality, highs, |_, _| Default::default(), Ok)?;
+    assert_matches!(result.status, SolutionStatus::Optimal);
+    assert_eq!(result.shares.shape(), shares.shape());
+    assert_abs_diff_eq!(result.shares.as_slice(), shares.as_slice(), epsilon = 1.0e-9);
+    assert_abs_diff_eq!(result.objective, cost, epsilon = 1.0e-9);
+    assert_eq!(result.duals.is_some(), integrality == Integrality::Continuous);
+    Ok(())
+}
 
 #[test]
 fn transportation_lp_has_primal_and_dual_optimum() -> Result<(), Failure> {
@@ -37,32 +72,13 @@ fn transportation_lp_has_primal_and_dual_optimum() -> Result<(), Failure> {
     Ok(())
 }
 
-#[rstest]
-#[case::continuous(Integrality::Continuous)]
-#[case::binary(Integrality::Binary)]
-fn totally_unimodular_transport_matches_exhaustive_assignments(#[case] integrality: Integrality) -> Result<(), Failure> {
-    let transport_costs = transport_costs();
-    let demands = Matrix3x2::repeat(1.0);
-    let capacities = vector![1_u8, 2];
-    let (items, sites) = transport_costs.shape();
-    let (oracle, cost) = iproduct!(0..sites, 0..sites, 0..sites)
-        .map(<[usize; 3]>::from)
-        .filter(|assignment| capacities.iter().enumerate().all(|(site, &capacity)| assignment.iter().filter(|&&assigned| assigned == site).count() <= usize::from(capacity)))
-        .map(|assignment| {
-            let objective = assignment.iter().enumerate().map(|(item, &site)| transport_costs[(item, site)]).sum::<f64>();
-            (assignment, objective)
-        })
-        .min_by(|(_, left), (_, right)| left.total_cmp(right))
-        .ok_or(Location::caller())?;
-    let shares = DMatrix::from_fn(items, sites, |item, site| f64::from(oracle[item] == site));
-    let capacities = capacities.map(f64::from);
-    let resource = Resource { demands: demands.as_view(), capacities: capacities.as_view() };
-    let result = allocation(transport_costs.as_view(), &[resource], Coverage::try_new((1.0..=1.0).into())?, integrality, highs, |_, _| Default::default(), Ok)?;
-    assert_matches!(result.status, SolutionStatus::Optimal);
-    assert_eq!(result.shares.shape(), shares.shape());
-    assert_abs_diff_eq!(result.shares.as_slice(), shares.as_slice(), epsilon = 1.0e-9);
-    assert_abs_diff_eq!(result.objective, cost, epsilon = 1.0e-9);
-    assert_eq!(result.duals.is_some(), integrality == Integrality::Continuous);
+// --- [COVERAGE]
+
+#[test]
+fn coverage_requires_an_allowed_share_for_each_item() -> Result<(), Failure> {
+    let costs = matrix![1.0, f64::NAN; f64::NAN, f64::INFINITY];
+    let outcome = allocation(costs.as_view(), &[], Coverage::try_new((1.0..=1.0).into())?, Integrality::Binary, highs, |_, _| Default::default(), Ok);
+    assert_matches!(outcome, Err(errors) if matches!(errors.first(), OptimizeError::Item { item: 1 }));
     Ok(())
 }
 
@@ -84,10 +100,12 @@ fn forbidden_cell_cannot_be_used_even_when_cheap(#[case] cost: f64, #[case] dema
 }
 
 #[test]
-fn coverage_requires_an_allowed_share_for_each_item() -> Result<(), Failure> {
-    let costs = matrix![1.0, f64::NAN; f64::NAN, f64::INFINITY];
-    let outcome = allocation(costs.as_view(), &[], Coverage::try_new((1.0..=1.0).into())?, Integrality::Binary, highs, |_, _| Default::default(), Ok);
-    assert_matches!(outcome, Err(errors) if matches!(errors.first(), OptimizeError::Item { item: 1 }));
+fn infinite_upper_coverage_permits_every_profitable_share() -> Result<(), Failure> {
+    let costs = matrix![-2.0, -1.0];
+    let solved = allocation(costs.as_view(), &[], Coverage::try_new((0.0..=f64::INFINITY).into())?, Integrality::Continuous, highs, |_, _| Default::default(), Ok)?;
+    assert_eq!(solved.shares.shape(), costs.shape());
+    assert_abs_diff_eq!(solved.shares.as_slice(), [1.0, 1.0].as_slice(), epsilon = 1.0e-9);
+    assert_abs_diff_eq!(solved.objective, -3.0, epsilon = 1.0e-9);
     Ok(())
 }
 
@@ -101,15 +119,7 @@ fn zero_required_coverage_can_omit_forbidden_items() -> Result<(), Failure> {
     Ok(())
 }
 
-#[test]
-fn infinite_upper_coverage_permits_every_profitable_share() -> Result<(), Failure> {
-    let costs = matrix![-2.0, -1.0];
-    let solved = allocation(costs.as_view(), &[], Coverage::try_new((0.0..=f64::INFINITY).into())?, Integrality::Continuous, highs, |_, _| Default::default(), Ok)?;
-    assert_eq!(solved.shares.shape(), costs.shape());
-    assert_abs_diff_eq!(solved.shares.as_slice(), [1.0, 1.0].as_slice(), epsilon = 1.0e-9);
-    assert_abs_diff_eq!(solved.objective, -3.0, epsilon = 1.0e-9);
-    Ok(())
-}
+// --- [CONSTRAINTS]
 
 #[test]
 fn model_can_add_variables_and_binding_constraints() -> Result<(), Failure> {

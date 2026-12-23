@@ -30,8 +30,6 @@ pub enum Stage {
     Server,
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
 #[derive(Debug, thiserror::Error)]
 pub enum ServeError {
     #[error("cannot resolve {authority}")]
@@ -114,6 +112,7 @@ pub async fn serve(
             .collect::<stream::FuturesUnordered<_>>()
             .try_collect::<()>()
     );
+
     let mut requests = pin!(requests.fuse());
     let (requested, finishing) = {
         let trigger = pin!(async {
@@ -127,6 +126,7 @@ pub async fn serve(
             Either::Right((requested, running)) => (requested, Either::Right(running)),
         }
     };
+
     accepting.cancel();
     tracing::info!(requested, "shutting down");
     let outcome = {
@@ -138,6 +138,7 @@ pub async fn serve(
             () = time::sleep(grace) => Err(Some(grace)),
         }
     };
+
     outcome.unwrap_or_else(|deadline| {
         let stage = close.map_or(Stage::Server, |_| Stage::Drain);
         Err(deadline.map_or(ServeError::Interrupted { stage }, |elapsed| ServeError::Expired { stage, grace: elapsed }))

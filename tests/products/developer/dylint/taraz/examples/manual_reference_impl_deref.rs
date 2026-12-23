@@ -2,7 +2,27 @@ use core::hint::black_box;
 use core::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Columns {
+    names: Vec<String>,
+    offset: usize,
+}
+
+impl Deref for Columns {
+    type Target = [String];
+
+    fn deref(&self) -> &Self::Target { &self.names[self.offset..] }
+}
+
+#[derive(Debug, Default)]
+pub struct Exported(Vec<u8>);
+
+impl Deref for Exported {
+    type Target = Vec<u8>;
+
+    fn deref(&self) -> &Self::Target { &self.0 }
+}
 
 #[derive(Debug, Default)]
 struct Names(Vec<String>);
@@ -19,6 +39,10 @@ impl DerefMut for Names {
 
 #[derive(Debug, Default, derive_more::Deref)]
 struct Scores(Vec<u32>);
+
+#[derive(derive_more::Deref)]
+#[deref(forward)]
+struct Selected(Columns);
 
 #[derive(Debug)]
 struct Shared(Arc<str>);
@@ -42,30 +66,6 @@ impl Drop for Tracked {
     fn drop(&mut self) { self.0.clear(); }
 }
 
-#[derive(Debug, Default)]
-pub struct Exported(Vec<u8>);
-
-impl Deref for Exported {
-    type Target = Vec<u8>;
-
-    fn deref(&self) -> &Self::Target { &self.0 }
-}
-
-struct Columns {
-    names: Vec<String>,
-    offset: usize,
-}
-
-impl Deref for Columns {
-    type Target = [String];
-
-    fn deref(&self) -> &Self::Target { &self.names[self.offset..] }
-}
-
-#[derive(derive_more::Deref)]
-#[deref(forward)]
-struct Selected(Columns);
-
 #[derive(Debug)]
 struct Qualified(String);
 
@@ -74,7 +74,7 @@ impl AsRef<str> for Qualified {
     fn as_ref(&self) -> &str { AsRef::as_ref(&self.0) }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let mut names = Names::default();

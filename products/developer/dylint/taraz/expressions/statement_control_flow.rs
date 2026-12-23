@@ -18,7 +18,7 @@ use crate::origins::expanded_externally;
 use crate::report::emit;
 use crate::types::{called_once, fn_once_outputs};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
 enum Statement {
@@ -43,6 +43,7 @@ impl Statement {
             (Self::Mapped, ExprKind::MethodCall(_, receiver, ..)) => receiver,
             (Self::Loop(_) | Self::Conditional | Self::Inert | Self::Mapped | Self::Exit | Self::Refusal | Self::Assignment(_), _) => expr,
         };
+
         authored.filter(|&span| !expanded_externally(cx, span) && (expr.span.from_expansion() || !is_from_proc_macro(cx, written))).into_iter().for_each(|span| {
             let (message, help) = match self {
                 Self::Loop(source) => {
@@ -68,10 +69,6 @@ impl Statement {
         });
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-lint!(STATEMENT_CONTROL_FLOW: "loops, `if` without `else`, empty match arms, `map` for effects, early `return`, `Err(..)?` and local reassignment");
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -127,6 +124,8 @@ fn prunes<'tcx>(cx: &LateContext<'tcx>, closure: &'tcx Expr<'tcx>, body: &'tcx E
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+lint!(STATEMENT_CONTROL_FLOW: "loops, `if` without `else`, empty match arms, `map` for effects, early `return`, `Err(..)?` and local reassignment");
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {

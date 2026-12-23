@@ -46,8 +46,6 @@ impl Sample for (f64, Vector3<f64>) {
     }
 }
 
-// --- [EVALUATION] ----------------------------------------------------------------------
-
 #[derive(Default)]
 struct Worker<S: Sample> {
     evaluator: S::Eval,
@@ -83,6 +81,7 @@ pub(super) struct Sampler<'scope, 'caller, S: Sample> {
     shape: &'scope Shape,
     vars: &'scope ShapeVars<f32>,
     evaluation: &'scope Evaluation<'caller>,
+
     slots: OnceCell<([Option<usize>; 3], Vec<<S::Eval as BulkEvaluator>::Data>)>,
     workers: Vec<Worker<S>>,
     samples: Vec<S>,
@@ -109,6 +108,7 @@ impl<'scope, 'caller, S: Sample> Sampler<'scope, 'caller, S> {
             })?;
             Ok::<_, MissingVar>(([Var::X, Var::Y, Var::Z].map(|axis| layout.get(&axis)), parameters))
         };
+
         match points {
             [] => Ok(&self.samples),
             points => {

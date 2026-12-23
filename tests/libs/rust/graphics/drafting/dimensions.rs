@@ -29,6 +29,10 @@ fn extension_lines(elements: &[Element]) -> Result<[Line; 2], Failure> {
     elements.first_chunk().ok_or(location)?.each_ref().try_map(|element| stroke_path(element).and_then(first_line).ok_or(Failure::Missing(location)))
 }
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [LINEAR]
+
 #[rstest]
 #[case::chain(Arrangement::Chain, &["20.0", "30.0"])]
 #[case::parallel(Arrangement::Parallel { spacing: as_const!(PositiveFinite, 6.0) }, &["20.0", "50.0"])]
@@ -38,6 +42,54 @@ fn linear_arrangements_draw_every_span_with_formatted_values(#[case] arrangement
     let dim = Dimension { measure: Measure::Linear { origin: Point::ORIGIN, ends: nev![Point::new(20.0, 0.0), Point::new(50.0, 0.0)], offset: 10.0, arrangement, .. }, .. };
     let drawn = drafting.draw([Annotation::Dimension(dim)])?;
     assert_eq!(glyph_texts(&drawn.graphics[0].elements).collect::<Vec<_>>(), expected, "{arrangement:?}");
+    Ok(())
+}
+
+#[test]
+fn linear_dimension_applies_independent_alternate_unit_precision() -> Result<(), Failure> {
+    let drafting = Drafting::new()?;
+    let alternate = rasm_drafting::notation::Linear::Decimal {
+        unit: rasm_drafting::notation::Unit::<Length>::new::<uom::si::length::meter>(),
+        decimal: rasm_drafting::notation::Decimal { increment: rasm_drafting::notation::Increment::try_new(rust_decimal::Decimal::new(1, 3))?, .. },
+        ..
+    };
+    let dimension_style = rasm_drafting::dimensions::Style { alternate: Some(alternate), ..drafting.style.dimension };
+    let mut drafting = Drafting { style: rasm_drafting::Style { dimension: dimension_style, ..drafting.style }, ..drafting };
+    let dimension = Dimension { measure: Measure::Linear { origin: Point::ORIGIN, ends: nev![Point::new(30.0, 0.0)], offset: 8.0, .. }, .. };
+    let drawing = drafting.draw([Annotation::Dimension(dimension)])?;
+    assert_eq!(glyph_texts(&drawing.graphics[0].elements).join(""), "30.0 [0.030]");
+    Ok(())
+}
+
+#[rstest]
+#[case::deviations(
+    Tolerancing::Deviations([Length::new::<millimeter>(0.3), Length::new::<millimeter>(-0.2)]),
+    &["30.0", "+0.3", "-0.2"]
+)]
+#[case::limits(
+    Tolerancing::Limits([Length::new::<millimeter>(-0.2), Length::new::<millimeter>(0.3)]),
+    &["30.3", "29.8"]
+)]
+fn dimension_tolerance_stacks_order_upper_before_lower(#[case] tolerancing: Tolerancing<Length>, #[case] want: &[&str]) -> Result<(), Failure> {
+    let mut drafting = Drafting::new()?;
+    let dimension = Dimension { measure: Measure::Linear { origin: Point::ORIGIN, ends: nev![Point::new(30.0, 0.0)], offset: 8.0, tolerancing: Some(tolerancing), .. }, .. };
+    let drawing = drafting.draw([Annotation::Dimension(dimension)])?;
+    let runs = drawing.graphics[0].elements.iter().filter_map(glyph_run).collect::<Vec<_>>();
+    let actual = runs
+        .iter()
+        .map(|run| {
+            run.glyphs
+                .iter()
+                .map(|glyph| (glyph.cluster.start, glyph.cluster.end))
+                .reduce(|(start, end), (next_start, next_end)| (start.min(next_start), end.max(next_end)))
+                .and_then(|(start, end)| run.text.get(start..end))
+                .map(|text| text.trim_matches('\n'))
+                .ok_or(Location::caller())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(actual, want);
+    let [upper, lower] = runs.last_chunk().ok_or(Location::caller())?;
+    assert!(upper.placement.as_coeffs()[5] < lower.placement.as_coeffs()[5], "upper tolerance must appear above lower");
     Ok(())
 }
 
@@ -103,52 +155,28 @@ fn dimension_heads_flip_when_their_label_has_no_room(#[case] length: f64, #[case
 }
 
 #[rstest]
-#[case::deviations(
-    Tolerancing::Deviations([Length::new::<millimeter>(0.3), Length::new::<millimeter>(-0.2)]),
-    &["30.0", "+0.3", "-0.2"]
-)]
-#[case::limits(
-    Tolerancing::Limits([Length::new::<millimeter>(-0.2), Length::new::<millimeter>(0.3)]),
-    &["30.3", "29.8"]
-)]
-fn dimension_tolerance_stacks_order_upper_before_lower(#[case] tolerancing: Tolerancing<Length>, #[case] want: &[&str]) -> Result<(), Failure> {
+#[case::half_scale(0.5)]
+#[case::double_scale(2.0)]
+fn model_dimension_measurement_is_scale_invariant_but_paper_offset_is_fixed(#[case] scale: f64) -> Result<(), Failure> {
     let mut drafting = Drafting::new()?;
-    let dimension = Dimension { measure: Measure::Linear { origin: Point::ORIGIN, ends: nev![Point::new(30.0, 0.0)], offset: 8.0, tolerancing: Some(tolerancing), .. }, .. };
-    let drawing = drafting.draw([Annotation::Dimension(dimension)])?;
-    let runs = drawing.graphics[0].elements.iter().filter_map(glyph_run).collect::<Vec<_>>();
-    let actual = runs
-        .iter()
-        .map(|run| {
-            run.glyphs
-                .iter()
-                .map(|glyph| (glyph.cluster.start, glyph.cluster.end))
-                .reduce(|(start, end), (next_start, next_end)| (start.min(next_start), end.max(next_end)))
-                .and_then(|(start, end)| run.text.get(start..end))
-                .map(|text| text.trim_matches('\n'))
-                .ok_or(Location::caller())
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    assert_eq!(actual, want);
-    let [upper, lower] = runs.last_chunk().ok_or(Location::caller())?;
-    assert!(upper.placement.as_coeffs()[5] < lower.placement.as_coeffs()[5], "upper tolerance must appear above lower");
+    let dimension = Dimension { measure: Measure::Linear { origin: Point::ORIGIN, ends: nev![Point::new(40.0, 0.0)], offset: 10.0, .. }, .. };
+    let drawing = draw(&mut drafting.typesetter, &drafting.style, Placement::try_new(Affine::scale(scale))?, [Annotation::Dimension(dimension)])?;
+    let elements = &drawing.graphics[0].elements;
+    iter::zip(extension_lines(elements)?, [0.0, 40.0 * scale]).for_each(|(extension, x)| {
+        assert_abs_diff_eq!([extension.p0.x, extension.p1.x, extension.p0.y, extension.p1.y], [x, x, 0.75, 11.5], epsilon = 1.0e-9);
+    });
+    let (path, pen) = match elements {
+        [_, _, Element::Stroke { path, pen, .. }, ..] => Ok((path, pen)),
+        _ => Err(Location::caller()),
+    }?;
+    let line = first_line(path).ok_or(Location::caller())?;
+    assert_abs_diff_eq!([line.p0.x, line.p1.x, line.p0.y, line.p1.y], [0.0, 40.0 * scale, 10.0, 10.0]);
+    assert_abs_diff_eq!(pen.width.get(), 0.25);
+    assert_eq!(glyph_texts(elements).collect::<Vec<_>>(), ["40.0"]);
     Ok(())
 }
 
-#[test]
-fn linear_dimension_applies_independent_alternate_unit_precision() -> Result<(), Failure> {
-    let drafting = Drafting::new()?;
-    let alternate = rasm_drafting::notation::Linear::Decimal {
-        unit: rasm_drafting::notation::Unit::<Length>::new::<uom::si::length::meter>(),
-        decimal: rasm_drafting::notation::Decimal { increment: rasm_drafting::notation::Increment::try_new(rust_decimal::Decimal::new(1, 3))?, .. },
-        ..
-    };
-    let dimension_style = rasm_drafting::dimensions::Style { alternate: Some(alternate), ..drafting.style.dimension };
-    let mut drafting = Drafting { style: rasm_drafting::Style { dimension: dimension_style, ..drafting.style }, ..drafting };
-    let dimension = Dimension { measure: Measure::Linear { origin: Point::ORIGIN, ends: nev![Point::new(30.0, 0.0)], offset: 8.0, .. }, .. };
-    let drawing = drafting.draw([Annotation::Dimension(dimension)])?;
-    assert_eq!(glyph_texts(&drawing.graphics[0].elements).join(""), "30.0 [0.030]");
-    Ok(())
-}
+// --- [CIRCULAR]
 
 #[test]
 fn angular_dimension_distinguishes_interior_from_reflex_and_refuses_parallel_lines() -> Result<(), Failure> {
@@ -215,27 +243,7 @@ fn arc_length_refuses_non_positive_dimension_radius(#[case] offset: f64) -> Resu
     Ok(())
 }
 
-#[rstest]
-#[case::half_scale(0.5)]
-#[case::double_scale(2.0)]
-fn model_dimension_measurement_is_scale_invariant_but_paper_offset_is_fixed(#[case] scale: f64) -> Result<(), Failure> {
-    let mut drafting = Drafting::new()?;
-    let dimension = Dimension { measure: Measure::Linear { origin: Point::ORIGIN, ends: nev![Point::new(40.0, 0.0)], offset: 10.0, .. }, .. };
-    let drawing = draw(&mut drafting.typesetter, &drafting.style, Placement::try_new(Affine::scale(scale))?, [Annotation::Dimension(dimension)])?;
-    let elements = &drawing.graphics[0].elements;
-    iter::zip(extension_lines(elements)?, [0.0, 40.0 * scale]).for_each(|(extension, x)| {
-        assert_abs_diff_eq!([extension.p0.x, extension.p1.x, extension.p0.y, extension.p1.y], [x, x, 0.75, 11.5], epsilon = 1.0e-9);
-    });
-    let (path, pen) = match elements {
-        [_, _, Element::Stroke { path, pen, .. }, ..] => Ok((path, pen)),
-        _ => Err(Location::caller()),
-    }?;
-    let line = first_line(path).ok_or(Location::caller())?;
-    assert_abs_diff_eq!([line.p0.x, line.p1.x, line.p0.y, line.p1.y], [0.0, 40.0 * scale, 10.0, 10.0]);
-    assert_abs_diff_eq!(pen.width.get(), 0.25);
-    assert_eq!(glyph_texts(elements).collect::<Vec<_>>(), ["40.0"]);
-    Ok(())
-}
+// --- [COORDINATES]
 
 #[test]
 fn ordinate_and_level_dimensions_format_signed_coordinates_and_refuse_too_short_gap() -> Result<(), Failure> {

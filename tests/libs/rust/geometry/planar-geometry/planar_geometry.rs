@@ -1,6 +1,6 @@
 #![feature(array_try_map, deref_patterns, min_adt_const_params)]
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
 
 mod errors;
 mod fixtures;

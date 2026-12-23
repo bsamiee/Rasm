@@ -13,7 +13,7 @@ use uom::si::length::meter;
 
 use crate::{Failure, composed, definitions, described, header, layer, node, object, path, schemas};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn read_decodes_valid_ifcx_layer_and_refuses_trailing_bytes_with_path() -> Result<(), Failure> {

@@ -17,13 +17,23 @@ use uom::si::velocity::meter_per_second;
 use crate::errors::Failure;
 use crate::fixtures::place;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-#[derive(Clone, Copy)]
-enum Geographic {
-    LatLon,
-    Gaussian,
+fn sampled<'message>(latitude: f64, longitude: f64, messages: impl IntoIterator<Item = Message<'message>>) -> Result<Hours, Failure> {
+    sample(latitude, longitude, messages)?.members.remove(&None).ok_or(Failure::Missing(Location::caller()))
 }
+
+fn sample<'message>(latitude: f64, longitude: f64, messages: impl IntoIterator<Item = Message<'message>>) -> Result<Sampled, Failure> {
+    let mut wire = Vec::new();
+    messages.into_iter().try_for_each(|message| write_message(message, &mut wire))?;
+    read(&[place(latitude, longitude, 0.0)?], [Cursor::new(wire)])?.into_iter().next().ok_or(Failure::Missing(Location::caller()))
+}
+
+fn signed(value: i32) -> [u8; 4] { (value.unsigned_abs() | (u32::from(value.is_negative()) << 31)).to_be_bytes() }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [GRIDS]
 
 #[derive(Clone, Copy)]
 enum Conformal {
@@ -32,42 +42,16 @@ enum Conformal {
 }
 
 #[derive(Clone, Copy)]
-enum Field {
-    Temperature,
-    EastwardWind,
-    NorthwardWind,
-    Precipitation,
-    PrecipitationRate,
-    TotalPrecipitationRate,
+enum Geographic {
+    LatLon,
+    Gaussian,
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 struct Grid {
     points: u32,
     template: u16,
     payload: Vec<u8>,
 }
-
-#[derive(Clone, Copy)]
-enum Forecast {
-    Instant(u8),
-    Average(Range<u8>),
-    Accumulation(Range<u8>),
-}
-
-struct Message<'message> {
-    grid: &'message Grid,
-    field: Field,
-    forecast: Forecast,
-    reference: f32,
-    member: Option<u8> = None,
-    increments: &'message [u8] = &[],
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn signed(value: i32) -> [u8; 4] { (value.unsigned_abs() | (u32::from(value.is_negative()) << 31)).to_be_bytes() }
 
 const EARTH: [u8; 16] = [6, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255];
 
@@ -120,6 +104,38 @@ fn projected(kind: Conformal, relative: bool) -> Grid {
     Grid { points: 4, template, payload: payload.concat() }
 }
 
+// --- [FORECAST_MESSAGES]
+
+#[derive(Clone, Copy)]
+enum Field {
+    Temperature,
+    EastwardWind,
+    NorthwardWind,
+    Precipitation,
+    PrecipitationRate,
+    TotalPrecipitationRate,
+}
+
+#[derive(Clone, Copy)]
+enum Forecast {
+    Instant(u8),
+    Average(Range<u8>),
+    Accumulation(Range<u8>),
+}
+
+struct Message<'message> {
+    grid: &'message Grid,
+    field: Field,
+    forecast: Forecast,
+    reference: f32,
+    member: Option<u8> = None,
+    increments: &'message [u8] = &[],
+}
+
+fn successive_instants<'message, const N: usize>(grid: &'message Grid, fields: [(Field, f32, &'message [u8]); N]) -> impl Iterator<Item = Message<'message>> {
+    [1, 2].into_iter().flat_map(move |lead| fields.map(|(field, reference, increments)| Message { grid, field, forecast: Forecast::Instant(lead), reference, increments, .. }))
+}
+
 fn write_message(Message { grid, field, forecast, member, reference, increments }: Message<'_>, wire: &mut Vec<u8>) -> Result<(), Failure> {
     let [category, parameter, level] = match field {
         Field::Temperature => [0, 0, 2],
@@ -151,6 +167,7 @@ fn write_message(Message { grid, field, forecast, member, reference, increments 
         0 => 1,
         _ => 103,
     };
+
     let points = grid.points.to_be_bytes();
     let sections: [(u8, &[&[u8]]); _] = [
         (1, &[&[0, 7, 0, 0, 35, 0, 1], &date(0), &[0, 1]]),
@@ -174,6 +191,7 @@ fn write_message(Message { grid, field, forecast, member, reference, increments 
         (7, &[increments]),
     ];
     let sections = sections.map(|(number, fields)| (number, fields, 5 + fields.iter().map(|bytes| bytes.len()).sum::<usize>()));
+
     let (indicator, end) = (b"GRIB\0\0\0\x02", b"7777");
     let message_length = indicator.len() + size_of::<u64>() + sections.iter().map(|(_, _, length)| length).sum::<usize>() + end.len();
     wire.reserve(message_length);
@@ -189,19 +207,9 @@ fn write_message(Message { grid, field, forecast, member, reference, increments 
     Ok(())
 }
 
-fn successive_instants<'message, const N: usize>(grid: &'message Grid, fields: [(Field, f32, &'message [u8]); N]) -> impl Iterator<Item = Message<'message>> {
-    [1, 2].into_iter().flat_map(move |lead| fields.map(|(field, reference, increments)| Message { grid, field, forecast: Forecast::Instant(lead), reference, increments, .. }))
-}
+// --- [TESTS] ---------------------------------------------------------------------------
 
-fn sample<'message>(latitude: f64, longitude: f64, messages: impl IntoIterator<Item = Message<'message>>) -> Result<Sampled, Failure> {
-    let mut wire = Vec::new();
-    messages.into_iter().try_for_each(|message| write_message(message, &mut wire))?;
-    read(&[place(latitude, longitude, 0.0)?], [Cursor::new(wire)])?.into_iter().next().ok_or(Failure::Missing(Location::caller()))
-}
-
-fn sampled<'message>(latitude: f64, longitude: f64, messages: impl IntoIterator<Item = Message<'message>>) -> Result<Hours, Failure> {
-    sample(latitude, longitude, messages)?.members.remove(&None).ok_or(Failure::Missing(Location::caller()))
-}
+// --- [SPATIAL_SAMPLING]
 
 #[rstest]
 #[case::ordinary_cell(45.0, 279.5)]
@@ -246,58 +254,6 @@ fn conformal_grids_rotate_winds_by_meridian_convergence(#[case] kind: Conformal,
     Ok(())
 }
 
-#[rstest]
-#[case::precipitation_rate(Field::PrecipitationRate)]
-#[case::total_precipitation_rate(Field::TotalPrecipitationRate)]
-fn instantaneous_precipitation_rate_integrates_over_each_forecast_hour(#[case] field: Field) -> Result<(), Failure> {
-    let grid = geographic(Geographic::LatLon, None, false);
-    let messages = [1, 2].map(|lead| Message { grid: &grid, field, forecast: Forecast::Instant(lead), reference: f32::from(lead) / 512.0, .. });
-    let hours = sampled(0.0, 45.0, messages)?;
-    let [first, later] = AsRef::<[Hour]>::as_ref(&hours).as_array().ok_or(Location::caller())?;
-    assert_abs_diff_eq!(first.precipitation.ok_or(Location::caller())?.get::<millimeter>(), 3600.0 / 512.0, epsilon = 1.0e-10);
-    assert_abs_diff_eq!(later.precipitation.ok_or(Location::caller())?.get::<millimeter>(), 7200.0 / 512.0, epsilon = 1.0e-10);
-    assert_eq!(later.precipitation_period.map(|period| period.get::<second>()), Some(3600.0));
-    Ok(())
-}
-
-#[test]
-fn accumulated_totals_differentiate_from_a_common_start() -> Result<(), Failure> {
-    let grid = geographic(Geographic::LatLon, None, false);
-    let messages =
-        [(1, 2.0), (2, 7.0), (3, 9.0)].map(|(end, reference)| Message { grid: &grid, field: Field::Precipitation, forecast: Forecast::Accumulation(Range { start: 0, end }), reference, .. });
-    let hours = sampled(0.0, 45.0, messages)?;
-    let found = AsRef::<[Hour]>::as_ref(&hours).iter().map(|hour| hour.precipitation.map(|depth| depth.get::<millimeter>())).collect::<Vec<_>>();
-    assert_eq!(found, [Some(2.0), Some(5.0), Some(2.0)]);
-    Ok(())
-}
-
-#[test]
-fn cumulative_average_rate_recovers_the_incremental_average() -> Result<(), Failure> {
-    let grid = geographic(Geographic::LatLon, None, false);
-    let messages = [(1, 1.0 / 512.0), (2, 3.0 / 1024.0)].map(|(end, reference)| Message {
-        grid: &grid,
-        field: Field::TotalPrecipitationRate,
-        forecast: Forecast::Average(Range { start: 0, end }),
-        reference,
-        ..
-    });
-    let hours = sampled(0.0, 45.0, messages)?;
-    let [first, later] = AsRef::<[Hour]>::as_ref(&hours).as_array().ok_or(Location::caller())?;
-    assert_abs_diff_eq!(first.precipitation.ok_or(Location::caller())?.get::<millimeter>(), 3600.0 / 512.0, epsilon = 1.0e-10);
-    assert_abs_diff_eq!(later.precipitation.ok_or(Location::caller())?.get::<millimeter>(), 7200.0 / 512.0, epsilon = 1.0e-10);
-    Ok(())
-}
-
-#[test]
-fn instantaneous_precipitation_amount_is_not_a_rate() -> Result<(), Failure> {
-    let grid = geographic(Geographic::LatLon, None, false);
-    let messages = [1, 2].map(|lead| Message { grid: &grid, field: Field::Precipitation, forecast: Forecast::Instant(lead), reference: f32::from(lead), .. });
-    let hours = sampled(0.0, 45.0, messages)?;
-    let found = AsRef::<[Hour]>::as_ref(&hours).iter().map(|hour| (hour.precipitation, hour.precipitation_period)).collect::<Vec<_>>();
-    assert_eq!(found, [(None, None), (None, None)]);
-    Ok(())
-}
-
 #[test]
 fn mercator_interpolates_the_symmetric_projected_cell_between_other_grids() -> Result<(), Failure> {
     let regular = geographic(Geographic::LatLon, None, false);
@@ -331,6 +287,71 @@ fn mercator_interpolates_the_symmetric_projected_cell_between_other_grids() -> R
     Ok(())
 }
 
+// --- [FORECAST_INTERVALS]
+
+#[test]
+fn lone_instant_without_interval_cannot_determine_hour_duration() -> Result<(), Failure> {
+    let grid = geographic(Geographic::LatLon, None, false);
+    let expected: Timestamp = "2024-01-01T01:00:00Z".parse()?;
+    let found = sample(0.0, 45.0, [Message { grid: &grid, field: Field::Temperature, forecast: Forecast::Instant(1), reference: 280.0, .. }]);
+    assert_matches!(found, Err(Failure::Weather(WeatherError::Refused { refusals })) if refusals.iter().eq([&Refusal::Instant(expected)]));
+    Ok(())
+}
+
+#[rstest]
+#[case::precipitation_rate(Field::PrecipitationRate)]
+#[case::total_precipitation_rate(Field::TotalPrecipitationRate)]
+fn instantaneous_precipitation_rate_integrates_over_each_forecast_hour(#[case] field: Field) -> Result<(), Failure> {
+    let grid = geographic(Geographic::LatLon, None, false);
+    let messages = [1, 2].map(|lead| Message { grid: &grid, field, forecast: Forecast::Instant(lead), reference: f32::from(lead) / 512.0, .. });
+    let hours = sampled(0.0, 45.0, messages)?;
+    let [first, later] = AsRef::<[Hour]>::as_ref(&hours).as_array().ok_or(Location::caller())?;
+    assert_abs_diff_eq!(first.precipitation.ok_or(Location::caller())?.get::<millimeter>(), 3600.0 / 512.0, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(later.precipitation.ok_or(Location::caller())?.get::<millimeter>(), 7200.0 / 512.0, epsilon = 1.0e-10);
+    assert_eq!(later.precipitation_period.map(|period| period.get::<second>()), Some(3600.0));
+    Ok(())
+}
+
+#[test]
+fn instantaneous_precipitation_amount_is_not_a_rate() -> Result<(), Failure> {
+    let grid = geographic(Geographic::LatLon, None, false);
+    let messages = [1, 2].map(|lead| Message { grid: &grid, field: Field::Precipitation, forecast: Forecast::Instant(lead), reference: f32::from(lead), .. });
+    let hours = sampled(0.0, 45.0, messages)?;
+    let found = AsRef::<[Hour]>::as_ref(&hours).iter().map(|hour| (hour.precipitation, hour.precipitation_period)).collect::<Vec<_>>();
+    assert_eq!(found, [(None, None), (None, None)]);
+    Ok(())
+}
+
+#[test]
+fn cumulative_average_rate_recovers_the_incremental_average() -> Result<(), Failure> {
+    let grid = geographic(Geographic::LatLon, None, false);
+    let messages = [(1, 1.0 / 512.0), (2, 3.0 / 1024.0)].map(|(end, reference)| Message {
+        grid: &grid,
+        field: Field::TotalPrecipitationRate,
+        forecast: Forecast::Average(Range { start: 0, end }),
+        reference,
+        ..
+    });
+    let hours = sampled(0.0, 45.0, messages)?;
+    let [first, later] = AsRef::<[Hour]>::as_ref(&hours).as_array().ok_or(Location::caller())?;
+    assert_abs_diff_eq!(first.precipitation.ok_or(Location::caller())?.get::<millimeter>(), 3600.0 / 512.0, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(later.precipitation.ok_or(Location::caller())?.get::<millimeter>(), 7200.0 / 512.0, epsilon = 1.0e-10);
+    Ok(())
+}
+
+#[test]
+fn accumulated_totals_differentiate_from_a_common_start() -> Result<(), Failure> {
+    let grid = geographic(Geographic::LatLon, None, false);
+    let messages =
+        [(1, 2.0), (2, 7.0), (3, 9.0)].map(|(end, reference)| Message { grid: &grid, field: Field::Precipitation, forecast: Forecast::Accumulation(Range { start: 0, end }), reference, .. });
+    let hours = sampled(0.0, 45.0, messages)?;
+    let found = AsRef::<[Hour]>::as_ref(&hours).iter().map(|hour| hour.precipitation.map(|depth| depth.get::<millimeter>())).collect::<Vec<_>>();
+    assert_eq!(found, [Some(2.0), Some(5.0), Some(2.0)]);
+    Ok(())
+}
+
+// --- [ENSEMBLE_MEMBERS]
+
 #[test]
 fn ensemble_members_keep_instant_fields_and_accumulation_runs_separate() -> Result<(), Failure> {
     let grid = geographic(Geographic::LatLon, None, false);
@@ -355,14 +376,5 @@ fn ensemble_members_keep_instant_fields_and_accumulation_runs_separate() -> Resu
         })
         .collect::<Vec<_>>();
     assert_eq!(found, [(Some(1), vec![(Some(280.0), Some(1.0)), (Some(281.0), Some(3.0))]), (Some(2), vec![(Some(300.0), Some(5.0)), (Some(302.0), Some(2.0))])]);
-    Ok(())
-}
-
-#[test]
-fn lone_instant_without_interval_cannot_determine_hour_duration() -> Result<(), Failure> {
-    let grid = geographic(Geographic::LatLon, None, false);
-    let expected: Timestamp = "2024-01-01T01:00:00Z".parse()?;
-    let found = sample(0.0, 45.0, [Message { grid: &grid, field: Field::Temperature, forecast: Forecast::Instant(1), reference: 280.0, .. }]);
-    assert_matches!(found, Err(Failure::Weather(WeatherError::Refused { refusals })) if refusals.iter().eq([&Refusal::Instant(expected)]));
     Ok(())
 }

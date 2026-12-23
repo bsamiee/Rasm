@@ -10,7 +10,7 @@ use validated::Validated;
 use crate::errors::bounded;
 use crate::{Assembly, ProximityError};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Projection {
@@ -30,6 +30,39 @@ pub fn project(assembly: &Assembly, points: &[Point3<f64>], max_distance: Option
         .map(|(index, &point)| nearest_surface(assembly, index, point, max_distance, false).map(|result| result.map(|(projection, _)| projection)))
         .collect::<Validated<Vec<_>, _>>()
         .ok()
+}
+
+pub(super) fn nearest_surface(
+    assembly: &Assembly,
+    index: usize,
+    point: Point3<f64>,
+    max_distance: Option<PositiveFinite>,
+    estimate_normal: bool,
+) -> Result<Option<(Projection, Option<Unit<Vector3<f64>>>)>, ProximityError> {
+    let target = Vector::from(point);
+    let normal_at = |pose: &Pose, shape: &SharedShape, projection: PointProjection, feature| {
+        let witness = pose.inverse_transform_point(projection.point);
+        let direction = shape.feature_normal_at_point(projection.subshape, feature, witness).map_or(target - projection.point, |normal| pose.transform_vector(normal));
+        Unit::try_new(Vector3::from(direction), 0.0)
+    };
+
+    assembly
+        .nearest(
+            max_distance.map_or(f64::INFINITY, |bound| bound.get().next_up()),
+            |node, _| node.aabb().distance_to_local_point(target, true),
+            |leaf, best| {
+                let element @ (_, pose, shape) = assembly.element(leaf)?;
+                surface(shape, pose, target, best, estimate_normal).map(|(distance, projection, feature)| (distance, (element, projection, feature)))
+            },
+        )
+        .map(|(distance, ((element, pose, shape), projection, feature))| match shape.as_compound() {
+            Some(compound) if compound.contains_point(pose, target) => Err(ProximityError::Compound { point: index, element }),
+            Some(_) | None => {
+                let normal = estimate_normal.then(|| normal_at(pose, shape, projection, feature)).flatten();
+                Ok((signed(element, projection, distance, projection.is_inside), normal))
+            }
+        })
+        .transpose()
 }
 
 pub fn containing(assembly: &Assembly, points: &[Point3<f64>], tolerance: PositiveFinite) -> Result<Vec<Vec<Projection>>, ProximityError> {
@@ -57,38 +90,6 @@ pub fn containing(assembly: &Assembly, points: &[Point3<f64>], tolerance: Positi
             projections
         })
         .collect())
-}
-
-pub(super) fn nearest_surface(
-    assembly: &Assembly,
-    index: usize,
-    point: Point3<f64>,
-    max_distance: Option<PositiveFinite>,
-    estimate_normal: bool,
-) -> Result<Option<(Projection, Option<Unit<Vector3<f64>>>)>, ProximityError> {
-    let target = Vector::from(point);
-    let normal_at = |pose: &Pose, shape: &SharedShape, projection: PointProjection, feature| {
-        let witness = pose.inverse_transform_point(projection.point);
-        let direction = shape.feature_normal_at_point(projection.subshape, feature, witness).map_or(target - projection.point, |normal| pose.transform_vector(normal));
-        Unit::try_new(Vector3::from(direction), 0.0)
-    };
-    assembly
-        .nearest(
-            max_distance.map_or(f64::INFINITY, |bound| bound.get().next_up()),
-            |node, _| node.aabb().distance_to_local_point(target, true),
-            |leaf, best| {
-                let element @ (_, pose, shape) = assembly.element(leaf)?;
-                surface(shape, pose, target, best, estimate_normal).map(|(distance, projection, feature)| (distance, (element, projection, feature)))
-            },
-        )
-        .map(|(distance, ((element, pose, shape), projection, feature))| match shape.as_compound() {
-            Some(compound) if compound.contains_point(pose, target) => Err(ProximityError::Compound { point: index, element }),
-            Some(_) | None => {
-                let normal = estimate_normal.then(|| normal_at(pose, shape, projection, feature)).flatten();
-                Ok((signed(element, projection, distance, projection.is_inside), normal))
-            }
-        })
-        .transpose()
 }
 
 fn surface(shape: &SharedShape, pose: &Pose, target: Vector, bound: f64, estimate_normal: bool) -> Option<(f64, PointProjection, FeatureId)> {

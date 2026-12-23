@@ -1,6 +1,8 @@
 #![feature(default_field_values, deref_patterns, float_conversions, integer_cast_extras, macro_attr, mut_restriction)]
 #![cfg_attr(feature = "geometry", feature(vec_into_chunks))]
 
+// --- [MODULES] -------------------------------------------------------------------------
+
 pub mod alignment;
 pub mod composition;
 pub mod edits;
@@ -16,6 +18,8 @@ pub mod spatial;
 mod value;
 #[cfg(feature = "bcf")]
 pub mod viewpoints;
+
+// --- [EXPORTS] -------------------------------------------------------------------------
 
 pub use errors::{Fault, IfcError, Refusal};
 pub use layer::{Header, IfcxVersion, Import, Layer, Node};

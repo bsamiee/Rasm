@@ -36,6 +36,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 tcx: TyCtxt<'tcx>,
                 named: FxHashSet<DefId>,
             }
+
             impl<'tcx> Visitor<'tcx> for Signatures<'tcx> {
                 fn visit_field_def(&mut self, s: &'tcx FieldDef<'tcx>) {
                     if self.tcx.visibility(s.def_id).is_public() {
@@ -58,6 +59,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     intravisit::walk_path(self, path);
                 }
             }
+
             let mut signatures = Signatures { tcx, named: FxHashSet::default() };
             let reached = |item: LocalDefId| cx.effective_visibilities.is_exported(item);
             let signed = tcx.hir_crate_items(()).owners().filter(|&owner| match tcx.def_kind(owner) {
@@ -74,6 +76,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             });
             signatures.named
         });
+
         let authored = tcx.hir_free_items().map(|id| tcx.hir_item(id)).filter(|item| !expanded_externally(cx, item.span)).collect::<Vec<_>>();
         authored
             .iter()
@@ -87,6 +90,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     diag.help("name the crate directly at each use and remove its alias");
                 });
             });
+
         authored
             .into_iter()
             .filter_map(|item| match item.kind {

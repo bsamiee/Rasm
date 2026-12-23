@@ -1,34 +1,7 @@
 use core::hint::black_box;
 use std::io;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug)]
-struct Check {
-    passed: bool,
-    failure: Option<io::Error>,
-}
-
-#[derive(Debug)]
-struct Probe(bool, Option<io::Error>);
-
-#[derive(Debug)]
-struct Settings {
-    verbose: bool,
-    port: Option<u16>,
-}
-
-#[derive(Debug)]
-struct Batch {
-    done: bool,
-    failures: Vec<io::Error>,
-}
-
-#[derive(Debug)]
-struct Lookup {
-    found: bool, //~ redundant_option_flag
-    value: Option<u16>,
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 struct Cached {
@@ -37,15 +10,9 @@ struct Cached {
 }
 
 #[derive(Debug)]
-struct Toggle {
-    on: bool,
-    last: Option<u16>,
-}
-
-#[derive(Debug)]
-struct Pending {
-    ready: bool,
-    slot: Option<u16>,
+struct Lookup {
+    found: bool, //~ redundant_option_flag
+    value: Option<u16>,
 }
 
 #[derive(Debug)]
@@ -60,22 +27,42 @@ struct Parsed {
     port: Option<u16>,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn outcome(value: Option<String>) -> Outcome { Outcome { ok: value.is_some(), value } }
-
-fn parsed(text: &str) -> Parsed {
-    let result = text.parse::<u16>();
-    Parsed { parsed: result.is_ok(), port: result.ok() }
+#[derive(Debug)]
+struct Batch {
+    done: bool,
+    failures: Vec<io::Error>,
 }
 
-const fn checked(check: &Check) -> bool { check.passed && check.failure.is_none() }
+#[derive(Debug)]
+struct Check {
+    passed: bool,
+    failure: Option<io::Error>,
+}
 
-const fn probed(probe: &Probe) -> bool { probe.0 && probe.1.is_none() }
+#[derive(Debug)]
+struct Pending {
+    ready: bool,
+    slot: Option<u16>,
+}
 
-fn settings(settings: &Settings) -> u16 { if settings.verbose { settings.port.unwrap_or_default() } else { 0 } }
+#[derive(Debug)]
+struct Probe(bool, Option<io::Error>);
 
-const fn batch(batch: &Batch) -> bool { batch.done && batch.failures.is_empty() }
+#[derive(Debug)]
+struct Settings {
+    verbose: bool,
+    port: Option<u16>,
+}
+
+#[derive(Debug)]
+struct Toggle {
+    on: bool,
+    last: Option<u16>,
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const fn cached(entry: Option<String>) -> Cached { Cached { missing: entry.is_none(), entry } }
 
 fn lookup(table: &[(u16, u16)], key: u16) -> Lookup {
     match table.iter().find(|(held, _)| *held == key) {
@@ -84,9 +71,16 @@ fn lookup(table: &[(u16, u16)], key: u16) -> Lookup {
     }
 }
 
-const fn cached(entry: Option<String>) -> Cached { Cached { missing: entry.is_none(), entry } }
+fn outcome(value: Option<String>) -> Outcome { Outcome { ok: value.is_some(), value } }
 
-const fn toggles() -> [Toggle; 2] { [Toggle { on: true, last: Some(8080) }, Toggle { on: true, last: None }] }
+fn parsed(text: &str) -> Parsed {
+    let result = text.parse::<u16>();
+    Parsed { parsed: result.is_ok(), port: result.ok() }
+}
+
+const fn batch(batch: &Batch) -> bool { batch.done && batch.failures.is_empty() }
+
+const fn checked(check: &Check) -> bool { check.passed && check.failure.is_none() }
 
 fn pending(ready: bool) -> Pending {
     let mut held = if ready { Pending { ready: true, slot: Some(8080) } } else { Pending { ready: false, slot: None } };
@@ -94,7 +88,13 @@ fn pending(ready: bool) -> Pending {
     held
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+const fn probed(probe: &Probe) -> bool { probe.0 && probe.1.is_none() }
+
+fn settings(settings: &Settings) -> u16 { if settings.verbose { settings.port.unwrap_or_default() } else { 0 } }
+
+const fn toggles() -> [Toggle; 2] { [Toggle { on: true, last: Some(8080) }, Toggle { on: true, last: None }] }
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     black_box([

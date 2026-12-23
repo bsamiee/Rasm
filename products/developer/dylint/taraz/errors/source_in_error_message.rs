@@ -2,10 +2,9 @@ use core::iter;
 
 use clippy_utils::sym;
 use rustc_ast::LitKind;
-use rustc_ast::attr::AttributeExt as _;
 use rustc_ast::token::{self, TokenKind};
 use rustc_ast::tokenstream::TokenTree;
-use rustc_attr_ir::HasAttrs as _;
+use rustc_attr_ir::{Attribute, HasAttrs as _};
 use rustc_hir::{HirId, Item, ItemKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{FieldDef, VariantDef};
@@ -48,8 +47,12 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     (name, field)
                 })
                 .collect::<Vec<_>>();
-            let marked = |field: &FieldDef| field.did.get_attrs(&tcx).iter().any(|marker| [Some(source), Some(sym::from)].contains(&marker.name()));
+
+            let marked = |field: &FieldDef| {
+                field.did.get_attrs(&tcx).iter().any(|marker| matches!(marker, Attribute::DeriveHelper(helper) if [source, sym::from].iter().any(|&name| *helper.path.segments == [name])))
+            };
             let named = |name: Symbol| variant.fields.iter().find(|field| field.name == name).filter(|field| field.name == source || marked(field)).map(|_| name.to_string());
+
             let mut pieces = Parser::new(text.as_str(), None, None, false, ParseMode::Format).peekable();
             let first = pieces.next()?;
             let source_only = matches!(first, Piece::NextArgument(_)) && pieces.peek().is_none();

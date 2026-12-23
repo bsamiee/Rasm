@@ -18,7 +18,27 @@ use strum::VariantArray;
 use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const CABLE: Member = Member { stiffness: 10.0, rest: 0.75, response: Response::Cable };
+const NETS: [[u32; 2]; 2] = [[20, 25], [200, 250]];
+const PANEL: u32 = 5;
+
+const SETTLED: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0e-6);
+const STARTS: [[f64; 2]; 4] = [[1.0, 1.0], [6.0, 1.5], [1.5, 6.0], [7.0, 7.0]];
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct Relaxation {
+    members: Vec<Member>,
+    network: Network,
+    expected: Vec<(Point3<f64>, Option<Vector3<f64>>)>,
+}
+
+struct Equilibrium {
+    densities: DVector<f64>,
+    network: Network,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, VariantArray)]
 enum Course {
@@ -35,27 +55,6 @@ impl Course {
     }
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const NETS: [[u32; 2]; 2] = [[20, 25], [200, 250]];
-const CABLE: Member = Member { stiffness: 10.0, rest: 0.75, response: Response::Cable };
-const PANEL: u32 = 5;
-const SETTLED: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0e-6);
-const STARTS: [[f64; 2]; 4] = [[1.0, 1.0], [6.0, 1.5], [1.5, 6.0], [7.0, 7.0]];
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Relaxation {
-    members: Vec<Member>,
-    network: Network,
-    expected: Vec<(Point3<f64>, Option<Vector3<f64>>)>,
-}
-
-struct Equilibrium {
-    densities: DVector<f64>,
-    network: Network,
-}
-
 struct Inverse {
     goals: Vec<Goal>,
     network: Network,
@@ -66,32 +65,6 @@ struct Inverse {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn courses([width, height]: [u32; 2]) -> impl Iterator<Item = ([usize; 2], Course)> {
-    let node = move |x: u32, y: u32| (y * width + x).strict_cast::<usize>();
-    iproduct!(0..height, 0..width - 1)
-        .map(move |(y, x)| ([node(x, y), node(x + 1, y)], Course::Warp))
-        .chain(iproduct!(0..height - 1, 0..width).map(move |(y, x)| ([node(x, y), node(x, y + 1)], Course::Weft)))
-}
-
-fn network(nodes: Vec<Node>, edges: Vec<[usize; 2]>) -> Network { must(Network::new(nodes, edges).map_err(Refused::joining("network refused"))) }
-
-fn placed([x, y]: [f64; 2], elevation: Option<f64>, load: Vector3<f64>) -> Node {
-    match elevation {
-        Some(z) => Node::Support(Point3::new(x, y, z)),
-        None => Node::Free { position: Point3::new(x, y, 0.0), load },
-    }
-}
-
-fn perimeter_supports([width, height]: [u32; 2], elevation: impl Fn(f64, f64) -> f64) -> Vec<Node> {
-    iproduct!(0..height, 0..width)
-        .map(|(y, x)| {
-            let [across, along] = [x, y].map(f64::from);
-            let rim = x == 0 || y == 0 || x == width - 1 || y == height - 1;
-            placed([across, along], rim.then(|| elevation(across, along)), Vector3::new(0.0, 0.0, -0.1))
-        })
-        .collect()
-}
 
 fn load(node: &Node) -> Option<Vector3<f64>> {
     match *node {
@@ -109,7 +82,35 @@ fn nodal_pulls(nodes: usize, members: impl IntoIterator<Item = ([usize; 2], Vect
     loads
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn network(nodes: Vec<Node>, edges: Vec<[usize; 2]>) -> Network { must(Network::new(nodes, edges).map_err(Refused::joining("network refused"))) }
+
+fn courses([width, height]: [u32; 2]) -> impl Iterator<Item = ([usize; 2], Course)> {
+    let node = move |x: u32, y: u32| (y * width + x).strict_cast::<usize>();
+    iproduct!(0..height, 0..width - 1)
+        .map(move |(y, x)| ([node(x, y), node(x + 1, y)], Course::Warp))
+        .chain(iproduct!(0..height - 1, 0..width).map(move |(y, x)| ([node(x, y), node(x, y + 1)], Course::Weft)))
+}
+
+fn perimeter_supports([width, height]: [u32; 2], elevation: impl Fn(f64, f64) -> f64) -> Vec<Node> {
+    iproduct!(0..height, 0..width)
+        .map(|(y, x)| {
+            let [across, along] = [x, y].map(f64::from);
+            let rim = x == 0 || y == 0 || x == width - 1 || y == height - 1;
+            placed([across, along], rim.then(|| elevation(across, along)), Vector3::new(0.0, 0.0, -0.1))
+        })
+        .collect()
+}
+
+fn placed([x, y]: [f64; 2], elevation: Option<f64>, load: Vector3<f64>) -> Node {
+    match elevation {
+        Some(z) => Node::Support(Point3::new(x, y, z)),
+        None => Node::Free { position: Point3::new(x, y, 0.0), load },
+    }
+}
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::new(

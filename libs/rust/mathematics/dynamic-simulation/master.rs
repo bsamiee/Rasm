@@ -19,27 +19,7 @@ use crate::lumped::Instance;
 use crate::ports::{Causality, Connection, Endpoint, Port};
 use crate::{DynamicsError, Grid, Stop, Trajectory};
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Reading {
-    slot: usize,
-    scale: f64,
-    shift: f64,
-}
-
-impl Reading {
-    const fn sample(&self, values: &[f64]) -> f64 { self.scale.mul_add(values[self.slot], self.shift) }
-}
-
-#[derive(Default)]
-struct Route {
-    inputs: Vec<usize>,
-    readings: Vec<(Reading, Option<f64>)>,
-    outputs: Vec<usize>,
-    slots: Range<usize>,
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, derive_more::From)]
 #[non_exhaustive]
@@ -50,17 +30,6 @@ pub enum Subsystem {
     #[cfg(feature = "ode")]
     #[from(Instance)]
     Network(Box<Instance>),
-}
-
-impl AsRef<[Port]> for Subsystem {
-    fn as_ref(&self) -> &[Port] {
-        match self {
-            #[cfg(feature = "fmu")]
-            Self::Fmu(fmu) => (**fmu).as_ref(),
-            #[cfg(feature = "ode")]
-            Self::Network(instance) => (**instance).as_ref(),
-        }
-    }
 }
 
 impl Subsystem {
@@ -84,108 +53,36 @@ impl Subsystem {
     }
 }
 
+impl AsRef<[Port]> for Subsystem {
+    fn as_ref(&self) -> &[Port] {
+        match self {
+            #[cfg(feature = "fmu")]
+            Self::Fmu(fmu) => (**fmu).as_ref(),
+            #[cfg(feature = "ode")]
+            Self::Network(instance) => (**instance).as_ref(),
+        }
+    }
+}
+
+struct Reading {
+    slot: usize,
+    scale: f64,
+    shift: f64,
+}
+
+impl Reading {
+    const fn sample(&self, values: &[f64]) -> f64 { self.scale.mul_add(values[self.slot], self.shift) }
+}
+
+#[derive(Default)]
+struct Route {
+    inputs: Vec<usize>,
+    readings: Vec<(Reading, Option<f64>)>,
+    outputs: Vec<usize>,
+    slots: Range<usize>,
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn route(subsystems: &[Subsystem], connections: &[Connection], probes: &[Endpoint]) -> Result<(Vec<(usize, Route)>, Vec<Reading>, Vec<Connection>, usize), NEVec<DynamicsError>> {
-    let mut ports = HashMap::new();
-    subsystems.iter().enumerate().for_each(|(subsystem, model)| {
-        model.as_ref().iter().for_each(|port| {
-            ports.entry((Endpoint { subsystem, reference: port.reference }, port.causality)).or_insert(port);
-        });
-    });
-    let port = |endpoint, causality| ports.get(&(endpoint, causality)).copied().ok_or(DynamicsError::Endpoint { endpoint, causality });
-    let couple = |connection @ Connection { source, target }: Connection| match Validated::from(port(source, Causality::Output)).map2(Validated::from(port(target, Causality::Input)), |exit, entry| {
-        let conversion = exit.kind.conversion(entry.kind).ok_or_else(|| DynamicsError::Connection { connection, kinds: Box::new([exit.kind, entry.kind]) })?;
-        Ok((exit, entry, conversion, None))
-    }) {
-        Validated::Good(related) => Validated::from(related),
-        Validated::Fail(refused) => Validated::Fail(refused),
-    };
-    let (mut couplings, observed) = connections
-        .iter()
-        .copied()
-        .map(couple)
-        .collect::<Validated<Vec<_>, _>>()
-        .map2(probes.iter().copied().map(|endpoint| port(endpoint, Causality::Output)).collect::<Validated<Vec<_>, _>>(), |couplings, observed| (couplings, observed))
-        .ok()?;
-    let Torn { evaluation, blocks } = cycles::tear(
-        StableDiGraph::from_elements(iter::chain(
-            subsystems.iter().map(|_| Element::Node { weight: () }),
-            connections.iter().enumerate().map(|(index, connection)| Element::Edge { source: connection.source.subsystem, target: connection.target.subsystem, weight: index }),
-        )),
-        |_| (),
-    );
-    let late = blocks
-        .into_iter()
-        .flat_map(|Block { torn, .. }| torn)
-        .map(|(_, _, index)| index)
-        .sorted_unstable()
-        .map(|index| {
-            let connection = connections[index];
-            let (exit, entry, (scale, shift), start) = &mut couplings[index];
-            exit.start.map(|value| scale.mul_add(value, *shift)).or(entry.start).ok_or(DynamicsError::Start { connection }).map(|value| {
-                *start = Some(value);
-                connection
-            })
-        })
-        .collect::<Validated<Vec<_>, _>>()
-        .ok()?;
-    let sources = connections.iter().map(|connection| connection.source).chain(probes.iter().copied()).collect::<BTreeSet<_>>();
-    let mut routes = Vec::from_fn(subsystems.len(), |_| Route::default());
-    let slots = sources
-        .into_iter()
-        .enumerate()
-        .map(|(slot, endpoint)| {
-            let route = &mut routes[endpoint.subsystem];
-            route.slots = slot - route.outputs.len()..slot + 1;
-            route.outputs.push(endpoint.reference);
-            (endpoint, slot)
-        })
-        .collect::<HashMap<_, _>>();
-    iter::zip(connections, couplings).for_each(|(connection, (_, _, (scale, shift), start))| {
-        let route = &mut routes[connection.target.subsystem];
-        route.inputs.push(connection.target.reference);
-        route.readings.push((Reading { slot: slots[&connection.source], scale, shift }, start));
-    });
-    let recorded = iter::zip(probes, observed)
-        .map(|(endpoint, output)| {
-            let (scale, shift) = output.kind.base_conversion();
-            Reading { slot: slots[endpoint], scale, shift }
-        })
-        .collect();
-    let ordered = evaluation
-        .nodes_iter()
-        .map(|node| {
-            let index = node.index();
-            (index, core::mem::take(&mut routes[index]))
-        })
-        .collect();
-    Ok((ordered, recorded, late, slots.len()))
-}
-
-fn exchange(
-    ordered: &[(usize, Route)],
-    inputs: &mut Vec<f64>,
-    outputs: &mut [f64],
-    time: Time,
-    mut read: impl FnMut(&Reading, Option<f64>, &[f64]) -> f64,
-    mut act: impl FnMut(usize, &Route, &[f64], &mut [f64]) -> Result<ControlFlow<Option<Time>>, DynamicsError>,
-) -> Result<Option<Stop>, DynamicsError> {
-    ordered
-        .iter()
-        .map(|(index, route)| {
-            inputs.clear();
-            inputs.extend(route.readings.iter().map(|(reading, start)| read(reading, *start, outputs)));
-            let outcome = act(*index, route, inputs, &mut outputs[route.slots.clone()]).map_err(failed(*index, time))?;
-            Ok(match outcome {
-                ControlFlow::Break(Some(requested)) => Some(Stop::Request { subsystem: *index, time: requested }),
-                ControlFlow::Break(None) => Some(Stop::Cancelled),
-                ControlFlow::Continue(()) => None,
-            })
-        })
-        .find_map(Result::transpose)
-        .transpose()
-}
 
 pub fn trajectory(mut subsystems: Vec<Subsystem>, connections: &[Connection], grid: &Grid, probes: &[Endpoint], cancel: &AtomicBool) -> Result<(Trajectory, Vec<Connection>), NEVec<DynamicsError>> {
     let (ordered, recorded, late, slots) = route(&subsystems, connections, probes)?;
@@ -210,6 +107,7 @@ pub fn trajectory(mut subsystems: Vec<Subsystem>, connections: &[Connection], gr
                 .map(ControlFlow::Continue)
             },
         )?;
+
         let mut advance = subsystems
             .iter_mut()
             .map(|subsystem| {
@@ -255,6 +153,7 @@ pub fn trajectory(mut subsystems: Vec<Subsystem>, connections: &[Connection], gr
             .transpose()?;
         (values, stop)
     };
+
     let outcome = Validated::from(outcome);
     #[cfg(feature = "fmu")]
     let outcome = {
@@ -275,10 +174,115 @@ pub fn trajectory(mut subsystems: Vec<Subsystem>, connections: &[Connection], gr
             .collect::<Validated<(), _>>();
         outcome.map2(terminated, |sampled, ()| sampled)
     };
+
     outcome.ok().map(|(samples, stop)| {
         let values = DMatrix::from_vec(recorded.len(), times.len(), samples);
         (Trajectory { times, values, stop }, late)
     })
+}
+
+fn route(subsystems: &[Subsystem], connections: &[Connection], probes: &[Endpoint]) -> Result<(Vec<(usize, Route)>, Vec<Reading>, Vec<Connection>, usize), NEVec<DynamicsError>> {
+    let mut ports = HashMap::new();
+    subsystems.iter().enumerate().for_each(|(subsystem, model)| {
+        model.as_ref().iter().for_each(|port| {
+            ports.entry((Endpoint { subsystem, reference: port.reference }, port.causality)).or_insert(port);
+        });
+    });
+    let port = |endpoint, causality| ports.get(&(endpoint, causality)).copied().ok_or(DynamicsError::Endpoint { endpoint, causality });
+    let couple = |connection @ Connection { source, target }: Connection| match Validated::from(port(source, Causality::Output)).map2(Validated::from(port(target, Causality::Input)), |exit, entry| {
+        let conversion = exit.kind.conversion(entry.kind).ok_or_else(|| DynamicsError::Connection { connection, kinds: Box::new([exit.kind, entry.kind]) })?;
+        Ok((exit, entry, conversion, None))
+    }) {
+        Validated::Good(related) => Validated::from(related),
+        Validated::Fail(refused) => Validated::Fail(refused),
+    };
+    let (mut couplings, observed) = connections
+        .iter()
+        .copied()
+        .map(couple)
+        .collect::<Validated<Vec<_>, _>>()
+        .map2(probes.iter().copied().map(|endpoint| port(endpoint, Causality::Output)).collect::<Validated<Vec<_>, _>>(), |couplings, observed| (couplings, observed))
+        .ok()?;
+
+    let Torn { evaluation, blocks } = cycles::tear(
+        StableDiGraph::from_elements(iter::chain(
+            subsystems.iter().map(|_| Element::Node { weight: () }),
+            connections.iter().enumerate().map(|(index, connection)| Element::Edge { source: connection.source.subsystem, target: connection.target.subsystem, weight: index }),
+        )),
+        |_| (),
+    );
+    let late = blocks
+        .into_iter()
+        .flat_map(|Block { torn, .. }| torn)
+        .map(|(_, _, index)| index)
+        .sorted_unstable()
+        .map(|index| {
+            let connection = connections[index];
+            let (exit, entry, (scale, shift), start) = &mut couplings[index];
+            exit.start.map(|value| scale.mul_add(value, *shift)).or(entry.start).ok_or(DynamicsError::Start { connection }).map(|value| {
+                *start = Some(value);
+                connection
+            })
+        })
+        .collect::<Validated<Vec<_>, _>>()
+        .ok()?;
+
+    let sources = connections.iter().map(|connection| connection.source).chain(probes.iter().copied()).collect::<BTreeSet<_>>();
+    let mut routes = Vec::from_fn(subsystems.len(), |_| Route::default());
+    let slots = sources
+        .into_iter()
+        .enumerate()
+        .map(|(slot, endpoint)| {
+            let route = &mut routes[endpoint.subsystem];
+            route.slots = slot - route.outputs.len()..slot + 1;
+            route.outputs.push(endpoint.reference);
+            (endpoint, slot)
+        })
+        .collect::<HashMap<_, _>>();
+
+    iter::zip(connections, couplings).for_each(|(connection, (_, _, (scale, shift), start))| {
+        let route = &mut routes[connection.target.subsystem];
+        route.inputs.push(connection.target.reference);
+        route.readings.push((Reading { slot: slots[&connection.source], scale, shift }, start));
+    });
+    let recorded = iter::zip(probes, observed)
+        .map(|(endpoint, output)| {
+            let (scale, shift) = output.kind.base_conversion();
+            Reading { slot: slots[endpoint], scale, shift }
+        })
+        .collect();
+    let ordered = evaluation
+        .nodes_iter()
+        .map(|node| {
+            let index = node.index();
+            (index, core::mem::take(&mut routes[index]))
+        })
+        .collect();
+    Ok((ordered, recorded, late, slots.len()))
+}
+
+fn exchange(
+    ordered: &[(usize, Route)],
+    inputs: &mut Vec<f64>,
+    outputs: &mut [f64],
+    time: Time,
+    mut read: impl FnMut(&Reading, Option<f64>, &[f64]) -> f64,
+    mut act: impl FnMut(usize, &Route, &[f64], &mut [f64]) -> Result<ControlFlow<Option<Time>>, DynamicsError>,
+) -> Result<Option<Stop>, DynamicsError> {
+    ordered
+        .iter()
+        .map(|(index, route)| {
+            inputs.clear();
+            inputs.extend(route.readings.iter().map(|(reading, start)| read(reading, *start, outputs)));
+            let outcome = act(*index, route, inputs, &mut outputs[route.slots.clone()]).map_err(failed(*index, time))?;
+            Ok(match outcome {
+                ControlFlow::Break(Some(requested)) => Some(Stop::Request { subsystem: *index, time: requested }),
+                ControlFlow::Break(None) => Some(Stop::Cancelled),
+                ControlFlow::Continue(()) => None,
+            })
+        })
+        .find_map(Result::transpose)
+        .transpose()
 }
 
 const fn failed(subsystem: usize, time: Time) -> impl Fn(DynamicsError) -> DynamicsError + Copy { move |source| DynamicsError::Subsystem { subsystem, time, source: Box::new(source) } }

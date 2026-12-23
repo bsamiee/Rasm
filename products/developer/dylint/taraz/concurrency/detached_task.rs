@@ -15,7 +15,7 @@ use crate::places::{Access, access};
 use crate::report::emit;
 use crate::types::signature;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, _| {
     let tracking = paths(tcx, PathNS::Value, &["tokio_util::task::TaskTracker::track_future"]);
@@ -31,39 +31,9 @@ lint!(|tcx, _| {
         &["tokio::task::spawn", "tokio::task::spawn_local", "tokio::runtime::Runtime::spawn", "tokio::runtime::Handle::spawn", "tokio::task::LocalSet::spawn_local"],
     ),
     detach_all: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["tokio::task::JoinSet::detach_all"]),
+
     unowned: FxIndexMap<HirId, (Span, (DefId, &'static str))> = FxIndexMap::default(),
 }; DETACHED_TASK: "task and thread handle drops that detach work, and `JoinSet::detach_all` calls");
-
-impl Pass {
-    fn detached(&self, cx: &LateContext<'_>, handle: &Expr<'_>) -> Option<(DefId, &'static str)> {
-        let typeck = cx.typeck_results();
-        let dropped = typeck.expr_ty(handle).opt_def_id()?;
-        let &work = self.handles.get(&dropped)?;
-        let origin = expr_or_init(cx, handle);
-        let producer = fn_def_id(cx, origin);
-        let lacks_owner = |call: &Expr<'_>| {
-            matches!(call.kind, ExprKind::MethodCall(_, tracker, ..) | ExprKind::Call(_, [tracker, ..])
-                if fn_def_id(cx, tracker.peel_borrows()).is_some_and(|method| self.fresh_trackers.contains(&method)))
-        };
-        let owned = producer.and_then(|method| impl_owner(cx.tcx, method).opt_def_id()).is_some_and(|owner| self.trackers.contains(&owner)) && !lacks_owner(origin)
-            || producer.is_some_and(|producer| self.spawns.contains(&producer))
-                && matches!(origin.kind, ExprKind::MethodCall(_, receiver, arguments, _) | ExprKind::Call(receiver, arguments)
-                if iter::chain([receiver], arguments).any(|operand| {
-                    let body = expr_or_init(cx, operand);
-                    typeck.expr_ty_adjusted(operand).opt_def_id().is_some_and(|adt| self.tracked.contains(&adt))
-                        && !(fn_def_id(cx, body).is_some_and(|method| self.tracking.contains(&method)) && lacks_owner(body))
-                }));
-        (!owned).then_some((dropped, work))
-    }
-
-    fn report(cx: &LateContext<'_>, (dropped, work): (DefId, &'static str), node: HirId, span: Span) {
-        emit(cx, DETACHED_TASK, node, span, format!("dropping `{}` detaches its {work}", cx.tcx.def_path_str(dropped)), |diag| {
-            diag.help(format!("transfer the {work} to a scope that joins it, or join it through this handle"));
-        });
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_stmt(&mut self, cx: &LateContext<'tcx>, statement: &'tcx Stmt<'tcx>) {
@@ -94,6 +64,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             })
             .into_iter()
             .for_each(|binding| _ = self.unowned.swap_remove(&binding));
+
         let external = expanded_externally(cx, expr.span);
         let dropped = match expr.kind {
             _ if external => None,
@@ -103,6 +74,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             _ => None,
         };
         dropped.into_iter().for_each(|(handle, span)| Self::report(cx, handle, expr.hir_id, span));
+
         fn_def_id(cx, expr).filter(|called| !external && self.detach_all.contains(called)).and_then(|called| impl_owner(cx.tcx, called).opt_def_id()).into_iter().for_each(|set| {
             let span = match expr.kind {
                 ExprKind::MethodCall(segment, ..) => segment.ident.span.to(expr.span.shrink_to_hi()),
@@ -115,4 +87,33 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     }
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) { mem::take(&mut self.unowned).into_iter().for_each(|(binding, (span, handle))| Self::report(cx, handle, binding, span)); }
+}
+
+impl Pass {
+    fn detached(&self, cx: &LateContext<'_>, handle: &Expr<'_>) -> Option<(DefId, &'static str)> {
+        let typeck = cx.typeck_results();
+        let dropped = typeck.expr_ty(handle).opt_def_id()?;
+        let &work = self.handles.get(&dropped)?;
+        let origin = expr_or_init(cx, handle);
+        let producer = fn_def_id(cx, origin);
+        let lacks_owner = |call: &Expr<'_>| {
+            matches!(call.kind, ExprKind::MethodCall(_, tracker, ..) | ExprKind::Call(_, [tracker, ..])
+                if fn_def_id(cx, tracker.peel_borrows()).is_some_and(|method| self.fresh_trackers.contains(&method)))
+        };
+        let owned = producer.and_then(|method| impl_owner(cx.tcx, method).opt_def_id()).is_some_and(|owner| self.trackers.contains(&owner)) && !lacks_owner(origin)
+            || producer.is_some_and(|producer| self.spawns.contains(&producer))
+                && matches!(origin.kind, ExprKind::MethodCall(_, receiver, arguments, _) | ExprKind::Call(receiver, arguments)
+                if iter::chain([receiver], arguments).any(|operand| {
+                    let body = expr_or_init(cx, operand);
+                    typeck.expr_ty_adjusted(operand).opt_def_id().is_some_and(|adt| self.tracked.contains(&adt))
+                        && !(fn_def_id(cx, body).is_some_and(|method| self.tracking.contains(&method)) && lacks_owner(body))
+                }));
+        (!owned).then_some((dropped, work))
+    }
+
+    fn report(cx: &LateContext<'_>, (dropped, work): (DefId, &'static str), node: HirId, span: Span) {
+        emit(cx, DETACHED_TASK, node, span, format!("dropping `{}` detaches its {work}", cx.tcx.def_path_str(dropped)), |diag| {
+            diag.help(format!("transfer the {work} to a scope that joins it, or join it through this handle"));
+        });
+    }
 }

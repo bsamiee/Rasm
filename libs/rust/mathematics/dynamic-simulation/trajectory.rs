@@ -6,6 +6,8 @@ use uom::si::f64::Time;
 
 use crate::DynamicsError;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[nutype::nutype(
     validate(
         with = |instants: &NEVec<Time>| -> Result<(), DynamicsError> {

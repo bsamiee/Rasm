@@ -12,7 +12,7 @@ use typed_floats::tf64::NonNaNFinite;
 
 use crate::fixtures::{EPSILON, circle, linear, rect};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::inset(as_const!(NonNaNFinite, 1.5), 3.5)]

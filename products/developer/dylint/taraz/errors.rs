@@ -1,3 +1,5 @@
+// --- [MODULES] -------------------------------------------------------------------------
+
 pub(super) mod classification;
 pub(super) mod debug_main_error;
 pub(super) mod decode_without_path;

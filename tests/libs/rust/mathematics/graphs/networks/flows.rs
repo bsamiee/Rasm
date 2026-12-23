@@ -18,37 +18,6 @@ use crate::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#[test]
-fn fractional_parallel_supply_has_cut_capacity_equal_to_flow() -> Result<(), Failure> {
-    let network = positive_graph::<Directed>(3, [(0, 1, 0.1), (0, 1, 0.2), (1, 2, 0.1 + 0.2)])?;
-    let result = maximum(&network, [NodeIndex::new(0)], [NodeIndex::new(2)], |edge| *edge.weight())?;
-    assert_relative_eq!(result.cut.value, 0.3, epsilon = 1.0e-15);
-    assert_relative_eq!(result.cut.edges.iter().map(|&edge| network[edge].get()).sum::<f64>(), 0.3, epsilon = 1.0e-15);
-    assert!(!result.cut.side.contains(&NodeIndex::new(2)), "sink is not in the residual source component");
-    Ok(())
-}
-
-#[rstest]
-#[case::no_supply(&[], &[2], &[])]
-#[case::no_demand(&[0], &[], &[0, 1, 2])]
-fn maximum_without_both_terminal_sets_has_no_flow(#[case] sources: &[usize], #[case] sinks: &[usize], #[case] expected_side: &[usize]) -> Result<(), Failure> {
-    let network = positive_graph::<Directed>(3, [(0, 1, 2.0), (1, 2, 5.0)])?;
-    let result = maximum(&network, sources.iter().copied().map(NodeIndex::new), sinks.iter().copied().map(NodeIndex::new), |edge| *edge.weight())?;
-    assert_relative_eq!(result.cut.value, 0.0);
-    assert_eq!(result.flows, std::collections::BTreeMap::new());
-    assert_eq!(result.cut.edges, BTreeSet::new());
-    assert_eq!(result.cut.side, expected_side.iter().copied().map(NodeIndex::new).collect());
-    Ok(())
-}
-
-#[test]
-fn maximum_reports_coincident_and_missing_nodes() {
-    let network = graph::<_, Directed>(2, [(0, 1, 1_u16)]);
-    let result = maximum(&network, [NodeIndex::new(0), NodeIndex::new(2)], [NodeIndex::new(0), NodeIndex::new(3)], |edge| PositiveFinite::from(*edge.weight()));
-    let expected = vec![Refusal::Missing(NodeIndex::new(2)), Refusal::Missing(NodeIndex::new(3)), Refusal::Coincident(NodeIndex::new(0))];
-    assert_matches!(result, Err(NetworkError::Refused(refusals)) if refusals.iter().copied().collect::<Vec<_>>() == expected);
-}
-
 fn check_flow<Ty>(edges: &[(usize, usize, u16)], supply: usize, demand: usize) -> Result<(), TestCaseError>
 where Ty: EdgeType {
     let network = graph::<_, Ty>(5, edges.iter().copied());
@@ -64,6 +33,7 @@ where Ty: EdgeType {
     let sources = network.node_indices().filter(|&node| contains(supply, node));
     let sinks = network.node_indices().filter(|&node| contains(demand, node));
     let result = maximum(&network, sources, sinks, |edge| PositiveFinite::from(*edge.weight()))?;
+
     let expected = (0..(1 << network.node_count())).filter(|side| side & supply == supply && side & demand == 0).map(capacity).min().ok_or_else(|| TestCaseError::fail("missing feasible cut"))?;
     let returned_mask = result.cut.side.iter().map(|node| 1 << node.index()).sum::<usize>();
     let expected_edges = crossing(returned_mask).map(|edge| edge.id()).collect::<BTreeSet<_>>();
@@ -72,6 +42,7 @@ where Ty: EdgeType {
     prop_assert_eq!(&result.cut.edges, &expected_edges);
     prop_assert_eq!(result.cut.value.to_bits(), f64::from(expected).to_bits());
     prop_assert_eq!(f64::from(capacity(returned_mask)).to_bits(), f64::from(expected).to_bits());
+
     let mut balances = vec![0.0; network.node_count()];
     network.edge_references().try_for_each(|edge| {
         let (left, right, limit) = (edge.source().index(), edge.target().index(), *edge.weight());
@@ -97,16 +68,6 @@ where Ty: EdgeType {
     Ok(())
 }
 
-#[property_test]
-fn directed_multigraph_maximum_matches_every_terminal_cut(#[strategy = proptest::collection::vec((0_usize..5, 0_usize..5, 0_u16..11), 0..18)] edges: Vec<(usize, usize, u16)>) {
-    check_flow::<Directed>(&edges, 0b00011, 0b10000)?;
-}
-
-#[property_test]
-fn undirected_multigraph_maximum_matches_every_terminal_cut(#[strategy = proptest::collection::vec((0_usize..5, 0_usize..5, 0_u16..11), 0..18)] edges: Vec<(usize, usize, u16)>) {
-    check_flow::<Undirected>(&edges, 0b00001, 0b11000)?;
-}
-
 fn matching_score(edges: &[(usize, usize, i16)], chosen: usize) -> Option<(u32, i128)> {
     edges
         .iter()
@@ -119,39 +80,54 @@ fn matching_score(edges: &[(usize, usize, i16)], chosen: usize) -> Option<(u32, 
         .map(|(_, total)| (chosen.count_ones(), total))
 }
 
-#[property_test]
-fn weight_matching_matches_exhaustive_feasible_subsets(#[strategy = proptest::collection::vec((0_usize..6, 0_usize..6, -10_i16..11), 0..10)] edges: Vec<(usize, usize, i16)>) {
-    let network = graph::<_, Undirected>(6, edges.iter().copied());
-    let (best, largest) = (0..(1 << edges.len())).filter_map(|chosen| matching_score(&edges, chosen)).fold((0, (0, 0)), |(best, largest), score| (best.max(score.1), largest.max(score)));
-    let any = matching(&network, |edge| i128::from(*edge.weight()), Cardinality::Any)?;
-    let maximum_cardinality = matching(&network, |edge| i128::from(*edge.weight()), Cardinality::Maximum)?;
-    let read_score = |chosen: BTreeSet<EdgeIndex>| matching_score(&edges, chosen.into_iter().map(|edge| 1 << edge.index()).sum());
-    prop_assert_eq!(read_score(any).map(|(_, weight)| weight), Some(best));
-    prop_assert_eq!(read_score(maximum_cardinality), Some(largest));
-}
-
-#[test]
-fn matching_ignores_self_loops_and_dominated_parallel_weights_before_overflow() -> Result<(), Failure> {
-    let network = graph::<_, Undirected>(2, [(0, 0, i128::MAX), (0, 1, 7), (0, 1, i128::MIN)]);
-    assert_eq!(matching(&network, |edge| *edge.weight(), Cardinality::Maximum)?, BTreeSet::from([EdgeIndex::new(1)]));
-    Ok(())
-}
-
-#[test]
-fn matching_refuses_relevant_overflow() {
-    let network = graph::<_, Undirected>(2, [(0, 1, i128::MAX)]);
-    assert_matches!(matching(&network, |edge| *edge.weight(), Cardinality::Maximum), Err(NetworkError::Overflow));
-}
-
-#[test]
-fn matching_maps_compacted_solver_indices_back_to_sparse_nodes() -> Result<(), Failure> {
-    let mut network: StableUnGraph<(), i128> = crate::from_parts([(); 4], [(2, 3, 9), (0, 2, 2)]);
-    network.remove_node(NodeIndex::new(1));
-    assert_eq!(matching(&network, |edge| *edge.weight(), Cardinality::Any)?, BTreeSet::from([EdgeIndex::new(0)]));
-    Ok(())
-}
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const FRACTIONAL_CAPACITY: f64 = 0.1 + 0.2;
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [MAXIMUM_FLOW]
+
+#[property_test]
+fn directed_multigraph_maximum_matches_every_terminal_cut(#[strategy = proptest::collection::vec((0_usize..5, 0_usize..5, 0_u16..11), 0..18)] edges: Vec<(usize, usize, u16)>) {
+    check_flow::<Directed>(&edges, 0b00011, 0b10000)?;
+}
+
+#[property_test]
+fn undirected_multigraph_maximum_matches_every_terminal_cut(#[strategy = proptest::collection::vec((0_usize..5, 0_usize..5, 0_u16..11), 0..18)] edges: Vec<(usize, usize, u16)>) {
+    check_flow::<Undirected>(&edges, 0b00001, 0b11000)?;
+}
+
+#[test]
+fn fractional_parallel_supply_has_cut_capacity_equal_to_flow() -> Result<(), Failure> {
+    let network = positive_graph::<Directed>(3, [(0, 1, 0.1), (0, 1, 0.2), (1, 2, 0.1 + 0.2)])?;
+    let result = maximum(&network, [NodeIndex::new(0)], [NodeIndex::new(2)], |edge| *edge.weight())?;
+    assert_relative_eq!(result.cut.value, 0.3, epsilon = 1.0e-15);
+    assert_relative_eq!(result.cut.edges.iter().map(|&edge| network[edge].get()).sum::<f64>(), 0.3, epsilon = 1.0e-15);
+    assert!(!result.cut.side.contains(&NodeIndex::new(2)), "sink is not in the residual source component");
+    Ok(())
+}
+
+#[test]
+fn maximum_reports_coincident_and_missing_nodes() {
+    let network = graph::<_, Directed>(2, [(0, 1, 1_u16)]);
+    let result = maximum(&network, [NodeIndex::new(0), NodeIndex::new(2)], [NodeIndex::new(0), NodeIndex::new(3)], |edge| PositiveFinite::from(*edge.weight()));
+    let expected = vec![Refusal::Missing(NodeIndex::new(2)), Refusal::Missing(NodeIndex::new(3)), Refusal::Coincident(NodeIndex::new(0))];
+    assert_matches!(result, Err(NetworkError::Refused(refusals)) if refusals.iter().copied().collect::<Vec<_>>() == expected);
+}
+
+#[rstest]
+#[case::no_supply(&[], &[2], &[])]
+#[case::no_demand(&[0], &[], &[0, 1, 2])]
+fn maximum_without_both_terminal_sets_has_no_flow(#[case] sources: &[usize], #[case] sinks: &[usize], #[case] expected_side: &[usize]) -> Result<(), Failure> {
+    let network = positive_graph::<Directed>(3, [(0, 1, 2.0), (1, 2, 5.0)])?;
+    let result = maximum(&network, sources.iter().copied().map(NodeIndex::new), sinks.iter().copied().map(NodeIndex::new), |edge| *edge.weight())?;
+    assert_relative_eq!(result.cut.value, 0.0);
+    assert_eq!(result.flows, std::collections::BTreeMap::new());
+    assert_eq!(result.cut.edges, BTreeSet::new());
+    assert_eq!(result.cut.side, expected_side.iter().copied().map(NodeIndex::new).collect());
+    Ok(())
+}
 
 #[rstest]
 #[case::roundoff_cannot_open_a_saturated_cut(vec![(0, 1, 1.7), (1, 2, 0.4), (1, 2, 0.7), (1, 2, 0.5), (1, 2, 0.1)], &[0], 0, 1.7)]
@@ -175,4 +151,38 @@ fn residual_reachability_distinguishes_tiny_capacity_from_roundoff(
     assert_eq!(result.cut.side, side.iter().copied().map(NodeIndex::new).collect());
     assert_eq!(result.cut.edges, BTreeSet::from([EdgeIndex::new(crossing)]));
     Ok(())
+}
+
+// --- [MATCHING]
+
+#[test]
+fn matching_ignores_self_loops_and_dominated_parallel_weights_before_overflow() -> Result<(), Failure> {
+    let network = graph::<_, Undirected>(2, [(0, 0, i128::MAX), (0, 1, 7), (0, 1, i128::MIN)]);
+    assert_eq!(matching(&network, |edge| *edge.weight(), Cardinality::Maximum)?, BTreeSet::from([EdgeIndex::new(1)]));
+    Ok(())
+}
+
+#[test]
+fn matching_maps_compacted_solver_indices_back_to_sparse_nodes() -> Result<(), Failure> {
+    let mut network: StableUnGraph<(), i128> = crate::from_parts([(); 4], [(2, 3, 9), (0, 2, 2)]);
+    network.remove_node(NodeIndex::new(1));
+    assert_eq!(matching(&network, |edge| *edge.weight(), Cardinality::Any)?, BTreeSet::from([EdgeIndex::new(0)]));
+    Ok(())
+}
+
+#[test]
+fn matching_refuses_relevant_overflow() {
+    let network = graph::<_, Undirected>(2, [(0, 1, i128::MAX)]);
+    assert_matches!(matching(&network, |edge| *edge.weight(), Cardinality::Maximum), Err(NetworkError::Overflow));
+}
+
+#[property_test]
+fn weight_matching_matches_exhaustive_feasible_subsets(#[strategy = proptest::collection::vec((0_usize..6, 0_usize..6, -10_i16..11), 0..10)] edges: Vec<(usize, usize, i16)>) {
+    let network = graph::<_, Undirected>(6, edges.iter().copied());
+    let (best, largest) = (0..(1 << edges.len())).filter_map(|chosen| matching_score(&edges, chosen)).fold((0, (0, 0)), |(best, largest), score| (best.max(score.1), largest.max(score)));
+    let any = matching(&network, |edge| i128::from(*edge.weight()), Cardinality::Any)?;
+    let maximum_cardinality = matching(&network, |edge| i128::from(*edge.weight()), Cardinality::Maximum)?;
+    let read_score = |chosen: BTreeSet<EdgeIndex>| matching_score(&edges, chosen.into_iter().map(|edge| 1 << edge.index()).sum());
+    prop_assert_eq!(read_score(any).map(|(_, weight)| weight), Some(best));
+    prop_assert_eq!(read_score(maximum_cardinality), Some(largest));
 }

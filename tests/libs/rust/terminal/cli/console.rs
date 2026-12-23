@@ -8,17 +8,14 @@ use tokio::process::Command;
 
 use crate::errors::Failure;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
 
-const LIMIT: Duration = Duration::from_secs(15);
+mod cells;
+mod formats;
+#[cfg(unix)]
+mod signals;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn command(directory: &Path, args: &[&str]) -> io::Result<Command> {
-    let mut command = isolated(env!("CARGO_BIN_EXE_console-fixture"), directory)?;
-    command.args(["--color", "never", "--paging", "never", "--log-target", "stderr"]).args(args);
-    Ok(command)
-}
 
 async fn stdout(args: &[&str], code: ExitCode) -> Result<Vec<u8>, Failure> {
     let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))?;
@@ -29,9 +26,12 @@ async fn stdout(args: &[&str], code: ExitCode) -> Result<Vec<u8>, Failure> {
 
 fn csv_records(bytes: &[u8]) -> Result<Vec<csv::StringRecord>, csv::Error> { csv::ReaderBuilder::new().has_headers(false).from_reader(bytes).into_records().collect() }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-mod cells;
-mod formats;
-#[cfg(unix)]
-mod signals;
+const LIMIT: Duration = Duration::from_secs(15);
+
+fn command(directory: &Path, args: &[&str]) -> io::Result<Command> {
+    let mut command = isolated(env!("CARGO_BIN_EXE_console-fixture"), directory)?;
+    command.args(["--color", "never", "--paging", "never", "--log-target", "stderr"]).args(args);
+    Ok(command)
+}

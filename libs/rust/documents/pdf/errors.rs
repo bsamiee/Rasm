@@ -21,7 +21,7 @@ use typed_floats::InvalidNumber;
 
 use crate::conformance::{Family, Standard};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, derive_more::Display)]
 pub enum Subject {
@@ -35,14 +35,17 @@ pub enum Subject {
     Page(usize),
     #[display("part {_0}")]
     Part(usize),
+
     #[display("metadata")]
     Metadata,
     #[display("outline")]
     Outline,
+
     #[display("optional content configuration")]
     Configuration,
     #[display("optional content group {_0}")]
     Group(usize),
+
     Standard(Standard),
 }
 
@@ -53,19 +56,6 @@ impl Subject {
     where PdfError: From<E> {
         move |errors| errors.into_nonempty_iter().map(|error| (self.clone(), PdfError::from(error))).collect()
     }
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-#[derive(Debug, thiserror::Error)]
-#[error("could not extract page {index}")]
-pub struct PageError {
-    pub index: usize,
-    pub source: PdfError,
-}
-
-impl From<PageError> for (Subject, PdfError) {
-    fn from(value: PageError) -> Self { (Subject::Page(value.index), value.source) }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display)]
@@ -140,6 +130,7 @@ pub enum PdfError {
     Http(#[from] reqwest::Error),
     #[error(transparent)]
     Recognition(#[from] OcrError),
+
     #[error("{refusal}: {name}")]
     Named { name: Arc<str>, refusal: Refusal },
     #[error("page {index} lies past the {count} pages of the document")]
@@ -181,4 +172,15 @@ pub enum PdfError {
 
 impl From<NEVec<(Subject, Self)>> for PdfError {
     fn from(value: NEVec<(Subject, Self)>) -> Self { Self::Refused(value) }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("could not extract page {index}")]
+pub struct PageError {
+    pub index: usize,
+    pub source: PdfError,
+}
+
+impl From<PageError> for (Subject, PdfError) {
+    fn from(value: PageError) -> Self { (Subject::Page(value.index), value.source) }
 }

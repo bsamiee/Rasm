@@ -20,11 +20,11 @@ pub enum Headers<'header, H = &'header str> {
     Selected(&'header [H]),
 }
 
-impl<H> Copy for Headers<'_, H> {}
-
 impl<H> Clone for Headers<'_, H> {
     fn clone(&self) -> Self { *self }
 }
+
+impl<H> Copy for Headers<'_, H> {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -62,6 +62,7 @@ where
         })
         .transpose()?;
     let columns = names.as_deref().zip(selection).map(|(names, selection)| select_columns(names, selection)).transpose().map_err(calamine::Error::De)?.unwrap_or(columns);
+
     let first = usize::from(names.is_some());
     Ok((first..range.height()).enumerate().map(move |(index, offset)| {
         let row = top + offset.saturating_cast::<u32>();

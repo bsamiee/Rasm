@@ -9,7 +9,7 @@ use crate::errors::Failure;
 use crate::everything::everything;
 use crate::http::endpoint;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::revision_2025_11_25("2025-11-25")]

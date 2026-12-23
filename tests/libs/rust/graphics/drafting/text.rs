@@ -23,7 +23,9 @@ use uom::si::f64::Angle;
 use crate::errors::Failure;
 use crate::fixture::{Drafting, glyph_run};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [TYPESETTING]
 
 #[test]
 fn typesetter_reports_corrupt_fonts_and_unknown_generic_or_fallback_families() -> Result<(), Failure> {
@@ -74,34 +76,7 @@ fn typeset_and_shape_produce_glyphs_and_non_empty_outlines() -> Result<(), Failu
     Ok(())
 }
 
-#[rstest]
-#[case::east(0.0, 0.0)]
-#[case::north_east(FRAC_PI_4, FRAC_PI_4)]
-#[case::vertical_up(FRAC_PI_2, -FRAC_PI_2)]
-#[case::north_west(3.0 * FRAC_PI_4, -FRAC_PI_4)]
-#[case::west(PI, 0.0)]
-#[case::south_west(-3.0 * FRAC_PI_4, FRAC_PI_4)]
-#[case::vertical_down(-FRAC_PI_2, -FRAC_PI_2)]
-#[case::south_east(-FRAC_PI_4, -FRAC_PI_4)]
-fn note_orientation_keeps_iso_right_reading_across_all_octants(#[case] angle_rad: f64, #[case] wanted_rad: f64) -> Result<(), Failure> {
-    let mut drafting = Drafting::new()?;
-    let note = Note { at: Point::new(10.0, 20.0), angle: Angle::new::<radian>(angle_rad), label: Label { content: Arc::from("A1"), .. }, .. };
-    let drawing = drafting.draw([Annotation::Note(note)])?;
-    let run = drawing.graphics[0].elements.iter().find_map(glyph_run).ok_or(Location::caller())?;
-    let [axis_x, axis_y, ..] = run.placement.as_coeffs();
-    let direction = Vec2::new(axis_x, axis_y).normalize();
-    let expected = Vec2::from_angle(wanted_rad);
-    assert_abs_diff_eq!([direction.x, direction.y], [expected.x, expected.y], epsilon = 1.0e-9);
-    Ok(())
-}
-
-#[test]
-fn label_with_zero_fit_width_refuses_with_geometry_extent_not_singular_placement() -> Result<(), Failure> {
-    let mut drafting = Drafting::new()?;
-    let note = Note { at: Point::ORIGIN, label: Label { content: Arc::from("FIT"), fit: Some(as_const!(PositiveFinite, 0.0)), .. }, .. };
-    assert_matches!(drafting.draw([Annotation::Note(note)]).as_ref().map_err(NEVec::first), Err(DraftingError::Within { source: DraftingError::Geometry(Geometry::Extent), .. }));
-    Ok(())
-}
+// --- [LABELS]
 
 #[property_test(config = proptest::test_runner::Config::with_cases(24))]
 fn every_label_frame_encloses_its_padded_extent(
@@ -123,5 +98,34 @@ fn every_label_frame_encloses_its_padded_extent(
         outer.x0 <= inner.x0 + 1.0e-2 && outer.y0 <= inner.y0 + 1.0e-2 && outer.x1 >= inner.x1 - 1.0e-2 && outer.y1 >= inner.y1 - 1.0e-2,
         "{frame:?}, gap {gap}: frame {outer:?} fails to circumscribe padded text {inner:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn label_with_zero_fit_width_refuses_with_geometry_extent_not_singular_placement() -> Result<(), Failure> {
+    let mut drafting = Drafting::new()?;
+    let note = Note { at: Point::ORIGIN, label: Label { content: Arc::from("FIT"), fit: Some(as_const!(PositiveFinite, 0.0)), .. }, .. };
+    assert_matches!(drafting.draw([Annotation::Note(note)]).as_ref().map_err(NEVec::first), Err(DraftingError::Within { source: DraftingError::Geometry(Geometry::Extent), .. }));
+    Ok(())
+}
+
+#[rstest]
+#[case::east(0.0, 0.0)]
+#[case::north_east(FRAC_PI_4, FRAC_PI_4)]
+#[case::vertical_up(FRAC_PI_2, -FRAC_PI_2)]
+#[case::north_west(3.0 * FRAC_PI_4, -FRAC_PI_4)]
+#[case::west(PI, 0.0)]
+#[case::south_west(-3.0 * FRAC_PI_4, FRAC_PI_4)]
+#[case::vertical_down(-FRAC_PI_2, -FRAC_PI_2)]
+#[case::south_east(-FRAC_PI_4, -FRAC_PI_4)]
+fn note_orientation_keeps_iso_right_reading_across_all_octants(#[case] angle_rad: f64, #[case] wanted_rad: f64) -> Result<(), Failure> {
+    let mut drafting = Drafting::new()?;
+    let note = Note { at: Point::new(10.0, 20.0), angle: Angle::new::<radian>(angle_rad), label: Label { content: Arc::from("A1"), .. }, .. };
+    let drawing = drafting.draw([Annotation::Note(note)])?;
+    let run = drawing.graphics[0].elements.iter().find_map(glyph_run).ok_or(Location::caller())?;
+    let [axis_x, axis_y, ..] = run.placement.as_coeffs();
+    let direction = Vec2::new(axis_x, axis_y).normalize();
+    let expected = Vec2::from_angle(wanted_rad);
+    assert_abs_diff_eq!([direction.x, direction.y], [expected.x, expected.y], epsilon = 1.0e-9);
     Ok(())
 }

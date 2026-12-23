@@ -5,7 +5,15 @@ use rasm_proximity::ProximityError;
 use rasm_stats::OpenUnitIntervalError;
 use typed_floats::InvalidNumber;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod assembly;
+mod points;
+mod queries;
+mod rays;
+mod registration;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
 enum Failure {
@@ -18,11 +26,3 @@ enum Failure {
     #[display("missing expected value at {_0}")]
     Missing(#[error(not(source))] &'static core::panic::Location<'static>),
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-mod assembly;
-mod points;
-mod queries;
-mod rays;
-mod registration;

@@ -15,54 +15,7 @@ use rust_xlsxwriter::{Workbook, XlsxError};
 use crate::errors::Failure;
 use crate::fixtures::{grid, xlsx_sheet};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#[test]
-fn writing_block_round_trips_every_value_kind_including_datetime_at_nonzero_origin() -> Result<(), Failure> {
-    let date = ExcelDateTime::new(45_678.5, ExcelDateTimeType::DateTime, false);
-    let duration = ExcelDateTime::new(0.25, ExcelDateTimeType::TimeDelta, false);
-    let block = grid((0, 0), [[Data::Int(42), Data::Float(3.25), "steel".into(), Data::Bool(true), Data::Empty], [
-        Data::DateTime(date),
-        Data::DateTime(duration),
-        CellErrorType::Div0.into(),
-        CellErrorType::GettingData.into(),
-        Data::Empty,
-    ]])?;
-
-    let mut book = Workbook::new();
-    writing::block(book.add_worksheet(), (3, 2), &block)?;
-    let loaded = xlsx_sheet(book.save_to_buffer()?)?;
-    let expected = [
-        ((3, 2), Value::Number(42.0)),
-        ((3, 3), Value::Number(3.25)),
-        ((3, 4), Value::Text("steel")),
-        ((3, 5), Value::Boolean(true)),
-        ((4, 2), Value::DateTime(civil::date(2025, 1, 21).at(12, 0, 0, 0))),
-        ((4, 3), Value::Duration(SignedDuration::from_hours(6))),
-        ((4, 4), Value::Error(&CellErrorType::Div0)),
-        ((4, 5), Value::Error(&CellErrorType::GettingData)),
-    ];
-    assert_eq!(loaded.get_value((3, 6)), None);
-    expected.into_iter().try_for_each(|(at @ (row, column), value)| {
-        assert_eq!(Value::from_cell(at, loaded.get_value(at).ok_or(Location::caller())?)?, value, "cell ({row}, {column})");
-        Ok(())
-    })
-}
-
-#[test]
-fn writing_block_refuses_overflowing_coordinates_and_keeps_sheet_unchanged_on_mid_block_error() -> Result<(), Failure> {
-    let overflow_block = grid((0, 0), [[Data::Int(1)], [Data::Int(2)]])?;
-
-    let mut book = Workbook::new();
-    let sheet = book.add_worksheet();
-    assert_matches!(writing::block(sheet, (u32::MAX, 0), &overflow_block), Err(WorkbooksError::Coordinate { cell: (4_294_967_296, 0), .. }));
-
-    let invalid_block = grid((0, 0), [["should-not-commit".into()], [Data::DateTime(ExcelDateTime::new(60.0, ExcelDateTimeType::DateTime, false))]])?;
-    let mut atomic_book = Workbook::new();
-    assert_matches!(writing::block(atomic_book.add_worksheet(), (0, 0), &invalid_block), Err(WorkbooksError::Moment { cell: (1, 0), .. }));
-    assert_eq!(xlsx_sheet(atomic_book.save_to_buffer()?)?, Range::empty());
-    Ok(())
-}
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn cell_strategy() -> impl Strategy<Value = Data> {
     prop_oneof![
@@ -72,6 +25,10 @@ fn cell_strategy() -> impl Strategy<Value = Data> {
         any::<bool>().prop_map(Data::Bool),
     ]
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [ROUND_TRIPS]
 
 #[property_test]
 fn writing_block_round_trips_arbitrary_grids_at_arbitrary_origins(
@@ -95,6 +52,41 @@ fn writing_block_round_trips_arbitrary_grids_at_arbitrary_origins(
         Ok(())
     })
 }
+
+#[test]
+fn writing_block_round_trips_every_value_kind_including_datetime_at_nonzero_origin() -> Result<(), Failure> {
+    let date = ExcelDateTime::new(45_678.5, ExcelDateTimeType::DateTime, false);
+    let duration = ExcelDateTime::new(0.25, ExcelDateTimeType::TimeDelta, false);
+    let block = grid((0, 0), [[Data::Int(42), Data::Float(3.25), "steel".into(), Data::Bool(true), Data::Empty], [
+        Data::DateTime(date),
+        Data::DateTime(duration),
+        CellErrorType::Div0.into(),
+        CellErrorType::GettingData.into(),
+        Data::Empty,
+    ]])?;
+
+    let mut book = Workbook::new();
+    writing::block(book.add_worksheet(), (3, 2), &block)?;
+
+    let loaded = xlsx_sheet(book.save_to_buffer()?)?;
+    let expected = [
+        ((3, 2), Value::Number(42.0)),
+        ((3, 3), Value::Number(3.25)),
+        ((3, 4), Value::Text("steel")),
+        ((3, 5), Value::Boolean(true)),
+        ((4, 2), Value::DateTime(civil::date(2025, 1, 21).at(12, 0, 0, 0))),
+        ((4, 3), Value::Duration(SignedDuration::from_hours(6))),
+        ((4, 4), Value::Error(&CellErrorType::Div0)),
+        ((4, 5), Value::Error(&CellErrorType::GettingData)),
+    ];
+    assert_eq!(loaded.get_value((3, 6)), None);
+    expected.into_iter().try_for_each(|(at @ (row, column), value)| {
+        assert_eq!(Value::from_cell(at, loaded.get_value(at).ok_or(Location::caller())?)?, value, "cell ({row}, {column})");
+        Ok(())
+    })
+}
+
+// --- [ATOMIC_WRITES]
 
 #[rstest]
 #[case::row((1_048_575, 3), (1, 0), (1_048_576, 3))]
@@ -120,5 +112,20 @@ fn writing_block_is_atomic_when_a_later_cell_is_not_encodable_in_excel(#[case] u
     sheet.write(2, 4, "original")?;
     assert_matches!(writing::block(sheet, (2, 4), &block), Err(WorkbooksError::Write { cell: (3, 4), source }) if expected_error(&source));
     assert_eq!(xlsx_sheet(workbook.save_to_buffer()?)?, grid((2, 4), [["original".into()]])?);
+    Ok(())
+}
+
+#[test]
+fn writing_block_refuses_overflowing_coordinates_and_keeps_sheet_unchanged_on_mid_block_error() -> Result<(), Failure> {
+    let overflow_block = grid((0, 0), [[Data::Int(1)], [Data::Int(2)]])?;
+
+    let mut book = Workbook::new();
+    let sheet = book.add_worksheet();
+    assert_matches!(writing::block(sheet, (u32::MAX, 0), &overflow_block), Err(WorkbooksError::Coordinate { cell: (4_294_967_296, 0), .. }));
+
+    let invalid_block = grid((0, 0), [["should-not-commit".into()], [Data::DateTime(ExcelDateTime::new(60.0, ExcelDateTimeType::DateTime, false))]])?;
+    let mut atomic_book = Workbook::new();
+    assert_matches!(writing::block(atomic_book.add_worksheet(), (0, 0), &invalid_block), Err(WorkbooksError::Moment { cell: (1, 0), .. }));
+    assert_eq!(xlsx_sheet(atomic_book.save_to_buffer()?)?, Range::empty());
     Ok(())
 }

@@ -3,7 +3,6 @@ use core::iter;
 use core::ops::ControlFlow;
 use core::range::RangeInclusive;
 
-use basin::{ArctanLoss, CauchyLoss, HuberLoss, LossFunction, SoftL1Loss, SquaredLoss};
 use faer::linalg::matmul::matmul;
 use faer::linalg::solvers::Svd;
 use faer::linalg::svd::SvdError;
@@ -18,7 +17,7 @@ use super::{Estimate, EstimationError, Loss, Options, Regularization};
 use crate::errors::{AnalysisError, RootSource};
 use crate::roots::{SearchControl, minimum};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 pub(super) struct Solution {
     pub(super) parameters: DMatrix<f64>,
@@ -42,37 +41,9 @@ impl Solution {
     }
 }
 
-impl Loss {
-    pub(super) fn function(self) -> (&'static (dyn LossFunction<f64> + Sync), f64) {
-        match self {
-            Self::Squared => (&SquaredLoss, 1.0),
-            Self::Huber(scale) => (&HuberLoss, scale.get()),
-            Self::SoftL1(scale) => (&SoftL1Loss, scale.get()),
-            Self::Cauchy(scale) => (&CauchyLoss, scale.get()),
-            Self::Arctan(scale) => (&ArctanLoss, scale.get()),
-        }
-    }
-
-    pub(super) fn reweight(self, residual: f64) -> f64 {
-        let (function, scale) = self.function();
-        match residual {
-            0.0 => 1.0,
-            _ => function.evaluate_scaled(residual, scale).first_derivative.abs().sqrt() / residual.abs().sqrt(),
-        }
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn refused_slopes<T>(slopes: &DMatrix<T>) -> impl Iterator<Item = Result<(), EstimationError>>
-where T: DualNum<Primitive = f64> {
-    slopes.iter().positions(|slope| !slope.re().is_finite()).map(|entry| {
-        let (point, parameter) = slopes.vector_to_matrix_index(entry);
-        Err(EstimationError::Design { point, parameter })
-    })
-}
-
-pub(super) fn scaled(matrix: &DMatrix<f64>, scales: &DVector<f64>) -> DMatrix<f64> { matrix.map_with_location(|row, _, entry| entry * scales[row]) }
+// --- [ESTIMATION]
 
 pub(super) fn solve(design: &DMatrix<f64>, target: &DMatrix<f64>, regularization: Regularization, solved: Option<&DVector<f64>>, hooks: SearchControl<'_>) -> Result<Solution, EstimationError> {
     let (rows, columns) = design.shape();
@@ -83,6 +54,7 @@ pub(super) fn solve(design: &DMatrix<f64>, target: &DMatrix<f64>, regularization
     let rank = singular.iter().take_while(|&&value| value / largest > threshold).count();
     let left = svd.U().subcols(0, rank);
     let projected = LazyCell::new(|| left.transpose() * MatRef::from_column_major_slice(target.as_slice(), rows, target.ncols()));
+
     let filters = |lambda: f64| {
         let scale = lambda.sqrt();
         singular.iter().take(rank).map(move |&value| {
@@ -127,6 +99,7 @@ pub(super) fn solve(design: &DMatrix<f64>, target: &DMatrix<f64>, regularization
             }
         }
     };
+
     let (factors, gains): (Vec<_>, Vec<_>) = filters(lambda).map(|(factor, _, gain)| (factor, gain)).unzip();
     let right = svd.V();
     let inverse = Mat::from_fn(columns, rank, |row, column| right[(row, column)] * gains[column]);
@@ -172,6 +145,18 @@ pub(super) fn robust(design: &DMatrix<f64>, target: &DMatrix<f64>, options: Opti
         }
     }
 }
+
+// --- [MATRICES]
+
+pub(super) fn refused_slopes<T>(slopes: &DMatrix<T>) -> impl Iterator<Item = Result<(), EstimationError>>
+where T: DualNum<Primitive = f64> {
+    slopes.iter().positions(|slope| !slope.re().is_finite()).map(|entry| {
+        let (point, parameter) = slopes.vector_to_matrix_index(entry);
+        Err(EstimationError::Design { point, parameter })
+    })
+}
+
+pub(super) fn scaled(matrix: &DMatrix<f64>, scales: &DVector<f64>) -> DMatrix<f64> { matrix.map_with_location(|row, _, entry| entry * scales[row]) }
 
 fn matrix_mut(matrix: &mut DMatrix<f64>) -> MatMut<'_, f64> {
     let (rows, columns) = matrix.shape();

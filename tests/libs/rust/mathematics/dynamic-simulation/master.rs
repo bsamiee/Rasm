@@ -14,71 +14,15 @@ use crate::errors::Failure;
 use crate::lumped::{capacity, precise, rc_network, temperatures, thermal_network};
 use crate::ode::grid;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn rc_subsystem(heat_capacity: f64, conductance: f64, initial: [f64; 2], options: Options) -> Result<master::Subsystem, Failure> {
     Ok(Instance::new(rc_network(heat_capacity, conductance)?, temperatures(initial).to_vec(), Method::Bdf, options)?.into())
 }
 
-#[test]
-fn initialization_exchanges_boundary_inputs_and_balances_massless_nodes() -> Result<(), Failure> {
-    let source = rc_subsystem(2.0, 1.0, [330.0, 310.0], Options::default())?;
-    let target_network = thermal_network([Node::Boundary, capacity(0.0), capacity(5.0)], [(0, 1, 2.0), (1, 2, 2.0)])?;
-    let target = Instance::new(target_network, temperatures([270.0, 280.0, 300.0]).to_vec(), Method::Bdf, Options::default())?;
-    let output = Endpoint { subsystem: 0, reference: 0 };
-    let probes = [0, 1, 2].map(|reference| Endpoint { subsystem: 1, reference });
-    let (trajectory, late) = master::trajectory(vec![source, target.into()], &[Connection { source: output, target: probes[0] }], &grid([0.0, 1.0])?, &probes, &AtomicBool::new(false))?;
-    assert_eq!(late, []);
-    assert_abs_diff_eq!(trajectory.values.column(0).as_slice(), [330.0, 315.0, 300.0].as_slice(), epsilon = 1.0e-8);
-    Ok(())
-}
+// --- [TESTS] ---------------------------------------------------------------------------
 
-#[test]
-fn coupled_rc_networks_converge_to_monolithic_energy_balance() -> Result<(), Failure> {
-    let links = [(0, 1), (1, 0)].map(|(source, target)| Connection { source: Endpoint { subsystem: source, reference: 1 }, target: Endpoint { subsystem: target, reference: 0 } });
-    let probes = links.map(|link| link.source);
-    let capacities = [3.0, 7.0];
-    let initial = [300.0, 330.0];
-    let (conductance, duration) = (2.0, 1.5);
-    let total = capacities.into_iter().sum::<f64>();
-    let equilibrium = iter::zip(capacities, initial).map(|(capacity, temperature)| capacity * temperature).sum::<f64>() / total;
-    let decay = f64::exp(-conductance * total * duration / (capacities[0] * capacities[1]));
-    let difference = (initial[0] - initial[1]) * decay;
-    let exact = [(capacities[1] / total).mul_add(difference, equilibrium), (capacities[0] / total).mul_add(-difference, equilibrium)];
-    let solve = |samples| -> Result<f64, Failure> {
-        let subsystems = iter::zip(capacities, iter::zip(initial.into_iter().rev(), initial))
-            .map(|(capacity, temperatures)| rc_subsystem(capacity, conductance, temperatures.into(), precise()))
-            .collect::<Result<Vec<_>, _>>()?;
-        let grid = grid((0..=samples).map(|index| duration * f64::from(index) / f64::from(samples)))?;
-        let (trajectory, late) = master::trajectory(subsystems, &links, &grid, &probes, &AtomicBool::new(false))?;
-        assert_eq!(late.len(), 1, "a two-vertex directed cycle needs precisely one delayed connection");
-        assert!(links.contains(&late[0]));
-        let values = &trajectory.values;
-        assert_eq!(values.shape(), (initial.len(), grid.as_ref().len()));
-        assert_abs_diff_eq!(values.column(0).as_slice(), initial.as_slice(), epsilon = 1.0e-10);
-        Ok(iter::zip(values.column(values.ncols() - 1).iter(), exact).map(|(actual, expected)| (actual - expected).abs()).sum::<f64>())
-    };
-    let coarse = solve(10)?;
-    let fine = solve(20)?;
-    assert!(fine < 0.7 * coarse, "halving communication step must reduce splitting error: {coarse} -> {fine}");
-    assert!(fine < 0.6, "fine-step result deviates from exact exchange by {fine} K");
-    Ok(())
-}
-
-#[test]
-fn cancellation_keeps_initial_outputs_without_advancing() -> Result<(), Failure> {
-    let mut subsystem = rc_subsystem(5.0, 2.0, [310.0, 290.0], Options::default())?;
-    subsystem.set([(0, 330.0)])?;
-    let probes = [0, 1].map(|reference| Endpoint { subsystem: 0, reference });
-    let (trajectory, late) = master::trajectory(vec![subsystem], &[], &grid([2.0, 3.0, 4.0])?, &probes, &AtomicBool::new(true))?;
-    let Trajectory { times, values, stop } = &trajectory;
-    assert_eq!(*stop, Some(Stop::Cancelled));
-    assert_eq!(times, &[Time::new::<second>(2.0)]);
-    assert_eq!(late, []);
-    assert_eq!(values.shape(), (2, 1));
-    assert_abs_diff_eq!(values.as_slice(), [330.0, 290.0].as_slice(), epsilon = 1.0e-9);
-    Ok(())
-}
+// --- [INPUTS]
 
 #[test]
 fn incompatible_temperature_to_heat_connection_is_refused() -> Result<(), Failure> {
@@ -110,6 +54,70 @@ fn invalid_reference_batch_does_not_apply_valid_inputs() -> Result<(), Failure> 
     assert_matches!(refused, Err(errors) if matches!(errors.as_ref(), [DynamicsError::Reference { reference: 2 }, DynamicsError::Reference { reference: 99 }]));
     let (result, _) = master::trajectory(vec![subsystem], &[], &grid([0.0, 1.0])?, &[Endpoint { subsystem: 0, reference: 0 }], &AtomicBool::new(true))?;
     assert_abs_diff_eq!(result.values[(0, 0)], 330.0, epsilon = 1.0e-10);
+    Ok(())
+}
+
+// --- [TRAJECTORY]
+
+#[test]
+fn initialization_exchanges_boundary_inputs_and_balances_massless_nodes() -> Result<(), Failure> {
+    let source = rc_subsystem(2.0, 1.0, [330.0, 310.0], Options::default())?;
+    let target_network = thermal_network([Node::Boundary, capacity(0.0), capacity(5.0)], [(0, 1, 2.0), (1, 2, 2.0)])?;
+    let target = Instance::new(target_network, temperatures([270.0, 280.0, 300.0]).to_vec(), Method::Bdf, Options::default())?;
+    let output = Endpoint { subsystem: 0, reference: 0 };
+    let probes = [0, 1, 2].map(|reference| Endpoint { subsystem: 1, reference });
+    let (trajectory, late) = master::trajectory(vec![source, target.into()], &[Connection { source: output, target: probes[0] }], &grid([0.0, 1.0])?, &probes, &AtomicBool::new(false))?;
+    assert_eq!(late, []);
+    assert_abs_diff_eq!(trajectory.values.column(0).as_slice(), [330.0, 315.0, 300.0].as_slice(), epsilon = 1.0e-8);
+    Ok(())
+}
+
+#[test]
+fn coupled_rc_networks_converge_to_monolithic_energy_balance() -> Result<(), Failure> {
+    let links = [(0, 1), (1, 0)].map(|(source, target)| Connection { source: Endpoint { subsystem: source, reference: 1 }, target: Endpoint { subsystem: target, reference: 0 } });
+    let probes = links.map(|link| link.source);
+    let capacities = [3.0, 7.0];
+    let initial = [300.0, 330.0];
+    let (conductance, duration) = (2.0, 1.5);
+    let total = capacities.into_iter().sum::<f64>();
+    let equilibrium = iter::zip(capacities, initial).map(|(capacity, temperature)| capacity * temperature).sum::<f64>() / total;
+    let decay = f64::exp(-conductance * total * duration / (capacities[0] * capacities[1]));
+    let difference = (initial[0] - initial[1]) * decay;
+    let exact = [(capacities[1] / total).mul_add(difference, equilibrium), (capacities[0] / total).mul_add(-difference, equilibrium)];
+
+    let solve = |samples| -> Result<f64, Failure> {
+        let subsystems = iter::zip(capacities, iter::zip(initial.into_iter().rev(), initial))
+            .map(|(capacity, temperatures)| rc_subsystem(capacity, conductance, temperatures.into(), precise()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let grid = grid((0..=samples).map(|index| duration * f64::from(index) / f64::from(samples)))?;
+        let (trajectory, late) = master::trajectory(subsystems, &links, &grid, &probes, &AtomicBool::new(false))?;
+        assert_eq!(late.len(), 1, "a two-vertex directed cycle needs precisely one delayed connection");
+        assert!(links.contains(&late[0]));
+        let values = &trajectory.values;
+        assert_eq!(values.shape(), (initial.len(), grid.as_ref().len()));
+        assert_abs_diff_eq!(values.column(0).as_slice(), initial.as_slice(), epsilon = 1.0e-10);
+        Ok(iter::zip(values.column(values.ncols() - 1).iter(), exact).map(|(actual, expected)| (actual - expected).abs()).sum::<f64>())
+    };
+
+    let coarse = solve(10)?;
+    let fine = solve(20)?;
+    assert!(fine < 0.7 * coarse, "halving communication step must reduce splitting error: {coarse} -> {fine}");
+    assert!(fine < 0.6, "fine-step result deviates from exact exchange by {fine} K");
+    Ok(())
+}
+
+#[test]
+fn cancellation_keeps_initial_outputs_without_advancing() -> Result<(), Failure> {
+    let mut subsystem = rc_subsystem(5.0, 2.0, [310.0, 290.0], Options::default())?;
+    subsystem.set([(0, 330.0)])?;
+    let probes = [0, 1].map(|reference| Endpoint { subsystem: 0, reference });
+    let (trajectory, late) = master::trajectory(vec![subsystem], &[], &grid([2.0, 3.0, 4.0])?, &probes, &AtomicBool::new(true))?;
+    let Trajectory { times, values, stop } = &trajectory;
+    assert_eq!(*stop, Some(Stop::Cancelled));
+    assert_eq!(times, &[Time::new::<second>(2.0)]);
+    assert_eq!(late, []);
+    assert_eq!(values.shape(), (2, 1));
+    assert_abs_diff_eq!(values.as_slice(), [330.0, 290.0].as_slice(), epsilon = 1.0e-9);
     Ok(())
 }
 

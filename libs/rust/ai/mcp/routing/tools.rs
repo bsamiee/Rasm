@@ -38,7 +38,9 @@ use super::{Catalog, DeclarationError, Router, RouterError, Server};
 use crate::Progress;
 use crate::errors::{ToolError, fail};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [SCHEMAS]
 
 #[derive(Clone, PartialEq, Eq, Hash, Deserialize, Serialize, derive_more::Display)]
 #[serde(untagged)]
@@ -60,6 +62,35 @@ struct PropertySchema {
     description: Option<String>,
     #[serde(rename = "const", default, deserialize_with = "Constant::present", skip_serializing_if = "Option::is_none")]
     constant: Option<Constant>,
+    #[serde(flatten)]
+    rest: JsonObject,
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Node {
+    #[serde(skip_serializing_if = "JsonObject::is_empty")]
+    properties: JsonObject,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    required: BTreeSet<String>,
+
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    one_of: Vec<Self> = Vec::new(),
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    any_of: Vec<Self> = Vec::new(),
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    all_of: Vec<Self> = Vec::new(),
+
+    #[serde(rename = "$defs", skip_serializing_if = "Option::is_none")]
+    definitions: Option<JsonObject> = None,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String> = None,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    additional_properties: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unevaluated_properties: Option<Value> = None,
+
     #[serde(flatten)]
     rest: JsonObject,
 }
@@ -118,42 +149,61 @@ impl FlatSchema {
     }
 }
 
-#[derive(Clone, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", default)]
-struct Node {
-    #[serde(skip_serializing_if = "JsonObject::is_empty")]
-    properties: JsonObject,
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    required: BTreeSet<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    one_of: Vec<Self> = Vec::new(),
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    any_of: Vec<Self> = Vec::new(),
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    all_of: Vec<Self> = Vec::new(),
-    #[serde(rename = "$defs", skip_serializing_if = "Option::is_none")]
-    definitions: Option<JsonObject> = None,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    description: Option<String> = None,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    additional_properties: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    unevaluated_properties: Option<Value> = None,
-    #[serde(flatten)]
-    rest: JsonObject,
+#[derive(Debug, thiserror::Error)]
+pub enum Violation {
+    #[error("not a parameter, nearest {}", nearest.iter().format(", "))]
+    Unexpected { nearest: Vec<String> },
+    #[error("taken with other arguments only")]
+    Excluded,
+    #[error(transparent)]
+    Invalid(ValidationError<'static>),
 }
+
+// --- [CALLS]
 
 struct Question {
     request: InputRequest,
     responder: oneshot::Sender<Value>,
 }
 
+#[derive(Clone, Debug)]
+enum Input {
+    Peer(Peer<RoleServer>),
+    Response(mpsc::UnboundedSender<(String, Question)>),
+}
+
+#[derive(Clone, Debug)]
+pub struct Elicitation(Option<Input>);
+
+impl Elicitation {
+    pub async fn elicit<T>(&self, message: impl Into<String>) -> Result<T, RouterError>
+    where T: ElicitationSafe + DeserializeOwned {
+        let requested_schema = ElicitationSchema::from_type::<T>().map_err(|source| RouterError::Form { source })?;
+        let input = self.0.as_ref().ok_or(RouterError::Unsupported)?;
+        let params = ElicitRequestParams::FormElicitationParams { meta: None, message: message.into(), requested_schema };
+        let result = match input {
+            Input::Peer(peer) => peer.create_elicitation(params).await.map_err(|source| RouterError::Service { source })?,
+            Input::Response(asked) => {
+                let (responder, answered) = oneshot::channel();
+                let question = Question { request: InputRequest::Elicitation(ElicitRequest::new(params)), responder };
+                asked.send((Uuid::new_v4().to_string(), question)).map_err(|mpsc::error::SendError(_)| RouterError::Abandoned)?;
+                let answer = answered.await.map_err(|oneshot::error::RecvError { .. }| RouterError::Abandoned)?;
+                serde_path_to_error::deserialize(&answer).map_err(|source| RouterError::Answer { data: answer, source })?
+            }
+        };
+        let content = result.content.filter(|_| result.action == ElicitationAction::Accept).ok_or(RouterError::Elicitation { action: result.action })?;
+        serde_path_to_error::deserialize(&content).map_err(|source| RouterError::Answer { data: content, source })
+    }
+}
+
 pub(super) struct ToolCall {
     call: BoxFuture<'static, Result<CallToolResponse, ErrorData>>,
     tool: Cow<'static, str>,
     arguments: Option<JsonObject>,
+
     questions: mpsc::UnboundedReceiver<(String, Question)>,
     pending: BTreeMap<String, Question>,
+
     progress: Progress,
     destructive: bool,
     released: DropGuard,
@@ -174,6 +224,7 @@ impl ToolCall {
             .filter(|capability| capability.supports_form())
             .map(|_| context.protocol_version().filter(|version| !version.has_initialize()).map_or_else(|| Input::Peer(context.peer.clone()), |_| Input::Response(asked)));
         called.extensions.insert(Elicitation(elicitation));
+
         let released = called.ct.clone().drop_guard();
         let left = destructive.then(|| called.ct.clone());
         let app = server.app.clone();
@@ -219,6 +270,7 @@ impl ToolCall {
             Either::Left((key, Question { request: input, responder })) => deliver(&key, responder, task.request_input(key.clone(), input).await),
             Either::Right(message) => task.set_status_message(message),
         });
+
         let mut settled = pin!(async {
             let completed = tokio::select! {
                 biased;
@@ -239,50 +291,6 @@ impl ToolCall {
             result = &mut settled => result,
             () = side => settled.await,
         }
-    }
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-#[derive(Debug, thiserror::Error)]
-pub enum Violation {
-    #[error("not a parameter, nearest {}", nearest.iter().format(", "))]
-    Unexpected { nearest: Vec<String> },
-    #[error("taken with other arguments only")]
-    Excluded,
-    #[error(transparent)]
-    Invalid(ValidationError<'static>),
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-#[derive(Clone, Debug)]
-enum Input {
-    Peer(Peer<RoleServer>),
-    Response(mpsc::UnboundedSender<(String, Question)>),
-}
-
-#[derive(Clone, Debug)]
-pub struct Elicitation(Option<Input>);
-
-impl Elicitation {
-    pub async fn elicit<T>(&self, message: impl Into<String>) -> Result<T, RouterError>
-    where T: ElicitationSafe + DeserializeOwned {
-        let requested_schema = ElicitationSchema::from_type::<T>().map_err(|source| RouterError::Form { source })?;
-        let input = self.0.as_ref().ok_or(RouterError::Unsupported)?;
-        let params = ElicitRequestParams::FormElicitationParams { meta: None, message: message.into(), requested_schema };
-        let result = match input {
-            Input::Peer(peer) => peer.create_elicitation(params).await.map_err(|source| RouterError::Service { source })?,
-            Input::Response(asked) => {
-                let (responder, answered) = oneshot::channel();
-                let question = Question { request: InputRequest::Elicitation(ElicitRequest::new(params)), responder };
-                asked.send((Uuid::new_v4().to_string(), question)).map_err(|mpsc::error::SendError(_)| RouterError::Abandoned)?;
-                let answer = answered.await.map_err(|oneshot::error::RecvError { .. }| RouterError::Abandoned)?;
-                serde_path_to_error::deserialize(&answer).map_err(|source| RouterError::Answer { data: answer, source })?
-            }
-        };
-        let content = result.content.filter(|_| result.action == ElicitationAction::Accept).ok_or(RouterError::Elicitation { action: result.action })?;
-        serde_path_to_error::deserialize(&content).map_err(|source| RouterError::Answer { data: content, source })
     }
 }
 
@@ -309,6 +317,7 @@ where A: Send + Sync + 'static {
         });
         Ok(combined.collect())
     }
+
     fn explained(error: ValidationError<'_>, parameters: &BTreeSet<String>) -> Vec<(Location, Violation)> {
         match error.kind() {
             ValidationErrorKind::AdditionalProperties { unexpected } | ValidationErrorKind::UnevaluatedProperties { unexpected } => unexpected
@@ -339,6 +348,7 @@ where A: Send + Sync + 'static {
             _ => vec![(error.instance_path().clone(), Violation::Invalid(error.to_owned()))],
         }
     }
+
     let ToolRoute { call, mut attr, .. } = route;
     let declared = jsonschema::dereference(&Value::Object(JsonObject::clone(&attr.input_schema)))
         .map_err(|source| DeclarationError::Schema { tool: attr.name.clone(), source: source.into() })
@@ -367,6 +377,7 @@ where A: Send + Sync + 'static {
     let keywords = attr.input_schema.iter().filter(|(keyword, _)| *keyword != "additionalProperties").map(|(keyword, value)| (keyword.clone(), value.clone()));
     let compiled = validator_for(&keywords.chain([("unevaluatedProperties".to_owned(), false.into())]).collect()).map_err(|source| DeclarationError::Schema { tool: attr.name.clone(), source });
     let named = validate_and_warn_tool_name(&attr.name).ok_or_else(|| DeclarationError::ToolName { tool: attr.name.clone() });
+
     Validated::from(declared).map3(Validated::from(compiled), Validated::from(named), |(parameters, advertised), validator, ()| {
         attr.input_schema = Arc::new(advertised);
         let routed = ToolRoute::new_dyn(attr, move |mut context: ToolCallContext<'_, A>| {
@@ -401,6 +412,7 @@ where A: Server {
         nearest: rank_nearest(&request.name, tools.router.map.keys().filter(|name| tools.router.has_route(name))).into_iter().cloned().collect(),
     })?;
     let destructive = declared.annotations.as_ref().is_none_or(|hints| hints.read_only_hint != Some(true) && hints.is_destructive());
+
     let resuming = request.request_state.is_some();
     let responses = request.input_responses.take_if(|_| resuming);
     let resumed = request.request_state.as_ref().map(|state| {
@@ -410,6 +422,7 @@ where A: Server {
     let mut running = resumed.transpose()?.unwrap_or_else(|| ToolCall::start(server, tools, request, &context, destructive));
     let answered = responses.into_iter().flatten().filter_map(|(key, answer)| running.pending.remove(&key).map(|Question { responder, .. }| (key, responder, answer)));
     answered.for_each(|(key, responder, answer)| deliver(&key, responder, Ok(answer)));
+
     let mut asked = Vec::new();
     let task_after = server.task_after.filter(|_| running.pending.is_empty() && context.client_capabilities().is_some_and(|capabilities| capabilities.supports_tasks()));
     let progress = running.progress.clone();
@@ -429,15 +442,15 @@ where A: Server {
         .await
 }
 
-fn rank_nearest<T>(given: &str, names: impl IntoIterator<Item = T>) -> Vec<T>
-where T: AsRef<str> {
-    let similarity = |name: &T| strsim::normalized_damerau_levenshtein(given, name.as_ref());
-    names.into_iter().map(|name| (similarity(&name), name)).k_largest_by(3, |(left, _), (right, _)| left.total_cmp(right)).map(|(_, name)| name).collect()
-}
-
 fn deliver(key: &str, responder: oneshot::Sender<Value>, answer: Result<Value, TaskExit>) {
     match answer {
         Ok(answer) => responder.send(answer).unwrap_or_else(|unawaited| tracing::debug!(question = key, %unawaited, "question no longer awaits its answer")),
         Err(exit) => tracing::debug!(question = key, ?exit, "task input ended unanswered"),
     }
+}
+
+fn rank_nearest<T>(given: &str, names: impl IntoIterator<Item = T>) -> Vec<T>
+where T: AsRef<str> {
+    let similarity = |name: &T| strsim::normalized_damerau_levenshtein(given, name.as_ref());
+    names.into_iter().map(|name| (similarity(&name), name)).k_largest_by(3, |(left, _), (right, _)| left.total_cmp(right)).map(|(_, name)| name).collect()
 }

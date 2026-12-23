@@ -38,9 +38,7 @@ use rustc_span::Symbol;
 use crate::passes::{LINTS, Passes, Shared};
 use crate::renderings::{FormatArgsCollector, Renderings};
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-dylint_linting::dylint_library!();
+// --- [MODULES] -------------------------------------------------------------------------
 
 #[macro_use]
 mod passes;
@@ -64,6 +62,10 @@ mod representation;
 mod template;
 mod types;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+dylint_linting::dylint_library!();
+
 #[expect(unsafe_code, reason = "dylint-driver loads register_lints by its unmangled symbol")]
 #[unsafe(no_mangle)]
 pub extern "Rust" fn register_lints(session: &Session, store: &mut LintStore) {
@@ -85,6 +87,7 @@ pub extern "Rust" fn register_lints(session: &Session, store: &mut LintStore) {
         let comparator = stated.as_str().parse::<Comparator>().inspect_err(|error| _ = session.dcx().err(format!("could not read Cargo's declared Rust version `{stated}`: {error}"))).ok()?;
         Some(RustcVersion { major: comparator.major.try_into().ok()?, minor: comparator.minor.unwrap_or_default().try_into().ok()?, patch: comparator.patch.unwrap_or_default().try_into().ok()? })
     });
+
     let format_args = FormatArgsStorage::default();
     let storage = format_args.clone();
     store.register_early_lint_pass(Box::new(move || Box::new(FormatArgsCollector { format_args: FxHashMap::default(), storage: storage.clone() })));

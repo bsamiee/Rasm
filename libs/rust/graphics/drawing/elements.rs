@@ -10,6 +10,8 @@ use crate::strokes::{Linetype, Pen};
 use crate::text::{GlyphRun, Text};
 use crate::{Path, Placement};
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Side {
     Inside,
@@ -27,8 +29,6 @@ pub enum Visibility {
     Visible,
     Hidden,
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Cmyk {
@@ -70,6 +70,7 @@ pub enum Element {
         placement: Placement,
         pen: Pen,
     },
+
     Text {
         text: Text,
         color: Color,
@@ -80,6 +81,7 @@ pub enum Element {
         color: Color,
         opacity: NormalizedF64 = NormalizedF64::ONE,
     },
+
     Placed {
         content: Content,
         placement: Placement,

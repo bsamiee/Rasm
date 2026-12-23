@@ -1,11 +1,19 @@
 use core::fmt;
 use core::hint::black_box;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Joined<'items>(&'items [u8]); //~ manual_fmt_from_fn
 
+impl fmt::Display for Joined<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { self.0.iter().try_for_each(|item| write!(f, "{item},")) }
+}
+
 struct Stored<'items>(&'items [u8]);
+
+impl fmt::Display for Stored<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { self.0.iter().try_for_each(|item| write!(f, "{item};")) }
+}
 
 struct Holder<'items> {
     label: Stored<'items>,
@@ -13,34 +21,11 @@ struct Holder<'items> {
 
 struct Twice(u8);
 
-#[derive(Debug)]
-struct Traced(u8);
-
-struct Scaled(u8);
-
-struct Different(u8);
-
-struct Equal(u8);
-
-struct Configured(u8);
-
-struct Named;
-
-struct Reflected;
-
-struct Nested;
-
-impl fmt::Display for Joined<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { self.0.iter().try_for_each(|item| write!(f, "{item},")) }
-}
-
-impl fmt::Display for Stored<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { self.0.iter().try_for_each(|item| write!(f, "{item};")) }
-}
-
 impl fmt::Display for Twice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { write!(f, "{}{}", self.0, self.0) }
 }
+
+struct Scaled(u8);
 
 impl Scaled {
     const fn doubled(&self) -> u8 { self.0.saturating_mul(2) }
@@ -50,6 +35,11 @@ impl fmt::Display for Scaled {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { write!(f, "{}", self.doubled()) }
 }
 
+#[derive(Debug)]
+struct Traced(u8);
+
+struct Different(u8);
+
 impl fmt::Display for Different {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { write!(f, "display {}", self.0) }
 }
@@ -58,6 +48,8 @@ impl fmt::Debug for Different {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { write!(f, "debug {}", self.0) }
 }
 
+struct Equal(u8);
+
 impl fmt::Display for Equal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { write!(f, "equal {}", self.0) }
 }
@@ -65,6 +57,8 @@ impl fmt::Display for Equal {
 impl fmt::Debug for Equal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result { write!(formatter, "equal {}", self.0) }
 }
+
+struct Configured(u8);
 
 impl fmt::Display for Configured {
     #[inline(never)]
@@ -76,13 +70,19 @@ impl fmt::Debug for Configured {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result { write!(formatter, "configured {}", self.0) }
 }
 
+struct Named;
+
 impl fmt::Display for Named {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result { formatter.write_str(core::any::type_name::<Self>()) }
 }
 
+struct Reflected;
+
 impl fmt::Display for Reflected {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result { formatter.write_str(core::any::type_name_of_val(self)) }
 }
+
+struct Nested;
 
 impl fmt::Display for Nested {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -91,7 +91,7 @@ impl fmt::Display for Nested {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let values = [1, 2, 3];

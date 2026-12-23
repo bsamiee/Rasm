@@ -39,7 +39,13 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 use crate::errors::Failure;
 use crate::fixtures::{base_options, filled_layer, raster, raw_pages, raw_pdf, rect_fill, simple_page, text_widget};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn self_signed_credentials() -> Result<SigningCredentials, Failure> {
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_RSA_SHA256)?;
+    let cert = rcgen::CertificateParams::new(vec!["rasm.test".to_owned()])?.self_signed(&key)?;
+    Ok(SigningCredentials::new(cert.der().to_vec(), key.serialize_der()))
+}
 
 #[derive(Clone, Copy)]
 enum TsaMode {
@@ -131,34 +137,9 @@ impl Respond for MockTsa {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
-fn self_signed_credentials() -> Result<SigningCredentials, Failure> {
-    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_RSA_SHA256)?;
-    let cert = rcgen::CertificateParams::new(vec!["rasm.test".to_owned()])?.self_signed(&key)?;
-    Ok(SigningCredentials::new(cert.der().to_vec(), key.serialize_der()))
-}
-
-#[test]
-fn redact_paints_redacted_region_and_refuses_out_of_bounds_page() -> Result<(), Failure> {
-    let layer = filled_layer("Content".into(), [(Rect::new(10.0, 10.0, 40.0, 40.0), [0.9, 0.1, 0.1]), (Rect::new(60.0, 60.0, 90.0, 90.0), [0.1, 0.1, 0.9])])?;
-    let page = simple_page(Size::new(100.0, 100.0), vec![layer])?;
-    let doc = author(&[page], base_options()?)?;
-
-    let (redacted, report) = redact(&doc, [Redaction { page: 0, area: Rect::new(5.0, 5.0, 45.0, 45.0), fill: Some(OpaqueColor::new([0.0, 0.0, 0.0])) }], RedactionOptions::default())?;
-    assert_eq!(report.regions, 1);
-    let rendered = render(&redacted, 0, &raster(72.0)?)?;
-    let inside = rendered.get_pixel(25, 25);
-    assert!(inside[0] < 20 && inside[1] < 20 && inside[2] < 20, "redacted region filled black: {inside:?}");
-    let outside = rendered.get_pixel(75, 75);
-    assert!(outside[2] > 180 && outside[0] < 60, "unredacted blue square preserved: {outside:?}");
-
-    assert_matches!(
-        redact(&doc, [Redaction { page: 4, area: Rect::new(0.0, 0.0, 10.0, 10.0), fill: None }], RedactionOptions::default()),
-        Err(PdfError::Refused(errors)) if matches!(errors.first(), (Subject::Page(4), PdfError::Page { index: 4, count: 1 }))
-    );
-    Ok(())
-}
+// --- [FORMS]
 
 #[test]
 fn forms_fill_interactive_and_flattened_and_refuses_signed_documents() -> Result<(), Failure> {
@@ -179,6 +160,7 @@ fn forms_fill_interactive_and_flattened_and_refuses_signed_documents() -> Result
         catalog.finish();
         Document::new(pdf.finish(), None)?
     };
+
     let initial = form_fields(&doc)?;
     assert_eq!(initial.len(), 1);
     assert_eq!((initial[0].name(), initial[0].value().as_text()), ("ProjectName", Some("Before")));
@@ -222,6 +204,102 @@ fn forms_fill_interactive_and_flattened_and_refuses_signed_documents() -> Result
     );
     Ok(())
 }
+
+// --- [OVERLAYS]
+
+#[test]
+fn overlay_respects_user_unit_scaling() -> Result<(), Failure> {
+    let mut pdf = Pdf::new();
+    let mut ids = Ref::new(1);
+    let (tree, _) = raw_pages(&mut pdf, &mut ids, [100.0; 2], [b"0 0 0 rg 10 50 40 40 re f"], |_, page| {
+        page.user_unit(2.0);
+    })?;
+    pdf.catalog(ids.bump()).pages(tree);
+    let scaled_doc = Document::new(pdf.finish(), None)?;
+
+    let overlaid = overlay(&scaled_doc, &scaled_doc, [(0, 0)], [OpaqueColor::new([1.0, 0.0, 0.0]), OpaqueColor::new([0.0, 0.0, 1.0])])?;
+    let (width, height) = overlaid.page(0)?.render_dimensions();
+    assert_abs_diff_eq!(width, 200.0, epsilon = 1.0e-4);
+    assert_abs_diff_eq!(height, 200.0, epsilon = 1.0e-4);
+    let image = render(&overlaid, 0, &raster(72.0)?)?;
+    assert_eq!(image.dimensions(), (200, 200));
+    assert_eq!(image.get_pixel(75, 75).0, [0, 0, 0, 255]);
+    assert_eq!(image.get_pixel(110, 75).0, [255, 255, 255, 255]);
+    Ok(())
+}
+
+#[test]
+fn overlay_separates_differences_by_color_and_darkens_matching_geometry() -> Result<(), Failure> {
+    let options = base_options()?;
+    let common = rect_fill(Rect::new(10.0, 10.0, 40.0, 40.0), [0.0; 3])?;
+    let [earlier, later] = [10.0, 55.0].try_map(|y| {
+        let distinct = rect_fill(Rect::new(55.0, y, 85.0, y + 30.0), [0.0; 3])?;
+        let page = simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("L"), elements: vec![common.clone(), distinct], .. }])?;
+        Ok::<_, Failure>(author([page], options)?)
+    })?;
+
+    let overlaid = overlay(&earlier, &later, [(0, 0)], [OpaqueColor::new([1.0, 0.0, 0.0]), OpaqueColor::new([0.0, 0.0, 1.0])])?;
+    let image = render(&overlaid, 0, &raster(72.0)?)?;
+
+    let overlap = image.get_pixel(25, 25);
+    assert!(overlap[0] < 30 && overlap[1] < 30 && overlap[2] < 30, "overlapping red*blue multiplies to dark: {overlap:?}");
+    let earlier_only = image.get_pixel(70, 25);
+    assert!(earlier_only[0] > 200 && earlier_only[2] < 30, "earlier-only shape renders red: {earlier_only:?}");
+    let later_only = image.get_pixel(70, 70);
+    assert!(later_only[2] > 200 && later_only[0] < 30, "later-only shape renders blue: {later_only:?}");
+    let bare = image.get_pixel(5, 95);
+    assert!(bare[0] > 240 && bare[1] > 240 && bare[2] > 240, "untouched paper remains white: {bare:?}");
+    Ok(())
+}
+
+// --- [REDACTION]
+
+#[test]
+fn redact_paints_redacted_region_and_refuses_out_of_bounds_page() -> Result<(), Failure> {
+    let layer = filled_layer("Content".into(), [(Rect::new(10.0, 10.0, 40.0, 40.0), [0.9, 0.1, 0.1]), (Rect::new(60.0, 60.0, 90.0, 90.0), [0.1, 0.1, 0.9])])?;
+    let page = simple_page(Size::new(100.0, 100.0), vec![layer])?;
+    let doc = author(&[page], base_options()?)?;
+
+    let (redacted, report) = redact(&doc, [Redaction { page: 0, area: Rect::new(5.0, 5.0, 45.0, 45.0), fill: Some(OpaqueColor::new([0.0, 0.0, 0.0])) }], RedactionOptions::default())?;
+    assert_eq!(report.regions, 1);
+    let rendered = render(&redacted, 0, &raster(72.0)?)?;
+    let inside = rendered.get_pixel(25, 25);
+    assert!(inside[0] < 20 && inside[1] < 20 && inside[2] < 20, "redacted region filled black: {inside:?}");
+    let outside = rendered.get_pixel(75, 75);
+    assert!(outside[2] > 180 && outside[0] < 60, "unredacted blue square preserved: {outside:?}");
+
+    assert_matches!(
+        redact(&doc, [Redaction { page: 4, area: Rect::new(0.0, 0.0, 10.0, 10.0), fill: None }], RedactionOptions::default()),
+        Err(PdfError::Refused(errors)) if matches!(errors.first(), (Subject::Page(4), PdfError::Page { index: 4, count: 1 }))
+    );
+    Ok(())
+}
+
+#[test]
+fn redact_removes_text_from_content_not_only_from_view() -> Result<(), Failure> {
+    fn append_strings(operand: &Object, text: &mut Vec<u8>) {
+        match operand {
+            Object::String(bytes, _) => text.extend_from_slice(bytes),
+            Object::Array(items) => items.iter().for_each(|item| append_strings(item, text)),
+            _ => (),
+        }
+    }
+
+    let source = raw_pdf([b"BT /F1 12 Tf 20 70 Td (CONFIDENTIAL) Tj ET BT /F1 12 Tf 20 20 Td (RETAINED) Tj ET"])?;
+    let (redacted, report) = redact(&source, [Redaction { page: 0, area: Rect::new(10.0, 15.0, 180.0, 40.0), fill: None }], RedactionOptions::default())?;
+    assert_eq!(report.glyphs_removed, 12);
+    let engine = pdf_oxide::PdfDocument::from_bytes(redacted.bytes().to_vec())?;
+    assert_eq!(engine.extract_text(0)?.trim(), "RETAINED");
+    let structure = lopdf::Document::load_mem(redacted.bytes())?;
+    let page = structure.page_iter().next().ok_or(Location::caller())?;
+    let content = structure.get_and_decode_page_content(page)?;
+    let mut text = Vec::new();
+    content.operations.iter().filter(|op| ["Tj", "TJ", "'", "\""].contains(&op.operator.as_str())).flat_map(|op| &op.operands).for_each(|operand| append_strings(operand, &mut text));
+    assert_eq!(text, b"RETAINED");
+    Ok(())
+}
+
+// --- [SIGNING]
 
 #[test]
 fn sign_basic_increments_signature_fields_and_refuses_encrypted_documents() -> Result<(), Failure> {
@@ -332,73 +410,5 @@ async fn sign_timestamp_checks_rfc3161_imprint_and_status() -> Result<(), Failur
         Ok(())
     })
     .await??;
-    Ok(())
-}
-
-#[test]
-fn overlay_separates_differences_by_color_and_darkens_matching_geometry() -> Result<(), Failure> {
-    let options = base_options()?;
-    let common = rect_fill(Rect::new(10.0, 10.0, 40.0, 40.0), [0.0; 3])?;
-    let [earlier, later] = [10.0, 55.0].try_map(|y| {
-        let distinct = rect_fill(Rect::new(55.0, y, 85.0, y + 30.0), [0.0; 3])?;
-        let page = simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("L"), elements: vec![common.clone(), distinct], .. }])?;
-        Ok::<_, Failure>(author([page], options)?)
-    })?;
-
-    let overlaid = overlay(&earlier, &later, [(0, 0)], [OpaqueColor::new([1.0, 0.0, 0.0]), OpaqueColor::new([0.0, 0.0, 1.0])])?;
-    let image = render(&overlaid, 0, &raster(72.0)?)?;
-
-    let overlap = image.get_pixel(25, 25);
-    assert!(overlap[0] < 30 && overlap[1] < 30 && overlap[2] < 30, "overlapping red*blue multiplies to dark: {overlap:?}");
-    let earlier_only = image.get_pixel(70, 25);
-    assert!(earlier_only[0] > 200 && earlier_only[2] < 30, "earlier-only shape renders red: {earlier_only:?}");
-    let later_only = image.get_pixel(70, 70);
-    assert!(later_only[2] > 200 && later_only[0] < 30, "later-only shape renders blue: {later_only:?}");
-    let bare = image.get_pixel(5, 95);
-    assert!(bare[0] > 240 && bare[1] > 240 && bare[2] > 240, "untouched paper remains white: {bare:?}");
-    Ok(())
-}
-
-#[test]
-fn overlay_respects_user_unit_scaling() -> Result<(), Failure> {
-    let mut pdf = Pdf::new();
-    let mut ids = Ref::new(1);
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, [100.0; 2], [b"0 0 0 rg 10 50 40 40 re f"], |_, page| {
-        page.user_unit(2.0);
-    })?;
-    pdf.catalog(ids.bump()).pages(tree);
-    let scaled_doc = Document::new(pdf.finish(), None)?;
-
-    let overlaid = overlay(&scaled_doc, &scaled_doc, [(0, 0)], [OpaqueColor::new([1.0, 0.0, 0.0]), OpaqueColor::new([0.0, 0.0, 1.0])])?;
-    let (width, height) = overlaid.page(0)?.render_dimensions();
-    assert_abs_diff_eq!(width, 200.0, epsilon = 1.0e-4);
-    assert_abs_diff_eq!(height, 200.0, epsilon = 1.0e-4);
-    let image = render(&overlaid, 0, &raster(72.0)?)?;
-    assert_eq!(image.dimensions(), (200, 200));
-    assert_eq!(image.get_pixel(75, 75).0, [0, 0, 0, 255]);
-    assert_eq!(image.get_pixel(110, 75).0, [255, 255, 255, 255]);
-    Ok(())
-}
-
-#[test]
-fn redact_removes_text_from_content_not_only_from_view() -> Result<(), Failure> {
-    fn append_strings(operand: &Object, text: &mut Vec<u8>) {
-        match operand {
-            Object::String(bytes, _) => text.extend_from_slice(bytes),
-            Object::Array(items) => items.iter().for_each(|item| append_strings(item, text)),
-            _ => (),
-        }
-    }
-    let source = raw_pdf([b"BT /F1 12 Tf 20 70 Td (CONFIDENTIAL) Tj ET BT /F1 12 Tf 20 20 Td (RETAINED) Tj ET"])?;
-    let (redacted, report) = redact(&source, [Redaction { page: 0, area: Rect::new(10.0, 15.0, 180.0, 40.0), fill: None }], RedactionOptions::default())?;
-    assert_eq!(report.glyphs_removed, 12);
-    let engine = pdf_oxide::PdfDocument::from_bytes(redacted.bytes().to_vec())?;
-    assert_eq!(engine.extract_text(0)?.trim(), "RETAINED");
-    let structure = lopdf::Document::load_mem(redacted.bytes())?;
-    let page = structure.page_iter().next().ok_or(Location::caller())?;
-    let content = structure.get_and_decode_page_content(page)?;
-    let mut text = Vec::new();
-    content.operations.iter().filter(|op| ["Tj", "TJ", "'", "\""].contains(&op.operator.as_str())).flat_map(|op| &op.operands).for_each(|operand| append_strings(operand, &mut text));
-    assert_eq!(text, b"RETAINED");
     Ok(())
 }

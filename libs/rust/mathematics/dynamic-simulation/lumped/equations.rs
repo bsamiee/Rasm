@@ -22,7 +22,9 @@ use uom::si::time::second;
 use super::{Network, Node, Options, Scratch, floating};
 use crate::DynamicsError;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [MATRIX_STRUCTURE]
 
 struct Sparsity {
     output: SymbolicSparseColMat<usize>,
@@ -65,13 +67,6 @@ impl Structure {
         Ok(Self { stiffness, entries, sensitivity, mass, steady: OnceLock::new() })
     }
 
-    fn coefficients(&self) -> Vec<f64> { vec![0.0; self.stiffness.row_idx().len()] }
-
-    fn update(&self, values: &mut [f64], conductance: impl Fn(usize) -> f64) {
-        values.fill(0.0);
-        self.entries.iter().for_each(|&(slot, edge, sign)| values[slot] = conductance(edge).mul_add(sign, values[slot]));
-    }
-
     pub(super) fn steady(&self, network: &Network, conductance: impl Fn(usize) -> f64) -> Result<&Llt<usize, f64>, DynamicsError> {
         self.steady.get_or_try_init(|| {
             floating(network, |node| matches!(node, Node::Boundary))?;
@@ -79,6 +74,13 @@ impl Structure {
             self.update(&mut values, conductance);
             SparseColMatRef::new(self.stiffness.as_ref(), &values).sp_cholesky(Side::Lower).map_err(DynamicsError::from)
         })
+    }
+
+    fn coefficients(&self) -> Vec<f64> { vec![0.0; self.stiffness.row_idx().len()] }
+
+    fn update(&self, values: &mut [f64], conductance: impl Fn(usize) -> f64) {
+        values.fill(0.0);
+        self.entries.iter().for_each(|&(slot, edge, sign)| values[slot] = conductance(edge).mul_add(sign, values[slot]));
     }
 
     fn write(&self, values: &[f64], matrix: &mut FaerSparseMat<f64>, scale: impl Fn(usize, usize) -> f64) {
@@ -91,11 +93,15 @@ impl Structure {
     }
 }
 
+// --- [MODEL_AND_OUTPUTS]
+
 pub(super) struct Equations<'network> {
     pub(super) network: Cow<'network, Network>,
     sensors: Vec<NodeIndex>,
+
     temperature: Box<dyn Fn(Time, &mut [ThermodynamicTemperature]) + 'network>,
     heat: Box<dyn Fn(Time, &mut [Power]) + 'network>,
+
     pub(super) initial: Vec<f64>,
     parameters: Vec<f64>,
     scales: Vec<f64>,
@@ -233,6 +239,8 @@ impl NonLinearOpSensAdjoint for Equations<'_> {
     fn sens_adjoint_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.sparsity.output_sens_adjoint.clone()) }
 }
 
+// --- [STATE_OPERATORS]
+
 pub(super) struct Free<'equations>(&'equations Equations<'equations>);
 
 impl Free<'_> {
@@ -257,6 +265,22 @@ impl Op for Free<'_> {
     fn nout(&self) -> usize { self.0.initial.len() }
 
     fn nparams(&self) -> usize { self.0.parameters.len() }
+}
+
+impl ConstantOp for Free<'_> {
+    fn call_inplace(&self, _t: Self::T, y: &mut Self::V) { y.for_each_batch_host([], |state, [], _| state.copy_from_slice(&self.0.initial)); }
+}
+
+impl ConstantOpSens for Free<'_> {
+    fn sens_mul_inplace(&self, _t: Self::T, _v: &Self::V, y: &mut Self::V) { y.fill(0.0); }
+
+    fn sens_inplace(&self, _t: Self::T, _y: &mut Self::M) {}
+
+    fn sens_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.0.sparsity.initial_sens.clone()) }
+}
+
+impl ConstantOpSensAdjoint for Free<'_> {
+    fn sens_transpose_mul_inplace(&self, _t: Self::T, _v: &Self::V, y: &mut Self::V) { y.fill(0.0); }
 }
 
 impl NonLinearOp for Free<'_> {
@@ -337,22 +361,6 @@ impl NonLinearOpSensAdjoint for Free<'_> {
     fn sens_adjoint_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.0.structure.sensitivity[1].clone()) }
 }
 
-impl ConstantOp for Free<'_> {
-    fn call_inplace(&self, _t: Self::T, y: &mut Self::V) { y.for_each_batch_host([], |state, [], _| state.copy_from_slice(&self.0.initial)); }
-}
-
-impl ConstantOpSens for Free<'_> {
-    fn sens_mul_inplace(&self, _t: Self::T, _v: &Self::V, y: &mut Self::V) { y.fill(0.0); }
-
-    fn sens_inplace(&self, _t: Self::T, _y: &mut Self::M) {}
-
-    fn sens_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.0.sparsity.initial_sens.clone()) }
-}
-
-impl ConstantOpSensAdjoint for Free<'_> {
-    fn sens_transpose_mul_inplace(&self, _t: Self::T, _v: &Self::V, y: &mut Self::V) { y.fill(0.0); }
-}
-
 impl LinearOp for Free<'_> {
     fn gemv_inplace(&self, x: &Self::V, _t: Self::T, beta: Self::T, y: &mut Self::V) {
         y.for_each_batch_host([x], |products, [direction], _| {
@@ -393,6 +401,7 @@ pub(super) fn transient<'network>(
     (!state.is_empty()).ok_or(DynamicsError::State { nodes: network.graph.node_count() })?;
     let parameters = network.parameters().map(|(_, value)| value).collect::<Vec<_>>();
     let (scales, scratch) = (vec![1.0; state.len()], Scratch::new(&network, initial.into_owned()));
+
     let structure = network.structure.get_or_try_init(|| Structure::new(&network).map(Arc::new))?.clone();
     let stiffness = structure.coefficients();
     let (states, outputs, inputs) = (state.len(), sensors.len(), parameters.len());
@@ -403,6 +412,7 @@ pub(super) fn transient<'network>(
         output_sens_adjoint: pattern(inputs, outputs, [])?,
         initial_sens: pattern(states, inputs, [])?,
     };
+
     let interval = |tolerance: TemperatureInterval| [tolerance.get::<temperature_interval::kelvin>()];
     let builder = atol.map(interval).into_iter().fold(rtol.into_iter().fold(OdeBuilder::<FaerSparseMat<f64>>::new(), OdeBuilder::rtol), OdeBuilder::atol);
     let sensitive = sens_atol.map(interval).into_iter().fold(sens_rtol.into_iter().fold(builder, OdeBuilder::sens_rtol), OdeBuilder::sens_atol);
@@ -443,11 +453,11 @@ pub(super) fn transient<'network>(
         .map_err(DynamicsError::from)
 }
 
-fn pattern(nrows: usize, ncols: usize, entries: impl IntoIterator<Item = (usize, usize)>) -> Result<SymbolicSparseColMat<usize>, CreationError> {
-    SymbolicSparseColMat::try_new_from_indices(nrows, ncols, &entries.into_iter().map(|(row, column)| Pair::new(row, column)).collect::<Vec<_>>()).map(|(symbolic, _)| symbolic)
-}
-
 fn assign(matrix: &mut FaerSparseMat<f64>, entries: impl IntoIterator<Item = (usize, usize, f64)>) {
     matrix.inner_mut().iter_mut().for_each(|batch| batch.val_mut().fill(0.0));
     entries.into_iter().for_each(|(row, column, value)| matrix.inner_mut().iter_mut().for_each(|batch| batch[(row, column)] += value));
+}
+
+fn pattern(nrows: usize, ncols: usize, entries: impl IntoIterator<Item = (usize, usize)>) -> Result<SymbolicSparseColMat<usize>, CreationError> {
+    SymbolicSparseColMat::try_new_from_indices(nrows, ncols, &entries.into_iter().map(|(row, column)| Pair::new(row, column)).collect::<Vec<_>>()).map(|(symbolic, _)| symbolic)
 }

@@ -19,7 +19,7 @@ use crate::paths::{Closure, collapsed, flattened, normalized, spatially_indexed}
 use crate::regions::{Scaling, boolean, resulting};
 use crate::{Defect, PlanarError, Region};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Triangulation {
@@ -49,9 +49,11 @@ impl Triangulation {
             .try_into_nonempty_iter()
             .map(NonEmptyIterator::collect::<NEVec<_>>)
             .map_or(Ok(loaded), |segments| Err(PlanarError::Crossing { segments }))?;
+
         let sites = prepare_sites(sites, |_, site| cdt.insert(site))?;
         let (parameters, unrefined) = refinement.map_or_else(|| (RefinementParameters::new().with_max_additional_vertices(0), true), |parameters| (parameters, false));
         let RefinementResult { excluded_faces, refinement_complete } = cdt.refine(parameters.exclude_outer_faces(true));
+
         let excluded = excluded_faces.into_iter().map(|face| face.index()).collect::<FixedBitSet>();
         let mut used = FixedBitSet::with_capacity(cdt.num_vertices());
         let mut triangles = cdt
@@ -83,6 +85,18 @@ impl Triangulation {
 }
 
 #[derive(Debug, Clone)]
+struct Site {
+    index: usize,
+    point: spade::Point2<f64>,
+}
+
+impl HasPosition for Site {
+    type Scalar = f64;
+
+    fn position(&self) -> spade::Point2<f64> { self.point }
+}
+
+#[derive(Debug, Clone)]
 pub struct Voronoi {
     sites: DelaunayTriangulation<Site>,
     site_count: usize,
@@ -107,6 +121,7 @@ impl Voronoi {
             boundary.outlines().map(|ring| LazyCell::new(move || frame.indexed(ring))).collect_vec()
         });
         let (mut polygon, mut scratch, mut stack) = (Vec::new(), Vec::new(), Vec::new());
+
         let mut intersect = |outline: polyline::Polyline<f64>, AABB { min_x, min_y, max_x, max_y }: AABB<f64>| {
             let outline = scaling.outline(&outline);
             let (near, holes): (Vec<_>, Vec<_>) = plines_index
@@ -124,6 +139,7 @@ impl Voronoi {
             let restored = scaling.inverse();
             resulting(kept.iter().map(|piece| restored.vertices(piece)), carved.iter().map(|piece| restored.vertices(piece)), tolerance)
         };
+
         domains.into_iter().flat_map(|corners| iter::zip(self.sites.vertices(), iter::repeat(corners))).try_for_each(|(vertex, corners)| {
             let region = match vertex.out_edge() {
                 None => Ok(boundary.clone()),
@@ -142,6 +158,18 @@ impl Voronoi {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn prepare_sites<T>(sites: impl IntoIterator<Item: Borrow<Point2<f64>>>, mut insert: impl FnMut(usize, spade::Point2<f64>) -> Result<T, InsertionError>) -> Result<Vec<T>, PlanarError> {
+    sites
+        .into_iter()
+        .enumerate()
+        .map(|(site, point)| insert(site, position(*point.borrow())).map_err(|source| (site, source)))
+        .collect::<Validated<_, _>>()
+        .ok()
+        .map_err(|sites| PlanarError::Insertion { sites })
+}
+
+fn position(point: impl Into<[f64; 2]>) -> spade::Point2<f64> { spade::mitigate_underflow(point.into().into()) }
 
 fn bounded_cell(
     site: spade::Point2<f64>,
@@ -189,27 +217,3 @@ fn subtract_holes<'ring>(
     });
     iter::chain(carved.into_iter().map(Either::Right), kept.into_iter().map(|piece| Either::Left(piece.pline)))
 }
-
-#[derive(Debug, Clone)]
-struct Site {
-    index: usize,
-    point: spade::Point2<f64>,
-}
-
-impl HasPosition for Site {
-    type Scalar = f64;
-
-    fn position(&self) -> spade::Point2<f64> { self.point }
-}
-
-fn prepare_sites<T>(sites: impl IntoIterator<Item: Borrow<Point2<f64>>>, mut insert: impl FnMut(usize, spade::Point2<f64>) -> Result<T, InsertionError>) -> Result<Vec<T>, PlanarError> {
-    sites
-        .into_iter()
-        .enumerate()
-        .map(|(site, point)| insert(site, position(*point.borrow())).map_err(|source| (site, source)))
-        .collect::<Validated<_, _>>()
-        .ok()
-        .map_err(|sites| PlanarError::Insertion { sites })
-}
-
-fn position(point: impl Into<[f64; 2]>) -> spade::Point2<f64> { spade::mitigate_underflow(point.into().into()) }

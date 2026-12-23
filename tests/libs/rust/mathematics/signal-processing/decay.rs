@@ -12,7 +12,57 @@ use uom::si::time::second;
 
 use crate::fixtures::{close, series};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [DECAY_CURVES]
+
+#[rstest]
+fn invalid_lundeby_options_are_refused(
+    #[values(Lundeby { interval: Time::new::<second>(0.0), .. }, Lundeby { range: -1.0, .. }, Lundeby { drop: f64::INFINITY, .. })] options: Lundeby,
+) -> Result<(), SpectraError> {
+    let input = series(1000.0, [2.0, 1.0, 0.25])?;
+    assert_matches!(Decay::new(&input, Some(options)), Err(SpectraError::Lundeby { lundeby }) if lundeby == options);
+    Ok(())
+}
+
+#[test]
+fn noisy_decay_lundeby_detects_floor_and_preserves_exponential_slope() -> Result<(), SpectraError> {
+    let fs = 8000.0;
+    let tau = 0.12;
+    let noise = 0.0007_f64;
+    let input = series(fs, iter::zip(0..24_000, [1.0, -1.0].into_iter().cycle()).map(|(index, sign)| noise.mul_add(sign, (-f64::from(index) / (fs * tau)).exp())))?;
+    let decay = Decay::new(&input, Some(Lundeby { .. }))?;
+    let estimated_noise = decay.noise.ok_or(SpectraError::Truncation { iteration: 0 })?.get::<ratio>();
+    assert_abs_diff_eq!(estimated_noise, (noise / (1.0 + noise)).powi(2), epsilon = 3.0e-8);
+    let curve = &decay.curve;
+    let crossing = -tau * noise.ln();
+    assert_abs_diff_eq!(curve.series.samples.len() as f64 / fs, crossing, epsilon = 0.07);
+    let fitted = decay.reverberation(RangeInclusive { start: -5.0, last: -25.0 }).ok_or(SpectraError::Truncation { iteration: 0 })?;
+    assert_abs_diff_eq!(fitted.time.get::<second>(), 3.0 * 10.0_f64.ln() * tau, epsilon = 0.006);
+    Ok(())
+}
+
+#[test]
+fn schroeder_curve_discards_preonset_and_trailing_zero_padding() -> Result<(), SpectraError> {
+    let decay = Decay::new(&series(1000.0, [0.0, 0.05, 2.0, -1.0, 0.0, 1.0, 0.0, 0.0])?, None)?;
+    let early = Time::new::<second>(0.001);
+    assert_abs_diff_eq!(decay.curve.lag.get::<second>(), 0.002);
+    close(decay.curve.series.samples.iter().copied(), [1.0, 1.0 / 3.0, 1.0 / 6.0, 1.0 / 6.0], 1.0e-12);
+    assert_eq!(decay.noise, None, "no noise model without Lundeby");
+    assert_abs_diff_eq!(decay.centre().get::<second>(), 4.0 / 6000.0, epsilon = 1.0e-12);
+    assert_abs_diff_eq!(decay.definition(early)?.get::<ratio>(), 2.0 / 3.0, epsilon = 1.0e-12);
+    assert_abs_diff_eq!(decay.clarity(early)?, 10.0 * 2.0_f64.log10(), epsilon = 1.0e-12);
+    Ok(())
+}
+
+#[test]
+fn silent_and_no_decay_above_noise_are_distinct_refusals() -> Result<(), SpectraError> {
+    assert_matches!(Decay::new(&series(1000.0, [0.0; 4])?, None), Err(SpectraError::Silent));
+    assert_matches!(Decay::new(&series(1000.0, iter::repeat_n(1.0, 2000))?, Some(Lundeby { .. })), Err(SpectraError::Truncation { iteration: 0 }));
+    Ok(())
+}
+
+// --- [ACOUSTIC_METRICS]
 
 #[test]
 fn exponential_impulse_has_iso_3382_reverberation_and_integral_metrics() -> Result<(), SpectraError> {
@@ -42,48 +92,9 @@ fn exponential_impulse_has_iso_3382_reverberation_and_integral_metrics() -> Resu
 }
 
 #[test]
-fn schroeder_curve_discards_preonset_and_trailing_zero_padding() -> Result<(), SpectraError> {
-    let decay = Decay::new(&series(1000.0, [0.0, 0.05, 2.0, -1.0, 0.0, 1.0, 0.0, 0.0])?, None)?;
-    let early = Time::new::<second>(0.001);
-    assert_abs_diff_eq!(decay.curve.lag.get::<second>(), 0.002);
-    close(decay.curve.series.samples.iter().copied(), [1.0, 1.0 / 3.0, 1.0 / 6.0, 1.0 / 6.0], 1.0e-12);
-    assert_eq!(decay.noise, None, "no noise model without Lundeby");
-    assert_abs_diff_eq!(decay.centre().get::<second>(), 4.0 / 6000.0, epsilon = 1.0e-12);
-    assert_abs_diff_eq!(decay.definition(early)?.get::<ratio>(), 2.0 / 3.0, epsilon = 1.0e-12);
-    assert_abs_diff_eq!(decay.clarity(early)?, 10.0 * 2.0_f64.log10(), epsilon = 1.0e-12);
-    Ok(())
-}
-
-#[test]
-fn noisy_decay_lundeby_detects_floor_and_preserves_exponential_slope() -> Result<(), SpectraError> {
-    let fs = 8000.0;
-    let tau = 0.12;
-    let noise = 0.0007_f64;
-    let input = series(fs, iter::zip(0..24_000, [1.0, -1.0].into_iter().cycle()).map(|(index, sign)| noise.mul_add(sign, (-f64::from(index) / (fs * tau)).exp())))?;
-    let decay = Decay::new(&input, Some(Lundeby { .. }))?;
-    let estimated_noise = decay.noise.ok_or(SpectraError::Truncation { iteration: 0 })?.get::<ratio>();
-    assert_abs_diff_eq!(estimated_noise, (noise / (1.0 + noise)).powi(2), epsilon = 3.0e-8);
-    let curve = &decay.curve;
-    let crossing = -tau * noise.ln();
-    assert_abs_diff_eq!(curve.series.samples.len() as f64 / fs, crossing, epsilon = 0.07);
-    let fitted = decay.reverberation(RangeInclusive { start: -5.0, last: -25.0 }).ok_or(SpectraError::Truncation { iteration: 0 })?;
-    assert_abs_diff_eq!(fitted.time.get::<second>(), 3.0 * 10.0_f64.ln() * tau, epsilon = 0.006);
-    Ok(())
-}
-
-#[test]
-fn silent_and_no_decay_above_noise_are_distinct_refusals() -> Result<(), SpectraError> {
-    assert_matches!(Decay::new(&series(1000.0, [0.0; 4])?, None), Err(SpectraError::Silent));
-    assert_matches!(Decay::new(&series(1000.0, iter::repeat_n(1.0, 2000))?, Some(Lundeby { .. })), Err(SpectraError::Truncation { iteration: 0 }));
-    Ok(())
-}
-
-#[rstest]
-fn invalid_lundeby_options_are_refused(
-    #[values(Lundeby { interval: Time::new::<second>(0.0), .. }, Lundeby { range: -1.0, .. }, Lundeby { drop: f64::INFINITY, .. })] options: Lundeby,
-) -> Result<(), SpectraError> {
-    let input = series(1000.0, [2.0, 1.0, 0.25])?;
-    assert_matches!(Decay::new(&input, Some(options)), Err(SpectraError::Lundeby { lundeby }) if lundeby == options);
+fn insufficient_decay_range_returns_no_reverberation_estimate() -> Result<(), SpectraError> {
+    let decay = Decay::new(&series(1000.0, [1.0, 0.9, 0.8])?, None)?;
+    assert_eq!(decay.reverberation(RangeInclusive { start: -5.0, last: -25.0 }), None);
     Ok(())
 }
 
@@ -114,12 +125,5 @@ fn interaural_correlates_in_window_and_within_lag(#[case] rate: f64, #[case] end
     let decay = Decay::new(&impulse, None)?;
     let window = Range { start: Time::new::<second>(0.0), end: Time::new::<second>(end) };
     assert_abs_diff_eq!(decay.interaural(&left, &right, window, Duration::from_millis(1))?.get::<ratio>(), 1.0, epsilon = 1.0e-12);
-    Ok(())
-}
-
-#[test]
-fn insufficient_decay_range_returns_no_reverberation_estimate() -> Result<(), SpectraError> {
-    let decay = Decay::new(&series(1000.0, [1.0, 0.9, 0.8])?, None)?;
-    assert_eq!(decay.reverberation(RangeInclusive { start: -5.0, last: -25.0 }), None);
     Ok(())
 }

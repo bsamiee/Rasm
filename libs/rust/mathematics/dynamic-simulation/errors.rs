@@ -31,6 +31,8 @@ use crate::cosimulation::Operation;
 use crate::lumped::Setting;
 use crate::ports::{Causality, Connection, Endpoint, Kind};
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum DynamicsError {
@@ -39,6 +41,7 @@ pub enum DynamicsError {
         instants.iter().format_with(", ", |(index, instant), write| write(&format_args!("{} at index {index}", instant.into_format_args(second, Abbreviation))))
     )]
     Instants { instants: NEVec<(usize, Time)> },
+
     #[cfg(feature = "ode")]
     #[error("scenario has {found} parameters, expected {expected}")]
     Parameters { expected: usize, found: usize },
@@ -60,6 +63,7 @@ pub enum DynamicsError {
     #[cfg(feature = "ode")]
     #[error(transparent)]
     Solver(#[from] DiffsolError),
+
     #[cfg(feature = "ode")]
     #[error("node {} holds capacity {} that is negative or not finite", node.index(), capacity.into_format_args(joule_per_kelvin, Abbreviation))]
     Capacity { node: NodeIndex, capacity: HeatCapacity },
@@ -90,6 +94,7 @@ pub enum DynamicsError {
     #[cfg(feature = "ode")]
     #[error(transparent)]
     Factorization(#[from] LltError),
+
     #[cfg(feature = "fmu")]
     #[error("FMU {} declares FMI {major}, neither 2 nor 3", path.display())]
     Version { path: PathBuf, major: u64 },
@@ -105,6 +110,7 @@ pub enum DynamicsError {
         values.iter().format_with(", ", |(reference, value), write| write(&format_args!("{value} for value reference {reference}")))
     )]
     Narrowed { values: NEVec<(u32, f64)> },
+
     #[error("port {reference} is no parameter or input")]
     Reference { reference: usize },
     #[error("{endpoint} names no {causality} port")]

@@ -3,7 +3,7 @@ use rasm_stats::sampling::WindowError;
 use rasm_stats::sensitivity::LevelsError;
 use rasm_stats::{BoundsError, OpenUnitIntervalError, StatsError};
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
 pub(super) enum Failure {

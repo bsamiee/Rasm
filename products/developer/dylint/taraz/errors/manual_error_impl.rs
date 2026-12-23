@@ -31,7 +31,7 @@ use crate::origins::expanded_externally;
 use crate::places::accessed_field;
 use crate::report::emit;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
 enum Source<'tcx> {
@@ -39,7 +39,7 @@ enum Source<'tcx> {
     Field { field: DefId, source: Ty<'tcx> },
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, _| Pass {
     source: Option<DefId> = path(tcx, PathNS::Value, "core::error::Error::source"),
@@ -50,8 +50,6 @@ impl<'ast> Visitor<'ast> for Pass {
 
     fn visit_mac_call(&mut self, _: &'ast MacCall) -> Self::Result { ControlFlow::Break(()) }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx Item<'tcx>) {
@@ -64,7 +62,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 ExprKind::Path(qpath) if typeck.qpath_res(&qpath, returned.hir_id).opt_def_id().is_some_and(|called| is_lang_item_or_ctor(cx, called, LangItem::OptionNone)) => Some(Source::Default),
                 ExprKind::Call(callee, [value])
                     if let ty::FnDef(called, _) = typeck.expr_ty(callee).kind()
-                        && is_lang_item_or_ctor(cx, *called, LangItem::OptionSome)
+                        && is_lang_item_or_ctor(cx, called, LangItem::OptionSome)
                         && let ExprKind::AddrOf(_, _, field) = value.kind
                         && let ExprKind::Field(receiver, _) = field.kind
                         && parameter(body, receiver) == Some(0)
@@ -102,11 +100,12 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 _ => None,
             }
         };
+
         if let ItemKind::Impl(_) = item.kind
             && let Some(error_trait) = cx.tcx.impl_opt_trait_id(item.owner_id).filter(|&implemented| cx.tcx.is_diagnostic_item(sym::Error, implemented))
             && !expanded_externally(cx, item.span)
             && let implementor = cx.tcx.type_of(item.owner_id).instantiate_identity().skip_normalization()
-            && let &ty::Adt(adt, arguments) = implementor.kind()
+            && let ty::Adt(adt, arguments) = implementor.kind()
             && let Some(local) = adt.did().as_local()
             && !adt.is_union()
             && arguments == ty::GenericArgs::identity_for_item(cx.tcx, item.owner_id.to_def_id())

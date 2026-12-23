@@ -27,21 +27,47 @@ use vt100::{Parser, Screen};
 
 use crate::json;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn records(stderr: &[u8]) -> io::Result<Vec<(Cow<'_, str>, Option<u64>)>> {
+    #[derive(Deserialize)]
+    struct Log<'text> {
+        #[serde(borrow)]
+        body: Cow<'text, str>,
+        attributes: Option<Attributes>,
+    }
+
+    #[derive(Deserialize)]
+    struct Attributes {
+        history: Option<u64>,
+    }
+
+    stderr
+        .split(|&byte| byte == b'\n')
+        .filter(|line| line.starts_with(b"{"))
+        .map(|line| {
+            let Log { body, attributes } = json::read(line).map_err(io::Error::other)?;
+            Ok((body, attributes.and_then(|attributes| attributes.history)))
+        })
+        .collect()
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const LIMIT: Duration = Duration::from_secs(8);
 const ROWS: NonZero<u16> = NonZero::new(48).unwrap();
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 struct Pty {
     child: Child,
+
     master: AsyncFd<OwnedFd>,
     slave: OwnedFd,
     cooked: Termios,
+
     parser: Parser,
     transcript: Vec<u8>,
     buffer: [u8; 4096],
+
     _directory: TempDir,
 }
 
@@ -55,10 +81,12 @@ impl Pty {
         let mut cooked = tcgetattr(&terminal.slave)?;
         cooked.local_flags.insert(LocalFlags::ECHO | LocalFlags::ICANON);
         tcsetattr(&terminal.slave, SetArg::TCSANOW, &cooked)?;
+
         let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))?;
         let child = fixture(directory.path())?.args(args).stdin(terminal.slave.try_clone()?).stdout(terminal.slave.try_clone()?).stderr(Stdio::piped()).spawn()?;
         let parser = Parser::new(ROWS, columns, 0);
         let mut pty = Self { child, master, slave: terminal.slave, cooked, parser, transcript: Vec::new(), buffer: [0; 4096], _directory: directory };
+
         pty.awaited("first complete frame", |screen| {
             screen.alternate_screen() && {
                 let contents = screen.contents();
@@ -116,11 +144,13 @@ impl Pty {
 
     async fn finished(mut self, input: &[u8], code: i32) -> io::Result<Vec<u8>> {
         self.send(input, "alternate screen release", |screen| !screen.alternate_screen()).await?;
+
         let mut stderr = self.child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
         let mut logs = Vec::new();
         let (exit, drained) = timeout(LIMIT, join(self.child.wait(), stderr.read_to_end(&mut logs))).await.map_err(io::Error::other)?;
         let status = exit?;
         drained?;
+
         iter::from_fn(|| match read(self.master.get_ref(), &mut self.buffer) {
             Ok(0) | Err(Errno::EAGAIN) => None,
             Ok(size) => {
@@ -130,6 +160,7 @@ impl Pty {
             Err(error) => Some(Err(error)),
         })
         .collect::<Result<(), _>>()?;
+
         assert_eq!(tcgetattr(&self.slave)?, self.cooked, "terminal must regain its original cooked attributes");
         let transcript = String::from_utf8_lossy(&self.transcript);
         assert_eq!(
@@ -143,36 +174,15 @@ impl Pty {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 fn fixture(directory: &Path) -> io::Result<Command> {
     let mut command = isolated(env!("CARGO_BIN_EXE_tui-fixture"), directory)?;
     command.env("TERM", "xterm-256color").args(["--log-target", "stderr", "--sdk-disabled", "true", "--color", "never"]);
     Ok(command)
 }
 
-fn records(stderr: &[u8]) -> io::Result<Vec<(Cow<'_, str>, Option<u64>)>> {
-    #[derive(Deserialize)]
-    struct Log<'text> {
-        #[serde(borrow)]
-        body: Cow<'text, str>,
-        attributes: Option<Attributes>,
-    }
+// --- [TESTS] ---------------------------------------------------------------------------
 
-    #[derive(Deserialize)]
-    struct Attributes {
-        history: Option<u64>,
-    }
-
-    stderr
-        .split(|&byte| byte == b'\n')
-        .filter(|line| line.starts_with(b"{"))
-        .map(|line| {
-            let Log { body, attributes } = json::read(line).map_err(io::Error::other)?;
-            Ok((body, attributes.and_then(|attributes| attributes.history)))
-        })
-        .collect()
-}
+// --- [LIFECYCLE]
 
 #[tokio::test]
 async fn detached_stdout_refuses_to_enter_terminal() -> io::Result<()> {
@@ -182,6 +192,16 @@ async fn detached_stdout_refuses_to_enter_terminal() -> io::Result<()> {
     assert_eq!(output.stdout, Vec::<u8>::new());
     Ok(())
 }
+
+#[tokio::test]
+async fn update_panic_restores_terminal_and_flushes_held_telemetry_once() -> io::Result<()> {
+    let output = Pty::started(100, &[]).await?.finished(b"p", 101).await?;
+    assert_eq!(records(&output)?.iter().filter(|(body, index)| body == "held-session-record" && index.is_none()).count(), 1);
+    assert!(String::from_utf8_lossy(&output).contains("fixture deliberate panic"), "panic must originate in Program::update");
+    Ok(())
+}
+
+// --- [BINDINGS]
 
 #[rstest]
 #[case::wide(100, 47, vec!["m mark  p fail  q stop  Control+c quit  Control+z suspend  F1 keys  F2 logs"])]
@@ -237,11 +257,13 @@ async fn program_overrides_shadow_default_quit_and_keys_actions() -> io::Result<
     Ok(())
 }
 
+// --- [HISTORY]
+
 #[tokio::test]
-async fn update_panic_restores_terminal_and_flushes_held_telemetry_once() -> io::Result<()> {
-    let output = Pty::started(100, &[]).await?.finished(b"p", 101).await?;
-    assert_eq!(records(&output)?.iter().filter(|(body, index)| body == "held-session-record" && index.is_none()).count(), 1);
-    assert!(String::from_utf8_lossy(&output).contains("fixture deliberate panic"), "panic must originate in Program::update");
+async fn history_retains_the_most_recent_records_in_order() -> io::Result<()> {
+    let output = Pty::started(100, &["--history-count", "300"]).await?.finished(b"q", 0).await?;
+    let expected = (45..300).map(|index| (Cow::Borrowed("history"), Some(index))).chain(iter::once((Cow::Borrowed("held-session-record"), None))).collect::<Vec<_>>();
+    assert_eq!(records(&output)?, expected);
     Ok(())
 }
 
@@ -271,13 +293,5 @@ async fn log_paging_moves_into_history_then_returns_to_newest() -> io::Result<()
     pty.send(b"\x1b[5;2~", "older page again", is_older).await?;
     pty.text(b"\x1b[1;2F", "newest page restored", &["held-session-record"], &[]).await?;
     pty.finished(b"q", 0).await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn history_retains_the_most_recent_records_in_order() -> io::Result<()> {
-    let output = Pty::started(100, &["--history-count", "300"]).await?.finished(b"q", 0).await?;
-    let expected = (45..300).map(|index| (Cow::Borrowed("history"), Some(index))).chain(iter::once((Cow::Borrowed("held-session-record"), None))).collect::<Vec<_>>();
-    assert_eq!(records(&output)?, expected);
     Ok(())
 }

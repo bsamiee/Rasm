@@ -6,29 +6,9 @@ use proptest::property_test;
 use rasm_stats::descriptive::{Dependence, dependence, quantile};
 use rstest::rstest;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
-#[rstest]
-#[case::minimum(0.0, Some(1.0))]
-#[case::median(0.5, Some(3.0))]
-#[case::maximum(1.0, Some(9.0))]
-#[case::below_zero(-0.01, None)]
-#[case::above_one(1.01, None)]
-#[case::not_a_probability(f64::NAN, None)]
-fn weighted_quantile_counts_repetitions_not_distinct_values(#[case] probability: f64, #[case] expected: Option<f64>) {
-    assert_eq!(quantile([(9.0, 1), (1.0, 2), (3.0, 3), (-100.0, 0)], probability), expected, "expanded sample [1, 1, 3, 3, 3, 9] at {probability}");
-}
-
-#[test]
-fn weighted_median_interpolates_between_the_two_central_observations() {
-    assert_eq!(quantile([(9.0, 2), (3.0, 2)], 0.5), Some(6.0));
-}
-
-#[test]
-fn weighted_quantile_accepts_frequencies_beyond_a_materialized_sample() {
-    assert_eq!(quantile([(12.0, 1), (3.0, usize::MAX), (9.0, usize::MAX)], 0.25), Some(3.0));
-    assert_eq!(quantile([(12.0, 1), (3.0, usize::MAX), (9.0, usize::MAX)], 0.75), Some(9.0));
-}
+// --- [QUANTILES]
 
 #[property_test]
 fn frequency_quantile_agrees_with_explicit_repetitions(#[strategy = proptest::collection::vec((-8_i8..8, 0_usize..5), ..40)] rows: Vec<(i8, usize)>, #[strategy = 0.0..=1.0_f64] probability: f64) {
@@ -44,18 +24,29 @@ fn quantile_is_absent_without_observations(#[case] frequencies: &[(f64, usize)])
     assert_eq!(quantile(frequencies.iter().copied(), 0.5), None, "no observations in {frequencies:?}");
 }
 
-#[rstest]
-#[case::covariance(Dependence::Covariance, [7.8, 23.0 / 6.0, 28.0 / 3.0, 11.0 / 3.0, 22.0 / 3.0, 139.0 / 12.0])]
-#[case::pearson(Dependence::Pearson, [1.0, 0.646_669_790_682_863_2, 0.969_560_705_490_221_2, 1.0, 0.987_829_161_147_261_9, 1.0])]
-#[case::spearman(Dependence::Spearman, [1.0, 0.316_227_766_016_837_94, 0.948_683_298_050_513_8, 1.0, 0.866_025_403_784_438_7, 1.0])]
-fn dependence_uses_pairwise_complete_observations_and_average_tie_ranks(#[case] measure: Dependence, #[case] entries: [f64; 6]) {
-    let [xx, xy, xz, yy, yz, zz] = entries;
-    let observations = matrix![1.0, 2.0, 2.0, 4.0, 8.0; 3.0, f64::NAN, 1.0, 1.0, 5.0; f64::NAN, 0.0, 2.0, 3.0, 8.0];
-    let expected = matrix![xx, xy, xz; xy, yy, yz; xz, yz, zz];
-    let actual = dependence(observations.as_view(), measure);
-    assert_eq!(actual.shape(), expected.shape());
-    assert_abs_diff_eq!((actual - expected).norm(), 0.0, epsilon = 1.0e-12);
+#[test]
+fn weighted_median_interpolates_between_the_two_central_observations() {
+    assert_eq!(quantile([(9.0, 2), (3.0, 2)], 0.5), Some(6.0));
 }
+
+#[test]
+fn weighted_quantile_accepts_frequencies_beyond_a_materialized_sample() {
+    assert_eq!(quantile([(12.0, 1), (3.0, usize::MAX), (9.0, usize::MAX)], 0.25), Some(3.0));
+    assert_eq!(quantile([(12.0, 1), (3.0, usize::MAX), (9.0, usize::MAX)], 0.75), Some(9.0));
+}
+
+#[rstest]
+#[case::minimum(0.0, Some(1.0))]
+#[case::median(0.5, Some(3.0))]
+#[case::maximum(1.0, Some(9.0))]
+#[case::below_zero(-0.01, None)]
+#[case::above_one(1.01, None)]
+#[case::not_a_probability(f64::NAN, None)]
+fn weighted_quantile_counts_repetitions_not_distinct_values(#[case] probability: f64, #[case] expected: Option<f64>) {
+    assert_eq!(quantile([(9.0, 1), (1.0, 2), (3.0, 3), (-100.0, 0)], probability), expected, "expanded sample [1, 1, 3, 3, 3, 9] at {probability}");
+}
+
+// --- [DEPENDENCE]
 
 #[rstest]
 #[case::pearson(Dependence::Pearson)]
@@ -82,4 +73,17 @@ fn correlations_are_symmetric_bounded_and_spearman_is_monotone_invariant(#[strat
     let transformed = observations.map(|value| value.powi(3) + 10.0);
     let transformed_ranks = dependence(transformed.as_view(), Dependence::Spearman);
     proptest::prop_assert!((&spearman - transformed_ranks).norm() < 1.0e-12, "strictly increasing cubic preserves rank correlation");
+}
+
+#[rstest]
+#[case::covariance(Dependence::Covariance, [7.8, 23.0 / 6.0, 28.0 / 3.0, 11.0 / 3.0, 22.0 / 3.0, 139.0 / 12.0])]
+#[case::pearson(Dependence::Pearson, [1.0, 0.646_669_790_682_863_2, 0.969_560_705_490_221_2, 1.0, 0.987_829_161_147_261_9, 1.0])]
+#[case::spearman(Dependence::Spearman, [1.0, 0.316_227_766_016_837_94, 0.948_683_298_050_513_8, 1.0, 0.866_025_403_784_438_7, 1.0])]
+fn dependence_uses_pairwise_complete_observations_and_average_tie_ranks(#[case] measure: Dependence, #[case] entries: [f64; 6]) {
+    let [xx, xy, xz, yy, yz, zz] = entries;
+    let observations = matrix![1.0, 2.0, 2.0, 4.0, 8.0; 3.0, f64::NAN, 1.0, 1.0, 5.0; f64::NAN, 0.0, 2.0, 3.0, 8.0];
+    let expected = matrix![xx, xy, xz; xy, yy, yz; xz, yz, zz];
+    let actual = dependence(observations.as_view(), measure);
+    assert_eq!(actual.shape(), expected.shape());
+    assert_abs_diff_eq!((actual - expected).norm(), 0.0, epsilon = 1.0e-12);
 }

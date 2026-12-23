@@ -16,12 +16,7 @@ use serde_json::json;
 use crate::errors::Failure;
 use crate::protocol::Client;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug, Clone)]
-struct SchemaApp;
-
-impl Server for SchemaApp {}
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(tag = "mode", rename_all = "snake_case")]
@@ -42,6 +37,9 @@ struct TreeNode {
     child: Option<Box<Self>>,
 }
 
+#[derive(Debug, Clone)]
+struct SchemaApp;
+
 #[tool_router]
 impl SchemaApp {
     #[tool(description = "Discriminated union tool")]
@@ -61,7 +59,7 @@ impl SchemaApp {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+impl Server for SchemaApp {}
 
 async fn schema_hub(router: ToolRouter<SchemaApp>) -> Result<Arc<Hub<Router<SchemaApp>>>, McpError> {
     Hub::routed(Implementation::new("schemas", "1.0.0"), Settings { .. }, async |routers| {
@@ -70,6 +68,8 @@ async fn schema_hub(router: ToolRouter<SchemaApp>) -> Result<Arc<Hub<Router<Sche
     })
     .await
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[tokio::test(start_paused = true)]
 async fn discriminated_union_flattening_and_violations_rank_nearest_and_excluded_keys() -> Result<(), Failure> {

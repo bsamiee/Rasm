@@ -15,6 +15,17 @@ use validated::Validated;
 
 use crate::RecordError;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+pub trait Record {
+    fn schema() -> SchemaRef;
+
+    fn decode(batch: &RecordBatch) -> Result<Vec<Self>, RecordError>
+    where Self: Sized + DeserializeOwned {
+        Projection::new(Self::schema().fields(), batch.schema_ref()).decode(batch)
+    }
+}
+
 pub(super) struct Projection {
     fields: Fields,
     source: SchemaRef,
@@ -36,6 +47,7 @@ impl Projection {
             let array = batch.map_or_else(|| Cow::Owned(new_empty_array(declared.data_type())), |batch| Cow::Borrowed(batch.column(index)));
             (declared, array)
         };
+
         let conform = |(field, position): (&FieldRef, Option<usize>)| {
             let found = position.map(find);
             aligned(field, found.as_ref().map(|(declared, array)| (*declared, array.as_ref())), rows)
@@ -48,6 +60,7 @@ impl Projection {
                 })
                 .map_err(|error| (field.clone(), error))
         };
+
         match batch {
             Some(batch)
                 if self.fields == *self.source.fields()
@@ -76,14 +89,7 @@ impl Projection {
     }
 }
 
-pub trait Record {
-    fn schema() -> SchemaRef;
-
-    fn decode(batch: &RecordBatch) -> Result<Vec<Self>, RecordError>
-    where Self: Sized + DeserializeOwned {
-        Projection::new(Self::schema().fields(), batch.schema_ref()).decode(batch)
-    }
-}
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) fn cast(array: &ArrayRef, target: &DataType) -> Result<ArrayRef, ArrowError> {
     match array.data_type() {
@@ -98,38 +104,6 @@ fn aligned(expected: &FieldRef, found: Option<(&FieldRef, &ArrayRef)>, rows: usi
         None if expected.is_nullable() => Ok(new_null_array(expected.data_type(), rows)),
         None => Err(RecordError::Absent),
     }
-}
-
-const fn item(data_type: &DataType) -> Option<&FieldRef> {
-    match data_type {
-        DataType::List(item) | DataType::LargeList(item) | DataType::ListView(item) | DataType::LargeListView(item) | DataType::FixedSizeList(item, _) => Some(item),
-        _ => None,
-    }
-}
-
-fn visible<Offset>(offsets: &OffsetBuffer<Offset>, values: &dyn Array, nulls: Option<&NullBuffer>) -> Result<(OffsetBuffer<Offset>, Option<ArrayRef>), ArrowError>
-where Offset: OffsetSizeTrait {
-    let base = offsets.first();
-    let bounds = base.as_usize()..offsets.last().as_usize();
-    match nulls {
-        Some(nulls) if nulls.null_count() != 0 && nulls.iter().zip(offsets.lengths()).any(|(valid, len)| !valid && len != 0) => {
-            let lengths = offsets.lengths().zip(nulls.iter()).map(|(len, valid)| len * usize::from(valid));
-            let offsets_for_visible = OffsetBuffer::<Offset>::from_lengths(lengths);
-            let data = values.to_data();
-            let mut selected = MutableArrayData::try_new(vec![&data], false, offsets_for_visible.last().as_usize())?;
-            nulls.valid_slices().try_for_each(|(start, end)| selected.try_extend(0, offsets[start].as_usize(), offsets[end].as_usize()))?;
-            Ok((offsets_for_visible, Some(make_array(selected.freeze()))))
-        }
-        _ if bounds.start == 0 && bounds.end == values.len() => Ok((offsets.clone(), None)),
-        _ => Ok((offsets.clone().subtract(base), Some(values.slice(bounds.start, bounds.len())))),
-    }
-}
-
-fn list_values<Offset>(list: &GenericListArray<Offset>, field: &FieldRef) -> Result<ArrayRef, RecordError>
-where Offset: OffsetSizeTrait {
-    let (offsets, selected) = visible(list.offsets(), list.values().as_ref(), list.nulls())?;
-    let values = conformed(field, list.value_field(), selected.as_ref().unwrap_or(list.values()))?;
-    Ok(Arc::new(GenericListArray::try_new(field.clone(), offsets, values, list.nulls().cloned())?))
 }
 
 fn conformed(expected: &FieldRef, found: &FieldRef, array: &ArrayRef) -> Result<ArrayRef, RecordError> {
@@ -171,5 +145,37 @@ fn conformed(expected: &FieldRef, found: &FieldRef, array: &ArrayRef) -> Result<
         (target, source) if source.is_nested() || iter::successors(item(target), |field| item(field.data_type())).any(|field| field.extension_type_name().is_some()) =>
             Err(RecordError::Shape { expected: target.clone(), found: source.clone() }),
         (target, _) => cast(array, target).map_err(RecordError::from),
+    }
+}
+
+const fn item(data_type: &DataType) -> Option<&FieldRef> {
+    match data_type {
+        DataType::List(item) | DataType::LargeList(item) | DataType::ListView(item) | DataType::LargeListView(item) | DataType::FixedSizeList(item, _) => Some(item),
+        _ => None,
+    }
+}
+
+fn list_values<Offset>(list: &GenericListArray<Offset>, field: &FieldRef) -> Result<ArrayRef, RecordError>
+where Offset: OffsetSizeTrait {
+    let (offsets, selected) = visible(list.offsets(), list.values().as_ref(), list.nulls())?;
+    let values = conformed(field, list.value_field(), selected.as_ref().unwrap_or(list.values()))?;
+    Ok(Arc::new(GenericListArray::try_new(field.clone(), offsets, values, list.nulls().cloned())?))
+}
+
+fn visible<Offset>(offsets: &OffsetBuffer<Offset>, values: &dyn Array, nulls: Option<&NullBuffer>) -> Result<(OffsetBuffer<Offset>, Option<ArrayRef>), ArrowError>
+where Offset: OffsetSizeTrait {
+    let base = offsets.first();
+    let bounds = base.as_usize()..offsets.last().as_usize();
+    match nulls {
+        Some(nulls) if nulls.null_count() != 0 && nulls.iter().zip(offsets.lengths()).any(|(valid, len)| !valid && len != 0) => {
+            let lengths = offsets.lengths().zip(nulls.iter()).map(|(len, valid)| len * usize::from(valid));
+            let offsets_for_visible = OffsetBuffer::<Offset>::from_lengths(lengths);
+            let data = values.to_data();
+            let mut selected = MutableArrayData::try_new(vec![&data], false, offsets_for_visible.last().as_usize())?;
+            nulls.valid_slices().try_for_each(|(start, end)| selected.try_extend(0, offsets[start].as_usize(), offsets[end].as_usize()))?;
+            Ok((offsets_for_visible, Some(make_array(selected.freeze()))))
+        }
+        _ if bounds.start == 0 && bounds.end == values.len() => Ok((offsets.clone(), None)),
+        _ => Ok((offsets.clone().subtract(base), Some(values.slice(bounds.start, bounds.len())))),
     }
 }

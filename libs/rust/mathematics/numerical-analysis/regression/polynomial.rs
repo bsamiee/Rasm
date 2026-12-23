@@ -16,7 +16,7 @@ use crate::errors::{AnalysisError, Input, finite};
 use crate::roots::SearchControl;
 use crate::{Observations, Prediction};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Polynomial {
@@ -25,6 +25,19 @@ pub struct Polynomial {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [DESIGN]
+
+#[must_use]
+pub fn total_degree(dimensions: usize, degree: u8) -> DMatrix<u8> {
+    let monomials = (0..=dimensions).combinations_with_replacement(usize::from(degree));
+    let terms = monomials.size_hint().0;
+    let exponents = monomials.flat_map(|monomial| {
+        let mut symbols = monomial.into_iter().skip_while(|&symbol| symbol == 0).peekable();
+        (1..=dimensions).map(move |symbol| iter::from_fn(|| symbols.next_if_eq(&symbol)).count().strict_cast::<u8>())
+    });
+    DMatrix::from_iterator(dimensions, terms, exponents)
+}
 
 pub fn design<T>(exponents: &DMatrix<u8>, sites: &DMatrixView<'_, T>) -> Result<DMatrix<T>, AnalysisError>
 where T: DualNum<Primitive = f64> {
@@ -40,22 +53,14 @@ where T: DualNum<Primitive = f64> {
     Ok(DMatrix::from_fn(sites.ncols(), exponents.ncols(), |point, term| powers.iter().map(|(indices, powers)| powers[(point, indices[term])].clone()).product::<T>()))
 }
 
-#[must_use]
-pub fn total_degree(dimensions: usize, degree: u8) -> DMatrix<u8> {
-    let monomials = (0..=dimensions).combinations_with_replacement(usize::from(degree));
-    let terms = monomials.size_hint().0;
-    let exponents = monomials.flat_map(|monomial| {
-        let mut symbols = monomial.into_iter().skip_while(|&symbol| symbol == 0).peekable();
-        (1..=dimensions).map(move |symbol| iter::from_fn(|| symbols.next_if_eq(&symbol)).count().strict_cast::<u8>())
-    });
-    DMatrix::from_iterator(dimensions, terms, exponents)
-}
+// --- [FITTING]
 
 pub fn fit(observations: &Observations, exponents: DMatrix<u8>, options: Options, hooks: SearchControl<'_>) -> Result<(Polynomial, Estimate), NEVec<EstimationError>> {
     let sites = &observations.sites;
     let dimensions = sites.nrows();
     let terms = exponents.ncols();
     [Input::Exponents.expects(dimensions, exponents.nrows()), observations.determines(terms)].into_iter().map(|check| check.map_err(EstimationError::from)).collect::<Validated<(), _>>().ok()?;
+
     let powers = exponents.column_iter().map(<&[u8]>::from).collect_vec();
     let indexed = powers.iter().copied().sorted_unstable().collect_vec();
     let mut derivatives = indexed.iter().flat_map(|&term| term.iter().positions(|&exponent| exponent > 0).map(move |axis| (term, axis)));
@@ -77,8 +82,10 @@ pub fn fit(observations: &Observations, exponents: DMatrix<u8>, options: Options
             (offset, Some(span).filter(|&value| value > 0.0).unwrap_or(1.0))
         })
         .unzip();
+
     let conditioned = design(&exponents, &sites.map_with_location(|axis, _, value| (value - offsets[axis]) / spans[axis]).as_view()).map_err(EstimationError::from)?;
     let solved = robust(&scaled(&conditioned, &observations.scales), &observations.weighted_targets(), options, hooks)?.estimate();
+
     let multiplicities = powers.iter().map(|term| indexed.partition_point(|other| other <= term) - indexed.partition_point(|other| other < term)).collect_vec();
     let raw = DMatrix::from_fn(terms, terms, |lower, upper| {
         let share = match (powers[lower], powers[upper]) {
@@ -116,16 +123,7 @@ pub fn fit(observations: &Observations, exponents: DMatrix<u8>, options: Options
     Ok((Polynomial { exponents, coefficients: parameters.clone() }, Estimate { parameters, null_space, pseudoinverse, ..solved }))
 }
 
-fn terms<T>(exponents: &DMatrix<u8>, sites: &DMatrix<T>, refusals: impl IntoIterator<Item = Result<(), EstimationError>>) -> Result<DMatrix<T>, NEVec<EstimationError>>
-where T: DualNum<Primitive = f64> {
-    iter::once((sites.nrows() == exponents.nrows()).ok_or(AnalysisError::Shape { input: Input::Sites, expected: exponents.nrows(), found: sites.nrows() }.into()))
-        .chain(refusals)
-        .collect::<Validated<(), _>>()
-        .ok()?;
-    let terms = design(exponents, &sites.as_view()).map_err(EstimationError::from)?;
-    refused_slopes(&terms).collect::<Validated<(), _>>().ok()?;
-    Ok(terms)
-}
+// --- [PREDICTION]
 
 pub fn evaluate<T>(polynomial: &Polynomial, sites: &DMatrix<T>) -> Result<DMatrix<T>, NEVec<EstimationError>>
 where T: DualNum<Primitive = f64> {
@@ -153,4 +151,15 @@ where T: DualNum<Primitive = f64> {
         noise: uncertainty.noises(weights, sites.ncols()).map(T::from),
         freedom: uncertainty.freedom,
     })
+}
+
+fn terms<T>(exponents: &DMatrix<u8>, sites: &DMatrix<T>, refusals: impl IntoIterator<Item = Result<(), EstimationError>>) -> Result<DMatrix<T>, NEVec<EstimationError>>
+where T: DualNum<Primitive = f64> {
+    iter::once((sites.nrows() == exponents.nrows()).ok_or(AnalysisError::Shape { input: Input::Sites, expected: exponents.nrows(), found: sites.nrows() }.into()))
+        .chain(refusals)
+        .collect::<Validated<(), _>>()
+        .ok()?;
+    let terms = design(exponents, &sites.as_view()).map_err(EstimationError::from)?;
+    refused_slopes(&terms).collect::<Validated<(), _>>().ok()?;
+    Ok(terms)
 }

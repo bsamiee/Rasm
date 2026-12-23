@@ -37,6 +37,10 @@ fn covered_length(items: &[Edge], class: Class, span: Line) -> f64 {
         .0
 }
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [EDGE_CLASSIFICATION]
+
 #[test]
 fn isometric_unit_cube_has_classified_silhouette_and_crease_perimeters() -> Result<(), Failure> {
     let cube = unit_cube()?;
@@ -52,26 +56,6 @@ fn isometric_unit_cube_has_classified_silhouette_and_crease_perimeters() -> Resu
     assert_abs_diff_eq!(class_length(&got, EdgeKind::Silhouette, Visibility::Visible), 2.0 * root6, epsilon = 2.0e-2);
     assert_abs_diff_eq!(class_length(&got, EdgeKind::Crease, Visibility::Visible), root6, epsilon = 2.0e-2);
     assert_abs_diff_eq!(class_length(&got, EdgeKind::Crease, Visibility::Hidden), root6, epsilon = 2.0e-2);
-    Ok(())
-}
-
-#[test]
-fn occluding_front_cube_splits_rear_wall_and_hides_occluded_spans() -> Result<(), Failure> {
-    let rear = box_solid([0.0, 0.0, 0.0], [2.0, 2.0, 0.2])?;
-    let front = box_solid([0.5, 1.5, 1.0], [1.0, 1.0, 0.5])?;
-    let eye = Isometry3::look_at_rh(&Point3::new(1.0, 1.0, 5.0), &Point3::new(1.0, 1.0, 0.0), &Vector3::y());
-    let proj = square_projection(2.0, 0.5, 10.0);
-    let view = view(eye, proj, [Body::Solid(rear), Body::Solid(front)], TOLERANCE)?;
-    let visible_faces = view.faces()?;
-    assert_abs_diff_eq!(body_area(&visible_faces, 1), 1.0, epsilon = 2.0e-2);
-    assert_abs_diff_eq!(body_area(&visible_faces, 0), 3.5, epsilon = 1.0e-2);
-    let hidden_rear = Line::new((-0.5, 1.0), (0.5, 1.0));
-    let visible_rear = [Line::new((-1.0, 1.0), (-0.5, 1.0)), Line::new((0.5, 1.0), (1.0, 1.0))];
-    let got = view.edges()?;
-    assert_abs_diff_eq!(covered_length(&got, Class { kind: EdgeKind::Silhouette, visibility: Visibility::Hidden }, hidden_rear), 1.0, epsilon = 1.0e-2);
-    visible_rear.into_iter().for_each(|span| {
-        assert_abs_diff_eq!(covered_length(&got, Class { kind: EdgeKind::Silhouette, visibility: Visibility::Visible }, span), 0.5, epsilon = 1.0e-2);
-    });
     Ok(())
 }
 
@@ -98,44 +82,6 @@ fn intersecting_boxes_generate_meeting_crease_and_piercing_splits() -> Result<()
         let covered = covered_length(&got, Class { kind: EdgeKind::Crease, visibility }, Line::new(start, end));
         assert_abs_diff_eq!(covered, (2.0_f64 / 3.0).sqrt(), epsilon = 1.0e-2);
     });
-    Ok(())
-}
-
-#[rstest]
-#[case::cut_over_silhouette(Class { visibility: Visibility::Visible, kind: EdgeKind::Cut }, Class { visibility: Visibility::Visible, kind: EdgeKind::Silhouette })]
-#[case::silhouette_over_boundary(Class { visibility: Visibility::Visible, kind: EdgeKind::Silhouette }, Class { visibility: Visibility::Visible, kind: EdgeKind::Boundary })]
-#[case::boundary_over_crease(Class { visibility: Visibility::Visible, kind: EdgeKind::Boundary }, Class { visibility: Visibility::Visible, kind: EdgeKind::Crease })]
-#[case::visible_over_hidden(Class { visibility: Visibility::Visible, kind: EdgeKind::Crease }, Class { visibility: Visibility::Hidden, kind: EdgeKind::Cut })]
-fn coincident_strokes_preserve_the_higher_painter_priority(#[case] winner: Class, #[case] loser: Class) -> Result<(), Failure> {
-    let line = line_path((0.0, 0.0), (3.0, 0.0))?;
-    let edges = [loser, winner].map(|class| Edge { class, path: line.clone(), depth: 1.0 });
-    let styles = EnumMap::from_fn(|class| (pen(if class == winner { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] }), None));
-    let drawn = strokes(edges, &styles, TOLERANCE)?;
-    let (path, pen) = match &drawn {
-        [Element::Stroke { path, pen, linetype: None }] => Ok((path, pen)),
-        _ => Err(Failure::Missing(Location::caller())),
-    }?;
-    assert_eq!(pen, &styles[winner].0, "{winner:?} must replace coincident {loser:?}");
-    assert_abs_diff_eq!(path.perimeter(1.0e-4), 3.0, epsilon = 1.0e-3);
-    assert_eq!(path.bounding_box(), line.bounding_box());
-    Ok(())
-}
-
-#[test]
-fn surface_in_front_of_near_plane_does_not_occlude_visible_cube() -> Result<(), Failure> {
-    let tolerance = as_const!(StrictlyPositiveFinite, 0.05);
-    let out_of_frustum_quad = quad_surface([[-2.0, -2.0, 3.025], [2.0, -2.0, 3.025], [2.0, 2.0, 3.025], [-2.0, 2.0, 3.025]])?;
-    let cube = box_solid([-0.5, -0.5, 0.0], [1.0, 1.0, 1.0])?;
-    let eye = Isometry3::look_at_rh(&Point3::new(0.0, 0.0, 5.0), &Point3::origin(), &Vector3::y());
-    let proj = square_projection(2.0, 2.0, 10.0);
-    let view = view(eye, proj, [Body::Surface(out_of_frustum_quad), Body::Solid(cube)], tolerance)?;
-
-    let got_faces = view.faces()?;
-    assert_abs_diff_eq!(body_area(&got_faces, 0), 0.0, epsilon = 1.0e-3);
-    assert_abs_diff_eq!(body_area(&got_faces, 1), 1.0, epsilon = 2.0e-2);
-
-    let got_edges = view.edges()?;
-    assert_abs_diff_eq!(class_length(&got_edges, EdgeKind::Silhouette, Visibility::Visible), 4.0, epsilon = 5.0e-2);
     Ok(())
 }
 
@@ -166,6 +112,61 @@ fn hlr_and_faces_are_equivariant_under_3d_rigid_isometry(
     Ok(())
 }
 
+// --- [VISIBILITY]
+
+#[test]
+fn occluding_front_cube_splits_rear_wall_and_hides_occluded_spans() -> Result<(), Failure> {
+    let rear = box_solid([0.0, 0.0, 0.0], [2.0, 2.0, 0.2])?;
+    let front = box_solid([0.5, 1.5, 1.0], [1.0, 1.0, 0.5])?;
+    let eye = Isometry3::look_at_rh(&Point3::new(1.0, 1.0, 5.0), &Point3::new(1.0, 1.0, 0.0), &Vector3::y());
+    let proj = square_projection(2.0, 0.5, 10.0);
+    let view = view(eye, proj, [Body::Solid(rear), Body::Solid(front)], TOLERANCE)?;
+    let visible_faces = view.faces()?;
+    assert_abs_diff_eq!(body_area(&visible_faces, 1), 1.0, epsilon = 2.0e-2);
+    assert_abs_diff_eq!(body_area(&visible_faces, 0), 3.5, epsilon = 1.0e-2);
+    let hidden_rear = Line::new((-0.5, 1.0), (0.5, 1.0));
+    let visible_rear = [Line::new((-1.0, 1.0), (-0.5, 1.0)), Line::new((0.5, 1.0), (1.0, 1.0))];
+    let got = view.edges()?;
+    assert_abs_diff_eq!(covered_length(&got, Class { kind: EdgeKind::Silhouette, visibility: Visibility::Hidden }, hidden_rear), 1.0, epsilon = 1.0e-2);
+    visible_rear.into_iter().for_each(|span| {
+        assert_abs_diff_eq!(covered_length(&got, Class { kind: EdgeKind::Silhouette, visibility: Visibility::Visible }, span), 0.5, epsilon = 1.0e-2);
+    });
+    Ok(())
+}
+
+#[test]
+fn surface_in_front_of_near_plane_does_not_occlude_visible_cube() -> Result<(), Failure> {
+    let tolerance = as_const!(StrictlyPositiveFinite, 0.05);
+    let out_of_frustum_quad = quad_surface([[-2.0, -2.0, 3.025], [2.0, -2.0, 3.025], [2.0, 2.0, 3.025], [-2.0, 2.0, 3.025]])?;
+    let cube = box_solid([-0.5, -0.5, 0.0], [1.0, 1.0, 1.0])?;
+    let eye = Isometry3::look_at_rh(&Point3::new(0.0, 0.0, 5.0), &Point3::origin(), &Vector3::y());
+    let proj = square_projection(2.0, 2.0, 10.0);
+    let view = view(eye, proj, [Body::Surface(out_of_frustum_quad), Body::Solid(cube)], tolerance)?;
+
+    let got_faces = view.faces()?;
+    assert_abs_diff_eq!(body_area(&got_faces, 0), 0.0, epsilon = 1.0e-3);
+    assert_abs_diff_eq!(body_area(&got_faces, 1), 1.0, epsilon = 2.0e-2);
+
+    let got_edges = view.edges()?;
+    assert_abs_diff_eq!(class_length(&got_edges, EdgeKind::Silhouette, Visibility::Visible), 4.0, epsilon = 5.0e-2);
+    Ok(())
+}
+
+#[rstest]
+#[case::oblique(Projection::Parallel { volume: Orthographic3::new(-5.0, 5.0, -5.0, 5.0, 0.0, 10.0), receding: Some(nalgebra::Vector2::new(0.5, 0.25)) }, Rect::new(1.5, 0.5, 3.5, 1.5))]
+#[case::perspective(Projection::Perspective { volume: nalgebra::Perspective3::new(1.0, core::f64::consts::FRAC_PI_2, 1.0, 10.0), .. }, Rect::new(-0.125, -0.125, 0.375, 0.125))]
+fn asymmetric_rectangle_projects_as_four_visible_boundary_spans(#[case] projection: Projection, #[case] bounds: Rect) -> Result<(), Failure> {
+    let sheet = quad_surface([[-0.5, -0.5, -4.0], [1.5, -0.5, -4.0], [1.5, 0.5, -4.0], [-0.5, 0.5, -4.0]])?;
+    let view = view(Isometry3::identity(), projection, [Body::Surface(sheet)], TOLERANCE)?;
+    let got = view.edges()?;
+    let perimeter = got.iter().map(|edge| edge.path.perimeter(1.0e-4)).sum::<f64>();
+    assert_abs_diff_eq!(perimeter, bounds.perimeter(1.0e-4), epsilon = 1.0e-3);
+    bounds.path_segments(1.0e-4).map(|segment| Line::new(segment.start(), segment.end())).for_each(|span| {
+        assert_abs_diff_eq!(covered_length(&got, Class { kind: EdgeKind::Boundary, visibility: Visibility::Visible }, span), span.length(), epsilon = 1.0e-3);
+    });
+    Ok(())
+}
+
 #[rstest]
 #[case::parallel(square_projection(1.0, 1.0, 5.0), 2.0)]
 #[case::perspective(Projection::Perspective { volume: nalgebra::Perspective3::new(1.0, core::f64::consts::FRAC_PI_2, 1.0, 5.0), .. }, 1.0)]
@@ -184,17 +185,24 @@ fn partially_visible_surface_is_clipped_to_window(#[case] projection: Projection
     Ok(())
 }
 
+// --- [STROKE_PRIORITY]
+
 #[rstest]
-#[case::oblique(Projection::Parallel { volume: Orthographic3::new(-5.0, 5.0, -5.0, 5.0, 0.0, 10.0), receding: Some(nalgebra::Vector2::new(0.5, 0.25)) }, Rect::new(1.5, 0.5, 3.5, 1.5))]
-#[case::perspective(Projection::Perspective { volume: nalgebra::Perspective3::new(1.0, core::f64::consts::FRAC_PI_2, 1.0, 10.0), .. }, Rect::new(-0.125, -0.125, 0.375, 0.125))]
-fn asymmetric_rectangle_projects_as_four_visible_boundary_spans(#[case] projection: Projection, #[case] bounds: Rect) -> Result<(), Failure> {
-    let sheet = quad_surface([[-0.5, -0.5, -4.0], [1.5, -0.5, -4.0], [1.5, 0.5, -4.0], [-0.5, 0.5, -4.0]])?;
-    let view = view(Isometry3::identity(), projection, [Body::Surface(sheet)], TOLERANCE)?;
-    let got = view.edges()?;
-    let perimeter = got.iter().map(|edge| edge.path.perimeter(1.0e-4)).sum::<f64>();
-    assert_abs_diff_eq!(perimeter, bounds.perimeter(1.0e-4), epsilon = 1.0e-3);
-    bounds.path_segments(1.0e-4).map(|segment| Line::new(segment.start(), segment.end())).for_each(|span| {
-        assert_abs_diff_eq!(covered_length(&got, Class { kind: EdgeKind::Boundary, visibility: Visibility::Visible }, span), span.length(), epsilon = 1.0e-3);
-    });
+#[case::cut_over_silhouette(Class { visibility: Visibility::Visible, kind: EdgeKind::Cut }, Class { visibility: Visibility::Visible, kind: EdgeKind::Silhouette })]
+#[case::silhouette_over_boundary(Class { visibility: Visibility::Visible, kind: EdgeKind::Silhouette }, Class { visibility: Visibility::Visible, kind: EdgeKind::Boundary })]
+#[case::boundary_over_crease(Class { visibility: Visibility::Visible, kind: EdgeKind::Boundary }, Class { visibility: Visibility::Visible, kind: EdgeKind::Crease })]
+#[case::visible_over_hidden(Class { visibility: Visibility::Visible, kind: EdgeKind::Crease }, Class { visibility: Visibility::Hidden, kind: EdgeKind::Cut })]
+fn coincident_strokes_preserve_the_higher_painter_priority(#[case] winner: Class, #[case] loser: Class) -> Result<(), Failure> {
+    let line = line_path((0.0, 0.0), (3.0, 0.0))?;
+    let edges = [loser, winner].map(|class| Edge { class, path: line.clone(), depth: 1.0 });
+    let styles = EnumMap::from_fn(|class| (pen(if class == winner { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] }), None));
+    let drawn = strokes(edges, &styles, TOLERANCE)?;
+    let (path, pen) = match &drawn {
+        [Element::Stroke { path, pen, linetype: None }] => Ok((path, pen)),
+        _ => Err(Failure::Missing(Location::caller())),
+    }?;
+    assert_eq!(pen, &styles[winner].0, "{winner:?} must replace coincident {loser:?}");
+    assert_abs_diff_eq!(path.perimeter(1.0e-4), 3.0, epsilon = 1.0e-3);
+    assert_eq!(path.bounding_box(), line.bounding_box());
     Ok(())
 }

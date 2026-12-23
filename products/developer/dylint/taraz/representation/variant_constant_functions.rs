@@ -48,6 +48,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             _ => None,
         };
         tabulated.into_iter().for_each(|(keyed, owner)| self.functions.entry(keyed).or_default().push(owner));
+
         let called = match expr.kind {
             ExprKind::Call(_, [receiver]) | ExprKind::MethodCall(_, receiver, [], _)
                 if fieldless_local_enum(typeck.expr_ty_adjusted(receiver)).is_some()
@@ -71,6 +72,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 _ => *read = None,
             }
         });
+
         fn_item_value(cx, expr).and_then(DefId::as_local).into_iter().for_each(|named| {
             self.readers.insert(named, None);
         });
@@ -88,6 +90,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 });
                 by_site.into_values().filter(|group| group.len() > 1).map(move |group| (keyed, group))
             });
+
         tables
             .filter_map(|(local, functions)| {
                 let listed = listify(&functions, |&function| format!("`{}`", cx.tcx.item_name(function)))?;

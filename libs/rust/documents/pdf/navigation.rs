@@ -13,11 +13,11 @@ use validated::Validated;
 use crate::objects::{place, present};
 use crate::{Document, PdfError, Refusal, Subject};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 static UNCOVERED: LazyLock<PageLabelRange> = LazyLock::new(PageLabelRange::default);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Default)]
 pub struct Navigation {
@@ -26,6 +26,8 @@ pub struct Navigation {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [READING]
 
 pub fn read(document: &Document) -> Result<Navigation, PdfError> {
     let engine = document.engine()?;
@@ -52,6 +54,12 @@ fn formatted(range: &PageLabelRange, page: usize) -> Option<String> {
     }
 }
 
+fn numbered(range: &PageLabelRange, page: usize) -> Option<u32> { range.start_value.checked_add(u32::try_from(page.checked_sub(range.start_page)?).ok()?) }
+
+fn indexed_labels(labels: &[PageLabelRange]) -> BTreeMap<usize, &PageLabelRange> { iter::chain(labels.first().map(|_first| &*UNCOVERED), labels).map(|range| (range.start_page, range)).collect() }
+
+// --- [REMAPPING]
+
 #[must_use]
 pub(crate) fn assembled<'part, I, P>(parts: I) -> Navigation
 where
@@ -66,6 +74,7 @@ where
             Some((navigation, iter::zip(pages, start..*offset)))
         })
         .collect::<Vec<_>>();
+
     let numbering = placed.iter().flat_map(|(navigation, pages)| {
         let ranges = indexed_labels(&navigation.labels);
         pages.clone().map(move |(source, target)| {
@@ -76,6 +85,7 @@ where
             )
         })
     });
+
     Navigation {
         outline: placed
             .iter()
@@ -111,6 +121,20 @@ where
     }
 }
 
+#[stacksafe::stacksafe]
+fn map_outline<T, F>(items: &[OutlineItem], map: &mut F) -> Vec<T>
+where F: FnMut(&OutlineItem, Vec<T>) -> T {
+    items
+        .iter()
+        .map(|item| {
+            let children = map_outline(&item.children, map);
+            map(item, children)
+        })
+        .collect()
+}
+
+// --- [WRITING]
+
 pub(crate) fn write(structure: &mut lopdf::Document, pages: &[ObjectId], navigation: &Navigation) -> Result<(), PdfError> {
     fn linked(structure: &mut lopdf::Document, siblings: &[(ObjectId, i64)], parent: ObjectId) -> Result<(i64, [(&'static [u8], Option<Object>); 3]), lopdf::Error> {
         let count = siblings.iter().enumerate().try_fold(0_i64, |count, (index, &(id, descendants))| {
@@ -124,7 +148,7 @@ pub(crate) fn write(structure: &mut lopdf::Document, pages: &[ObjectId], navigat
         let ends = siblings.first().zip(siblings.last());
         Ok((count, [(FIRST, ends.map(|(&(first, _), _)| first.into())), (LAST, ends.map(|(_, &(last, _))| last.into())), (COUNT, ends.map(|_ends| count.into()))]))
     }
-    let destination = |page: ObjectId| Object::Array(vec![page.into(), "XYZ".into(), Object::Null, Object::Null, Object::Null]);
+
     navigation
         .labels
         .iter()
@@ -142,6 +166,8 @@ pub(crate) fn write(structure: &mut lopdf::Document, pages: &[ObjectId], navigat
         .filter_map(|(page, &id)| ranges.range(..=page).next_back().and_then(|(_, range)| formatted(range, page)).filter(|name| !name.is_empty()).map(|name| (name.into_bytes(), Some(id))))
         .into_grouping_map()
         .reduce(|_, _, _| None);
+
+    let destination = |page: ObjectId| Object::Array(vec![page.into(), "XYZ".into(), Object::Null, Object::Null, Object::Null]);
     let catalog = structure.catalog()?;
     let prior = catalog.get(OUTLINES).and_then(Object::as_reference).ok();
     let mut directory = crate::objects::nested(structure, catalog, &[NAMES])?.cloned().unwrap_or_default();
@@ -162,6 +188,7 @@ pub(crate) fn write(structure: &mut lopdf::Document, pages: &[ObjectId], navigat
         destinations.insert(name, target);
         Ok::<_, lopdf::Error>(())
     })?;
+
     let target = |item: &OutlineItem, dest: &Destination| match dest {
         Destination::PageIndex(index) => pages.get(*index).map(|&page| destination(page)).ok_or_else(|| PdfError::Named { name: Arc::from(item.title.as_str()), refusal: Refusal::Destination }),
         Destination::Named(name) => match (destinations.contains_key(name.as_bytes()), legacy.has(name.as_bytes()), labeled.contains_key(name.as_bytes())) {
@@ -190,6 +217,7 @@ pub(crate) fn write(structure: &mut lopdf::Document, pages: &[ObjectId], navigat
     .collect::<Validated<Vec<_>, _>>()
     .map_err(Subject::Outline.located())
     .ok()?;
+
     let nums = ranges
         .into_iter()
         .map(|(page, range)| {
@@ -200,6 +228,7 @@ pub(crate) fn write(structure: &mut lopdf::Document, pages: &[ObjectId], navigat
             ])
         })
         .process_results(|pairs| pairs.flatten().collect::<Vec<_>>())?;
+
     place(
         &mut directory,
         DESTS,
@@ -227,19 +256,3 @@ pub(crate) fn write(structure: &mut lopdf::Document, pages: &[ObjectId], navigat
     .for_each(|(key, value)| place(written, key, value));
     Ok(())
 }
-
-fn indexed_labels(labels: &[PageLabelRange]) -> BTreeMap<usize, &PageLabelRange> { iter::chain(labels.first().map(|_first| &*UNCOVERED), labels).map(|range| (range.start_page, range)).collect() }
-
-#[stacksafe::stacksafe]
-fn map_outline<T, F>(items: &[OutlineItem], map: &mut F) -> Vec<T>
-where F: FnMut(&OutlineItem, Vec<T>) -> T {
-    items
-        .iter()
-        .map(|item| {
-            let children = map_outline(&item.children, map);
-            map(item, children)
-        })
-        .collect()
-}
-
-fn numbered(range: &PageLabelRange, page: usize) -> Option<u32> { range.start_value.checked_add(u32::try_from(page.checked_sub(range.start_page)?).ok()?) }

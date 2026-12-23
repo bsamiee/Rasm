@@ -35,6 +35,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         let kind = (!expanded_externally(cx, expr.span)).then_some(expr.kind);
         let typeck = cx.typeck_results();
+
         let read = |operand: &'tcx Expr<'tcx>| match operand.kind {
             ExprKind::MethodCall(_, receiver, [], _) | ExprKind::Call(_, [receiver])
                 if fn_def_id(cx, operand).is_some_and(|called| Some(called) == self.get || matches!(associated_trait(cx.tcx, called).opt_diag_name(cx), Some(sym::From | sym::Into)))
@@ -65,6 +66,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     }
                 });
             });
+
         let constructor = match kind {
             Some(ExprKind::Call(_, [value]))
                 if fn_def_id(cx, expr).is_some_and(|called| Some(called) == self.new)
@@ -79,11 +81,12 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let primitive = typeck.expr_ty(value);
             emit(cx, RUNTIME_NONZERO_LITERAL, expr.hir_id, expr.span, format!("`{call}` refuses at run time a constant the compiler checks"), |diag| {
                 diag.help(match held {
-                    1 if !primitive.is_signed() => format!("read `NonZero::<{primitive}>::MIN`"),
+                    1 if matches!(primitive.kind(), ty::Uint(_)) => format!("read `NonZero::<{primitive}>::MIN`"),
                     _ => format!("build it in a `const` block, `const {{ {call}.unwrap() }}`"),
                 });
             });
         });
+
         let arithmetic = |operation| binop_traits(operation).filter(|(item, _)| !matches!(item, LangItem::BitAnd | LangItem::BitOr | LangItem::BitXor)).map(|(item, _)| item.name());
         let operated = match kind {
             Some(ExprKind::Binary(operation, operand, _)) => arithmetic(operation.node).map(|name| (operand, operation.node.as_str(), name)),

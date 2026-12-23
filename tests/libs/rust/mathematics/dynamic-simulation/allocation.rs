@@ -15,12 +15,7 @@ use uom::si::thermal_conductance::watt_per_kelvin;
 use uom::si::thermodynamic_temperature::kelvin;
 use uom::si::time::second;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-#[global_allocator]
-static ALLOCATOR: CountingAlloc = CountingAlloc::new(System, Reallocation::Moving);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn right_hand_side_writes_its_rates_without_allocating() -> Result<(), NEVec<DynamicsError>> {
@@ -38,3 +33,8 @@ fn right_hand_side_writes_its_rates_without_allocating() -> Result<(), NEVec<Dyn
     assert_relative_eq!(rates.clone_as_vec().as_slice(), [500_000.0, 0.4].as_slice(), max_relative = 1.0e-12);
     Ok(())
 }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+#[global_allocator]
+static ALLOCATOR: CountingAlloc = CountingAlloc::new(System, Reallocation::Moving);

@@ -29,7 +29,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && let Some(implementation) = tcx.trait_impl_of_assoc(function.to_def_id())
             && tcx.impl_trait_id(implementation).is_lang_item(cx, LangItem::Drop)
             && let Some(target) = impl_owner(tcx, function.to_def_id())
-            && let &ty::Adt(guard, arguments) = target.kind()
+            && let ty::Adt(guard, arguments) = target.kind()
             && guard.is_struct()
             && let [field] = &guard.non_enum_variant().fields.raw
             && let Some(owner) = guard.did().as_local()

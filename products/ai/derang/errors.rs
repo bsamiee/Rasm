@@ -28,7 +28,7 @@ use crate::session::{SessionId, Suspension};
 use crate::tools::{Derang, Lifecycle};
 use crate::uxp::UxpError;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum DerangError {
@@ -38,12 +38,14 @@ pub(crate) enum DerangError {
     Held { holder: SessionId, source: Box<Self> },
     #[error("session")]
     Handle(#[from] HandleError<SessionId>),
+
     #[error("program exited{}", fmt::from_fn(|text| code.map_or(Ok(()), |code| write!(text, ", code {code}"))))]
     Exited { code: Option<u64> },
     #[error("session failed")]
     Failed { source: Arc<Self> },
     #[error("session detached")]
     Detached,
+
     #[error("thread absent")]
     Thread,
     #[error("frame {frame} absent")]
@@ -54,14 +56,38 @@ pub(crate) enum DerangError {
     Reference { program: usize, reference: u64 },
     #[error("no exception at this stop")]
     Unthrown,
+
     #[error("adapter connection closed{}", fmt::from_fn(|text| suspension.map_or(Ok(()), |suspension| write!(text, ", program {suspension}"))))]
     Died { suspension: Option<Suspension>, source: Option<Arc<io::Error>> },
     #[error("pause stopped nothing in {} s", waited.as_secs())]
     Unpaused { waited: Duration },
+
     #[error(transparent)]
     Fault(#[from] Fault),
     #[error(transparent)]
     File(#[from] io::Error),
+}
+
+impl Remedy for DerangError {
+    fn next(&self) -> Option<Next> {
+        fn remedy(failure: &DerangError, session: Option<SessionId>, program: Option<usize>) -> Option<Call> {
+            let lifecycle = |asked: Lifecycle| Call::new(Derang::session_tool_attr, &asked);
+            let read = |of: Subject| session.map(|session| Call::new(Derang::read_tool_attr, &Read { session, of, program }));
+            match failure {
+                DerangError::Session { session: id, program: index, source } => remedy(source, Some(*id), *index),
+                DerangError::Held { holder, .. } => Some(lifecycle(Lifecycle::Detach { session: *holder, ending: Ending::Detach })),
+                DerangError::Handle(_) => Some(lifecycle(Lifecycle::List)),
+                DerangError::Exited { .. } | DerangError::Failed { .. } | DerangError::Detached => session.map(|session| lifecycle(Lifecycle::Restart { session })),
+                DerangError::Thread | DerangError::Frame { .. } | DerangError::Unthrown => read(Subject::Frames { thread: None, start: None, count: None }),
+                DerangError::Reference { program: index, .. } | DerangError::StaleStop { program: index } =>
+                    session.map(|session| Call::new(Derang::read_tool_attr, &Read { session, of: Subject::Frames { thread: None, start: None, count: None }, program: Some(*index) })),
+                DerangError::Died { .. } => read(Subject::Output { since: 0 }),
+                DerangError::Unpaused { .. } => session.map(|session| Call::new(Derang::resume_tool_attr, &Resume { action: Action::Wait, session, program, .. })),
+                DerangError::Fault(_) | DerangError::File(_) => None,
+            }
+        }
+        remedy(self, None, None).map(Next::Call)
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -84,10 +110,12 @@ pub(crate) enum Fault {
     Unwatched { watch: String },
     #[error("filter {filter} takes no condition")]
     Unconditioned { filter: String, source: value::Error },
+
     #[error("{language} takes no {target}")]
     Unsupported { language: Language, target: &'static str },
     #[error("{target} implies no language, give language")]
     Language { target: Box<Target> },
+
     #[error("adapter session unconfigured after {} s", limit.as_secs())]
     Handshake { limit: Duration, source: Elapsed },
     #[error("call cancelled")]
@@ -109,6 +137,7 @@ pub(crate) enum Fault {
         })
     )]
     Unstarted { cause: Arc<DerangError>, output: Vec<String>, outcome: DetachOutcome },
+
     #[error("{invocation} in {folder} unstarted")]
     Tool { invocation: Box<Invocation>, folder: Utf8PathBuf, source: io::Error },
     #[error("{invocation} in {folder} ended {status}{}", stderr.lines().format_with("", |line, write| write(&format_args!("\n  {line}"))))]
@@ -133,6 +162,7 @@ pub(crate) enum Fault {
     #[cfg(target_os = "macos")]
     #[error("{program} {signing}; debug an own build, or a copy signed ad hoc with codesign --force --sign - <copy>")]
     Signed { program: Utf8PathBuf, signing: crate::adapter::configuration::Signing },
+
     #[error("process {pid} absent")]
     Gone { pid: u32 },
     #[cfg(unix)]
@@ -146,32 +176,11 @@ pub(crate) enum Fault {
     Connect { address: SocketAddr, source: io::Error },
     #[error("Node inspector of process {pid}: {cause}")]
     Inspector { pid: u32, cause: InspectorFailure },
+
     #[error("child session names no address")]
     Unaddressed,
     #[error("adapter configuration unreadable")]
     Configuration { source: serde_path_to_error::Error<serde_json::Error> },
     #[error(transparent)]
     Uxp(#[from] UxpError),
-}
-
-impl Remedy for DerangError {
-    fn next(&self) -> Option<Next> {
-        fn remedy(failure: &DerangError, session: Option<SessionId>, program: Option<usize>) -> Option<Call> {
-            let lifecycle = |asked: Lifecycle| Call::new(Derang::session_tool_attr, &asked);
-            let read = |of: Subject| session.map(|session| Call::new(Derang::read_tool_attr, &Read { session, of, program }));
-            match failure {
-                DerangError::Session { session: id, program: index, source } => remedy(source, Some(*id), *index),
-                DerangError::Held { holder, .. } => Some(lifecycle(Lifecycle::Detach { session: *holder, ending: Ending::Detach })),
-                DerangError::Handle(_) => Some(lifecycle(Lifecycle::List)),
-                DerangError::Exited { .. } | DerangError::Failed { .. } | DerangError::Detached => session.map(|session| lifecycle(Lifecycle::Restart { session })),
-                DerangError::Thread | DerangError::Frame { .. } | DerangError::Unthrown => read(Subject::Frames { thread: None, start: None, count: None }),
-                DerangError::Reference { program: index, .. } | DerangError::StaleStop { program: index } =>
-                    session.map(|session| Call::new(Derang::read_tool_attr, &Read { session, of: Subject::Frames { thread: None, start: None, count: None }, program: Some(*index) })),
-                DerangError::Died { .. } => read(Subject::Output { since: 0 }),
-                DerangError::Unpaused { .. } => session.map(|session| Call::new(Derang::resume_tool_attr, &Resume { action: Action::Wait, session, program, .. })),
-                DerangError::Fault(_) | DerangError::File(_) => None,
-            }
-        }
-        remedy(self, None, None).map(Next::Call)
-    }
 }

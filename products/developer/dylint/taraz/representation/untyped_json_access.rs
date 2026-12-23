@@ -19,6 +19,10 @@ use crate::origins::{cargo_test_target, expanded_externally};
 use crate::report::emit;
 use crate::types::signature;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const HELP: &str = "decode the document into a struct deriving `serde::Deserialize`";
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -27,11 +31,7 @@ enum Document {
     Map,
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const HELP: &str = "decode the document into a struct deriving `serde::Deserialize`";
-
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, _| {
     let documents = if cargo_test_target(tcx) { FxHashMap::default() } else { resolve(tcx, PathNS::Type, &[("serde_json::Value", Document::Value), ("serde_json::Map", Document::Map)]) };
@@ -49,6 +49,7 @@ lint!(|tcx, _| {
 } Pass {
     documents: FxHashMap<DefId, Document> = documents,
     methods: FxHashMap<DefId, Document> = methods,
+
     schema: Option<DefId> = path(tcx, PathNS::Type, "schemars::Schema"),
 }; UNTYPED_JSON_ACCESS: "JSON documents accessed by variant or fixed key as an untyped `serde_json::Value` or `Map` outside test targets");
 
@@ -90,8 +91,6 @@ impl Pass {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         fn fixed<'tcx>(cx: &LateContext<'tcx>, key: &'tcx Expr<'tcx>) -> Option<String> {
@@ -120,6 +119,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             }?;
             Some(with_forced_trimmed_paths!(format!("`{}` {access}", item_path(cx, method))))
         };
+
         if !expanded_externally(cx, expr.span)
             && let Some((span, message)) = match expr.kind {
                 ExprKind::MethodCall(segment, receiver, arguments, _) =>

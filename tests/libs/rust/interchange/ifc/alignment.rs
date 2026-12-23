@@ -18,7 +18,7 @@ use uom::si::length::meter;
 
 use crate::{Failure, composed, layer, meters, node, objects, path, schemas};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn build_alignment(
     horizontal: impl IntoIterator<Item = Value>,
@@ -63,6 +63,10 @@ fn cant(geometry: &str, length: f64, [start_left, end_left]: [f64; 2]) -> Value 
     json!({ "StartDistAlong": 0.0, "HorizontalLength": length, "StartCantLeft": start_left, "StartCantRight": 0.0, "EndCantLeft": end_left, "EndCantRight": 0.0, "GeometryType": geometry })
 }
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [STATION_FRAMES]
+
 #[test]
 fn horizontal_circular_arc_clothoid_and_vertical_parabola_match_analytical_oracles() -> Result<(), Failure> {
     let radius = 100.0;
@@ -90,6 +94,19 @@ fn horizontal_circular_arc_clothoid_and_vertical_parabola_match_analytical_oracl
     Ok(())
 }
 
+#[test]
+fn cubic_horizontal_segment_and_vertical_circular_arc_match_coordinate_equations() -> Result<(), Failure> {
+    let (length, terminal_radius) = (80.0, 200.0);
+    let (alignment, errors) = build_alignment([horizontal("CUBIC", length, [0.0; 2], 0.0, [0.0, terminal_radius])], Some(vertical("CIRCULARARC", length, 0.0, [0.0, 0.2])), None, &Evaluation { .. })?;
+    assert!(errors.is_empty(), "valid cubic and vertical arc returned errors");
+    let vertical_radius = length / 0.2_f64.atan().sin();
+    let end = alignment.station(Length::new::<meter>(length)).ok_or(Location::caller())?;
+    assert_abs_diff_eq!(end.translation.x, length, epsilon = 1.0e-12);
+    assert_abs_diff_eq!(end.translation.y, length.powi(2) / (6.0 * terminal_radius), epsilon = 1.0e-12);
+    assert_abs_diff_eq!(end.translation.z, vertical_radius - vertical_radius.mul_add(vertical_radius, -length.powi(2)).sqrt(), epsilon = 1.0e-9);
+    Ok(())
+}
+
 #[rstest]
 #[case::clothoid("CLOTHOID", 0.25)]
 #[case::helmert("HELMERTCURVE", 0.125)]
@@ -114,6 +131,21 @@ fn horizontal_transitions_have_their_published_quarter_station_curvature_and_con
     Ok(())
 }
 
+#[test]
+fn negative_segment_length_does_not_corrupt_subsequent_horizontal_stations() -> Result<(), Failure> {
+    let (aln, errs) = build_alignment([(0.0, 10.0), (10.0, -5.0), (10.0, 20.0)].map(|(x, length)| horizontal("LINE", length, [x, 0.0], 0.0, [0.0; 2])), None, None, &Evaluation { .. })?;
+    assert_eq!(errs.len(), 1);
+    assert_matches!(
+        &errs[0],
+        IfcError::Attribute { node, attribute, reason: Fault::Range { value } }
+            if node.to_string() == "H_1" && &**attribute == "bsi::ifc::alignmenthorizontalsegment" && (*value + 5.0).abs() < 1e-12
+    );
+    assert_abs_diff_eq!(aln.length().get::<meter>(), 30.0, epsilon = 1.0e-12);
+    let at_25 = aln.station(Length::new::<meter>(25.0)).ok_or(Location::caller())?;
+    assert_abs_diff_eq!(at_25.translation.x, 25.0, epsilon = 1.0e-9);
+    Ok(())
+}
+
 #[rstest]
 #[case::constant("CONSTANTCANT", 0.0)]
 #[case::linear("LINEARTRANSITION", 0.25)]
@@ -133,17 +165,19 @@ fn cant_laws_produce_centerline_height_and_roll_for_rail_head_separation(#[case]
 }
 
 #[test]
-fn cubic_horizontal_segment_and_vertical_circular_arc_match_coordinate_equations() -> Result<(), Failure> {
-    let (length, terminal_radius) = (80.0, 200.0);
-    let (alignment, errors) = build_alignment([horizontal("CUBIC", length, [0.0; 2], 0.0, [0.0, terminal_radius])], Some(vertical("CIRCULARARC", length, 0.0, [0.0, 0.2])), None, &Evaluation { .. })?;
-    assert!(errors.is_empty(), "valid cubic and vertical arc returned errors");
-    let vertical_radius = length / 0.2_f64.atan().sin();
-    let end = alignment.station(Length::new::<meter>(length)).ok_or(Location::caller())?;
-    assert_abs_diff_eq!(end.translation.x, length, epsilon = 1.0e-12);
-    assert_abs_diff_eq!(end.translation.y, length.powi(2) / (6.0 * terminal_radius), epsilon = 1.0e-12);
-    assert_abs_diff_eq!(end.translation.z, vertical_radius - vertical_radius.mul_add(vertical_radius, -length.powi(2)).sqrt(), epsilon = 1.0e-9);
+fn cant_exceeding_rail_head_distance_is_refused_with_fault_cant() -> Result<(), Failure> {
+    let (_, errs) =
+        build_alignment([horizontal("LINE", 50.0, [0.0; 2], 0.0, [0.0; 2])], None, Some(cant("CONSTANTCANT", 50.0, [2.0; 2])), &Evaluation { rail_head_distance: Some(meters(1.435)?), .. })?;
+    assert_eq!(errs.len(), 1);
+    assert_matches!(
+        errs.first(),
+        Some(IfcError::Attribute { node, attribute, reason: Fault::Cant { cant, distance } })
+            if node.to_string() == "C_0" && &**attribute == "bsi::ifc::alignmentcantsegment" && (*cant - 2.0).abs() < 1e-12 && (*distance - 1.435).abs() < 1e-12
+    );
     Ok(())
 }
+
+// --- [POLYLINES]
 
 #[rstest]
 #[case::planar(0.0)]
@@ -172,43 +206,7 @@ fn alignment_polyline_bounds_spatial_chord_sagitta(#[case] vertical_curvature: f
     Ok(())
 }
 
-#[test]
-fn cant_exceeding_rail_head_distance_is_refused_with_fault_cant() -> Result<(), Failure> {
-    let (_, errs) =
-        build_alignment([horizontal("LINE", 50.0, [0.0; 2], 0.0, [0.0; 2])], None, Some(cant("CONSTANTCANT", 50.0, [2.0; 2])), &Evaluation { rail_head_distance: Some(meters(1.435)?), .. })?;
-    assert_eq!(errs.len(), 1);
-    assert_matches!(
-        errs.first(),
-        Some(IfcError::Attribute { node, attribute, reason: Fault::Cant { cant, distance } })
-            if node.to_string() == "C_0" && &**attribute == "bsi::ifc::alignmentcantsegment" && (*cant - 2.0).abs() < 1e-12 && (*distance - 1.435).abs() < 1e-12
-    );
-    Ok(())
-}
-
-#[test]
-fn negative_segment_length_does_not_corrupt_subsequent_horizontal_stations() -> Result<(), Failure> {
-    let (aln, errs) = build_alignment([(0.0, 10.0), (10.0, -5.0), (10.0, 20.0)].map(|(x, length)| horizontal("LINE", length, [x, 0.0], 0.0, [0.0; 2])), None, None, &Evaluation { .. })?;
-    assert_eq!(errs.len(), 1);
-    assert_matches!(
-        &errs[0],
-        IfcError::Attribute { node, attribute, reason: Fault::Range { value } }
-            if node.to_string() == "H_1" && &**attribute == "bsi::ifc::alignmenthorizontalsegment" && (*value + 5.0).abs() < 1e-12
-    );
-    assert_abs_diff_eq!(aln.length().get::<meter>(), 30.0, epsilon = 1.0e-12);
-    let at_25 = aln.station(Length::new::<meter>(25.0)).ok_or(Location::caller())?;
-    assert_abs_diff_eq!(at_25.translation.x, 25.0, epsilon = 1.0e-9);
-    Ok(())
-}
-
-#[test]
-fn projection_clamps_to_alignment_endpoints_without_returning_none() -> Result<(), Failure> {
-    let (aln, _) = build_alignment([horizontal("LINE", 100.0, [0.0; 2], 0.0, [0.0; 2])], None, None, &Evaluation { tolerance: None, .. })?;
-    let before = aln.projection(Point3::new(-0.5, 1.0, 0.0), meters(0.1)?).ok_or(Location::caller())?;
-    assert_abs_diff_eq!(before.station.get::<meter>(), 0.0, epsilon = 1.0e-9);
-    let after = aln.projection(Point3::new(100.5, -2.0, 0.0), meters(0.1)?).ok_or(Location::caller())?;
-    assert_abs_diff_eq!(after.station.get::<meter>(), 100.0, epsilon = 1.0e-9);
-    Ok(())
-}
+// --- [PROJECTION]
 
 #[property_test]
 fn alignment_projection_recovers_station_and_tangent_matches_finite_difference(#[strategy = 1.0_f64..79.0] station: f64, #[strategy = -2.0_f64..2.0] lat: f64) {
@@ -224,4 +222,14 @@ fn alignment_projection_recovers_station_and_tangent_matches_finite_difference(#
     let fd = (p_plus - p_minus) / (2.0 * step);
     let tangent = aln.station(Length::new::<meter>(station)).ok_or_else(|| TestCaseError::fail("at"))?.rotation.transform_vector(&Vector3::x());
     prop_assert!((fd - tangent).norm() <= 1.0e-6);
+}
+
+#[test]
+fn projection_clamps_to_alignment_endpoints_without_returning_none() -> Result<(), Failure> {
+    let (aln, _) = build_alignment([horizontal("LINE", 100.0, [0.0; 2], 0.0, [0.0; 2])], None, None, &Evaluation { tolerance: None, .. })?;
+    let before = aln.projection(Point3::new(-0.5, 1.0, 0.0), meters(0.1)?).ok_or(Location::caller())?;
+    assert_abs_diff_eq!(before.station.get::<meter>(), 0.0, epsilon = 1.0e-9);
+    let after = aln.projection(Point3::new(100.5, -2.0, 0.0), meters(0.1)?).ok_or(Location::caller())?;
+    assert_abs_diff_eq!(after.station.get::<meter>(), 100.0, epsilon = 1.0e-9);
+    Ok(())
 }

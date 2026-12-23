@@ -19,13 +19,7 @@ use super::projection::crossing;
 use super::{EdgeKind, Frame, Prepared, Scene, ViewError};
 use crate::Visibility;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug, Clone)]
-pub(super) struct Lines {
-    pub(super) vertices: Vec<Point>,
-    pub(super) pieces: Vec<Piece>,
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Piece {
@@ -33,6 +27,12 @@ pub(super) struct Piece {
     pub(super) depth: f64,
     pub(super) kind: Option<EdgeKind>,
     pub(super) visibility: Visibility,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Lines {
+    pub(super) vertices: Vec<Point>,
+    pub(super) pieces: Vec<Piece>,
 }
 
 struct Projected {
@@ -62,16 +62,16 @@ impl Projected {
         }
     }
 
+    fn bounds(&self) -> Aabb {
+        let Rect { x0, y0, x1, y1 } = self.line.bounding_box();
+        Aabb::new(Vector::new(x0, y0, 0.0), Vector::new(x1, y1, 0.0))
+    }
+
     const fn contour(&self) -> bool {
         match self.feature.kind {
             Some(EdgeKind::Silhouette | EdgeKind::Boundary | EdgeKind::Cut) => true,
             Some(EdgeKind::Crease) | None => false,
         }
-    }
-
-    fn bounds(&self) -> Aabb {
-        let Rect { x0, y0, x1, y1 } = self.line.bounding_box();
-        Aabb::new(Vector::new(x0, y0, 0.0), Vector::new(x1, y1, 0.0))
     }
 }
 
@@ -95,6 +95,7 @@ pub(super) fn lines(frame: &Frame, scene: &Scene, features: impl rayon::iter::Pa
                 frame.segment(ends, 0.0, 0.0).map(|ends| Feature { ends, kind })
             })
         });
+
     let segments = &features
         .chain(meetings)
         .filter_map(|Feature { ends: [start, end], kind }| Unit::try_new_and_get(end - start, 0.0).map(|(direction, length)| (start, end, kind, direction, length)))
@@ -114,6 +115,7 @@ pub(super) fn lines(frame: &Frame, scene: &Scene, features: impl rayon::iter::Pa
         .filter_map(|feature| Projected::new(frame, feature))
         .filter(|Projected { line, .. }| cell(line.p0) != cell(line.p1))
         .collect::<Vec<_>>();
+
     let endpoints = |segment: usize| [segment * 2, segment * 2 + 1];
     let placed = |segment: usize, Projected { line, length, .. }: &Projected, point: Point| {
         let Nearest { distance_sq, t: station } = line.nearest(point, 0.0);
@@ -157,6 +159,7 @@ pub(super) fn lines(frame: &Frame, scene: &Scene, features: impl rayon::iter::Pa
     let vertices = segments.iter().flat_map(|Projected { line, .. }| [line.p0, line.p1]).chain(crossings.iter().map(|&(_, point)| point)).collect::<Vec<_>>();
     let stations =
         iter::chain(probes, crossings.iter().enumerate().flat_map(|(crossing, &(sides, _))| sides.into_iter().map(move |(segment, station)| (segment, (station, shared + crossing))))).into_group_map();
+
     let (near, far): (Vec<_>, Vec<_>) = segments
         .par_iter()
         .enumerate()

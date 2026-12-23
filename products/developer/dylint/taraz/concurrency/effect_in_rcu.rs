@@ -19,6 +19,34 @@ use crate::definitions::paths;
 use crate::origins::expanded_externally;
 use crate::report::emit;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn published<'tcx>(cx: &LateContext<'tcx>, update: HirId, snapshot: HirId, value: &'tcx Expr<'tcx>) -> bool {
+    let scope = |binding: HirId| iter::once(binding).chain(cx.tcx.hir_parent_id_iter(binding)).find(|&parent| parent == snapshot || parent == update);
+    let observer = cx.typeck_results().expr_ty_adjusted(value).peel_refs().opt_def_id();
+    let input = |source: &Expr<'_>| {
+        fn_def_id(cx, source)
+            .filter(|method| method.is_lang_item(cx, LangItem::CloneFn))
+            .and_then(|_| cx.typeck_results().expr_ty(source).peel_refs().opt_def_id())
+            .is_some_and(|owner| observer == Some(owner) || matches!(owner.opt_diag_name(cx), Some(sym::Arc | sym::Rc)))
+    };
+    iter::successors(Some(value), |value| match value.kind {
+        ExprKind::Field(base, _) | ExprKind::Unary(UnOp::Deref, base) | ExprKind::AddrOf(.., base) => Some(base),
+        ExprKind::MethodCall(_, base, [], _) | ExprKind::Call(_, [base]) if input(value) => Some(base),
+        ExprKind::Path(_)
+            if let Some(binding) = value.res_local_id()
+                && scope(binding) == Some(update) =>
+            find_binding_init(cx, binding),
+        _ => None,
+    })
+    .last()
+    .is_some_and(|base| match (base.res_local_id(), &base.kind) {
+        (Some(binding), _) => scope(binding) != Some(update),
+        (None, ExprKind::Path(path)) => matches!(cx.qpath_res(path, base.hir_id), Res::Def(DefKind::Static { .. }, _)),
+        (None, _) => false,
+    })
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, _| {
@@ -27,6 +55,7 @@ lint!(|tcx, _| {
         0 => FxHashSet::default(),
         _ => paths(tcx, PathNS::Value, listed),
     };
+
     let effects = methods(&[
         "std::sync::mpsc::Sender::send",
         "std::sync::mpsc::SyncSender::send",
@@ -43,6 +72,7 @@ lint!(|tcx, _| {
         "tokio::sync::Notify::notify_last",
         "tokio::sync::Notify::notify_waiters",
     ]);
+
     let eager = methods(&[
         "core::option::Option::map",
         "core::option::Option::map_or",
@@ -57,6 +87,7 @@ lint!(|tcx, _| {
         "core::option::Option::ok_or_else",
         "core::option::Option::take_if",
         "core::option::Option::unwrap_or_else",
+
         "core::result::Result::map",
         "core::result::Result::map_or",
         "core::result::Result::map_or_else",
@@ -97,19 +128,6 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
 }
 
 impl Pass {
-    fn called_closures<'tcx>(&self, cx: &LateContext<'tcx>, update: HirId, expr: &'tcx Expr<'tcx>, method: Option<DefId>) -> impl Iterator<Item = (HirId, &'tcx Expr<'tcx>)> {
-        let invoked = match (expr.kind, method) {
-            (ExprKind::Call(_, [_, args @ ..]) | ExprKind::MethodCall(_, _, args, _), Some(method)) if self.eager.contains(&method) => args,
-            (ExprKind::Call(callee, _), _) => slice::from_ref(callee),
-            _ => &[],
-        };
-        invoked.iter().map(move |argument| expr_or_init(cx, argument.peel_borrows())).filter_map(move |nested| match nested.kind {
-            ExprKind::Closure(closure) if matches!(closure.kind, ClosureKind::Closure) && cx.tcx.hir_parent_id_iter(nested.hir_id).contains(&update) =>
-                Some((nested.hir_id, cx.tcx.hir_body(closure.body).value)),
-            _ => None,
-        })
-    }
-
     fn effects<'tcx>(&self, cx: &LateContext<'tcx>, (update, snapshot, root): (HirId, HirId, &'tcx Expr<'tcx>)) -> impl Iterator<Item = (&'tcx Expr<'tcx>, DefId, Span)> {
         let mut pending = vec![root];
         let mut reached = FxHashSet::default();
@@ -137,30 +155,17 @@ impl Pass {
         })
         .flatten()
     }
-}
 
-fn published<'tcx>(cx: &LateContext<'tcx>, update: HirId, snapshot: HirId, value: &'tcx Expr<'tcx>) -> bool {
-    let scope = |binding: HirId| iter::once(binding).chain(cx.tcx.hir_parent_id_iter(binding)).find(|&parent| parent == snapshot || parent == update);
-    let observer = cx.typeck_results().expr_ty_adjusted(value).peel_refs().opt_def_id();
-    let input = |source: &Expr<'_>| {
-        fn_def_id(cx, source)
-            .filter(|method| method.is_lang_item(cx, LangItem::CloneFn))
-            .and_then(|_| cx.typeck_results().expr_ty(source).peel_refs().opt_def_id())
-            .is_some_and(|owner| observer == Some(owner) || matches!(owner.opt_diag_name(cx), Some(sym::Arc | sym::Rc)))
-    };
-    iter::successors(Some(value), |value| match value.kind {
-        ExprKind::Field(base, _) | ExprKind::Unary(UnOp::Deref, base) | ExprKind::AddrOf(.., base) => Some(base),
-        ExprKind::MethodCall(_, base, [], _) | ExprKind::Call(_, [base]) if input(value) => Some(base),
-        ExprKind::Path(_)
-            if let Some(binding) = value.res_local_id()
-                && scope(binding) == Some(update) =>
-            find_binding_init(cx, binding),
-        _ => None,
-    })
-    .last()
-    .is_some_and(|base| match (base.res_local_id(), &base.kind) {
-        (Some(binding), _) => scope(binding) != Some(update),
-        (None, ExprKind::Path(path)) => matches!(cx.qpath_res(path, base.hir_id), Res::Def(DefKind::Static { .. }, _)),
-        (None, _) => false,
-    })
+    fn called_closures<'tcx>(&self, cx: &LateContext<'tcx>, update: HirId, expr: &'tcx Expr<'tcx>, method: Option<DefId>) -> impl Iterator<Item = (HirId, &'tcx Expr<'tcx>)> {
+        let invoked = match (expr.kind, method) {
+            (ExprKind::Call(_, [_, args @ ..]) | ExprKind::MethodCall(_, _, args, _), Some(method)) if self.eager.contains(&method) => args,
+            (ExprKind::Call(callee, _), _) => slice::from_ref(callee),
+            _ => &[],
+        };
+        invoked.iter().map(move |argument| expr_or_init(cx, argument.peel_borrows())).filter_map(move |nested| match nested.kind {
+            ExprKind::Closure(closure) if matches!(closure.kind, ClosureKind::Closure) && cx.tcx.hir_parent_id_iter(nested.hir_id).contains(&update) =>
+                Some((nested.hir_id, cx.tcx.hir_body(closure.body).value)),
+            _ => None,
+        })
+    }
 }

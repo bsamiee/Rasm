@@ -15,7 +15,7 @@ use typed_floats::as_const;
 
 use crate::fixtures::{EPSILON, linear, rect};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn voronoi_refuses_non_finite_site_and_handles_duplicate_sites() -> Result<(), PlanarError> {
@@ -62,6 +62,7 @@ fn voronoi_partitions_non_convex_holed_region_with_nearest_site_property(
         prop_assert!(first.intersection(second).unsigned_area() < 1.0e-5, "cells {left} and {right} overlap");
         Ok::<(), TestCaseError>(())
     })?;
+
     iter::zip(&sites, &polygons).enumerate().try_for_each(|(index, (site, cell))| {
         prop_assert!(cell.difference(&domain).unsigned_area() < 1.0e-5, "cell {index} escapes clipping domain");
         prop_assert!(!sites[..index].contains(site) || cell.0.is_empty(), "duplicate site {index} keeps a non-empty cell");

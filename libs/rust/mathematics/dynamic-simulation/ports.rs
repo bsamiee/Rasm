@@ -4,12 +4,23 @@ use itertools::Itertools as _;
 use uom::si::Dimension;
 use uom::typenum::Integer as _;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display)]
 #[display(rename_all = "lowercase")]
 pub enum Causality {
     Parameter,
     Input,
     Output,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Port {
+    pub name: String,
+    pub causality: Causality,
+    pub reference: usize,
+    pub kind: Kind,
+    pub start: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, derive_more::Display)]
@@ -54,6 +65,14 @@ pub enum Kind {
 
 impl Kind {
     #[must_use]
+    pub const fn base_conversion(self) -> (f64, f64) {
+        match self {
+            Self::Real(Some(unit)) => (unit.factor, unit.offset),
+            Self::Real(None) | Self::Integer | Self::Boolean => (1.0, 0.0),
+        }
+    }
+
+    #[must_use]
     pub fn conversion(self, target: Self) -> Option<(f64, f64)> {
         match (self, target) {
             (Self::Real(Some(from)), Self::Real(Some(to))) => {
@@ -69,23 +88,6 @@ impl Kind {
             (Self::Real(_), Self::Integer | Self::Boolean) | (Self::Integer, Self::Real(_) | Self::Boolean) | (Self::Boolean, Self::Real(_) | Self::Integer) => None,
         }
     }
-
-    #[must_use]
-    pub const fn base_conversion(self) -> (f64, f64) {
-        match self {
-            Self::Real(Some(unit)) => (unit.factor, unit.offset),
-            Self::Real(None) | Self::Integer | Self::Boolean => (1.0, 0.0),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Port {
-    pub name: String,
-    pub causality: Causality,
-    pub reference: usize,
-    pub kind: Kind,
-    pub start: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, derive_more::Display)]

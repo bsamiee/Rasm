@@ -22,13 +22,35 @@ use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const SEED: u64 = 0x616E_616C_7973_6973;
+
+const AXIS_SITES: usize = 8;
+const BREAKS: usize = 1024;
+const INTERPOLATING: Method = Method::Smoothing(Some(NormalizedF64::ONE));
+
+const QUADRATURE_REACH: f64 = 60.0;
+
+const KRIGING_LENGTH: f64 = 0.6;
+const KRIGING_SITES: [usize; 2] = [50, 5000];
+const KRIGING_VARIANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0);
+const SCATTERED_MARGIN: f64 = 0.01;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [SPLINES]
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
 enum Fit {
     Monotone,
     Smoothing,
+}
+
+enum Samples {
+    Curve(Observations),
+    Surface { axes: [Array1<f64>; 2], values: Array2<f64> },
 }
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
@@ -39,32 +61,6 @@ enum Extent {
     Volume,
 }
 
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Profile {
-    Smooth,
-    Peaked,
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SEED: u64 = 0x616E_616C_7973_6973;
-const INTERPOLATING: Method = Method::Smoothing(Some(NormalizedF64::ONE));
-const BREAKS: usize = 1024;
-const AXIS_SITES: usize = 8;
-const KRIGING_SITES: [usize; 2] = [50, 5000];
-const KRIGING_LENGTH: f64 = 0.6;
-const KRIGING_VARIANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0);
-const SCATTERED_MARGIN: f64 = 0.01;
-const QUADRATURE_REACH: f64 = 60.0;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-enum Samples {
-    Curve(Observations),
-    Surface { axes: [Array1<f64>; 2], values: Array2<f64> },
-}
-
 struct Probe {
     spline: Spline,
     expected: DVector<f64>,
@@ -73,11 +69,28 @@ struct Probe {
     tolerance: f64,
 }
 
+fn cubic(at: f64) -> f64 { at.mul_add(at * at, at) }
+
+fn jittered(rng: &mut ChaCha8Rng, sites: usize) -> impl FnMut(usize) -> f64 { move |index| (index as f64 + 0.3_f64.mul_add(rng.random::<f64>(), 0.35)) / sites as f64 }
+
+fn trilinear([x, y, z]: [f64; 3]) -> f64 { (1.0 + x) * (2.0 + y) * (3.0 + z) }
+
+// --- [QUADRATURE]
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Profile {
+    Smooth,
+    Peaked,
+}
+
 struct Moments {
     domain: NEVec<Domain>,
     densities: Vec<(f64, f64)>,
     rate: f64,
 }
+
+// --- [SCATTERED_FIELDS]
 
 struct Field {
     observations: Observations,
@@ -115,22 +128,14 @@ impl Field {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn cubic(at: f64) -> f64 { at.mul_add(at * at, at) }
-
-fn trilinear([x, y, z]: [f64; 3]) -> f64 { (1.0 + x) * (2.0 + y) * (3.0 + z) }
-
-fn plane(x: f64, y: f64) -> f64 { 2.0_f64.mul_add(x, (-3.0_f64).mul_add(y, 5.0)) }
-
 fn radial(centers: [[f64; 2]; 2], x: f64, y: f64) -> f64 {
     let [first, second] = centers.map(|[cx, cy]| (-0.5 * (x - cx).mul_add(x - cx, (y - cy).powi(2)) / KRIGING_LENGTH.powi(2)).exp());
     2.3 + first - second
 }
 
-fn jittered(rng: &mut ChaCha8Rng, sites: usize) -> impl FnMut(usize) -> f64 { move |index| (index as f64 + 0.3_f64.mul_add(rng.random::<f64>(), 0.35)) / sites as f64 }
+fn plane(x: f64, y: f64) -> f64 { 2.0_f64.mul_add(x, (-3.0_f64).mul_add(y, 5.0)) }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::new(

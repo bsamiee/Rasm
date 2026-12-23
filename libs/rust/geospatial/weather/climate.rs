@@ -42,8 +42,6 @@ pub enum DegreeDayMethod {
     Integration,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Statistic {
     Mean,
@@ -80,11 +78,11 @@ pub enum Profile {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [SERIES_ANALYSIS]
+
 impl<S> Hours<S>
 where S: AsRef<Place>
 {
-    // --- [SUMMARIES]
-
     pub fn summary<K, D>(
         &self,
         key: impl Fn(civil::DateTime, &Hour) -> Option<K>,
@@ -172,7 +170,40 @@ where S: AsRef<Place>
             .collect())
     }
 
-    // --- [TYPICAL]
+    fn daily<K, T>(&self, key: impl Fn(civil::Date) -> Option<K>, add: impl Fn(Option<T>, WeightedMean) -> T) -> Result<Vec<(K, T)>, WeatherError> {
+        fn parts(zone: &TimeZone, interval: Range<Timestamp>) -> impl Iterator<Item = (civil::Date, f64)> {
+            let day = Span::new().days(1);
+            let transitions = zone.following(interval.start).map(|change| change.timestamp()).take_while(move |&at| at < interval.end);
+            iter::chain([interval.start], transitions).chain([interval.end]).array_windows::<2>().flat_map(move |[start, end]| {
+                let offset = zone.to_offset(start);
+                let [first, last] = [start, end].map(|at| offset.to_datetime(at));
+                first.date().series(day).take_while(move |&date| date <= last.date()).filter_map(move |date| {
+                    let covered_start = civil::DateTime::from(date).max(first);
+                    let covered_end = match date {
+                        date if date < last.date() => civil::DateTime::from(date + day),
+                        _ => last,
+                    };
+                    let duration = covered_end.duration_since(covered_start);
+                    duration.is_positive().then_some((date, duration.as_secs_f64()))
+                })
+            })
+        }
+        let zone = zone(self);
+        let mut days = BTreeMap::new();
+        let mut missing = Vec::new();
+        self.records.iter().enumerate().flat_map(|(index, hour)| parts(zone, hour.interval).map(move |(date, elapsed)| (date, elapsed, index, hour.dry_bulb))).for_each(
+            |(date, elapsed, index, temperature)| {
+                let day = days.entry(date).or_insert_with(|| key(date).map(|group| (group, None)));
+                day.as_mut().into_iter().for_each(|(_, readings)| match temperature {
+                    Some(temperature) => *readings = Some(add(readings.take(), WeightedMean { value: temperature.value, time: elapsed })),
+                    None => missing.push(Refusal::Hour { index, defect: HourDefect::Incomplete }),
+                });
+            },
+        );
+        missing.dedup();
+        refused(missing)?;
+        Ok(days.into_values().flatten().filter_map(|(group, reading)| reading.map(|value| (group, value))).collect())
+    }
 
     pub fn typical(&self, year: i16) -> Result<(Self, Vec<Period>), WeatherError>
     where S: Clone {
@@ -213,6 +244,7 @@ where S: AsRef<Place>
             let ordered = distances.iter().flatten().copied().sorted_by(f64::total_cmp).collect_vec();
             distances.into_iter().map(|own| own.map_or(ordered.len(), |own| ordered.partition_point(|&other| other < own))).collect()
         }
+
         let parameters @ [dry_bulb, _, _]: [fn(&Hour) -> Option<f64>; _] =
             [|hour| hour.dry_bulb.map(|value| value.value), |hour| hour.global_irradiance.map(|value| value.value), |hour| hour.relative_humidity.map(|value| value.value)];
         let wind = |hour: &Hour| hour.wind_speed.map(|value| value.value);
@@ -245,6 +277,7 @@ where S: AsRef<Place>
             })
             .collect::<Validated<Vec<_>, _>>()
             .ok()?;
+
         let leap = civil::Date::new(year, 1, 1)?.in_leap_year();
         let records = chosen
             .into_iter()
@@ -254,6 +287,7 @@ where S: AsRef<Place>
             .map(|hour| Ok::<_, jiff::Error>(Hour { interval: redated(hour.interval, zone(self), year)?, ..hour.clone() }))
             .collect::<Result<Vec<_>, _>>()?;
         let typical = Self::try_new(self.site.clone(), records)?;
+
         let dated = typical.records.iter().map(|hour| (local(&typical, hour).date(), hour)).chunk_by(|&(date, _)| date);
         let daily = (&dated).into_iter().filter_map(|(date, day)| time_weighted(day.map(|(_, hour)| hour), dry_bulb).map(|mean| (date, mean))).collect_vec();
         let southern = self.site.as_ref().position.latitude().is_sign_negative();
@@ -286,8 +320,6 @@ where S: AsRef<Place>
         Ok((typical, periods))
     }
 
-    // --- [WIND]
-
     pub fn rose<K>(&self, key: impl Fn(civil::DateTime, &Hour) -> Option<K>, sectors: NonZero<u16>, edges: &[Velocity]) -> Result<BTreeMap<K, Rose>, WeatherError>
     where K: Ord + Hash {
         let rising = !edges.is_empty() && edges.iter().copied().all(positive) && edges.is_sorted_by(|lower, upper| lower < upper);
@@ -319,43 +351,6 @@ where S: AsRef<Place>
             .into_iter()
             .collect())
     }
-
-    // --- [READINGS]
-
-    fn daily<K, T>(&self, key: impl Fn(civil::Date) -> Option<K>, add: impl Fn(Option<T>, WeightedMean) -> T) -> Result<Vec<(K, T)>, WeatherError> {
-        fn parts(zone: &TimeZone, interval: Range<Timestamp>) -> impl Iterator<Item = (civil::Date, f64)> {
-            let day = Span::new().days(1);
-            let transitions = zone.following(interval.start).map(|change| change.timestamp()).take_while(move |&at| at < interval.end);
-            iter::chain([interval.start], transitions).chain([interval.end]).array_windows::<2>().flat_map(move |[start, end]| {
-                let offset = zone.to_offset(start);
-                let [first, last] = [start, end].map(|at| offset.to_datetime(at));
-                first.date().series(day).take_while(move |&date| date <= last.date()).filter_map(move |date| {
-                    let covered_start = civil::DateTime::from(date).max(first);
-                    let covered_end = match date {
-                        date if date < last.date() => civil::DateTime::from(date + day),
-                        _ => last,
-                    };
-                    let duration = covered_end.duration_since(covered_start);
-                    duration.is_positive().then_some((date, duration.as_secs_f64()))
-                })
-            })
-        }
-        let zone = zone(self);
-        let mut days = BTreeMap::new();
-        let mut missing = Vec::new();
-        self.records.iter().enumerate().flat_map(|(index, hour)| parts(zone, hour.interval).map(move |(date, elapsed)| (date, elapsed, index, hour.dry_bulb))).for_each(
-            |(date, elapsed, index, temperature)| {
-                let day = days.entry(date).or_insert_with(|| key(date).map(|group| (group, None)));
-                day.as_mut().into_iter().for_each(|(_, readings)| match temperature {
-                    Some(temperature) => *readings = Some(add(readings.take(), WeightedMean { value: temperature.value, time: elapsed })),
-                    None => missing.push(Refusal::Hour { index, defect: HourDefect::Incomplete }),
-                });
-            },
-        );
-        missing.dedup();
-        refused(missing)?;
-        Ok(days.into_values().flatten().filter_map(|(group, reading)| reading.map(|value| (group, value))).collect())
-    }
 }
 
 fn percentile(readings: Vec<WeightedMean>, tau: Ratio) -> Option<f64> {
@@ -374,6 +369,8 @@ fn percentile(readings: Vec<WeightedMean>, tau: Ratio) -> Option<f64> {
     let count = weights.iter().map(|&(_, weight)| weight).fold(0, u64::saturating_add);
     quantile(count, tau.get::<ratio>(), |index| at(&mut weights, index))
 }
+
+// --- [WIND_PROFILES]
 
 pub fn wind(speed: Velocity, anemometer: Length, height: Length, profile: Profile) -> Result<Velocity, WeatherError> {
     match profile {

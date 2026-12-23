@@ -2,7 +2,7 @@ use arrow::error::ArrowError;
 use parquet::errors::ParquetError;
 use rasm_arrow::RecordError;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
 pub(super) enum Failure {

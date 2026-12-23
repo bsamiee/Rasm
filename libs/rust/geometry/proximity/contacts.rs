@@ -11,7 +11,7 @@ use validated::Validated;
 
 use crate::{Assembly, ProximityError};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Interference {
@@ -104,6 +104,7 @@ fn clash(element: (usize, &Pose, &SharedShape, Aabb), candidate: (usize, &Pose, 
     let contact = query::contact(element.1, &**element.2, candidate.1, &**candidate.2, prediction)
         .map_err(|Unsupported| ProximityError::Unsupported { left: element.0, right: candidate.0, shapes: [element.2.shape_type(), candidate.2.shape_type()] })?
         .filter(|contact| contact.dist <= clearance);
+
     Ok(contact
         .filter(|contact| contact.dist <= 0.0)
         .map(witness)

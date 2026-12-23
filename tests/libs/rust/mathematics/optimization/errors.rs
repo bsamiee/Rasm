@@ -5,7 +5,7 @@ use nonempty_collections::NEVec;
 use rasm_optimization::OptimizeError;
 use rasm_optimization::linear::CoverageError;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
 pub(super) enum Failure {

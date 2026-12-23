@@ -7,11 +7,11 @@ use nalgebra::{Isometry3, Matrix3, Matrix4, Orthographic3, Perspective3, Point3,
 
 use super::ViewError;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const WINDOW: [(usize, f64); 4] = [(0, -1.0), (0, 1.0), (1, -1.0), (1, 1.0)];
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Projection {
@@ -25,6 +25,7 @@ pub(super) struct Frame {
     inverse: Matrix4<f64>,
     image: Affine,
     normalized: Affine,
+
     pub(super) plane: Isometry3<f64>,
     pub(super) span: f64,
 }
@@ -53,6 +54,10 @@ impl Frame {
         })
     }
 
+    // --- [PROJECTION]
+
+    pub(super) fn project(&self, point: &Point3<f64>) -> Option<Point> { self.picture(self.clip(point)) }
+
     pub(super) fn clip(&self, point: &Point3<f64>) -> Vector4<f64> { self.clip * point.to_homogeneous() }
 
     pub(super) fn clip_direction(&self, direction: &Vector3<f64>) -> Vector4<f64> { self.clip * direction.push(0.0) }
@@ -61,7 +66,9 @@ impl Frame {
         (clip.w.is_finite() && clip.w > 0.0).then(|| clip.xy().unscale(clip.w)).map(|ndc| self.image * Point::new(ndc.x, ndc.y)).filter(|point| point.is_finite())
     }
 
-    pub(super) fn project(&self, point: &Point3<f64>) -> Option<Point> { self.picture(self.clip(point)) }
+    pub(super) fn corners(&self) -> [Point; 4] { [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| self.image * Point::new(x, y)) }
+
+    // --- [RAYS]
 
     pub(super) fn viewpoint(&self) -> Vector4<f64> { -self.inverse.column(2).into_owned() }
 
@@ -82,6 +89,8 @@ impl Frame {
         (near, far - near)
     }
 
+    // --- [CLIPPING]
+
     pub(super) fn segment(&self, [start, end]: [Point3<f64>; 2], near: f64, far: f64) -> Option<[Point3<f64>; 2]> {
         let margins = |point: &Point3<f64>| {
             let clip = self.clip(point);
@@ -100,8 +109,6 @@ impl Frame {
     }
 
     pub(super) fn depth(&self, point: &Point3<f64>) -> f64 { self.plane.inverse_transform_point(point).z }
-
-    pub(super) fn corners(&self) -> [Point; 4] { [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| self.image * Point::new(x, y)) }
 }
 
 #[derive(Clone, Copy)]
@@ -121,6 +128,7 @@ impl ClipRings {
         self.ring.clear();
         fill(&mut self.ring);
         self.ring.iter().flatten().all(|coordinate| coordinate.is_finite()).then_some(()).ok_or(Error::Infinity)?;
+
         let depth = match clip {
             Clip::Window => None,
             Clip::Volume => Some([(2, -1.0), (2, 1.0)]),
@@ -139,6 +147,7 @@ impl ClipRings {
             }));
             core::mem::swap(&mut self.ring, &mut self.buffer);
         });
+
         match &self.ring {
             deref!([first, rest @ ..]) if rest.len() >= 2 => {
                 let pictured = |&point| frame.picture(point).ok_or(Error::Infinity);
@@ -154,10 +163,10 @@ impl ClipRings {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn margin(clip: &Vector4<f64>, (axis, sign): (usize, f64)) -> f64 { (0.5 * sign).mul_add(clip[axis], 0.5 * clip.w) }
-
 pub(super) fn crossing(from: f64, to: f64) -> f64 {
     let scale = from.abs().max(to.abs());
     let [from, to] = [from, to].map(|distance| distance / scale);
     from / (from - to)
 }
+
+fn margin(clip: &Vector4<f64>, (axis, sign): (usize, f64)) -> f64 { (0.5 * sign).mul_add(clip[axis], 0.5 * clip.w) }

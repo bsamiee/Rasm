@@ -14,7 +14,7 @@ use nonempty_collections::NEVec;
 #[cfg(feature = "conic")]
 use crate::conic::Refusal;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
 #[non_exhaustive]
@@ -34,6 +34,7 @@ pub enum Input {
     #[cfg(feature = "nonlinear")]
     #[display("local xtol_abs")]
     LocalXtolAbs,
+
     #[cfg(feature = "linear")]
     #[display("demand rows of resource {resource}")]
     DemandRows { resource: usize },
@@ -43,8 +44,10 @@ pub enum Input {
     #[cfg(feature = "linear")]
     #[display("capacities of resource {resource}")]
     Capacities { resource: usize },
+
     #[display("constraint columns")]
     Constraints,
+
     #[cfg(feature = "conic")]
     #[display("quadratic rows")]
     QuadraticRows,
@@ -66,8 +69,6 @@ impl Input {
     pub(super) fn extent(self, expected: usize, found: usize) -> Result<(), OptimizeError> { (expected == found).ok_or(OptimizeError::Shape { input: self, expected, found }) }
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum OptimizeError {
@@ -81,6 +82,7 @@ pub enum OptimizeError {
     #[cfg(feature = "linear")]
     #[error("item {item} holds no share a finite cost and demand permit")]
     Item { item: usize },
+
     #[cfg(feature = "conic")]
     #[error("{cone} block {reason}")]
     Cone { cone: SupportedConeT<f64>, reason: Refusal },
@@ -105,12 +107,14 @@ pub enum OptimizeError {
     #[cfg(feature = "conic")]
     #[error("conic solve ended {}", solution.status)]
     Conic { solution: DefaultSolution<f64> },
+
     #[cfg(feature = "linear")]
     #[error(transparent)]
     Gap(#[from] MipGapError),
     #[cfg(feature = "linear")]
     #[error(transparent)]
     Resolution(#[from] ResolutionError),
+
     #[cfg(feature = "nonlinear")]
     #[error("nlopt refused {algorithm:?} with {state:?}")]
     Algorithm { algorithm: Algorithm, state: FailState },

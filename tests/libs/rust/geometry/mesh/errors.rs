@@ -4,7 +4,7 @@ use parry3d_f64::shape::TriMeshBuilderError;
 use rasm_mesh::{MeshError, TaperError};
 use typed_floats::InvalidNumber;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
 pub(super) enum Failure {

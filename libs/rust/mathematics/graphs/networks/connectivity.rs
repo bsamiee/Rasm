@@ -19,8 +19,6 @@ pub enum Connectedness {
     Strong,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Biconnected<N, E> {
     pub articulation_points: BTreeSet<N>,

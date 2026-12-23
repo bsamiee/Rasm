@@ -8,10 +8,12 @@ use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::{Body, Expr, ExprKind, LocalSource, StmtKind};
 use rustc_lint::LateContext;
 use rustc_middle::middle::codegen_fn_attrs::CodegenFnAttrFlags;
-use rustc_middle::ty::{self, GenericArg, GenericArgKind, Ty, TypingEnv, Unnormalized};
+use rustc_middle::ty::{self, GenericArg, GenericArgKind, Ty, TypingEnv};
 
 use crate::origins::exported;
 use crate::types::{awaited_output, signature};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) fn forwarded<'tcx>(cx: &LateContext<'tcx>, body: &'tcx Body<'tcx>, function: LocalDefId) -> Option<(&'tcx Expr<'tcx>, DefId)> {
     let tcx = cx.tcx;
@@ -30,6 +32,7 @@ pub(super) fn forwarded<'tcx>(cx: &LateContext<'tcx>, body: &'tcx Body<'tcx>, fu
         _ => (None, &[][..]),
     };
     (arguments.len() + usize::from(receiver.is_some()) == body.params.len()).then_some(())?;
+
     let moved = match body.value.kind {
         ExprKind::Closure(closure)
             if inner.is_some()
@@ -43,8 +46,10 @@ pub(super) fn forwarded<'tcx>(cx: &LateContext<'tcx>, body: &'tcx Body<'tcx>, fu
         _ => None,
     })
     .collect::<FxHashMap<_, _>>();
-    let environment = TypingEnv::post_analysis(tcx, function);
-    let unchanged = |held| tcx.normalize_erasing_regions(environment, Unnormalized::new(tcx.erase_and_anonymize_regions(held)));
+    let unchanged = |held| {
+        let input = TypingEnv::post_analysis_invalidating_rigid_aliases(tcx, function, held);
+        tcx.normalize_erasing_regions(input.typing_env, input.value)
+    };
     let contract = signature(tcx, function.to_def_id());
     let mut inputs = body.params.iter().map(|parameter| parameter.pat.hir_id).zip(contract.inputs().iter().copied()).collect::<FxHashMap<_, _>>();
     let forwarded = |argument: &Expr<'_>| {
@@ -53,6 +58,7 @@ pub(super) fn forwarded<'tcx>(cx: &LateContext<'tcx>, body: &'tcx Body<'tcx>, fu
         (unchanged(typeck.expr_ty_adjusted(argument)) == unchanged(input)).then_some(())
     };
     iter::chain(receiver, arguments).try_for_each(forwarded)?;
+
     let target = signature(tcx, callee);
     let tracks_caller = |item| tcx.codegen_fn_attrs(item).flags.contains(CodegenFnAttrFlags::TRACK_CALLER);
     let selected = |argument: GenericArg<'_>| match argument.kind() {
@@ -75,6 +81,7 @@ pub(super) fn forwarded<'tcx>(cx: &LateContext<'tcx>, body: &'tcx Body<'tcx>, fu
     })
     .flatten()
     .collect::<FxHashSet<_>>();
+
     (unchanged(typeck.expr_ty(result)) == unchanged(awaited_output(tcx, function.to_def_id()))
         && contract.abi() == target.abi()
         && contract.c_variadic() == target.c_variadic()

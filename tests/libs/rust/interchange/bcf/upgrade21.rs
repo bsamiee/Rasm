@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::errors::Failure;
 use crate::fixtures::{markup_entry, perspective_camera_xml, zip_fixture};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn bcf21_archive_upgrades_project_documents_comments_viewpoints_and_missing_aspect_ratio() -> Result<(), Failure> {
@@ -87,6 +87,7 @@ fn bcf21_archive_upgrades_project_documents_comments_viewpoints_and_missing_aspe
     );
     let camera = perspective_camera_xml(["0", "0", "10"], ["0", "0", "-1"], ["0", "1", "0"], None);
     let bcfv = format!(r#"<?xml version="1.0" encoding="UTF-8"?><VisualizationInfo Guid="{vid}">{camera}</VisualizationInfo>"#);
+
     let issues = Issues::read(zip_fixture(Some("2.1"), &[
         ("project.bcfp", project_xml.as_bytes()),
         ("extensions.xsd", xsd.as_bytes()),
@@ -96,16 +97,19 @@ fn bcf21_archive_upgrades_project_documents_comments_viewpoints_and_missing_aspe
         (&format!("{tid}/viewpoint.bcfv"), bcfv.as_bytes()),
         (&format!("{tid}/snap.png"), PNG_1X1),
     ])?)?;
+
     assert_eq!(issues.project.as_ref().map(|project| project.id.as_str()), Some("P21"));
     let extensions = &issues.extensions;
     assert_eq!(extensions[Extension::TopicType], IndexSet::from([Text::try_new("Issue")?, Text::try_new("Request")?]), "namespaced XSD TopicType");
     assert_eq!(extensions[Extension::TopicStatus], IndexSet::from([Text::try_new("Active")?]), "namespaced XSD TopicStatus");
     assert_eq!(extensions[Extension::User], IndexSet::from([Text::try_new("legacy@example.com")?]), "namespaced XSD UserIdType");
+
     let docs = &issues.documents;
     assert_eq!(docs.len(), 1, "internal ../doc.pdf promoted to Document");
     let doc = docs.values().next().ok_or(Location::caller())?;
     assert_eq!(doc.filename.as_str(), "doc.pdf");
     assert_eq!(doc.content.as_ref(), b"%PDF-1.4\n");
+
     let topic = issues.topics.get(&tid).ok_or(Location::caller())?;
     assert_matches!(
         topic.files.as_slice(),
@@ -117,10 +121,31 @@ fn bcf21_archive_upgrades_project_documents_comments_viewpoints_and_missing_aspe
     assert_eq!(topic.document_references.len(), 2);
     assert!(topic.document_references.values().any(|r| matches!(&r.target, Either::Right(url) if url.as_str() == "https://example.com/ext.pdf")));
     assert!(topic.document_references.values().any(|r| matches!(r.target, Either::Left(id) if docs.contains_key(&id))));
+
     let viewpoint = topic.viewpoints.get(&vid).ok_or(Location::caller())?;
     let vis = viewpoint.visualization.as_ref().ok_or(Location::caller())?;
     assert_eq!(viewpoint.snapshot.as_ref().map(|image| image.content.as_ref()), Some(PNG_1X1));
     assert_eq!(vis.camera.aspect_ratio.get(), 1.0, "missing BCF 2.1 AspectRatio defaults to 1.0");
+    Ok(())
+}
+
+#[test]
+fn bcf21_topic_without_optional_type_and_status_decodes_cleanly() -> Result<(), Failure> {
+    let tid = TypedUuid::<Topic>::from_u128(0x2120);
+    let markup = format!(
+        r#"<Markup>
+  <Topic Guid="{tid}">
+    <Title>Optional attrs omitted</Title>
+    <CreationDate>2025-05-01T09:00:00Z</CreationDate>
+    <CreationAuthor>a@b.c</CreationAuthor>
+  </Topic>
+</Markup>"#
+    );
+    let issues = Issues::read(zip_fixture(Some("2.1"), &[(&markup_entry(tid), markup.as_bytes())])?)?;
+    let topic = &issues.topics[&tid];
+    assert_eq!(topic.title.as_str(), "Optional attrs omitted");
+    assert_eq!(topic.r#type, None);
+    assert_eq!(topic.status, None);
     Ok(())
 }
 
@@ -163,25 +188,5 @@ fn bcf21_view_setup_hints_preserve_default_and_category_visibility(#[case] state
     assert_eq!(present(Some(&wall), None).is_some(), expected_default, "regular component visibility");
     assert_matches!(present(Some(&wall), Some(ViewSetupHint::Spaces)), Some(_), "SpacesVisible=true must remain visible");
     assert_matches!(present(Some(&wall), Some(ViewSetupHint::Openings)), None, "OpeningsVisible=false must stay hidden");
-    Ok(())
-}
-
-#[test]
-fn bcf21_topic_without_optional_type_and_status_decodes_cleanly() -> Result<(), Failure> {
-    let tid = TypedUuid::<Topic>::from_u128(0x2120);
-    let markup = format!(
-        r#"<Markup>
-  <Topic Guid="{tid}">
-    <Title>Optional attrs omitted</Title>
-    <CreationDate>2025-05-01T09:00:00Z</CreationDate>
-    <CreationAuthor>a@b.c</CreationAuthor>
-  </Topic>
-</Markup>"#
-    );
-    let issues = Issues::read(zip_fixture(Some("2.1"), &[(&markup_entry(tid), markup.as_bytes())])?)?;
-    let topic = &issues.topics[&tid];
-    assert_eq!(topic.title.as_str(), "Optional attrs omitted");
-    assert_eq!(topic.r#type, None);
-    assert_eq!(topic.status, None);
     Ok(())
 }

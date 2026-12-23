@@ -12,7 +12,7 @@ use sobol_burley::NUM_DIMENSION_SETS_4D;
 
 use crate::{Bounds, StatsError};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[nutype::nutype(validate(predicate = |window| window.start <= window.last), derive(Debug, Clone, Copy, PartialEq, Eq, Deref))]
 pub struct Window(RangeInclusive<u16>);

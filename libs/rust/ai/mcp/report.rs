@@ -11,11 +11,11 @@ use rmcp::handler::server::tool::IntoCallToolResult;
 use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock, JsonObject, Tool, object};
 use serde::Serialize;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const BUDGET: usize = 6000;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, derive_more::Display)]
 #[display(
@@ -41,6 +41,7 @@ pub struct Row {
     pub value: Option<String> = None,
     pub facts: Vec<String> = Vec::new(),
     pub call: Option<Call> = None,
+
     pub rows: Vec<Self> = Vec::new(),
     pub cut: Option<usize> = None,
 }
@@ -123,10 +124,6 @@ impl IntoCallToolResult for Report {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn width(line: &str) -> usize { line.chars().count() + 1 }
-
 struct Cell {
     line: Option<String>,
     cost: usize,
@@ -165,3 +162,7 @@ impl Cell {
             })
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn width(line: &str) -> usize { line.chars().count() + 1 }

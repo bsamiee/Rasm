@@ -17,7 +17,7 @@ use file_id::FileId;
 use fs_err::{File, OpenOptions};
 use jiff::{SignedDuration, Timestamp};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[nutype::nutype(const_fn, validate(predicate = SignedDuration::is_positive), derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deref))]
 pub struct Age(SignedDuration);
@@ -28,8 +28,6 @@ pub struct Rotation {
     pub age: Age = Age::try_new(SignedDuration::from_hours(24)).ok().unwrap(),
     pub files: NonZero<usize> = NonZero::new(7).unwrap(),
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Debug)]
 pub struct RotatingFile {
@@ -75,6 +73,7 @@ impl Write for RotatingFile {
                     active.0.metadata()?
                 }
             };
+
             let len = metadata.len();
             let exceeded = len.saturating_add(buf.len().saturating_cast()) > rotation.bytes.get();
             (len > 0 && (exceeded || active_age(&metadata, now)? >= *rotation.age))
@@ -88,6 +87,7 @@ impl Write for RotatingFile {
                     Ok::<_, io::Error>(())
                 })
                 .transpose()?;
+
             active.0.write_all(buf)
         })
     }
@@ -96,6 +96,8 @@ impl Write for RotatingFile {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [ACCESS]
 
 fn locked<T>(path: &Utf8Path, lock: &mut Option<File>, operation: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
     let held = match lock.take() {
@@ -114,6 +116,26 @@ fn locked<T>(path: &Utf8Path, lock: &mut Option<File>, operation: impl FnOnce() 
     }
     result
 }
+
+fn opened(path: &Utf8Path, #[cfg(windows)] now: Option<Timestamp>, #[cfg(not(windows))] _: Option<Timestamp>) -> io::Result<(File, FileId)> {
+    let file = OpenOptions::new().create(true).append(true).open(path)?;
+    #[cfg(windows)]
+    (file.metadata()?.len() == 0)
+        .then_some(now)
+        .flatten()
+        .map(|now| SystemTime::try_from(now).map_err(io::Error::other).and_then(|created| file.set_times(FileTimes::new().set_created(created))))
+        .transpose()?;
+    let id = cfg_select! {
+        unix => inode(&file.metadata()?),
+        _ => file_id::get_file_id(path)?,
+    };
+    Ok((file, id))
+}
+
+#[cfg(unix)]
+fn inode(metadata: &Metadata) -> FileId { FileId::new_inode(metadata.dev(), metadata.ino()) }
+
+// --- [RETENTION]
 
 fn retained(path: &Utf8Path, count: usize, rotation_age: Age, now: Timestamp) -> io::Result<BTreeMap<usize, PathBuf>> {
     let directory = path.parent().filter(|directory| !directory.as_str().is_empty()).unwrap_or_else(|| Utf8Path::new("."));
@@ -137,26 +159,6 @@ fn retained(path: &Utf8Path, count: usize, rotation_age: Age, now: Timestamp) ->
         .collect()
 }
 
-fn opened(path: &Utf8Path, #[cfg(windows)] now: Option<Timestamp>, #[cfg(not(windows))] _: Option<Timestamp>) -> io::Result<(File, FileId)> {
-    let file = OpenOptions::new().create(true).append(true).open(path)?;
-    #[cfg(windows)]
-    (file.metadata()?.len() == 0)
-        .then_some(now)
-        .flatten()
-        .map(|now| SystemTime::try_from(now).map_err(io::Error::other).and_then(|created| file.set_times(FileTimes::new().set_created(created))))
-        .transpose()?;
-    let id = cfg_select! {
-        unix => inode(&file.metadata()?),
-        _ => file_id::get_file_id(path)?,
-    };
-    Ok((file, id))
-}
-
-#[cfg(unix)]
-fn inode(metadata: &Metadata) -> FileId { FileId::new_inode(metadata.dev(), metadata.ino()) }
-
-fn age(time: SystemTime, now: Timestamp) -> io::Result<SignedDuration> { Timestamp::try_from(time).map(|time| now.duration_since(time)).map_err(io::Error::other) }
-
 fn active_age(metadata: &Metadata, now: Timestamp) -> io::Result<SignedDuration> {
     let created = match metadata.created() {
         Err(source) if source.kind() == io::ErrorKind::Unsupported => metadata.modified(),
@@ -164,3 +166,5 @@ fn active_age(metadata: &Metadata, now: Timestamp) -> io::Result<SignedDuration>
     }?;
     age(created, now)
 }
+
+fn age(time: SystemTime, now: Timestamp) -> io::Result<SignedDuration> { Timestamp::try_from(time).map(|time| now.duration_since(time)).map_err(io::Error::other) }

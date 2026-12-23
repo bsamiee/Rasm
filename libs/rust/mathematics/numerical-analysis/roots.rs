@@ -21,21 +21,11 @@ use validated::Validated;
 
 use crate::errors::{AnalysisError, Input, RootSource, refused_sites};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 pub(crate) const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, almost::F64_TOLERANCE);
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Root {
-    pub value: Complex<f64>,
-    pub error: f64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Newton {
-    pub tolerance: StrictlyPositiveFinite = TOLERANCE,
-    pub limit: NonZero<usize> = NonZero::new(50).unwrap(),
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(derive_more::Debug, Clone, Copy, Default)]
 pub struct SearchControl<'search> {
@@ -56,40 +46,21 @@ where F: Fn(f64) -> Result<f64, AnalysisError>
     fn cost(&self, param: &f64) -> Result<f64, AnalysisError> { finite((self.0)(*param)?, *param) }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Root {
+    pub value: Complex<f64>,
+    pub error: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Newton {
+    pub tolerance: StrictlyPositiveFinite = TOLERANCE,
+    pub limit: NonZero<usize> = NonZero::new(50).unwrap(),
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [BRACKETS]
-
-fn finite(value: f64, at: f64) -> Result<f64, AnalysisError> { value.is_finite().ok_or_else(|| AnalysisError::Function { interval: vec![RangeInclusive { start: at, last: at }] }).map(|()| value) }
-
-fn resolution(bracket: RangeInclusive<f64>) -> f64 { (f64::EPSILON * bracket.start.abs().max(bracket.last.abs())).max(f64::MIN_POSITIVE * f64::EPSILON).next_up() }
-
-pub fn minimum<F>(cost: F, interval: Bounds, tolerance: StrictlyPositiveFinite, SearchControl { cancellation, observer }: SearchControl<'_>) -> Result<(f64, f64), AnalysisError>
-where F: Fn(f64) -> Result<f64, AnalysisError> {
-    let bracket = *interval;
-    let problem = Constrained::new(Equation(cost), ConstraintSet::new().with_bounds(BoxBounds::new(Some(interval.start), Some(interval.last))));
-    let search = Brent::new().with_relative_position_tolerance(tolerance.get()).with_absolute_position_tolerance(resolution(bracket));
-    let executor = cancellation
-        .cloned()
-        .into_iter()
-        .fold(basin::Executor::new(problem, search, PointState::new(f64::midpoint(interval.start, interval.last))).into_local(), basin::Executor::with_cancellation_token);
-    observer
-        .into_iter()
-        .map(|factory| factory())
-        .fold(executor, |executor, (observer, mode)| executor.observe_solver(observer, mode))
-        .run()
-        .map_err(|error| match error {
-            ConstraintSolveError::Evaluation(error) => error,
-            source => AnalysisError::Root { bracket, source: RootSource::Basin(Box::new(source)) },
-        })
-        .and_then(|result| {
-            let incumbent = result.state.best().map(|(&param, least)| (param, least));
-            match (result.report.termination.is_converged(), incumbent) {
-                (true, Some(found)) => Ok(found),
-                (true, None) | (false, _) => Err(AnalysisError::SearchStopped { bracket, report: result.report }),
-            }
-        })
-}
 
 pub fn bracketed<F>(function: F, interval: Bounds, steps: NonZero<usize>, tolerance: Option<StrictlyPositiveFinite>, hooks: SearchControl<'_>) -> Result<Vec<f64>, NEVec<AnalysisError>>
 where F: Fn(f64) -> f64 + Sync {
@@ -100,6 +71,7 @@ where F: Fn(f64) -> f64 + Sync {
             Err(error) => Err(error),
         }
     }
+
     let count = steps.get() as f64;
     let nodes = (0..steps.get())
         .into_par_iter()
@@ -108,6 +80,7 @@ where F: Fn(f64) -> f64 + Sync {
         .map(|at| finite(function(at), at).map(|value| (at, value)))
         .collect::<Validated<Vec<_>, _>>()
         .ok()?;
+
     let solve = |(start, low): (f64, f64), (last, high): (f64, f64), bound: f64| {
         let bracket = RangeInclusive { start, last };
         let found = Toms748Root::new(start, last)
@@ -139,6 +112,7 @@ where F: Fn(f64) -> f64 + Sync {
             Err(error) => vec![Err(error)],
         }
     };
+
     nodes
         .par_iter()
         .filter(|&&(_, value)| value == 0.0)
@@ -159,6 +133,37 @@ where F: Fn(f64) -> f64 + Sync {
         .map(|roots| roots.into_iter().sorted_by(f64::total_cmp).dedup_by(|&left, &right| almost::equal(left, right)).collect())
 }
 
+pub fn minimum<F>(cost: F, interval: Bounds, tolerance: StrictlyPositiveFinite, SearchControl { cancellation, observer }: SearchControl<'_>) -> Result<(f64, f64), AnalysisError>
+where F: Fn(f64) -> Result<f64, AnalysisError> {
+    let bracket = *interval;
+    let problem = Constrained::new(Equation(cost), ConstraintSet::new().with_bounds(BoxBounds::new(Some(interval.start), Some(interval.last))));
+    let search = Brent::new().with_relative_position_tolerance(tolerance.get()).with_absolute_position_tolerance(resolution(bracket));
+    let executor = cancellation
+        .cloned()
+        .into_iter()
+        .fold(basin::Executor::new(problem, search, PointState::new(f64::midpoint(interval.start, interval.last))).into_local(), basin::Executor::with_cancellation_token);
+    observer
+        .into_iter()
+        .map(|factory| factory())
+        .fold(executor, |executor, (observer, mode)| executor.observe_solver(observer, mode))
+        .run()
+        .map_err(|error| match error {
+            ConstraintSolveError::Evaluation(error) => error,
+            source => AnalysisError::Root { bracket, source: RootSource::Basin(Box::new(source)) },
+        })
+        .and_then(|result| {
+            let incumbent = result.state.best().map(|(&param, least)| (param, least));
+            match (result.report.termination.is_converged(), incumbent) {
+                (true, Some(found)) => Ok(found),
+                (true, None) | (false, _) => Err(AnalysisError::SearchStopped { bracket, report: result.report }),
+            }
+        })
+}
+
+fn finite(value: f64, at: f64) -> Result<f64, AnalysisError> { value.is_finite().ok_or_else(|| AnalysisError::Function { interval: vec![RangeInclusive { start: at, last: at }] }).map(|()| value) }
+
+fn resolution(bracket: RangeInclusive<f64>) -> f64 { (f64::EPSILON * bracket.start.abs().max(bracket.last.abs())).max(f64::MIN_POSITIVE * f64::EPSILON).next_up() }
+
 // --- [POLYNOMIALS]
 
 pub fn polynomial(coefficients: &[f64]) -> Result<Vec<Root>, NEVec<AnalysisError>> {
@@ -173,12 +178,14 @@ pub fn polynomial(coefficients: &[f64]) -> Result<Vec<Root>, NEVec<AnalysisError
         .map(|(index, &coefficient)| Err(AnalysisError::Coefficient { index: origin + index, coefficient, leading }))
         .collect::<Validated<(), _>>()
         .ok()?;
+
     let degree = significant.len() - 1;
     let largest = DVectorView::from_slice(significant, significant.len()).amax();
     let scale = (largest / leading.abs()).log2().ceil().min(f64::from(f64::MAX_EXP) - 1.0).exp2();
     let mut companion =
         DMatrix::from_fn(degree, degree, |row, column| row.checked_sub(1).map_or_else(|| -significant[degree - column - 1] / leading, |previous| f64::from(previous == column)) / scale);
     balance_parlett_reinsch(&mut companion);
+
     let order = degree as f64;
     let horner =
         |at: Complex<f64>| significant.iter().rev().fold((Complex::<f64>::ZERO, Complex::<f64>::ZERO), |(value, slope), &coefficient| (value * at + coefficient / largest, slope * at + value));
@@ -248,6 +255,8 @@ where F: Fn(DVector<DualDVec64>) -> DVector<DualDVec64> {
         })
         .into_value()
 }
+
+// --- [SENSITIVITY]
 
 pub fn sensitivity<G, D, A>(equation: G, finite: impl Fn(&D) -> bool, roots: &[f64], parameters: &A::Inner) -> Result<Vec<D>, NEVec<AnalysisError>>
 where

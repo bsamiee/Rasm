@@ -29,11 +29,12 @@ use rustc_span::{BytePos, FileName, Ident, Pos as _, RelativeBytePos, SourceFile
 use super::ORPHAN_MODULE;
 use crate::report::emit;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 pub(crate) struct Sources {
     folders: Vec<(Arc<SourceFile>, PathBuf)>,
     declared: FxHashSet<PathBuf>,
+
     unseen: FxHashSet<Symbol>,
     foreign: FxHashSet<Symbol>,
     shared: FxHashSet<BytePos>,
@@ -72,6 +73,7 @@ impl Sources {
                 Some((file.clone(), path, siblings))
             })
             .collect::<Vec<_>>();
+
         let mut parser = ParseSess::with_dcx(DiagCtxt::new(Box::new(SilentEmitter)), tcx.sess.psess.clone_source_map());
         parser.edition = tcx.sess.edition();
         let failed = |error: &dyn Display| emit(cx, ORPHAN_MODULE, CRATE_HIR_ID, tcx.def_span(CRATE_DEF_ID), error.to_string(), |_| ());
@@ -91,6 +93,7 @@ impl Sources {
                 .collect::<Vec<_>>();
             let starts = iter::zip(&own, &ids).map(|((file, ..), (resolved, ..))| (resolved.clone(), file.start_pos)).collect::<FxHashMap<_, _>>();
             let mut known = ids.into_iter().collect::<FxHashSet<_>>();
+
             let rooted = local(&crate_file.name).map(path::absolute).transpose().inspect_err(|error| failed(error)).ok()?;
             let metadata = MetadataCommand::new().no_deps().exec().inspect_err(|error| failed(error)).ok()?;
             let package = metadata.packages.iter().find(|package| package.targets.iter().any(|target| rooted.as_deref() == Some(target.src_path.as_std_path()))).or_else(|| {
@@ -107,6 +110,7 @@ impl Sources {
                 .ok()?;
             let mut pending = iter::chain(other_targets, own.into_iter().map(|(file, path, siblings)| (file, path, siblings, true))).collect::<Vec<_>>();
             known.extend(targets);
+
             let (mut unseen, mut foreign, mut shared) = (FxHashSet::default(), FxHashSet::default(), FxHashSet::default());
             iter::from_fn(|| {
                 let (file, path, siblings, walked) = pending.pop()?;
@@ -173,15 +177,33 @@ impl Sources {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+struct Walk<'tcx> {
+    tcx: TyCtxt<'tcx>,
+    seen: FxHashSet<BytePos>,
+    modules: FxHashMap<BytePos, bool>,
+}
 
-fn present<T>(result: io::Result<T>) -> Result<Option<T>, Option<io::Error>> {
-    match result {
-        Ok(value) => Ok(Some(value)),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(Some(error)),
+impl<'tcx> Visitor<'tcx> for Walk<'tcx> {
+    type NestedFilter = nested_filter::All;
+
+    fn maybe_tcx(&mut self) -> TyCtxt<'tcx> { self.tcx }
+
+    fn visit_ident(&mut self, ident: Ident) { self.seen.insert(ident.span.lo()); }
+
+    fn visit_item(&mut self, i: &'tcx Item<'tcx>) {
+        self.modules.extend(match i.kind {
+            ItemKind::Mod(_, module)
+                if !module.spans.inner_span.is_dummy()
+                    && let file = self.tcx.sess.source_map().lookup_source_file(module.spans.inner_span.lo())
+                    && !file.contains(i.span.lo()) =>
+                Some((file.start_pos, find_attr!(self.tcx, i.hir_id(), Path(..)))),
+            _ => None,
+        });
+        intravisit::walk_item(self, i);
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn module_paths(psess: &ParseSess, name: FileName, file: &Path, relative: Option<Ident>, source: &str) -> Option<Vec<(PathBuf, bool)>> {
     fn explicit_paths(directory: &Path, paths: &mut Vec<PathBuf>, attribute: &rustc_ast::MetaItem) {
@@ -253,29 +275,10 @@ fn module_paths(psess: &ParseSess, name: FileName, file: &Path, relative: Option
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-struct Walk<'tcx> {
-    tcx: TyCtxt<'tcx>,
-    seen: FxHashSet<BytePos>,
-    modules: FxHashMap<BytePos, bool>,
-}
-impl<'tcx> Visitor<'tcx> for Walk<'tcx> {
-    type NestedFilter = nested_filter::All;
-
-    fn maybe_tcx(&mut self) -> TyCtxt<'tcx> { self.tcx }
-
-    fn visit_ident(&mut self, ident: Ident) { self.seen.insert(ident.span.lo()); }
-
-    fn visit_item(&mut self, i: &'tcx Item<'tcx>) {
-        self.modules.extend(match i.kind {
-            ItemKind::Mod(_, module)
-                if !module.spans.inner_span.is_dummy()
-                    && let file = self.tcx.sess.source_map().lookup_source_file(module.spans.inner_span.lo())
-                    && !file.contains(i.span.lo()) =>
-                Some((file.start_pos, find_attr!(self.tcx, i.hir_id(), Path(..)))),
-            _ => None,
-        });
-        intravisit::walk_item(self, i);
+fn present<T>(result: io::Result<T>) -> Result<Option<T>, Option<io::Error>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(Some(error)),
     }
 }

@@ -27,19 +27,21 @@ use opentelemetry_semantic_conventions::metric::{PROCESS_CPU_TIME, PROCESS_DISK_
 use sysinfo::{MINIMUM_CPU_UPDATE_INTERVAL, Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System};
 use tokio::time::Instant;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Usage {
     pid: u32,
     memory: u64,
     virtual_memory: u64,
     uptime: Duration,
+
     disk_io: [u64; 2],
     cpu: Result<[Duration; 2], Duration>,
     #[cfg(unix)]
     switches: Option<[u64; 2]>,
     #[cfg(unix)]
     faults: Option<[u64; 2]>,
+
     threads: Option<i64>,
     #[cfg(unix)]
     descriptors: Option<i64>,
@@ -102,12 +104,13 @@ impl Usage {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub fn process<I>(provider: &dyn MeterProvider, pids: impl Fn() -> I + Send + Sync + 'static) -> Result<impl Fn() -> BTreeMap<u32, u64> + Send + Sync + 'static, sysinfo::Error>
 where I: IntoIterator<Item = u32> {
     const BYTES: &str = "By";
     const SECONDS: &str = "s";
+
     let system = Mutex::new((System::new()?, Vec::new(), Arc::new(Vec::new()), None));
     let sample = Arc::new(move || {
         let mut held = system.lock();
@@ -139,6 +142,7 @@ where I: IntoIterator<Item = u32> {
         });
         observations.clone()
     });
+
     let meter = provider.meter_with_scope(crate::spans::scope(env!("CARGO_PKG_NAME")));
     let levels: [(&str, &str, fn(&Usage) -> Option<i64>); _] = [
         (PROCESS_MEMORY_USAGE, BYTES, |usage| Some(usage.memory.saturating_cast())),
@@ -157,6 +161,7 @@ where I: IntoIterator<Item = u32> {
             })
             .build();
     });
+
     let kinds: [(&str, &str, &str, [&str; 2], fn(&Usage) -> Option<[u64; 2]>); _] = [
         #[cfg(unix)]
         (PROCESS_CONTEXT_SWITCHES, "{context_switch}", PROCESS_CONTEXT_SWITCH_TYPE, ["voluntary", "involuntary"], |usage| usage.switches),
@@ -174,6 +179,7 @@ where I: IntoIterator<Item = u32> {
             })
             .build();
     });
+
     let (cpu, uptime) = (sample.clone(), sample.clone());
     let modes = ["user", "system"].map(|mode| KeyValue::new(CPU_MODE, mode));
     meter
@@ -193,5 +199,6 @@ where I: IntoIterator<Item = u32> {
             uptime().iter().for_each(|usage| observer.observe(usage.uptime.as_secs_f64(), &[usage.attribute()]));
         })
         .build();
+
     Ok(move || sample().iter().map(|usage| (usage.pid, usage.memory)).collect())
 }

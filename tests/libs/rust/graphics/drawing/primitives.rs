@@ -27,43 +27,15 @@ use uom::si::linear_number_density::per_millimeter;
 
 use crate::{Failure, TOLERANCE, horizontal_pattern, line_path, pen, sample_glyph_run};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-#[rstest]
-#[case::single_odd(nev![3.0], &[3.0, 3.0])]
-#[case::triple_odd(nev![1.0, 2.0, 3.0], &[1.0, 2.0, 3.0, 1.0, 2.0, 3.0])]
-#[case::even_unchanged(nev![4.0, 1.5], &[4.0, 1.5])]
-fn dashes_accept_valid_patterns_and_double_odd_lengths(#[case] raw: NEVec<f64>, #[case] want: &[f64]) -> Result<(), Failure> {
-    assert_eq!(Dashes::try_new(raw)?.as_ref().as_slice(), want);
-    Ok(())
+fn viewport_strategy() -> impl Strategy<Value = (Affine, f64)> {
+    (-20.0_f64..20.0, -20.0_f64..20.0, -PI..PI, 0.1_f64..10.0).prop_map(|(tx, ty, angle, scale)| (Affine::translate((tx, ty)) * Affine::rotate(angle) * Affine::scale(scale), scale))
 }
 
-#[rstest]
-#[case::all_zeros(nev![0.0, 0.0])]
-#[case::negative_entry(nev![2.0, -1.0])]
-#[case::nan_entry(nev![f64::NAN, 1.0])]
-#[case::infinite_entry(nev![f64::INFINITY, 1.0])]
-#[case::overflowing_period(nev![f64::MAX, f64::MAX])]
-fn dashes_refuse_invalid_or_overflowing_patterns(#[case] raw: NEVec<f64>) {
-    assert_eq!(Dashes::try_new(raw), Err(DashesError::PredicateViolated));
-}
+// --- [TESTS] ---------------------------------------------------------------------------
 
-#[rstest]
-#[case::zero_scale(Affine::scale(0.0))]
-#[case::subnormal_determinant(Affine::scale(1.0e-160))]
-#[case::non_finite_entry(Affine::translate((f64::NAN, 0.0)))]
-#[case::infinite_entry(Affine::translate((f64::INFINITY, 0.0)))]
-#[case::overflowing_inverse_translation(Affine::translate((1e200, 0.0)) * Affine::scale(1e-150))]
-fn placement_refuses_singular_non_finite_or_non_invertible_affines(#[case] affine: Affine) {
-    assert_matches!(Placement::try_new(affine), Err(LineworkError::Placement(refused)) if refused.as_coeffs().map(f64::to_bits) == affine.as_coeffs().map(f64::to_bits));
-}
-
-#[rstest]
-#[case::nan(BezPath::from_vec(vec![kurbo::PathEl::MoveTo(Point::new(f64::NAN, 0.0))]), linesweeper::Error::NaN)]
-#[case::infinity(BezPath::from_vec(vec![kurbo::PathEl::MoveTo(Point::new(f64::INFINITY, 0.0))]), linesweeper::Error::Infinity)]
-fn path_refuses_non_finite_coordinates_by_kind(#[case] raw: BezPath, #[case] want: linesweeper::Error) {
-    assert_eq!(Path::try_new(raw), Err(want));
-}
+// --- [CONSTRUCTION]
 
 #[test]
 fn scalar_newtypes_enforce_their_exact_bounds() {
@@ -88,24 +60,51 @@ fn scalar_newtypes_enforce_their_exact_bounds() {
     assert_matches!(Family::try_new(Descriptor { angle: Angle::ZERO, origin: Point::ORIGIN, delta: Vec2::new(1.0, 1.0), dashes: None }), Ok(_));
 }
 
-#[test]
-#[stacksafe::stacksafe]
-fn transform_accumulates_overflowing_dash_and_offset_errors() -> Result<(), Failure> {
-    let huge = Placement::try_new(Affine::scale(1.0e100))?;
-    let path = line_path((0.0, 0.0), (1.0, 0.0))?;
-    let linetype = Linetype { dashes: Dashes::try_new(nev![1.0e220, 1.0e220])?, alignment: Alignment::Start { dash_offset: NonNaNFinite::new(1.0e220)? }, target: Target::Model };
-    let element = Element::Stroke { path, pen: pen([0.1, 0.2, 0.3]), linetype: Some(linetype) };
-    let errors = transform(vec![element], huge).err().ok_or(Location::caller())?;
-    let inner = match errors.as_ref() {
-        deref!([LineworkError::Element { index: 0, errors }]) => Ok(errors),
-        _ => Err(Failure::Missing(Location::caller())),
-    }?;
-    assert_matches!(inner.as_ref().as_slice(), [array, offset] if matches!((&**array, &**offset), (LineworkError::Scaled(Dash::Array), LineworkError::Scaled(Dash::Offset))));
+#[rstest]
+#[case::single_odd(nev![3.0], &[3.0, 3.0])]
+#[case::triple_odd(nev![1.0, 2.0, 3.0], &[1.0, 2.0, 3.0, 1.0, 2.0, 3.0])]
+#[case::even_unchanged(nev![4.0, 1.5], &[4.0, 1.5])]
+fn dashes_accept_valid_patterns_and_double_odd_lengths(#[case] raw: NEVec<f64>, #[case] want: &[f64]) -> Result<(), Failure> {
+    assert_eq!(Dashes::try_new(raw)?.as_ref().as_slice(), want);
     Ok(())
 }
 
-fn viewport_strategy() -> impl Strategy<Value = (Affine, f64)> {
-    (-20.0_f64..20.0, -20.0_f64..20.0, -PI..PI, 0.1_f64..10.0).prop_map(|(tx, ty, angle, scale)| (Affine::translate((tx, ty)) * Affine::rotate(angle) * Affine::scale(scale), scale))
+#[rstest]
+#[case::all_zeros(nev![0.0, 0.0])]
+#[case::negative_entry(nev![2.0, -1.0])]
+#[case::nan_entry(nev![f64::NAN, 1.0])]
+#[case::infinite_entry(nev![f64::INFINITY, 1.0])]
+#[case::overflowing_period(nev![f64::MAX, f64::MAX])]
+fn dashes_refuse_invalid_or_overflowing_patterns(#[case] raw: NEVec<f64>) {
+    assert_eq!(Dashes::try_new(raw), Err(DashesError::PredicateViolated));
+}
+
+#[rstest]
+#[case::nan(BezPath::from_vec(vec![kurbo::PathEl::MoveTo(Point::new(f64::NAN, 0.0))]), linesweeper::Error::NaN)]
+#[case::infinity(BezPath::from_vec(vec![kurbo::PathEl::MoveTo(Point::new(f64::INFINITY, 0.0))]), linesweeper::Error::Infinity)]
+fn path_refuses_non_finite_coordinates_by_kind(#[case] raw: BezPath, #[case] want: linesweeper::Error) {
+    assert_eq!(Path::try_new(raw), Err(want));
+}
+
+#[rstest]
+#[case::zero_scale(Affine::scale(0.0))]
+#[case::subnormal_determinant(Affine::scale(1.0e-160))]
+#[case::non_finite_entry(Affine::translate((f64::NAN, 0.0)))]
+#[case::infinite_entry(Affine::translate((f64::INFINITY, 0.0)))]
+#[case::overflowing_inverse_translation(Affine::translate((1e200, 0.0)) * Affine::scale(1e-150))]
+fn placement_refuses_singular_non_finite_or_non_invertible_affines(#[case] affine: Affine) {
+    assert_matches!(Placement::try_new(affine), Err(LineworkError::Placement(refused)) if refused.as_coeffs().map(f64::to_bits) == affine.as_coeffs().map(f64::to_bits));
+}
+
+// --- [TRANSFORMATIONS]
+
+#[property_test]
+fn transform_of_rebased_elements_matches_intended_model_and_paper_scales(
+    #[strategy = viewport_strategy()] viewport: (Affine, f64),
+    #[strategy = prop_oneof![Just(Target::Drafting), Just(Target::Model)]] target: Target,
+) {
+    let (matrix, scale) = viewport;
+    check_transform_rebase(matrix, scale, target)?;
 }
 
 #[stacksafe::stacksafe]
@@ -130,12 +129,14 @@ fn check_transform_rebase(matrix: Affine, scale: f64, target: Target) -> Result<
         Element::Placed { content: Content::Svg(Arc::from(b"<svg/>".as_slice())), placement: base_place, .. },
         Element::Clip { region, keep: Side::Inside, elements: vec![stroke].into() },
     ];
+
     let direct = transform(elements.clone(), viewport)?;
     let via_rebase = transform(rebase(elements, viewport)?, viewport)?;
     let mark_scale = match target {
         Target::Model => scale,
         Target::Drafting => 1.0,
     };
+
     [(&direct, target), (&via_rebase, Target::Model)].into_iter().try_for_each(|(drawn, expected_target)| match drawn {
         deref!([
             Element::Stroke { path: moved_path, pen: stroke_pen, linetype: Some(linetype) },
@@ -170,11 +171,18 @@ fn check_transform_rebase(matrix: Affine, scale: f64, target: Target) -> Result<
     })
 }
 
-#[property_test]
-fn transform_of_rebased_elements_matches_intended_model_and_paper_scales(
-    #[strategy = viewport_strategy()] viewport: (Affine, f64),
-    #[strategy = prop_oneof![Just(Target::Drafting), Just(Target::Model)]] target: Target,
-) {
-    let (matrix, scale) = viewport;
-    check_transform_rebase(matrix, scale, target)?;
+#[test]
+#[stacksafe::stacksafe]
+fn transform_accumulates_overflowing_dash_and_offset_errors() -> Result<(), Failure> {
+    let huge = Placement::try_new(Affine::scale(1.0e100))?;
+    let path = line_path((0.0, 0.0), (1.0, 0.0))?;
+    let linetype = Linetype { dashes: Dashes::try_new(nev![1.0e220, 1.0e220])?, alignment: Alignment::Start { dash_offset: NonNaNFinite::new(1.0e220)? }, target: Target::Model };
+    let element = Element::Stroke { path, pen: pen([0.1, 0.2, 0.3]), linetype: Some(linetype) };
+    let errors = transform(vec![element], huge).err().ok_or(Location::caller())?;
+    let inner = match errors.as_ref() {
+        deref!([LineworkError::Element { index: 0, errors }]) => Ok(errors),
+        _ => Err(Failure::Missing(Location::caller())),
+    }?;
+    assert_matches!(inner.as_ref().as_slice(), [array, offset] if matches!((&**array, &**offset), (LineworkError::Scaled(Dash::Array), LineworkError::Scaled(Dash::Offset))));
+    Ok(())
 }

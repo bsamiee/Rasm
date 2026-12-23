@@ -10,8 +10,11 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 use crate::location::half_turn;
 use crate::{Position, SiteError};
 
+// --- [MODULES] -------------------------------------------------------------------------
+
 mod projection;
-pub use projection::{Factors, GridUnits, Projection, Transformation};
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, derive_more::Display)]
 pub enum Operation {
@@ -22,8 +25,6 @@ pub enum Operation {
     #[display("resource directory {}", _0.display())]
     Search(PathBuf),
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(derive_more::Debug)]
 pub enum Encoding {
@@ -70,8 +71,6 @@ impl Crs {
         Self(Cow::Owned(format!("EPSG:{code}")))
     }
 
-    pub fn projection(&self, context: Context<'_>) -> Result<Projection, SiteError> { Projection::new(self, context) }
-
     pub fn area_of_use(&self) -> Result<Extent, SiteError> {
         match self.proj()?.area_of_use() {
             Ok((area, description)) => Ok(Extent { description, bounds: area.into_iter().flat_map(|Area { north, south, east, west }| rects([west, south, east, north])).collect() }),
@@ -89,18 +88,13 @@ impl Crs {
         .map_err(self.failed())
     }
 
+    pub fn projection(&self, context: Context<'_>) -> Result<Projection, SiteError> { Projection::new(self, context) }
+
     fn proj(&self) -> Result<Proj, SiteError> { Proj::new(self.as_ref()).map_err(self.refused()) }
 
     fn refused(&self) -> impl Fn(ProjCreateError) -> SiteError + Copy { move |source| SiteError::Create { operation: Operation::Crs(self.clone()), source } }
 
     fn failed(&self) -> impl Fn(ProjError) -> SiteError { move |source| SiteError::Proj { operation: Operation::Crs(self.clone()), source } }
-}
-
-impl<'de> Deserialize<'de> for Crs {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where D: Deserializer<'de> {
-        Self::try_from(Cow::deserialize(deserializer)?).map_err(de::Error::custom)
-    }
 }
 
 impl TryFrom<Cow<'static, str>> for Crs {
@@ -120,6 +114,15 @@ impl TryFrom<Cow<'static, str>> for Crs {
     }
 }
 
+impl<'de> Deserialize<'de> for Crs {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where D: Deserializer<'de> {
+        Self::try_from(Cow::deserialize(deserializer)?).map_err(de::Error::custom)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 fn identified(proj: &Proj, identifier: &Identifier) -> Result<bool, ProjError> {
     let candidates = match proj.identify(Some(&identifier.auth_name)) {
         Err(ProjError::Identify) => Ok(Vec::new()),
@@ -132,3 +135,7 @@ fn rects([west, south, east, north]: [f64; 4]) -> impl Iterator<Item = Rect<f64>
     let edge = (west > east).then(half_turn);
     iter::once([west, edge.unwrap_or(east)]).chain(edge.map(|edge| [-edge, east])).map(move |[left, right]| Rect::new(coord! { x: left, y: south }, coord! { x: right, y: north }))
 }
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+pub use projection::{Factors, GridUnits, Projection, Transformation};

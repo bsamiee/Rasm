@@ -28,6 +28,7 @@ lint!(|tcx, _| {
     joins: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["futures::future::join", "futures::future::join3", "futures::future::join4", "futures::future::join5"]),
     join_macros: FxHashSet<DefId> = paths(tcx, PathNS::Macro, &["tokio::join", "futures::join"]),
     maybe_done: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["futures::future::maybe_done", "tokio::macros::support::maybe_done"]),
+
     drains: FxHashSet<DefId> = paths(
         tcx,
         PathNS::Value,
@@ -62,6 +63,7 @@ lint!(|tcx, _| {
         PathNS::Value,
         &["tokio_stream::wrappers::WatchStream::new", "tokio_stream::wrappers::WatchStream::from_changes", "tokio_stream::wrappers::BroadcastStream::new"],
     ),
+
     senders: FxHashSet<DefId> = subscriptions.iter().filter_map(|&method| impl_owner(tcx, method).opt_def_id()).collect(),
     subscriptions: FxHashSet<DefId> = subscriptions,
     channels: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["tokio::sync::watch::channel", "tokio::sync::broadcast::channel"]),
@@ -101,6 +103,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         } else {
             None
         };
+
         let typeck = cx.typeck_results();
         let body_owner = cx.tcx.hir_enclosing_body_owner(expr.hir_id);
         let inherited = |binding| cx.tcx.closure_captures(body_owner).iter().any(|capture| capture.get_root_variable() == binding);
@@ -136,6 +139,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             }
             _ => false,
         };
+
         joined
             .into_iter()
             .flat_map(|(join, operands, evaluated)| operands.iter().map(move |operand| (join.clone(), evaluated, operand)))

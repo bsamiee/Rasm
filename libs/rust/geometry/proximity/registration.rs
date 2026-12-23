@@ -17,7 +17,7 @@ use crate::errors::{collect_finite, representable};
 use crate::projections::{Projection, nearest_surface};
 use crate::{Assembly, ProximityError};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
 pub enum Target<'target> {
@@ -26,33 +26,27 @@ pub enum Target<'target> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Metric {
-    Point,
-    Plane(Neighborhood),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kernel {
     Huber(StrictlyPositiveFinite),
     Tukey(StrictlyPositiveFinite),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Metric {
+    Point,
+    Plane(Neighborhood),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Icp {
     pub iterations: NonZero<usize>,
     pub tolerance: OpenUnitInterval,
+
     pub max_correspondence_distance: Option<PositiveFinite> = None,
     pub overlap: Option<OpenUnitInterval> = None,
+
     pub kernel: Option<Kernel> = None,
     pub metric: Metric = Metric::Point,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
-pub enum Shortfall {
-    #[display("no correspondence inside the bound")]
-    Unmatched,
-    #[display("correspondences do not constrain a rigid update")]
-    Degenerate,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -62,6 +56,14 @@ pub struct Registration {
     pub matched: NonZero<usize>,
     pub iterations: NonZero<usize>,
     pub converged: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
+pub enum Shortfall {
+    #[display("no correspondence inside the bound")]
+    Unmatched,
+    #[display("correspondences do not constrain a rigid update")]
+    Degenerate,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -75,6 +77,8 @@ struct Correspondence {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [POINT_FITTING]
 
 #[must_use]
 pub fn fit<I>(pairs: I) -> Option<Isometry3<f64>>
@@ -100,11 +104,13 @@ fn fit_weighted(pairs: impl Iterator<Item = (Point3<f64>, Point3<f64>, f64)> + C
     let source_scale = (source_max - source_center).amax().max((source_min - source_center).amax()).max(f64::MIN_POSITIVE);
     let target_scale = (target_max - target_center).amax().max((target_min - target_center).amax()).max(f64::MIN_POSITIVE);
     let normalized = pairs.map(|(point, corresponding, weight)| ((point.coords - source_center) / source_scale, (corresponding.coords - target_center) / target_scale, weight / weight_scale));
+
     let (total, source, target) = normalized
         .clone()
         .fold((0.0, Vector3::zeros(), Vector3::zeros()), |(total, source, target), (point, corresponding, weight)| (total + weight, source + point * weight, target + corresponding * weight));
     let (source, target) = (source / total, target / total);
     let covariance = normalized.map(|(point, corresponding, weight)| (point - source) * (corresponding - target).transpose() * weight).sum::<Matrix3<f64>>();
+
     let SVD { u: left, v_t: right, singular_values } = covariance.iter().all(|entry| entry.is_finite()).then(|| covariance.try_svd(true, true, f64::EPSILON, 64)).flatten()?;
     let (left, right) = left.zip(right.map(|transposed| transposed.transpose()))?;
     (singular_values.y > singular_values.x * f64::EPSILON * covariance.nrows() as f64)
@@ -117,6 +123,8 @@ fn fit_weighted(pairs: impl Iterator<Item = (Point3<f64>, Point3<f64>, f64)> + C
         })
         .filter(|pose| pose.translation.vector.iter().all(|coordinate| coordinate.is_finite()))
 }
+
+// --- [ITERATIVE_CLOSEST_POINT]
 
 pub fn register(
     target: Target<'_>,
@@ -138,6 +146,7 @@ pub fn register(
         }
     };
     let estimate_normal = matches!(metric, Metric::Plane(_));
+
     let find = move |index, moved: Point3<f64>, scratch: &mut QueryScratch<Eytzinger, f64, 3>| {
         let cloud_normal = |cloud: &Cloud, item: usize, point: &Point3<f64>, workspace: &mut QueryScratch<Eytzinger, f64, 3>| {
             let (neighborhood, normals) = normals.as_ref()?;
@@ -154,6 +163,7 @@ pub fn register(
             Correspondence { index, moved, corresponding, normal, residual, weight: robust(residual) }
         }))
     };
+
     let step = move |pose: Isometry3<f64>, iteration: NonZero<usize>| -> Result<Registration, NEVec<ProximityError>> {
         let mut candidates = correspondences(source.as_ref(), &pose, &find)?;
         let shortfall = |shortfall| ProximityError::Unfitted { iteration, shortfall };
@@ -163,6 +173,7 @@ pub fn register(
         });
         candidates.retain(|pair| pair.weight > 0.0);
         let matched = NonZero::new(candidates.len()).ok_or_else(|| shortfall(Shortfall::Unmatched))?;
+
         let anchor = candidates[0].moved;
         let (span, residual_scale, max_weight) =
             candidates.iter().fold((0.0_f64, 0.0_f64, 0.0_f64), |(span, residual, weight), pair| (span.max((pair.moved - anchor).amax()), residual.max(pair.residual), weight.max(pair.weight)));
@@ -172,6 +183,7 @@ pub fn register(
             Metric::Point | Metric::Plane(_) => fit_weighted(candidates.iter().map(|&Correspondence { index, corresponding, weight, .. }| (source.as_ref()[index], corresponding, weight))),
         }
         .ok_or_else(|| shortfall(Shortfall::Degenerate))?;
+
         let [before_sq, squared, total] = candidates.iter().fold([0.0; 3], |[before_sq, squared, total], &Correspondence { index, corresponding, normal, residual, weight, .. }| {
             let weight = weight / max_weight;
             let offset = fitted.transform_point(&source.as_ref()[index]) - corresponding;
@@ -185,6 +197,7 @@ pub fn register(
         rms.is_finite().ok_or_else(|| shortfall(Shortfall::Degenerate))?;
         Ok(Registration { pose: fitted, rms, matched, iterations: iteration, converged: exact || stationary })
     };
+
     iter::successors(Some(NonZero::<usize>::MIN), |index| index.checked_add(1)).take(iterations.get()).scan(Some(initial), move |next, iteration| {
         let pose = next.take()?;
         let result = iter::chain(pose.translation.vector.iter(), pose.rotation.coords.iter())
@@ -240,6 +253,7 @@ fn planar(pose: &Isometry3<f64>, pairs: &[Correspondence], anchor: Point3<f64>, 
             }
         }
     });
+
     let SymmetricEigen { eigenvalues, eigenvectors } = hessian.try_symmetric_eigen(f64::EPSILON, 64)?;
     let cutoff = eigenvalues.max() * f64::EPSILON * hessian.nrows() as f64;
     (eigenvalues.iter().filter(|&&value| value > cutoff).count() >= 3).then_some(())?;

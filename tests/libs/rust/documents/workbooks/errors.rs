@@ -2,6 +2,8 @@ use core::panic::Location;
 
 use rasm_workbooks::WorkbooksError;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
 pub(super) enum Failure {
     Workbooks(WorkbooksError),

@@ -32,41 +32,20 @@ use self::grids::{geographic, projected, rotated};
 use crate::series::{bearing, heading, length};
 use crate::{Hour, Hours, Malformed, Record, Refusal, WeatherError};
 
+// --- [MODULES] -------------------------------------------------------------------------
+
 mod grids;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-enum Field {
-    DryBulb,
-    DewPoint,
-    RelativeHumidity,
-    Pressure,
-    Infrared,
-    GlobalIrradiance,
-    DirectHorizontal,
-    WindDirection,
-    WindSpeed,
-    Eastward,
-    Northward,
-    TotalSkyCover,
-    Visibility,
-    PrecipitableWater,
-    SnowDepth,
-    Albedo,
-    Precipitation,
-    PrecipitationRate,
-    Orography,
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const RESOLUTION: f64 = 1.0e-6;
 const GRID_RELATIVE: u8 = 0b0000_1000;
 const AVERAGE: StatisticalProcessType = StatisticalProcessType(0);
 const ACCUMULATION: StatisticalProcessType = StatisticalProcessType(1);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [SAMPLING]
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sampled {
@@ -82,118 +61,60 @@ pub struct Sampler<'places> {
     values: Vec<f32>,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct Cell<C> {
-    corners: [C; 4],
-    weights: [f64; 4],
-    rotation: Option<Rotation2<f64>>,
-}
-
-impl Cell<(usize, usize)> {
-    fn new(([south, north], row): ([usize; 2], f64), ([west, east], column): ([usize; 2], f64), rotation: Option<Rotation2<f64>>) -> Self {
-        let corners = [(south, west), (south, east), (north, west), (north, east)];
-        let weights = [(1.0 - row) * (1.0 - column), (1.0 - row) * column, row * (1.0 - column), row * column];
-        Self { corners, weights, rotation }
-    }
-}
-
-impl Cell<usize> {
-    fn sample(&self, values: &[f32], field: Field) -> Vector2<f64> {
-        let samples = iter::zip(self.corners, self.weights).filter(|&(_, weight)| weight > 0.0).map(|(corner, weight)| (f64::from(values[corner]), weight));
-        let scalar = || {
-            let mut active = samples.clone();
-            let origin = active.next().map_or(0.0, |(value, _)| value);
-            active.fold(origin, |sum, (value, weight)| (value - origin).mul_add(weight, sum))
-        };
-        match field {
-            Field::WindDirection => samples.map(|(degrees, weight)| heading(Angle::new::<degree>(degrees)) * weight).sum(),
-            Field::Eastward | Field::Northward => {
-                let axis = Vector2::ith(usize::from(field == Field::Northward), 1.0);
-                self.rotation.map_or(axis, |rotation| rotation * axis) * scalar()
-            }
-            Field::DryBulb
-            | Field::DewPoint
-            | Field::RelativeHumidity
-            | Field::Pressure
-            | Field::Infrared
-            | Field::GlobalIrradiance
-            | Field::DirectHorizontal
-            | Field::WindSpeed
-            | Field::TotalSkyCover
-            | Field::Visibility
-            | Field::PrecipitableWater
-            | Field::SnowDepth
-            | Field::Albedo
-            | Field::Precipitation
-            | Field::PrecipitationRate
-            | Field::Orography => Vector2::new(scalar(), 0.0),
-        }
-    }
-}
-
-#[derive(Debug)]
-struct SamplingGrid {
-    sites: Vec<Cell<usize>>,
-    skips: Vec<usize>,
-}
-
-#[derive(Clone, Copy)]
-struct Reading {
-    field: Field,
-    reference: Timestamp,
-    interval: Range<Timestamp>,
-    process: Option<StatisticalProcessType>,
-    value: Option<Vector2<f64>>,
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-pub fn read<R, I>(places: &[Place], files: I) -> Result<Vec<Sampled>, WeatherError>
-where
-    R: io::Read + io::Seek,
-    I: IntoIterator<Item = R>,
-{
-    Sampler::new(places).read(files)
-}
-
-impl SamplingGrid {
-    fn new<R>(message: &SubMessage<'_, R>, locations: &[(f64, f64)]) -> Result<Self, Malformed> {
-        let section = message.section3()?;
-        let (sites, scanning) = match &section.payload.template {
-            GridDefinitionTemplate::_3_0(Template3_0 { lat_lon, .. }) => geographic(lat_lon, |axis| &mut axis.grid, None, locations).map(|sites| (sites, lat_lon.scanning_mode)),
-            GridDefinitionTemplate::_3_40(Template3_40 { gaussian, .. }) => geographic(gaussian, |axis| &mut axis.grid, None, locations).map(|sites| (sites, gaussian.scanning_mode)),
-            GridDefinitionTemplate::_3_1(Template3_1 { lat_lon, rotation, .. }) =>
-                geographic(lat_lon, |axis| &mut axis.grid, Some(rotated(&lat_lon.grid, rotation)?), locations).map(|sites| (sites, lat_lon.scanning_mode)),
-            GridDefinitionTemplate::_3_41(Template3_41 { gaussian, rotation, .. }) =>
-                geographic(gaussian, |axis| &mut axis.grid, Some(rotated(&gaussian.grid, rotation)?), locations).map(|sites| (sites, gaussian.scanning_mode)),
-            GridDefinitionTemplate::_3_10(Template3_10 { resolution_and_component_flags, scanning_mode, .. })
-            | GridDefinitionTemplate::_3_20(Template3_20 { resolution_and_component_flags, scanning_mode, .. })
-            | GridDefinitionTemplate::_3_30(Template3_30 { resolution_and_component_flags, scanning_mode, .. }) =>
-                projected(message.grid_shape()?, &section.payload.template, resolution_and_component_flags.0 & GRID_RELATIVE != 0, locations).map(|sites| (sites, *scanning_mode)),
-            _ => Err(Malformed::Grid),
-        }?;
-        let (columns, rows) = message.grid_shape()?;
-        let _indices = message.ij()?;
-        let index = |(row, column)| {
-            let (major, minor, width) = [(column, row, rows), (row, column, columns)][usize::from(scanning.is_consecutive_for_i())];
-            let minor = match major % 2 {
-                1 if scanning.scans_alternating_rows() => width - 1 - minor,
-                _ => minor,
-            };
-            major * width + minor
-        };
-        let sites = sites.into_iter().map(|cell| Cell { corners: cell.corners.map(index), ..cell }).collect_vec();
-        let (skips, slots): (Vec<_>, HashMap<_, _>) =
-            sites.iter().flat_map(|cell| cell.corners).sorted_unstable().dedup().enumerate().scan(0, |next, (slot, corner)| Some((corner - mem::replace(next, corner + 1), (corner, slot)))).unzip();
-        Ok(Self { sites: sites.into_iter().map(|cell| Cell { corners: cell.corners.map(|corner| slots[&corner]), ..cell }).collect(), skips })
-    }
-}
-
 impl<'places> Sampler<'places> {
     #[must_use]
     pub fn new(places: &'places [Place]) -> Self {
         let locations = places.iter().map(|place| (place.position.latitude().get::<degree>(), place.position.longitude().get::<degree>())).collect();
         Self { places, locations, layouts: HashMap::new(), values: Vec::new() }
+    }
+
+    pub fn read<R, I>(&mut self, files: I) -> Result<Vec<Sampled>, WeatherError>
+    where
+        R: io::Read + io::Seek,
+        I: IntoIterator<Item = R>,
+    {
+        let mut sites = vec![(None, BTreeMap::<_, Vec<Reading>>::new()); self.places.len()];
+        let mut receive = |site: usize, member, reading: Reading| {
+            let (surface, series) = &mut sites[site];
+            match reading.field {
+                Field::Orography => *surface = surface.or(reading.value.map(|height| Length::new::<meter>(height.x))),
+                Field::DryBulb
+                | Field::DewPoint
+                | Field::RelativeHumidity
+                | Field::Pressure
+                | Field::Infrared
+                | Field::GlobalIrradiance
+                | Field::DirectHorizontal
+                | Field::WindDirection
+                | Field::WindSpeed
+                | Field::Eastward
+                | Field::Northward
+                | Field::TotalSkyCover
+                | Field::Visibility
+                | Field::PrecipitableWater
+                | Field::SnowDepth
+                | Field::Albedo
+                | Field::Precipitation
+                | Field::PrecipitationRate => series.entry(member).or_default().push(reading),
+            }
+        };
+
+        let mut malformed = Vec::new();
+        files.into_iter().enumerate().try_for_each(|(file, input)| -> Result<(), WeatherError> {
+            let grid = grib::from_reader(input)?;
+            grid.submessages().enumerate().for_each(|(message, (_, submessage))| {
+                malformed.extend(self.sample(submessage, &mut receive).err().map(|source| (Record::Message { file, message }, source)));
+            });
+            Ok(())
+        })?;
+        nonempty_collections::NEVec::try_from_vec(malformed).map_or(Ok(()), |records| Err(WeatherError::from(records)))?;
+
+        iter::zip(self.places, sites)
+            .map(|(place, (surface, readings))| {
+                let members = readings.into_iter().map(|(member, readings)| series(place, readings).map(|hours| (member, hours))).collect::<Result<_, _>>()?;
+                Ok(Sampled { surface, members })
+            })
+            .collect()
     }
 
     fn sample<R>(&mut self, message: SubMessage<'_, R>, mut receive: impl FnMut(usize, Option<u8>, Reading)) -> Result<(), Malformed>
@@ -294,6 +215,7 @@ impl<'places> Sampler<'places> {
             })
             .transpose()?
             .flatten();
+
         resolved.map_or_else(
             || Ok(()),
             |(member, reading)| {
@@ -319,101 +241,142 @@ impl<'places> Sampler<'places> {
             },
         )
     }
+}
 
-    pub fn read<R, I>(&mut self, files: I) -> Result<Vec<Sampled>, WeatherError>
-    where
-        R: io::Read + io::Seek,
-        I: IntoIterator<Item = R>,
-    {
-        let mut sites = vec![(None, BTreeMap::<_, Vec<Reading>>::new()); self.places.len()];
-        let mut receive = |site: usize, member, reading: Reading| {
-            let (surface, series) = &mut sites[site];
-            match reading.field {
-                Field::Orography => *surface = surface.or(reading.value.map(|height| Length::new::<meter>(height.x))),
-                Field::DryBulb
-                | Field::DewPoint
-                | Field::RelativeHumidity
-                | Field::Pressure
-                | Field::Infrared
-                | Field::GlobalIrradiance
-                | Field::DirectHorizontal
-                | Field::WindDirection
-                | Field::WindSpeed
-                | Field::Eastward
-                | Field::Northward
-                | Field::TotalSkyCover
-                | Field::Visibility
-                | Field::PrecipitableWater
-                | Field::SnowDepth
-                | Field::Albedo
-                | Field::Precipitation
-                | Field::PrecipitationRate => series.entry(member).or_default().push(reading),
-            }
-        };
-        let mut malformed = Vec::new();
-        files.into_iter().enumerate().try_for_each(|(file, input)| -> Result<(), WeatherError> {
-            let grid = grib::from_reader(input)?;
-            grid.submessages().enumerate().for_each(|(message, (_, submessage))| {
-                malformed.extend(self.sample(submessage, &mut receive).err().map(|source| (Record::Message { file, message }, source)));
-            });
-            Ok(())
-        })?;
-        nonempty_collections::NEVec::try_from_vec(malformed).map_or(Ok(()), |records| Err(WeatherError::from(records)))?;
-        iter::zip(self.places, sites)
-            .map(|(place, (surface, readings))| {
-                let members = readings.into_iter().map(|(member, readings)| series(place, readings).map(|hours| (member, hours))).collect::<Result<_, _>>()?;
-                Ok(Sampled { surface, members })
-            })
-            .collect()
+// --- [GRID_LAYOUTS]
+
+#[derive(Debug, Clone, Copy)]
+struct Cell<C> {
+    corners: [C; 4],
+    weights: [f64; 4],
+    rotation: Option<Rotation2<f64>>,
+}
+
+impl Cell<(usize, usize)> {
+    fn new(([south, north], row): ([usize; 2], f64), ([west, east], column): ([usize; 2], f64), rotation: Option<Rotation2<f64>>) -> Self {
+        let corners = [(south, west), (south, east), (north, west), (north, east)];
+        let weights = [(1.0 - row) * (1.0 - column), (1.0 - row) * column, row * (1.0 - column), row * column];
+        Self { corners, weights, rotation }
     }
 }
 
-fn steps(mut readings: Vec<Reading>) -> Vec<(Range<Timestamp>, Vector2<f64>)> {
-    readings.retain(|reading| reading.value.is_some());
-    readings.sort_by_key(|reading| (reading.reference, reading.interval.start, reading.interval.end));
-    let steps = readings
-        .chunk_by(|earlier, later| earlier.reference == later.reference && earlier.interval.start == later.interval.start)
-        .flat_map(|run| {
-            let first = run[0];
-            let before = Reading { interval: Range { start: first.interval.start, end: first.interval.start }, process: None, value: Some(Vector2::zeros()), ..first };
-            iter::chain([before], run.iter().copied()).dedup_by(|earlier, later| earlier.interval.end == later.interval.end).array_windows::<2>()
-        })
-        .filter_map(|[before, after]| {
-            let interval = Range { start: before.interval.end, end: after.interval.end };
-            let elapsed = length(interval).as_secs_f64();
-            let (previous, current) = before.value.zip(after.value)?;
-            let prior = length(before.interval).as_secs_f64();
-            let value = match (before.process, after.process) {
-                (None | Some(AVERAGE), Some(AVERAGE)) => current + (current - previous) * (prior / elapsed),
-                (Some(ACCUMULATION) | None, Some(ACCUMULATION)) => (current - previous) / elapsed,
-                (Some(AVERAGE), Some(ACCUMULATION)) => (current - previous * prior) / elapsed,
-                (Some(ACCUMULATION), Some(AVERAGE)) => (current * length(after.interval).as_secs_f64() - previous) / elapsed,
-                _ => current,
+impl Cell<usize> {
+    fn sample(&self, values: &[f32], field: Field) -> Vector2<f64> {
+        let samples = iter::zip(self.corners, self.weights).filter(|&(_, weight)| weight > 0.0).map(|(corner, weight)| (f64::from(values[corner]), weight));
+        let scalar = || {
+            let mut active = samples.clone();
+            let origin = active.next().map_or(0.0, |(value, _)| value);
+            active.fold(origin, |sum, (value, weight)| (value - origin).mul_add(weight, sum))
+        };
+        match field {
+            Field::WindDirection => samples.map(|(degrees, weight)| heading(Angle::new::<degree>(degrees)) * weight).sum(),
+            Field::Eastward | Field::Northward => {
+                let axis = Vector2::ith(usize::from(field == Field::Northward), 1.0);
+                self.rotation.map_or(axis, |rotation| rotation * axis) * scalar()
+            }
+            Field::DryBulb
+            | Field::DewPoint
+            | Field::RelativeHumidity
+            | Field::Pressure
+            | Field::Infrared
+            | Field::GlobalIrradiance
+            | Field::DirectHorizontal
+            | Field::WindSpeed
+            | Field::TotalSkyCover
+            | Field::Visibility
+            | Field::PrecipitableWater
+            | Field::SnowDepth
+            | Field::Albedo
+            | Field::Precipitation
+            | Field::PrecipitationRate
+            | Field::Orography => Vector2::new(scalar(), 0.0),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct SamplingGrid {
+    sites: Vec<Cell<usize>>,
+    skips: Vec<usize>,
+}
+
+impl SamplingGrid {
+    fn new<R>(message: &SubMessage<'_, R>, locations: &[(f64, f64)]) -> Result<Self, Malformed> {
+        let section = message.section3()?;
+        let (sites, scanning) = match &section.payload.template {
+            GridDefinitionTemplate::_3_0(Template3_0 { lat_lon, .. }) => geographic(lat_lon, |axis| &mut axis.grid, None, locations).map(|sites| (sites, lat_lon.scanning_mode)),
+            GridDefinitionTemplate::_3_40(Template3_40 { gaussian, .. }) => geographic(gaussian, |axis| &mut axis.grid, None, locations).map(|sites| (sites, gaussian.scanning_mode)),
+            GridDefinitionTemplate::_3_1(Template3_1 { lat_lon, rotation, .. }) =>
+                geographic(lat_lon, |axis| &mut axis.grid, Some(rotated(&lat_lon.grid, rotation)?), locations).map(|sites| (sites, lat_lon.scanning_mode)),
+            GridDefinitionTemplate::_3_41(Template3_41 { gaussian, rotation, .. }) =>
+                geographic(gaussian, |axis| &mut axis.grid, Some(rotated(&gaussian.grid, rotation)?), locations).map(|sites| (sites, gaussian.scanning_mode)),
+            GridDefinitionTemplate::_3_10(Template3_10 { resolution_and_component_flags, scanning_mode, .. })
+            | GridDefinitionTemplate::_3_20(Template3_20 { resolution_and_component_flags, scanning_mode, .. })
+            | GridDefinitionTemplate::_3_30(Template3_30 { resolution_and_component_flags, scanning_mode, .. }) =>
+                projected(message.grid_shape()?, &section.payload.template, resolution_and_component_flags.0 & GRID_RELATIVE != 0, locations).map(|sites| (sites, *scanning_mode)),
+            _ => Err(Malformed::Grid),
+        }?;
+
+        let (columns, rows) = message.grid_shape()?;
+        let _indices = message.ij()?;
+        let index = |(row, column)| {
+            let (major, minor, width) = [(column, row, rows), (row, column, columns)][usize::from(scanning.is_consecutive_for_i())];
+            let minor = match major % 2 {
+                1 if scanning.scans_alternating_rows() => width - 1 - minor,
+                _ => minor,
             };
-            Some((interval, after.reference, value))
-        })
-        .collect_vec();
-    let events = steps.iter().enumerate().flat_map(|(index, &(interval, ..))| [(interval.end, false, index), (interval.start, true, index)]).sorted_unstable().collect_vec();
-    let priority = |index: usize| {
-        let (interval, reference, _) = steps[index];
-        (length(interval), Reverse(reference), index)
-    };
-    let mut active = BTreeSet::new();
-    events
-        .chunk_by(|earlier, later| earlier.0 == later.0)
-        .array_windows()
-        .filter_map(|[events, next]| {
-            events.iter().for_each(|&(_, entering, index)| match entering.then_some(index) {
-                Some(index) => {
-                    active.insert(priority(index));
-                }
-                None => {
-                    active.remove(&priority(index));
-                }
-            });
-            active.first().map(|&(_, _, index)| (Range { start: events[0].0, end: next[0].0 }, steps[index].2))
-        })
-        .collect()
+            major * width + minor
+        };
+
+        let sites = sites.into_iter().map(|cell| Cell { corners: cell.corners.map(index), ..cell }).collect_vec();
+        let (skips, slots): (Vec<_>, HashMap<_, _>) =
+            sites.iter().flat_map(|cell| cell.corners).sorted_unstable().dedup().enumerate().scan(0, |next, (slot, corner)| Some((corner - mem::replace(next, corner + 1), (corner, slot)))).unzip();
+        Ok(Self { sites: sites.into_iter().map(|cell| Cell { corners: cell.corners.map(|corner| slots[&corner]), ..cell }).collect(), skips })
+    }
+}
+
+// --- [READINGS]
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Field {
+    DryBulb,
+    DewPoint,
+    RelativeHumidity,
+    Pressure,
+    Infrared,
+    GlobalIrradiance,
+    DirectHorizontal,
+    WindDirection,
+    WindSpeed,
+    Eastward,
+    Northward,
+    TotalSkyCover,
+    Visibility,
+    PrecipitableWater,
+    SnowDepth,
+    Albedo,
+    Precipitation,
+    PrecipitationRate,
+    Orography,
+}
+
+#[derive(Clone, Copy)]
+struct Reading {
+    field: Field,
+    reference: Timestamp,
+    interval: Range<Timestamp>,
+    process: Option<StatisticalProcessType>,
+    value: Option<Vector2<f64>>,
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub fn read<R, I>(places: &[Place], files: I) -> Result<Vec<Sampled>, WeatherError>
+where
+    R: io::Read + io::Seek,
+    I: IntoIterator<Item = R>,
+{
+    Sampler::new(places).read(files)
 }
 
 fn series(place: &Place, readings: Vec<Reading>) -> Result<Hours, WeatherError> {
@@ -436,6 +399,7 @@ fn series(place: &Place, readings: Vec<Reading>) -> Result<Hours, WeatherError> 
         (Some((&first, _)), None) => Err(nev![Refusal::Instant(first)].into()),
         _ => Ok(None),
     }?;
+
     let mut steps = periods.into_iter().into_group_map_by(|reading| reading.field).into_iter().map(|(field, periods)| (field, steps(periods).into_iter().peekable())).collect::<HashMap<_, _>>();
     let instantaneous = instants
         .into_iter()
@@ -446,6 +410,7 @@ fn series(place: &Place, readings: Vec<Reading>) -> Result<Hours, WeatherError> 
             core::cmp::Ordering::Greater => previous,
             _ => current,
         });
+
     let hour = |interval: Range<Timestamp>| {
         let elapsed = length(interval);
         let mut reading = |field| {
@@ -490,4 +455,53 @@ fn series(place: &Place, readings: Vec<Reading>) -> Result<Hours, WeatherError> 
         .map(hour)
         .collect_vec();
     Hours::try_new(place.clone(), records)
+}
+
+fn steps(mut readings: Vec<Reading>) -> Vec<(Range<Timestamp>, Vector2<f64>)> {
+    readings.retain(|reading| reading.value.is_some());
+    readings.sort_by_key(|reading| (reading.reference, reading.interval.start, reading.interval.end));
+    let steps = readings
+        .chunk_by(|earlier, later| earlier.reference == later.reference && earlier.interval.start == later.interval.start)
+        .flat_map(|run| {
+            let first = run[0];
+            let before = Reading { interval: Range { start: first.interval.start, end: first.interval.start }, process: None, value: Some(Vector2::zeros()), ..first };
+            iter::chain([before], run.iter().copied()).dedup_by(|earlier, later| earlier.interval.end == later.interval.end).array_windows::<2>()
+        })
+        .filter_map(|[before, after]| {
+            let interval = Range { start: before.interval.end, end: after.interval.end };
+            let elapsed = length(interval).as_secs_f64();
+            let (previous, current) = before.value.zip(after.value)?;
+            let prior = length(before.interval).as_secs_f64();
+            let value = match (before.process, after.process) {
+                (None | Some(AVERAGE), Some(AVERAGE)) => current + (current - previous) * (prior / elapsed),
+                (Some(ACCUMULATION) | None, Some(ACCUMULATION)) => (current - previous) / elapsed,
+                (Some(AVERAGE), Some(ACCUMULATION)) => (current - previous * prior) / elapsed,
+                (Some(ACCUMULATION), Some(AVERAGE)) => (current * length(after.interval).as_secs_f64() - previous) / elapsed,
+                _ => current,
+            };
+            Some((interval, after.reference, value))
+        })
+        .collect_vec();
+
+    let events = steps.iter().enumerate().flat_map(|(index, &(interval, ..))| [(interval.end, false, index), (interval.start, true, index)]).sorted_unstable().collect_vec();
+    let priority = |index: usize| {
+        let (interval, reference, _) = steps[index];
+        (length(interval), Reverse(reference), index)
+    };
+    let mut active = BTreeSet::new();
+    events
+        .chunk_by(|earlier, later| earlier.0 == later.0)
+        .array_windows()
+        .filter_map(|[events, next]| {
+            events.iter().for_each(|&(_, entering, index)| match entering.then_some(index) {
+                Some(index) => {
+                    active.insert(priority(index));
+                }
+                None => {
+                    active.remove(&priority(index));
+                }
+            });
+            active.first().map(|&(_, _, index)| (Range { start: events[0].0, end: next[0].0 }, steps[index].2))
+        })
+        .collect()
 }

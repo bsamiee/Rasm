@@ -10,16 +10,16 @@ use rasm_implicit_modeling::{Domain, Evaluation, Field, Shape};
 
 use crate::errors::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod errors;
+mod evaluation;
+mod lattices;
+mod meshing;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn at_origin(tree: Tree) -> Shape { Shape::from(Field { origin: Point3::origin(), tree }) }
-
-fn cancelled(mut evaluation: Evaluation<'_>) -> Evaluation<'_> {
-    let token = CancelToken::new();
-    token.cancel();
-    evaluation.cancel = Some(token);
-    evaluation
-}
 
 fn sphere_tree(radius: f32) -> Tree {
     let (x, y, z) = Tree::axes();
@@ -31,9 +31,9 @@ fn centered_domain(center: Point3<f64>, half: Vector3<f64>) -> Result<Domain, Fa
     Domain::new(RangeInclusive { start: center - half, last: center + half }).ok_or(Failure::Missing(Location::caller()))
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-mod errors;
-mod evaluation;
-mod lattices;
-mod meshing;
+fn cancelled(mut evaluation: Evaluation<'_>) -> Evaluation<'_> {
+    let token = CancelToken::new();
+    token.cancel();
+    evaluation.cancel = Some(token);
+    evaluation
+}

@@ -569,7 +569,7 @@
               };
               rustc-source = inputs.platform.lib.envs.fetchRustcSource pkgs {
                 toolchain = ./rust-toolchain.toml;
-                hash = "sha256-z2lW9nSBYwm0ojVueBMXi1/Ax+40asRa4AkkB/46he4=";
+                hash = "sha256-TSjsDysM35eCnMcddOQunzxeZDrGzdF+tYB1ZOmIdRE=";
               };
             };
 

@@ -7,6 +7,13 @@ use pdf_oxide::editor::DocumentEditor;
 use crate::objects::{entry, nested};
 use crate::{Document, PdfError};
 
+// --- [MODULES] -------------------------------------------------------------------------
+
+pub mod annotations;
+pub mod assembly;
+pub mod overlay;
+pub mod signing;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn edited<T>(document: &Document, edit: impl FnOnce(&mut DocumentEditor) -> pdf_oxide::Result<T>) -> Result<(Document, T), PdfError> {
@@ -28,10 +35,3 @@ fn forms<'source>(structure: &lopdf::Document, roots: impl IntoIterator<Item = R
     roots.into_iter().try_for_each(|root| visit(structure, root?, &mut found))?;
     Ok(found)
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-pub mod annotations;
-pub mod assembly;
-pub mod overlay;
-pub mod signing;

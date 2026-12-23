@@ -2,7 +2,7 @@ use core::hint::black_box;
 
 use tracing::field::Empty;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Token(u16);
 
@@ -29,6 +29,12 @@ fn listening(port: u16, owned: &String) {
     tracing::Span::record(&span, "port", &port.to_string()); //~ formatted_tracing_value record the `u16` as a typed field: `&port`
 }
 
+fn retained() {
+    let error = std::io::Error::from(std::io::ErrorKind::NotFound);
+    tracing::info_span!("request", error = Empty).record("error", error.to_string()); //~ formatted_tracing_value record the value through its `Display` impl: `tracing::field::display(&error)`
+    black_box(&error);
+}
+
 fn preformatted(count: u32) {
     let message = format!("handled {count} rows"); //~ formatted_tracing_value record the value as a field
     tracing::info!(%message);
@@ -40,13 +46,7 @@ fn opaque(token: &Token) {
     tracing::debug!(token = ToString::to_string(token), "token");
 }
 
-fn retained() {
-    let error = std::io::Error::from(std::io::ErrorKind::NotFound);
-    tracing::info_span!("request", error = Empty).record("error", error.to_string()); //~ formatted_tracing_value record the value through its `Display` impl: `tracing::field::display(&error)`
-    black_box(&error);
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let owned = black_box("config").to_owned();

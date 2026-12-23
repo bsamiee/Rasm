@@ -22,11 +22,7 @@ use crate::origins::expanded_externally;
 use crate::report::{emit, suggest};
 use crate::types::called_once;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-lint!(|_, _| Pass<'tcx> {
-    bodies: FxHashMap<LocalDefId, Captures<'tcx>>,
-}; REDUNDANT_CLONE_IN_CLOSURE: "clones of a captured variable inside an `FnOnce` closure or async block with no later read");
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Construction<'tcx> {
     location: Location,
@@ -87,6 +83,12 @@ impl<'tcx> Captures<'tcx> {
     }
 }
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+lint!(|_, _| Pass<'tcx> {
+    bodies: FxHashMap<LocalDefId, Captures<'tcx>>,
+}; REDUNDANT_CLONE_IN_CLOSURE: "clones of a captured variable inside an `FnOnce` closure or async block with no later read");
+
 impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         let tcx = cx.tcx;
@@ -106,6 +108,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 Some(closure),
             _ => None,
         };
+
         closure
             .into_iter()
             .filter_map(|closure| {
@@ -116,7 +119,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             .filter_map(|(closure, parent, index, captured)| {
                 let variable = captured.get_root_variable();
                 let used = match captured.info.capture_kind {
-                    UpvarCapture::ByRef(BorrowKind::Immutable) if captured.place.projections.is_empty() && captured.place.base_ty.is_lang_item(cx, LangItem::String) =>
+                    UpvarCapture::ByRef(BorrowKind::Immutable) if captured.place.projections.is_empty() && captured.place.base_ty.is_lang_item(tcx, LangItem::String) =>
                         local_used_once(cx, tcx.hir_body(closure.body).value, variable),
                     _ => None,
                 }?;

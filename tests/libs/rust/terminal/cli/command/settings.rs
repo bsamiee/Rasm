@@ -13,14 +13,12 @@ use toml::Value;
 
 use crate::errors::Failure;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[derive(Debug, serde::Deserialize)]
 struct Config {
     ports: Vec<u16>,
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn layers(texts: impl IntoIterator<Item: AsRef<[u8]>>) -> Result<(TempDir, Vec<Utf8PathBuf>), Failure> {
     let directory = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
@@ -37,6 +35,8 @@ fn layers(texts: impl IntoIterator<Item: AsRef<[u8]>>) -> Result<(TempDir, Vec<U
     Ok((directory, paths))
 }
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 #[rstest]
 #[case::empty(&[], "")]
 #[case::single(&["name = 'base'"], "name = 'base'")]
@@ -50,6 +50,40 @@ async fn layers_follow_toml_override_contract(#[case] texts: &[&str], #[case] ex
     let actual = Documents::read(paths).await?.decode::<Value>()?;
     assert_eq!(actual, Value::Table(expected.parse::<toml::Table>()?));
     Ok(())
+}
+
+#[property_test(config = proptest::test_runner::Config { cases: 32, ..proptest::test_runner::Config::default() })]
+fn independent_leaves_survive_while_last_writer_wins(
+    #[strategy = proptest::collection::vec(proptest::option::weighted(0.75, proptest::array::uniform(proptest::option::of(-100_i64..100))), 2..5)] changes: Vec<Option<[Option<i64>; 2]>>,
+) -> Result<(), proptest::test_runner::TestCaseError> {
+    let names = ["port", "retries"];
+    let layers_text = changes
+        .iter()
+        .map(|&change| {
+            let database = match change {
+                None => Value::String("reset".into()),
+                Some(values) => Value::Table(core::iter::zip(names, values).filter_map(|(key, value)| Some((key.to_owned(), Value::Integer(value?)))).collect()),
+            };
+            toml::to_string(&toml::Table::from_iter([("db".to_owned(), database)]))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let (_directory, paths) = layers(layers_text)?;
+    let runtime = Builder::new_current_thread().enable_all().build()?;
+    let documents = runtime.block_on(Documents::read(paths.iter().cloned())).map_err(Failure::from)?;
+    let actual = documents.decode::<Value>()?;
+    let surviving = changes.iter().enumerate().rev().map_while(|(index, change)| change.map(|values| (index, values)));
+    let mut leaves = names.into_iter().enumerate().filter_map(|(field, name)| surviving.clone().find_map(|(layer, values)| values[field].map(|number| (name, layer, number))));
+    let database = match changes.last() {
+        Some(Some(_)) => Value::Table(leaves.clone().map(|(name, _, number)| (name.to_owned(), Value::Integer(number))).collect()),
+        Some(None) | None => Value::String("reset".into()),
+    };
+    prop_assert_eq!(actual, Value::Table(core::iter::once(("db".to_owned(), database)).collect()));
+    leaves.try_for_each(|(name, index, number)| {
+        let origin = documents.origin([Segment::Map { key: "db".into() }, Segment::Map { key: name.into() }]).ok_or(Failure::Missing(Location::caller()))?;
+        let number = number.to_string();
+        prop_assert_eq!((&origin.path, origin.span.and_then(|span| origin.text.get(span))), (&paths[index], Some(number.as_str())), "origin of db.{}", name);
+        Ok(())
+    })
 }
 
 #[rstest]
@@ -106,38 +140,4 @@ async fn decode_diagnostic_identifies_bad_array_element() -> Result<(), Failure>
         }
         LoadError::File(_) | LoadError::Parse { .. } | LoadError::Decode { .. } => Err(Failure::Decode(failure)),
     }
-}
-
-#[property_test(config = proptest::test_runner::Config { cases: 32, ..proptest::test_runner::Config::default() })]
-fn independent_leaves_survive_while_last_writer_wins(
-    #[strategy = proptest::collection::vec(proptest::option::weighted(0.75, proptest::array::uniform(proptest::option::of(-100_i64..100))), 2..5)] changes: Vec<Option<[Option<i64>; 2]>>,
-) -> Result<(), proptest::test_runner::TestCaseError> {
-    let names = ["port", "retries"];
-    let layers_text = changes
-        .iter()
-        .map(|&change| {
-            let database = match change {
-                None => Value::String("reset".into()),
-                Some(values) => Value::Table(core::iter::zip(names, values).filter_map(|(key, value)| Some((key.to_owned(), Value::Integer(value?)))).collect()),
-            };
-            toml::to_string(&toml::Table::from_iter([("db".to_owned(), database)]))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let (_directory, paths) = layers(layers_text)?;
-    let runtime = Builder::new_current_thread().enable_all().build()?;
-    let documents = runtime.block_on(Documents::read(paths.iter().cloned())).map_err(Failure::from)?;
-    let actual = documents.decode::<Value>()?;
-    let surviving = changes.iter().enumerate().rev().map_while(|(index, change)| change.map(|values| (index, values)));
-    let mut leaves = names.into_iter().enumerate().filter_map(|(field, name)| surviving.clone().find_map(|(layer, values)| values[field].map(|number| (name, layer, number))));
-    let database = match changes.last() {
-        Some(Some(_)) => Value::Table(leaves.clone().map(|(name, _, number)| (name.to_owned(), Value::Integer(number))).collect()),
-        Some(None) | None => Value::String("reset".into()),
-    };
-    prop_assert_eq!(actual, Value::Table(core::iter::once(("db".to_owned(), database)).collect()));
-    leaves.try_for_each(|(name, index, number)| {
-        let origin = documents.origin([Segment::Map { key: "db".into() }, Segment::Map { key: name.into() }]).ok_or(Failure::Missing(Location::caller()))?;
-        let number = number.to_string();
-        prop_assert_eq!((&origin.path, origin.span.and_then(|span| origin.text.get(span))), (&paths[index], Some(number.as_str())), "origin of db.{}", name);
-        Ok(())
-    })
 }

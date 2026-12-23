@@ -33,7 +33,32 @@ use crate::adapter::{Adapter, Language};
 use crate::dap::Connection;
 use crate::errors::{DerangError, Fault};
 
+// --- [MODULES] -------------------------------------------------------------------------
+
+macro_rules! require {
+    ($adapter:expr, $field:ident $(, $needed:expr)?) => {
+        ($adapter.capabilities.$field == Some(true) $(|| !($needed))?).ok_or_else(|| $crate::errors::Fault::Undeclared {
+            wanted: Box::new(dap_types::Capabilities { $field: Some(true), ..dap_types::Capabilities::default() }),
+        })
+    };
+}
+
+pub(crate) mod breakpoints;
+mod connection;
+pub(crate) mod inspection;
+mod output;
+pub(crate) mod shutdown;
+pub(crate) mod stops;
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const GRACE: Duration = Duration::from_secs(3);
+pub(crate) const HANDSHAKE: Duration = Duration::from_secs(60);
+const NAME: &str = env!("CARGO_PKG_NAME");
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [EXECUTION]
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
 pub(crate) enum Suspension {
@@ -43,42 +68,12 @@ pub(crate) enum Suspension {
     Possible,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Stage {
-    Connected,
-    Initialized,
-    Configured,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, derive_more::Display)]
 #[display(rename_all = "lowercase")]
 enum Cause {
     Entry,
     Breakpoint,
     Until,
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const NAME: &str = env!("CARGO_PKG_NAME");
-pub(crate) const HANDSHAKE: Duration = Duration::from_secs(60);
-const GRACE: Duration = Duration::from_secs(3);
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema, derive_more::Display, derive_more::From)]
-#[schemars(description = "Session id that session launch or attach answered")]
-pub(crate) struct SessionId(Uuid);
-
-#[derive(Debug, Clone, strum::Display, strum::EnumTryAs)]
-#[strum(serialize_all = "lowercase")]
-pub(crate) enum Phase {
-    Starting,
-    Running,
-    Stopped(Arc<NEVec<Stop>>),
-    Exited,
-    Failed(Arc<DerangError>),
-    Detached,
 }
 
 #[derive(Debug, Clone)]
@@ -90,63 +85,23 @@ pub(crate) struct Stop {
     resumed: BTreeSet<i64> = BTreeSet::new(),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, derive_more::Display)]
-pub(crate) enum SourcePath {
-    File(Utf8PathBuf),
-    Virtual(String),
+impl Stop {
+    fn originating_thread_stopped(&self) -> bool { self.event.thread_id.is_none_or(|thread| self.holds(thread)) }
+
+    fn holds(&self, thread: i64) -> bool { !self.resumed.contains(&thread) && (self.event.thread_id == Some(thread) || self.event.all_threads_stopped == Some(true)) }
+
+    fn thread(&self, known: &BTreeSet<i64>) -> Option<i64> { self.event.thread_id.filter(|&id| self.holds(id)).or_else(|| known.iter().copied().find(|&id| self.holds(id))) }
 }
 
-#[derive(Debug)]
-pub(crate) struct State {
-    pub(crate) phase: Phase = Phase::Starting,
-    pub(crate) registry: Registry,
-    stops: u64 = 0,
-    entry: bool,
-    debuggees: Vec<Arc<Debuggee>> = Vec::new(),
-    progress: VecDeque<(usize, String, String)> = VecDeque::new(),
-    exit: Option<u64> = None,
-    announced: Option<SocketAddr> = None,
-    output: Output,
-    seen: Seen = Seen { .. },
-    containers: BTreeMap<usize, inspection::References> = BTreeMap::new(),
-}
-
-#[derive(Debug, Clone)]
-struct Seen {
-    stop: u64 = 0,
-    ended: bool = false,
-    children: Vec<bool> = Vec::new(),
-    previous: Option<Arc<PreviousStop>> = None,
-}
-
-#[derive(Debug, Clone)]
-struct Debuggee {
-    name: String,
-    connection: Connection,
-    capabilities: Capabilities,
-    stage: Stage = Stage::Connected,
-    ended: bool = false,
-    revision: u64 = 0,
-    pid: Option<u32> = None,
-    threads: BTreeSet<i64> = BTreeSet::new(),
-    modules: Vec<Module> = Vec::new(),
-    edits: Arc<Mutex<()>>,
-}
-
-impl SourcePath {
-    fn of(language: Language, given: &str) -> Result<Self, DerangError> {
-        match given.as_bytes() {
-            [b'<', .., b'>'] if language == Language::Python => Ok(Self::Virtual(given.to_owned())),
-            [b'<', .., b'>'] => Err(Fault::SourceName { name: given.to_owned(), language }.into()),
-            _ => Ok(Self::File(given.into())),
-        }
-    }
-
-    fn source(&self) -> Source {
-        let path = self.to_string();
-        let name = Utf8Path::new(&path).file_name().map(str::to_owned);
-        Source { name, path: Some(path), source_reference: None, presentation_hint: None, origin: None, sources: None, adapter_data: None, checksums: None }
-    }
+#[derive(Debug, Clone, strum::Display, strum::EnumTryAs)]
+#[strum(serialize_all = "lowercase")]
+pub(crate) enum Phase {
+    Starting,
+    Running,
+    Stopped(Arc<NEVec<Stop>>),
+    Exited,
+    Failed(Arc<DerangError>),
+    Detached,
 }
 
 impl Phase {
@@ -187,20 +142,49 @@ impl Phase {
     }
 }
 
-impl Stop {
-    fn originating_thread_stopped(&self) -> bool { self.event.thread_id.is_none_or(|thread| self.holds(thread)) }
+// --- [PROGRAMS]
 
-    fn holds(&self, thread: i64) -> bool { !self.resumed.contains(&thread) && (self.event.thread_id == Some(thread) || self.event.all_threads_stopped == Some(true)) }
-
-    fn thread(&self, known: &BTreeSet<i64>) -> Option<i64> { self.event.thread_id.filter(|&id| self.holds(id)).or_else(|| known.iter().copied().find(|&id| self.holds(id))) }
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, derive_more::Display)]
+pub(crate) enum SourcePath {
+    File(Utf8PathBuf),
+    Virtual(String),
 }
 
-macro_rules! require {
-    ($adapter:expr, $field:ident $(, $needed:expr)?) => {
-        ($adapter.capabilities.$field == Some(true) $(|| !($needed))?).ok_or_else(|| $crate::errors::Fault::Undeclared {
-            wanted: Box::new(dap_types::Capabilities { $field: Some(true), ..dap_types::Capabilities::default() }),
-        })
-    };
+impl SourcePath {
+    fn of(language: Language, given: &str) -> Result<Self, DerangError> {
+        match given.as_bytes() {
+            [b'<', .., b'>'] if language == Language::Python => Ok(Self::Virtual(given.to_owned())),
+            [b'<', .., b'>'] => Err(Fault::SourceName { name: given.to_owned(), language }.into()),
+            _ => Ok(Self::File(given.into())),
+        }
+    }
+
+    fn source(&self) -> Source {
+        let path = self.to_string();
+        let name = Utf8Path::new(&path).file_name().map(str::to_owned);
+        Source { name, path: Some(path), source_reference: None, presentation_hint: None, origin: None, sources: None, adapter_data: None, checksums: None }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Stage {
+    Connected,
+    Initialized,
+    Configured,
+}
+
+#[derive(Debug, Clone)]
+struct Debuggee {
+    name: String,
+    connection: Connection,
+    capabilities: Capabilities,
+    stage: Stage = Stage::Connected,
+    ended: bool = false,
+    revision: u64 = 0,
+    pid: Option<u32> = None,
+    threads: BTreeSet<i64> = BTreeSet::new(),
+    modules: Vec<Module> = Vec::new(),
+    edits: Arc<Mutex<()>>,
 }
 
 impl Debuggee {
@@ -212,6 +196,10 @@ impl Debuggee {
     fn accepts_breakpoints(&self) -> bool { self.stage >= Stage::Initialized && !self.ended && !self.connection.is_closed() }
 
     fn thread(&self, thread: Option<i64>) -> Result<i64, DerangError> { thread.or_else(|| self.threads.first().copied()).ok_or(DerangError::Thread) }
+
+    async fn frame(&self, thread: Option<i64>, frame: usize) -> Result<StackFrame, DerangError> {
+        self.frames(thread, frame.saturating_cast(), Some(1)).await?.0.into_iter().next().ok_or(DerangError::Frame { frame })
+    }
 
     async fn frames(&self, thread: Option<i64>, start: u64, count: Option<u64>) -> Result<(Vec<StackFrame>, Option<u64>), DerangError> {
         const FRAMES: u64 = 20;
@@ -227,46 +215,42 @@ impl Debuggee {
         let found = targets.iter().find(|target| target.label == label).map(|target| target.id);
         found.ok_or_else(|| Fault::Absent { given: label.to_owned(), held: targets.into_iter().map(|target| target.label).collect() }.into())
     }
+}
 
-    async fn frame(&self, thread: Option<i64>, frame: usize) -> Result<StackFrame, DerangError> {
-        self.frames(thread, frame.saturating_cast(), Some(1)).await?.0.into_iter().next().ok_or(DerangError::Frame { frame })
-    }
+// --- [STATE]
+
+#[derive(Debug, Clone)]
+struct Seen {
+    stop: u64 = 0,
+    ended: bool = false,
+    children: Vec<bool> = Vec::new(),
+    previous: Option<Arc<PreviousStop>> = None,
+}
+
+#[derive(Debug)]
+pub(crate) struct State {
+    pub(crate) phase: Phase = Phase::Starting,
+    pub(crate) registry: Registry,
+    stops: u64 = 0,
+    entry: bool,
+    debuggees: Vec<Arc<Debuggee>> = Vec::new(),
+
+    progress: VecDeque<(usize, String, String)> = VecDeque::new(),
+    exit: Option<u64> = None,
+    announced: Option<SocketAddr> = None,
+    output: Output,
+    seen: Seen = Seen { .. },
+
+    containers: BTreeMap<usize, inspection::References> = BTreeMap::new(),
 }
 
 impl State {
-    fn progress_message(&self, program: Option<usize>) -> Option<String> {
-        self.progress.iter().rev().find(|&&(index, ..)| program.is_none() || program == Some(index)).map(|(_, _, message)| message.clone())
-    }
-
     fn matches_revision(&self, program: usize, revision: u64) -> bool {
         !self.phase.ended() && self.debuggees.get(program).is_some_and(|own| !own.ended && own.revision == revision && !own.connection.is_closed())
     }
 
-    fn invalidate(&mut self, index: usize) {
-        self.debuggees.get_mut(index).map(Arc::make_mut).into_iter().for_each(|own| own.revision = own.revision.strict_add(1));
-        self.containers.remove(&index);
-    }
-
-    fn finish(&mut self, index: usize) {
-        self.debuggees.get_mut(index).map(Arc::make_mut).into_iter().for_each(|own| own.ended = true);
-        self.phase.resume(index, None, self.stops);
-        self.invalidate(index);
-        self.progress.retain(|&(program, ..)| program != index);
-    }
-
-    fn disconnected(&mut self, index: usize, attached: bool, source: Option<Arc<io::Error>>) {
-        match (index, &self.phase, self.exit) {
-            (0, phase, _) if phase.ended() => (),
-            (0, _, Some(_)) => self.phase = Phase::Exited,
-            (0, phase, None) => {
-                let suspension = attached.then_some(match phase {
-                    Phase::Stopped(_) => Suspension::AtStop,
-                    Phase::Starting | Phase::Running | Phase::Exited | Phase::Failed(_) | Phase::Detached => Suspension::Possible,
-                });
-                self.phase = Phase::Failed(Arc::new(DerangError::Died { suspension, source }));
-            }
-            _ => self.finish(index),
-        }
+    fn progress_message(&self, program: Option<usize>) -> Option<String> {
+        self.progress.iter().rev().find(|&&(index, ..)| program.is_none() || program == Some(index)).map(|(_, _, message)| message.clone())
     }
 
     fn heard(&mut self, index: usize, first_program: usize, target: &Target, event: Events) {
@@ -349,9 +333,34 @@ impl State {
             _ => (),
         }
     }
-}
 
-// --- [SERVICES] ------------------------------------------------------------------------
+    fn invalidate(&mut self, index: usize) {
+        self.debuggees.get_mut(index).map(Arc::make_mut).into_iter().for_each(|own| own.revision = own.revision.strict_add(1));
+        self.containers.remove(&index);
+    }
+
+    fn disconnected(&mut self, index: usize, attached: bool, source: Option<Arc<io::Error>>) {
+        match (index, &self.phase, self.exit) {
+            (0, phase, _) if phase.ended() => (),
+            (0, _, Some(_)) => self.phase = Phase::Exited,
+            (0, phase, None) => {
+                let suspension = attached.then_some(match phase {
+                    Phase::Stopped(_) => Suspension::AtStop,
+                    Phase::Starting | Phase::Running | Phase::Exited | Phase::Failed(_) | Phase::Detached => Suspension::Possible,
+                });
+                self.phase = Phase::Failed(Arc::new(DerangError::Died { suspension, source }));
+            }
+            _ => self.finish(index),
+        }
+    }
+
+    fn finish(&mut self, index: usize) {
+        self.debuggees.get_mut(index).map(Arc::make_mut).into_iter().for_each(|own| own.ended = true);
+        self.phase.resume(index, None, self.stops);
+        self.invalidate(index);
+        self.progress.retain(|&(program, ..)| program != index);
+    }
+}
 
 #[derive(Debug)]
 struct StateWatch {
@@ -373,6 +382,12 @@ impl StateWatch {
     }
 }
 
+// --- [SESSION]
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema, derive_more::Display, derive_more::From)]
+#[schemars(description = "Session id that session launch or attach answered")]
+pub(crate) struct SessionId(Uuid);
+
 #[derive(Debug)]
 pub(crate) struct Core {
     pub(crate) id: SessionId,
@@ -380,8 +395,10 @@ pub(crate) struct Core {
     adapter: Adapter,
     listener: Option<SocketAddr>,
     attached: Option<ProcessObservation>,
+
     state: StateWatch,
     reference_ids: Arc<AtomicU64>,
+
     released: watch::Sender<Option<Arc<Released>>>,
     ending: OnceLock<Ending>,
     closing: CancellationToken,
@@ -390,16 +407,7 @@ pub(crate) struct Core {
     tracker: TaskTracker,
 }
 
-#[derive(Debug, Clone, derive_more::Deref)]
-pub(crate) struct Session {
-    #[deref]
-    core: Arc<Core>,
-    _closing: Arc<DropGuard>,
-}
-
 impl Core {
-    // --- [STATE]
-
     pub(crate) fn read<T>(&self, reader: impl FnOnce(&State) -> T) -> T { reader(&self.state.held.lock()) }
 
     fn first_program(&self) -> usize { usize::from(self.start.language == Language::Javascript) }
@@ -422,8 +430,6 @@ impl Core {
 
     fn note(&self, line: impl fmt::Display) { self.state.send_modify(|held| held.output.record(Origin { label: Some(NAME.to_owned()), .. }, &format!("{line}\n"))); }
 
-    // --- [LIFECYCLE]
-
     pub(crate) async fn release(&self, ending: Ending) -> DetachOutcome {
         let mut released = self.released.subscribe();
         let cached = released.borrow().is_some();
@@ -438,15 +444,13 @@ impl Core {
     }
 }
 
+#[derive(Debug, Clone, derive_more::Deref)]
+pub(crate) struct Session {
+    #[deref]
+    core: Arc<Core>,
+    _closing: Arc<DropGuard>,
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn wire_name(value: &impl Serialize) -> String { fmt::from_fn(|formatter| value.serialize(formatter)).to_string() }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-pub(crate) mod breakpoints;
-mod connection;
-pub(crate) mod inspection;
-mod output;
-pub(crate) mod shutdown;
-pub(crate) mod stops;

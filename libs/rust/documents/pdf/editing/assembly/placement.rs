@@ -13,7 +13,7 @@ use crate::PdfError;
 use crate::layers::Group;
 use crate::objects::entry;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 pub(super) struct Placement {
     pub(super) trailer: Dictionary,
@@ -25,7 +25,6 @@ pub(super) struct Placement {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) fn append(source: &Source<'_>, merged: &mut lopdf::Document, chosen: &[(usize, ObjectId)]) -> Result<Placement, PdfError> {
-    const INHERITED: [&[u8]; 4] = [RESOURCES, MEDIA_BOX, CROP_BOX, ROTATE];
     #[stacksafe::stacksafe]
     fn shifted(object: &Object, relocated: &impl Fn(&ObjectId) -> Object) -> Object {
         let entries = |held: &Dictionary| held.iter().map(|(key, value)| (key.clone(), shifted(value, relocated))).collect::<Dictionary>();
@@ -37,6 +36,7 @@ pub(super) fn append(source: &Source<'_>, merged: &mut lopdf::Document, chosen: 
             Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) => object.clone(),
         }
     }
+
     #[stacksafe::stacksafe]
     fn walked<F>(structure: &lopdf::Document, object: &Object, admits: &F, found: &mut BTreeSet<ObjectId>)
     where F: Fn(ObjectId, &Object) -> bool {
@@ -47,6 +47,9 @@ pub(super) fn append(source: &Source<'_>, merged: &mut lopdf::Document, chosen: 
             Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) => (),
         }
     }
+
+    const INHERITED: [&[u8]; 4] = [RESOURCES, MEDIA_BOX, CROP_BOX, ROTATE];
+
     #[stacksafe::stacksafe]
     fn inherited<'document>(
         structure: &'document lopdf::Document,
@@ -66,6 +69,7 @@ pub(super) fn append(source: &Source<'_>, merged: &mut lopdf::Document, chosen: 
             },
         }
     }
+
     let structure = source.structure;
     let resources = |page: ObjectId| {
         let sheet = structure.get_dictionary(page)?;
@@ -75,6 +79,7 @@ pub(super) fn append(source: &Source<'_>, merged: &mut lopdf::Document, chosen: 
     };
     let selected = chosen.iter().map(|&(_, page)| page).unique().map(|page| resources(page).map(|held| (page, held))).collect::<Result<BTreeMap<_, _>, _>>()?;
     let admits = |id: ObjectId, object: &Object| source.sheets.get(&id).map_or_else(|| !matches!(object, Object::Dictionary(node) if node.has_type(PAGES)), |page| selected.contains_key(page));
+
     let primary = merged.objects.is_empty();
     let root = structure.trailer.get(ROOT)?.as_reference()?;
     let catalog = structure.get_dictionary(root)?;
@@ -91,6 +96,7 @@ pub(super) fn append(source: &Source<'_>, merged: &mut lopdf::Document, chosen: 
         ROOT => true,
         _ => primary,
     });
+
     let mut admitted = BTreeSet::from([root]);
     selected.keys().for_each(|&page| walked(structure, &Object::Reference(page), &admits, &mut admitted));
     iter::chain(trailer.clone(), catalog.clone()).map(|(_, value)| value).chain(selected.values().flatten().flatten().copied()).for_each(|value| walked(structure, value, &admits, &mut admitted));
@@ -112,6 +118,7 @@ pub(super) fn append(source: &Source<'_>, merged: &mut lopdf::Document, chosen: 
         (destination, placed)
     }));
     merged.set_object(moved[&root], catalog.map(relocate).collect::<Dictionary>());
+
     let mut seen = HashSet::new();
     let mut originals = Vec::new();
     let pages = chosen

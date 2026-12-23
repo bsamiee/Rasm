@@ -52,15 +52,11 @@ enum Scheme {
     Http,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fetch {
     pub limit: NonZero<usize> = NonZero::new(8).unwrap(),
     pub lock: Option<Sri> = None,
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 impl Fetch {
     #[cfg(feature = "fetch")]
@@ -79,6 +75,7 @@ impl Fetch {
                 })
                 .transpose()?
                 .unwrap_or_else(|| url.clone());
+
             let unreachable = |source| IfcError::Request { url: url.clone(), source };
             match location.scheme().parse() {
                 Ok(Scheme::File) if let Ok(path) = location.to_file_path() =>
@@ -110,6 +107,7 @@ impl Fetch {
             let bytes = load(&url).await?;
             blocking::unblock(move || Layer::read(bytes.as_ref(), Some(&url)).map(|layer| (index, url, layer, bytes))).await
         };
+
         let verified = |metadata: &str, bytes: &[u8]| {
             let tokens = metadata.split_whitespace().filter_map(|expression| {
                 let (name, hash) = expression.split_once('?').map_or(expression, |(hash, _)| hash).split_once('-')?;
@@ -121,6 +119,7 @@ impl Fetch {
                 tokens.filter(|&(sri, _)| sri == strongest).cartesian_product(&encoded).any(|((_, hash), encoded)| encoded == hash)
             })
         };
+
         let (head, head_bytes) = match main_layer {
             Some(layer) => (layer, None),
             None => retrieved(0, main.clone()).await.map(|(.., layer, bytes)| (layer, Some(bytes)))?,
@@ -148,6 +147,7 @@ impl Fetch {
             future::ready(())
         })
         .await;
+
         let lock = self.lock;
         blocking::unblock(move || {
             let graph = imports.iter().flat_map(|(importer, targets)| targets.iter().rev().map(move |&(target, _)| (*importer, target))).collect::<DiGraphMap<usize, ()>>();

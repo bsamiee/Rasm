@@ -8,11 +8,12 @@ use rustc_lint::{Lint, LintId};
 use crate::duplication::equivalence::Bodies;
 use crate::renderings::Renderings;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 pub(crate) struct Shared<'tcx> {
     pub(crate) skippable: &'tcx UnordSet<LintId>,
     pub(crate) msrv: Option<RustcVersion>,
+
     pub(crate) format_args: FormatArgsStorage,
     pub(crate) renderings: Renderings,
     pub(crate) bodies: Rc<Bodies<'tcx>>,
@@ -23,6 +24,8 @@ impl Shared<'_> {
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+// --- [RULE_PASSES]
 
 macro_rules! lint {
     (= $value:expr) => { $value };
@@ -42,7 +45,7 @@ macro_rules! lint {
         lint!(@ '_ [] |$tcx, $shared| { $($($prelude)+)? } { $($state)+ });
     };
     ($pass:ty; $($visibility:vis $lint:ident: $description:literal),+ $(,)?) => {
-        $(::rustc_lint::declare_lint! { $visibility $lint, Warn, $description })+
+        $(::rustc_lint::declare_lint! { $visibility $lint, Warn, $description, })+
         ::rustc_lint::impl_lint_pass!($pass => [$($lint),+]);
         pub(crate) static LINTS: ::std::sync::LazyLock<::rustc_lint::LintVec> = ::std::sync::LazyLock::new(<$pass>::lint_vec);
     };
@@ -52,6 +55,8 @@ macro_rules! lint {
         impl Pass { pub(crate) const fn new(_: ::rustc_middle::ty::TyCtxt<'_>, _: &$crate::passes::Shared<'_>) -> Self { Self } }
     };
 }
+
+// --- [COMBINED_PASS]
 
 macro_rules! callbacks {
     ($rules:tt, [$(fn $name:ident($($arg:ident: $ty:ty),*);)*]) => {

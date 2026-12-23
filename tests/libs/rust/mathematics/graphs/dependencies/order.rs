@@ -22,35 +22,7 @@ where G: IntoNodeIdentifiers<NodeId = NodeIndex> + IntoNeighbors + Visitable {
     graph.node_identifiers().flat_map(|start| Dfs::new(graph, start).iter(graph).filter(move |&next| next != start).map(move |next| (start, next))).collect()
 }
 
-#[rstest]
-#[case::empty(0, &[], vec![], vec![])]
-#[case::singleton(1, &[], vec![vec![0]], vec![vec![0]])]
-#[case::disconnected(3, &[], vec![vec![0, 1, 2]], vec![vec![0, 1, 2]])]
-#[case::diamond(4, &[(0, 1), (0, 2), (1, 3), (2, 3)], vec![vec![0], vec![1, 2], vec![3]], vec![vec![3], vec![1, 2], vec![0]])]
-fn layers_group_activities_by_longest_predecessor_chain(
-    #[case] count: usize,
-    #[case] edges: &[(usize, usize)],
-    #[case] expected_out: Vec<Vec<usize>>,
-    #[case] expected_in: Vec<Vec<usize>>,
-) -> Result<(), Failure> {
-    let graph = from_parts(iter::repeat_n((), count), edges.iter().map(|&(source, target)| (source, target, ())));
-    let network = evaluation(graph)?;
-    let unpack = |found: Vec<nonempty_collections::NEVec<NodeIndex>>| found.into_iter().map(|layer| layer.into_iter().map(NodeIndex::index).sorted_unstable().collect::<Vec<_>>()).collect::<Vec<_>>();
-    assert_eq!(unpack(layers(&network, Direction::Outgoing)), expected_out, "outgoing layers");
-    assert_eq!(unpack(layers(&network, Direction::Incoming)), expected_in, "incoming layers");
-    Ok(())
-}
-
-#[test]
-fn layers_handle_deleted_node_holes_in_stable_graph() -> Result<(), Failure> {
-    let mut graph = StableDiGraph::<(), ()>::new();
-    let [first, dropped, second, last] = [(); 4].map(|()| graph.add_node(()));
-    graph.extend_with_edges([(first, second), (second, last)]);
-    graph.remove_node(dropped);
-    let network = evaluation(graph)?;
-    assert_eq!(layers(&network, Direction::Outgoing), vec![nev![first], nev![second], nev![last]], "hole-indexed graph layers cleanly");
-    Ok(())
-}
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[property_test]
 fn topological_orders_every_edge_and_breaks_ties_by_key(
@@ -79,6 +51,36 @@ fn topological_orders_every_edge_and_breaks_ties_by_key(
         proptest::prop_assert!(remaining.is_empty(), "every vertex occurs in the ordering");
         Ok(())
     })?;
+}
+
+#[rstest]
+#[case::empty(0, &[], vec![], vec![])]
+#[case::singleton(1, &[], vec![vec![0]], vec![vec![0]])]
+#[case::disconnected(3, &[], vec![vec![0, 1, 2]], vec![vec![0, 1, 2]])]
+#[case::diamond(4, &[(0, 1), (0, 2), (1, 3), (2, 3)], vec![vec![0], vec![1, 2], vec![3]], vec![vec![3], vec![1, 2], vec![0]])]
+fn layers_group_activities_by_longest_predecessor_chain(
+    #[case] count: usize,
+    #[case] edges: &[(usize, usize)],
+    #[case] expected_out: Vec<Vec<usize>>,
+    #[case] expected_in: Vec<Vec<usize>>,
+) -> Result<(), Failure> {
+    let graph = from_parts(iter::repeat_n((), count), edges.iter().map(|&(source, target)| (source, target, ())));
+    let network = evaluation(graph)?;
+    let unpack = |found: Vec<nonempty_collections::NEVec<NodeIndex>>| found.into_iter().map(|layer| layer.into_iter().map(NodeIndex::index).sorted_unstable().collect::<Vec<_>>()).collect::<Vec<_>>();
+    assert_eq!(unpack(layers(&network, Direction::Outgoing)), expected_out, "outgoing layers");
+    assert_eq!(unpack(layers(&network, Direction::Incoming)), expected_in, "incoming layers");
+    Ok(())
+}
+
+#[test]
+fn layers_handle_deleted_node_holes_in_stable_graph() -> Result<(), Failure> {
+    let mut graph = StableDiGraph::<(), ()>::new();
+    let [first, dropped, second, last] = [(); 4].map(|()| graph.add_node(()));
+    graph.extend_with_edges([(first, second), (second, last)]);
+    graph.remove_node(dropped);
+    let network = evaluation(graph)?;
+    assert_eq!(layers(&network, Direction::Outgoing), vec![nev![first], nev![second], nev![last]], "hole-indexed graph layers cleanly");
+    Ok(())
 }
 
 #[property_test]

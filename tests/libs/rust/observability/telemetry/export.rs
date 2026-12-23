@@ -25,23 +25,10 @@ use tracing_subscriber::layer::SubscriberExt as _;
 use crate::errors::Failure;
 use crate::logs::{Capture, bodies};
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[derive(Clone, Debug, Default)]
 struct Blocked(Arc<OnceLock<()>>);
-
-impl SpanProcessor for Blocked {
-    fn on_start(&self, _: &mut Span, _: &opentelemetry::Context) {}
-
-    fn on_end(&self, _: SpanData) {}
-
-    fn force_flush(&self) -> OTelSdkResult { Ok(()) }
-
-    fn shutdown_with_timeout(&self, _: Duration) -> OTelSdkResult {
-        self.0.wait();
-        Ok(())
-    }
-}
 
 impl LogProcessor for Blocked {
     fn emit(&self, _: &mut SdkLogRecord, _: &InstrumentationScope) {}
@@ -69,7 +56,30 @@ impl MetricReader for Blocked {
     fn temporality(&self, _: InstrumentKind) -> Temporality { Temporality::Cumulative }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+impl SpanProcessor for Blocked {
+    fn on_start(&self, _: &mut Span, _: &opentelemetry::Context) {}
+
+    fn on_end(&self, _: SpanData) {}
+
+    fn force_flush(&self) -> OTelSdkResult { Ok(()) }
+
+    fn shutdown_with_timeout(&self, _: Duration) -> OTelSdkResult {
+        self.0.wait();
+        Ok(())
+    }
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+#[rstest]
+#[case::enabled(true, 41)]
+#[case::disabled(false, 42)]
+fn resource_keeps_program_attributes_and_detects_process_without_arguments(#[case] exporting: bool, #[case] id: i64) {
+    let exported = enum_map! { Signal::Traces => exporting, _ => false };
+    let resource = export::resource(exported, [KeyValue::new("fixture.id", id)]).build();
+    let process = exporting.then(|| i64::from(std::process::id()).into());
+    assert_eq!(["fixture.id", "process.pid", "process.command_args"].map(|key| resource.get(&Key::new(key))), [Some(id.into()), process, None]);
+}
 
 #[test]
 fn exporters_suppress_sdk_and_transport_noise_but_preserve_http_tracing_and_fatal_events() -> Result<(), Failure> {
@@ -78,6 +88,7 @@ fn exporters_suppress_sdk_and_transport_noise_but_preserve_http_tracing_and_fata
     let resource = Resource::builder_empty().with_attribute(KeyValue::new("service.name", "fixture")).build();
     let processor = BatchSpanProcessor::builder(spans.clone()).build();
     let providers = Providers::new(&resource, Some(processor), None::<InMemoryMetricExporter>, Some(logs.clone()));
+
     subscriber::with_default(tracing_subscriber::registry().with(providers.layer()), || {
         let span = tracing::info_span!(target: "fixture", "received");
         let _guard = span.enter();
@@ -88,6 +99,7 @@ fn exporters_suppress_sdk_and_transport_noise_but_preserve_http_tracing_and_fata
         tracing::event!(name: PANIC, target: "fixture", tracing::Level::ERROR, "panicked");
         tracing::error!(target: "fixture", "ordinary error");
     });
+
     providers.tracer.force_flush()?;
     providers.logger.as_ref().ok_or(Location::caller())?.force_flush()?;
     let records = logs.get_emitted_logs()?;
@@ -120,16 +132,6 @@ fn diagnostics_deduplicate_sdk_per_callsite_not_per_message_or_non_sdk_events() 
     Ok(())
 }
 
-#[rstest]
-#[case::enabled(true, 41)]
-#[case::disabled(false, 42)]
-fn resource_keeps_program_attributes_and_detects_process_without_arguments(#[case] exporting: bool, #[case] id: i64) {
-    let exported = enum_map! { Signal::Traces => exporting, _ => false };
-    let resource = export::resource(exported, [KeyValue::new("fixture.id", id)]).build();
-    let process = exporting.then(|| i64::from(std::process::id()).into());
-    assert_eq!(["fixture.id", "process.pid", "process.command_args"].map(|key| resource.get(&Key::new(key))), [Some(id.into()), process, None]);
-}
-
 #[test]
 fn blocking_shutdown_uses_one_real_deadline_even_when_tokio_time_is_frozen() -> Result<(), Failure> {
     let runtime = Builder::new_current_thread().enable_time().start_paused(true).build()?;
@@ -140,6 +142,7 @@ fn blocking_shutdown_uses_one_real_deadline_even_when_tokio_time_is_frozen() -> 
         logger: Some(SdkLoggerProvider::builder().with_log_processor(blocked.clone()).build()),
         exported: enum_map! { _ => true },
     };
+
     let (limit, started) = (Duration::from_millis(100), Instant::now());
     let outcome = {
         let _clock = runtime.enter();
@@ -147,6 +150,7 @@ fn blocking_shutdown_uses_one_real_deadline_even_when_tokio_time_is_frozen() -> 
     };
     let elapsed = started.elapsed();
     assert_eq!(blocked.0.set(()), Ok(()));
+
     let failures = outcome.err().ok_or(Location::caller())?;
     let expected = HashSet::from([Signal::Traces, Signal::Metrics, Signal::Logs]);
     assert_eq!(failures.len().get(), expected.len());

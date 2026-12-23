@@ -21,7 +21,7 @@ use typed_floats::as_const;
 use crate::affine::{self, DESIGN, INVERSE_GRAM};
 use crate::{Failure, assert_matrix_close, observations};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 struct Curved;
 
@@ -41,7 +41,9 @@ impl Model for MixedCurvature {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [RESIDUAL_COVARIANCE]
 
 #[rstest]
 #[case::reduced(Estimator::ReducedChiSquare, DMatrix::from_diagonal(&DVector::from_column_slice(&[0.24, 0.12])), 1.2, 3.0)]
@@ -76,6 +78,8 @@ fn newey_west_matches_bartlett_kernel_sandwich() -> Result<(), Failure> {
     Ok(())
 }
 
+// --- [OBSERVED_INFORMATION]
+
 #[test]
 fn observed_information_contains_residual_curvature_term() -> Result<(), Failure> {
     let obs = observations(&[1.0, 2.0, 3.0, 4.0], &[-6.0, 21.0, 30.0, 48.0], None)?;
@@ -99,22 +103,17 @@ fn indefinite_observed_information_does_not_report_negative_variance() -> Result
     Ok(())
 }
 
-#[property_test]
-fn weighted_covariance_is_psd_and_prediction_interval_contains_confidence(#[strategy = proptest::collection::vec((-20_i32..21, 1_u32..6), 5..10)] readings: Vec<(i32, u32)>) {
-    let (polynomial, estimate) = fit(&affine::weighted_observations(readings)?, DMatrix::from_row_slice(1, 2, &[0, 1]), Options { .. }, SearchControl::default()).map_err(Failure::from)?;
-    let reading = &estimate.uncertainty(Estimator::ReducedChiSquare).map_err(Failure::from)?[0];
-    let covariance = &reading.covariance;
-    assert_matrix_close(covariance, &covariance.transpose(), 1.0e-10);
-    prop_assert!(covariance.clone().symmetric_eigen().eigenvalues.iter().all(|&entry| entry >= -1.0e-10), "covariance must be positive semidefinite: {covariance:?}");
-    let prediction = predict(&polynomial, reading, &DMatrix::from_row_slice(1, 3, &[-2.0, 0.0, 3.0]), None).map_err(Failure::from)?;
-    let level = const { OpenUnitInterval::try_new(0.95).ok().unwrap() };
-    let confidence = prediction.bands(level, Band::Confidence)?;
-    let predicted = prediction.bands(level, Band::Prediction)?;
-    prop_assert_eq!((confidence.len(), predicted.len()), (3, 3));
-    prop_assert!(
-        iter::zip(&confidence, &predicted).all(|(confidence_span, prediction_span)| prediction_span.start <= confidence_span.start && confidence_span.last <= prediction_span.last),
-        "confidence {confidence:?} must be contained in prediction {predicted:?}"
-    );
+// --- [PREDICTION_BANDS]
+
+#[test]
+fn finite_freedom_confidence_band_uses_student_quantile() -> Result<(), Failure> {
+    let prediction = Prediction::new(DVector::from_element(1, 5.0), DVector::from_element(1, 4.0), DVector::from_element(1, 5.0), 1.0)?;
+    let level = const { OpenUnitInterval::try_new(0.5).ok().unwrap() };
+    let confidence = prediction.bands(level, Band::Confidence)?[0];
+    let predicted = prediction.bands(level, Band::Prediction)?[0];
+    assert_abs_diff_eq!([confidence.start, confidence.last], [3.0, 7.0], epsilon = 1.0e-12);
+    assert_abs_diff_eq!([predicted.start, predicted.last], [2.0, 8.0], epsilon = 1.0e-12);
+    Ok(())
 }
 
 #[test]
@@ -131,13 +130,20 @@ fn known_noise_prediction_band_uses_normal_quantile_and_weights() -> Result<(), 
     Ok(())
 }
 
-#[test]
-fn finite_freedom_confidence_band_uses_student_quantile() -> Result<(), Failure> {
-    let prediction = Prediction::new(DVector::from_element(1, 5.0), DVector::from_element(1, 4.0), DVector::from_element(1, 5.0), 1.0)?;
-    let level = const { OpenUnitInterval::try_new(0.5).ok().unwrap() };
-    let confidence = prediction.bands(level, Band::Confidence)?[0];
-    let predicted = prediction.bands(level, Band::Prediction)?[0];
-    assert_abs_diff_eq!([confidence.start, confidence.last], [3.0, 7.0], epsilon = 1.0e-12);
-    assert_abs_diff_eq!([predicted.start, predicted.last], [2.0, 8.0], epsilon = 1.0e-12);
-    Ok(())
+#[property_test]
+fn weighted_covariance_is_psd_and_prediction_interval_contains_confidence(#[strategy = proptest::collection::vec((-20_i32..21, 1_u32..6), 5..10)] readings: Vec<(i32, u32)>) {
+    let (polynomial, estimate) = fit(&affine::weighted_observations(readings)?, DMatrix::from_row_slice(1, 2, &[0, 1]), Options { .. }, SearchControl::default()).map_err(Failure::from)?;
+    let reading = &estimate.uncertainty(Estimator::ReducedChiSquare).map_err(Failure::from)?[0];
+    let covariance = &reading.covariance;
+    assert_matrix_close(covariance, &covariance.transpose(), 1.0e-10);
+    prop_assert!(covariance.clone().symmetric_eigen().eigenvalues.iter().all(|&entry| entry >= -1.0e-10), "covariance must be positive semidefinite: {covariance:?}");
+    let prediction = predict(&polynomial, reading, &DMatrix::from_row_slice(1, 3, &[-2.0, 0.0, 3.0]), None).map_err(Failure::from)?;
+    let level = const { OpenUnitInterval::try_new(0.95).ok().unwrap() };
+    let confidence = prediction.bands(level, Band::Confidence)?;
+    let predicted = prediction.bands(level, Band::Prediction)?;
+    prop_assert_eq!((confidence.len(), predicted.len()), (3, 3));
+    prop_assert!(
+        iter::zip(&confidence, &predicted).all(|(confidence_span, prediction_span)| prediction_span.start <= confidence_span.start && confidence_span.last <= prediction_span.last),
+        "confidence {confidence:?} must be contained in prediction {predicted:?}"
+    );
 }

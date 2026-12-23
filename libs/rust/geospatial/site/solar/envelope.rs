@@ -13,7 +13,7 @@ use uom::si::length::meter;
 use super::{Input, finite, refused};
 use crate::SiteError;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Envelope {
@@ -37,6 +37,7 @@ where D: Dimension {
         .chain(suns.iter().positions(|sun| !finite(sun.as_slice())).map(Input::Direction))
         .chain(cap.filter(|cap| !cap.is_finite()).map(|_| Input::Cap)),
     )?;
+
     let directions = suns.iter().filter(|sun| sun.z > 0.0).filter_map(|sun| Unit::try_new_and_get(sun.xy() * sign, 0.0).map(|(heading, run)| (*heading, -sign * sun.z / run))).collect_vec();
     let flat = |point: &Point3<f64>| Vector::new(point.x, point.y, 0.0);
     let tree = Bvh::from_iter(
@@ -49,6 +50,7 @@ where D: Dimension {
             })
             .enumerate(),
     );
+
     let lift = cap.map(|cap| cap.get::<meter>());
     Ok(Zip::from(cells).par_map_collect(|cell| {
         directions

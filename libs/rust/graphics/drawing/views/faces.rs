@@ -24,7 +24,7 @@ use super::{Frame, Prepared, Scene, ViewError};
 use crate::Visibility;
 use crate::regions::Region;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Face {
@@ -71,9 +71,11 @@ where
         let owner = |side: DirectedEdgeHandle<'_, Node, Cell<bool>, CdtEdge<()>, Option<Sample>>| side.face().data().map(|Sample { key, .. }| key);
         owner(edge) != owner(edge.rev())
     }
+
     fn after(edge: DirectedEdgeHandle<'_, Node, Cell<bool>, CdtEdge<()>, Option<Sample>>) -> Option<DirectedEdgeHandle<'_, Node, Cell<bool>, CdtEdge<()>, Option<Sample>>> {
         iter::successors(Some(edge.next()), |turn| Some(turn.rev().next())).find(|&turn| bounding(turn)).filter(|next| !next.data().replace(true))
     }
+
     let reach = tolerance.get();
     let corners = frame.corners();
     let pitch = reach * FRAC_1_SQRT_2;
@@ -90,6 +92,7 @@ where
         .for_each(|[from, to]| {
             triangulation.add_constraint_and_split(from, to, |grid| Node { grid, point: Point::new(grid.x, grid.y) });
         });
+
     let intervals = |length| Ok((PositiveFinite::new(length)?, PositiveFinite::new(length + reach)?));
     let casts = triangulation
         .inner_faces()
@@ -129,6 +132,7 @@ where
     };
     let exact = cast(None)?;
     let tolerant = cast(Some(tolerance))?;
+
     let samples = |index: usize| {
         let [exact, tolerant] = [&exact, &tolerant].map(|outcomes| outcomes.as_ref().map(|outcomes| &outcomes[index]));
         let nearest = iter::chain(exact, tolerant).map(|&(nearest, _)| nearest).reduce(f64::min)?;
@@ -139,6 +143,7 @@ where
         owner(hit).zip(Unit::try_new(hit.normal, 0.0)).map(|(key, normal)| Sample { key, point: hit.point, normal })
     };
     casts.into_iter().enumerate().for_each(|(index, (cell, _))| *triangulation.face_data_mut(cell) = samples(index));
+
     triangulation
         .directed_edges()
         .filter(|&seed| bounding(seed))

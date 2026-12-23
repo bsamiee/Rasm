@@ -9,10 +9,12 @@ use uom::si::solid_angle::steradian;
 
 use super::direction;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 const TREGENZA: [NonZero<usize>; 7] =
     [NonZero::new(30).unwrap(), NonZero::new(30).unwrap(), NonZero::new(24).unwrap(), NonZero::new(24).unwrap(), NonZero::new(18).unwrap(), NonZero::new(12).unwrap(), NonZero::new(6).unwrap()];
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Patch {

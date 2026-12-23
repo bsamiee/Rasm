@@ -21,11 +21,17 @@ use crate::{Failure, observations};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn spline_through(sites: &[f64], values: &[f64], method: Method) -> Result<Spline, Failure> { Ok(Spline::curve(&observations(sites, values, None)?, method, None, SearchControl::default())?) }
-
 fn read(spline: &Spline, reading: Reading, at: &[f64], extrapolation: Extrapolation) -> Result<DVector<f64>, Failure> {
     Ok(spline.evaluate(DMatrixView::from_slice(at, 1, at.len()), &[reading], extrapolation)?)
 }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn spline_through(sites: &[f64], values: &[f64], method: Method) -> Result<Spline, Failure> { Ok(Spline::curve(&observations(sites, values, None)?, method, None, SearchControl::default())?) }
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [CURVES]
 
 #[rstest]
 #[case::weighted_hermite_interpolant(Method::Monotone, [0.0, 1.0, 5.0], [71.0 / 168.0, 223.0 / 84.0], 9.0 / 7.0)]
@@ -41,25 +47,6 @@ fn spline_through_three_points_matches_its_hand_worked_midpoints_and_knot_slope(
     assert_eq!(found.len(), 2, "one reading per site");
     assert_abs_diff_eq!(found.as_slice(), middles.as_slice(), epsilon = 1.0e-12);
     assert_abs_diff_eq!(read(&spline, Reading::Derivative(NonZero::<u8>::MIN), &[1.0], Extrapolation::Refuse)?[0], slope, epsilon = 1.0e-12);
-    Ok(())
-}
-
-#[test]
-fn two_dimensional_grid_spline_reproduces_bilinear_surface_derivatives_and_integral() -> Result<(), Failure> {
-    let x_sites = aview1(&[0.0, 1.0, 2.0, 3.0]);
-    let y_sites = aview1(&[0.0, 1.0, 2.0]);
-    let bilinear = |x: f64, y: f64| (2.0 - y).mul_add(x, 3.0_f64.mul_add(y, 1.0));
-    let values = Array2::from_shape_fn((x_sites.len(), y_sites.len()), |(row, col)| bilinear(x_sites[row], y_sites[col]));
-    let interpolate = |sites| GridAxis { sites, method: Method::Smoothing(Some(NormalizedF64::ONE)), .. };
-    let axes = nev![interpolate(x_sites), interpolate(y_sites)];
-    let surface = Spline::grid(axes.as_nonempty_slice(), values.view(), SearchControl::default())?;
-    let probe = DMatrixView::from_slice(&[1.5, 1.25], 2, 1);
-    let value = surface.evaluate(probe, &[Reading::Value, Reading::Value], Extrapolation::Refuse)?[0];
-    assert_abs_diff_eq!(value, bilinear(1.5, 1.25), epsilon = 1.0e-11);
-    let dx = surface.evaluate(probe, &[Reading::Derivative(NonZero::<u8>::MIN), Reading::Value], Extrapolation::Refuse)?[0];
-    assert_abs_diff_eq!(dx, 2.0 - 1.25, epsilon = 1.0e-11);
-    let area = surface.evaluate(probe, &[Reading::Integral(RangeInclusive { start: 0.0, last: 2.0 }); 2], Extrapolation::Refuse)?[0];
-    assert_abs_diff_eq!(area, 20.0, epsilon = 1.0e-11);
     Ok(())
 }
 
@@ -92,42 +79,6 @@ fn gcv_auto_smoothing_periodic_extrapolation_and_derivative_crossings_work() -> 
     let inflection = cubic.crossings(0.0, 2)?;
     assert_eq!(inflection.len(), 3, "natural cubic spline has zero second derivative at both ends and inflection at 0");
     assert_abs_diff_eq!(inflection.as_slice(), [-2.0, 0.0, 2.0].as_slice(), epsilon = 1.0e-10);
-    Ok(())
-}
-
-#[rstest]
-#[case::clamp_holds_boundary(Extrapolation::Clamp, 4.0, 0.0)]
-#[case::linear_extends_by_boundary_slope(Extrapolation::Linear, 12.0, 4.0)]
-#[case::cubic_evaluates_end_polynomial(Extrapolation::Cubic, 10.0, 0.0)]
-fn extrapolation_modes_follow_contract_outside_span(#[case] mode: Extrapolation, #[case] expected_val: f64, #[case] expected_slope: f64) -> Result<(), Failure> {
-    let spline = spline_through(&[0.0, 1.0, 2.0], &[0.0, 1.0, 4.0], Method::Monotone)?;
-    assert_abs_diff_eq!(read(&spline, Reading::Value, &[4.0], mode)?[0], expected_val, epsilon = 1.0e-12);
-    assert_abs_diff_eq!(read(&spline, Reading::Derivative(NonZero::<u8>::MIN), &[4.0], mode)?[0], expected_slope, epsilon = 1.0e-12);
-    Ok(())
-}
-
-#[test]
-fn spline_refuses_unordered_sites_bad_period_invalid_weights_and_outside_sites() -> Result<(), Failure> {
-    let unordered = observations(&[0.0, 2.0, 1.0], &[0.0, 1.0, 2.0], None)?;
-    assert_matches!(
-        Spline::curve(&unordered, Method::Monotone, None, SearchControl::default()),
-        Err(errors) if errors.iter().any(|err| matches!(err, AnalysisError::Site { placement: Placement::Unordered, .. })),
-        "unordered sites refused",
-    );
-    let ordered = observations(&[0.0, 1.0, 3.0], &[0.0, 1.0, 0.0], None)?;
-    assert_matches!(
-        Spline::curve(&ordered, Method::Monotone, Some(3.0), SearchControl::default()),
-        Err(errors) if errors.iter().any(|err| matches!(err, AnalysisError::Period { .. })),
-        "span reaching period refused",
-    );
-    let bad_weights = observations(&[0.0, 1.0], &[0.0, 1.0], Some(&[1.0, -1.0]));
-    assert_matches!(bad_weights, Err(Failure::Many(errors)) if errors.iter().any(|err| matches!(err, AnalysisError::Weight { point: 1, .. })), "negative weight refused");
-    let spline = Spline::curve(&ordered, Method::Monotone, None, SearchControl::default())?;
-    assert_matches!(
-        spline.evaluate(DMatrixView::from_slice(&[4.0], 1, 1), &[Reading::Value], Extrapolation::Refuse),
-        Err(errors) if errors.iter().any(|err| matches!(err, AnalysisError::Outside { dimension: 0, at: 4.0 })),
-        "Extrapolation::Refuse rejects out-of-span evaluation",
-    );
     Ok(())
 }
 
@@ -171,5 +122,62 @@ fn monotone_spline_prevents_overshoot_on_oscillating_peaks() -> Result<(), Failu
     let probes: Vec<f64> = (0..=80).map(|idx| f64::from(idx) * 0.05).collect();
     let traced = read(&spline, Reading::Value, &probes, Extrapolation::Refuse)?;
     assert!(traced.iter().all(|&val| (-1.0e-12..=1.0 + 1.0e-12).contains(&val)), "Fritsch-Carlson stays bounded in [0, 1]");
+    Ok(())
+}
+
+#[rstest]
+#[case::clamp_holds_boundary(Extrapolation::Clamp, 4.0, 0.0)]
+#[case::linear_extends_by_boundary_slope(Extrapolation::Linear, 12.0, 4.0)]
+#[case::cubic_evaluates_end_polynomial(Extrapolation::Cubic, 10.0, 0.0)]
+fn extrapolation_modes_follow_contract_outside_span(#[case] mode: Extrapolation, #[case] expected_val: f64, #[case] expected_slope: f64) -> Result<(), Failure> {
+    let spline = spline_through(&[0.0, 1.0, 2.0], &[0.0, 1.0, 4.0], Method::Monotone)?;
+    assert_abs_diff_eq!(read(&spline, Reading::Value, &[4.0], mode)?[0], expected_val, epsilon = 1.0e-12);
+    assert_abs_diff_eq!(read(&spline, Reading::Derivative(NonZero::<u8>::MIN), &[4.0], mode)?[0], expected_slope, epsilon = 1.0e-12);
+    Ok(())
+}
+
+#[test]
+fn spline_refuses_unordered_sites_bad_period_invalid_weights_and_outside_sites() -> Result<(), Failure> {
+    let unordered = observations(&[0.0, 2.0, 1.0], &[0.0, 1.0, 2.0], None)?;
+    assert_matches!(
+        Spline::curve(&unordered, Method::Monotone, None, SearchControl::default()),
+        Err(errors) if errors.iter().any(|err| matches!(err, AnalysisError::Site { placement: Placement::Unordered, .. })),
+        "unordered sites refused",
+    );
+    let ordered = observations(&[0.0, 1.0, 3.0], &[0.0, 1.0, 0.0], None)?;
+    assert_matches!(
+        Spline::curve(&ordered, Method::Monotone, Some(3.0), SearchControl::default()),
+        Err(errors) if errors.iter().any(|err| matches!(err, AnalysisError::Period { .. })),
+        "span reaching period refused",
+    );
+    let bad_weights = observations(&[0.0, 1.0], &[0.0, 1.0], Some(&[1.0, -1.0]));
+    assert_matches!(bad_weights, Err(Failure::Many(errors)) if errors.iter().any(|err| matches!(err, AnalysisError::Weight { point: 1, .. })), "negative weight refused");
+    let spline = Spline::curve(&ordered, Method::Monotone, None, SearchControl::default())?;
+    assert_matches!(
+        spline.evaluate(DMatrixView::from_slice(&[4.0], 1, 1), &[Reading::Value], Extrapolation::Refuse),
+        Err(errors) if errors.iter().any(|err| matches!(err, AnalysisError::Outside { dimension: 0, at: 4.0 })),
+        "Extrapolation::Refuse rejects out-of-span evaluation",
+    );
+    Ok(())
+}
+
+// --- [GRID_SURFACES]
+
+#[test]
+fn two_dimensional_grid_spline_reproduces_bilinear_surface_derivatives_and_integral() -> Result<(), Failure> {
+    let x_sites = aview1(&[0.0, 1.0, 2.0, 3.0]);
+    let y_sites = aview1(&[0.0, 1.0, 2.0]);
+    let bilinear = |x: f64, y: f64| (2.0 - y).mul_add(x, 3.0_f64.mul_add(y, 1.0));
+    let values = Array2::from_shape_fn((x_sites.len(), y_sites.len()), |(row, col)| bilinear(x_sites[row], y_sites[col]));
+    let interpolate = |sites| GridAxis { sites, method: Method::Smoothing(Some(NormalizedF64::ONE)), .. };
+    let axes = nev![interpolate(x_sites), interpolate(y_sites)];
+    let surface = Spline::grid(axes.as_nonempty_slice(), values.view(), SearchControl::default())?;
+    let probe = DMatrixView::from_slice(&[1.5, 1.25], 2, 1);
+    let value = surface.evaluate(probe, &[Reading::Value, Reading::Value], Extrapolation::Refuse)?[0];
+    assert_abs_diff_eq!(value, bilinear(1.5, 1.25), epsilon = 1.0e-11);
+    let dx = surface.evaluate(probe, &[Reading::Derivative(NonZero::<u8>::MIN), Reading::Value], Extrapolation::Refuse)?[0];
+    assert_abs_diff_eq!(dx, 2.0 - 1.25, epsilon = 1.0e-11);
+    let area = surface.evaluate(probe, &[Reading::Integral(RangeInclusive { start: 0.0, last: 2.0 }); 2], Extrapolation::Refuse)?[0];
+    assert_abs_diff_eq!(area, 20.0, epsilon = 1.0e-11);
     Ok(())
 }

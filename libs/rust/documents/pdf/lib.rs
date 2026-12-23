@@ -1,6 +1,6 @@
 #![feature(array_try_map, const_result_trait_fn, const_trait_impl, default_field_values, deref_patterns, error_reporter, float_conversions, integer_casts, mut_restriction, once_cell_try)]
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
 
 pub mod authoring;
 pub mod conformance;

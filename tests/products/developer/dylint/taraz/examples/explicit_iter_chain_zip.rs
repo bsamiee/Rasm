@@ -7,7 +7,7 @@ use std::hash::{BuildHasher, DefaultHasher};
 
 use itertools::Itertools as _;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 struct Ring {
@@ -79,6 +79,8 @@ impl Drop for ObservedHasher<'_> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [VECTOR_ALLOCATION]
+
 fn owned(left: Vec<u32>, right: Vec<u32>) -> Vec<u32> { left.into_iter().chain(right).collect() } //~ chained_vec_allocation
 
 fn collected(left: Vec<u32>, suffix: u32) -> [Vec<u32>; 4] {
@@ -98,6 +100,8 @@ fn reused(mut left: Vec<u32>, right: [u32; 1]) -> Vec<u32> {
 fn other_collections(input: Vec<u32>) -> (Vec<()>, Vec<u64>, Vec<u32>) {
     (iter::chain(vec![()], [()]).collect(), iter::chain(input.clone(), [2]).map(u64::from).collect(), iter::chain(input, iter::repeat_n(2, 1)).collect())
 }
+
+// --- [ITERATOR_SOURCES]
 
 //~v undestructured_closure_parameter
 fn borrowed(values: &[u32], weights: &[u32]) -> u32 { values.iter().zip(weights).map(|(value, weight)| value.strict_mul(*weight)).sum() }
@@ -131,6 +135,8 @@ fn partial(values: &Partial, other: &[u32]) -> usize { values.iter().zip(other).
 
 fn dereferenced(values: &Dereferenced, other: &[u32]) -> usize { values.iter().zip(other).count() }
 
+// --- [CONVERSION_ORDER]
+
 fn ordered_conversion(events: &RefCell<Vec<u8>>) -> Vec<u8> {
     Observed { events }
         .into_iter()
@@ -153,7 +159,7 @@ fn native_conversion(events: &RefCell<Vec<u8>>) -> usize {
         .count()
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let (map, turned) = (BTreeMap::from([(1, 2)]), Ring { values: vec![1, 2], offset: 1 });

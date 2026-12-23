@@ -1,7 +1,7 @@
 use core::hint::black_box;
 use core::num::NonZero;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Limits {
     retries: NonZero<u32>,
@@ -20,6 +20,8 @@ impl core::ops::Deref for Dereferenced {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [UNSIGNED]
+
 fn empty(count: NonZero<u32>) -> bool { count.get() == 0 } //~ absurd_nonzero_comparison always `false`
 
 fn positive(count: NonZero<u64>) -> bool { count.get() > 0 } //~ absurd_nonzero_comparison always `true`
@@ -32,11 +34,15 @@ fn most(count: NonZero<u8>) -> bool { count.get() <= 0 } //~ absurd_nonzero_comp
 
 fn called(count: NonZero<u16>) -> bool { NonZero::get(count) == 0 } //~ absurd_nonzero_comparison always `false`
 
+// --- [SIGNED]
+
 fn signed(delta: NonZero<i32>) -> bool { delta.get() > 0 }
 
 fn signed_below(delta: NonZero<i32>) -> bool { delta.get() < 1 }
 
 fn signed_zero(delta: NonZero<i32>) -> bool { delta.get() != 0 } //~ absurd_nonzero_comparison always `true`
+
+// --- [OPERAND_FORMS]
 
 fn several(count: NonZero<u32>) -> bool { count.get() > 1 }
 
@@ -62,11 +68,13 @@ fn expanded(count: NonZero<u32>) -> bool { empty_count!(count) }
 
 fn other_bound(count: NonZero<u32>) -> bool { count.get() != 1 }
 
+// --- [OBSERVABLE_PROJECTIONS]
+
 fn indexed(values: &[NonZero<u32>], index: impl Fn() -> usize) -> bool { values[index()].get() != 0 } //~ absurd_nonzero_comparison retain operand evaluation and replace comparison with `true`
 
 fn projected(value: &Dereferenced) -> bool { value.retries.get() > 0 } //~ absurd_nonzero_comparison retain operand evaluation and replace comparison with `true`
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let one = NonZero::<u32>::MIN;

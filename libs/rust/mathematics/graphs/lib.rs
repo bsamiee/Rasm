@@ -2,7 +2,7 @@
 #![cfg_attr(any(feature = "networks", feature = "layout"), feature(cmp_minmax, default_field_values))]
 #![cfg_attr(feature = "networks", feature(f128, float_conversions, impl_trait_in_assoc_type, trait_alias))]
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
 
 pub mod dependencies;
 #[cfg(feature = "layout")]

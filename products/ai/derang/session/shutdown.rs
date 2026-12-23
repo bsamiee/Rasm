@@ -19,6 +19,8 @@ use crate::errors::DerangError;
 #[cfg(unix)]
 use crate::errors::Fault;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Ending {
@@ -48,21 +50,13 @@ pub(super) struct Released {
 }
 
 impl Released {
-    pub(super) async fn outcome(&self, refresh: bool) -> DetachOutcome {
-        match OptionFuture::from(self.observed.filter(|_| refresh).map(ProcessObservation::refresh)).await {
-            Some(Ok(None)) => DetachOutcome::Ended,
-            Some(Err(error)) => DetachOutcome::Unread(Arc::new(error)),
-            Some(Ok(Some(held))) if matches!(self.outcome, DetachOutcome::Live(_)) => DetachOutcome::Live(held.liveness),
-            Some(Ok(Some(_))) | None => self.outcome.clone(),
-        }
-    }
-
     pub(super) async fn end(session: &Core, ending: Ending) -> Self {
         async fn attempt<T, E>(step: &'static str, work: Option<impl Future<Output = Result<T, E>>>) -> Option<T>
         where E: Error {
             let ended = time::timeout(GRACE, work?).await.inspect_err(|_elapsed| tracing::debug!(step, "teardown step timed out")).ok()?;
             ended.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), step, "teardown step failed")).ok()
         }
+
         let ends = match ending {
             Ending::Terminate => true,
             Ending::Detach => matches!(session.start.target, Target::Launch(_)),
@@ -75,6 +69,7 @@ impl Released {
         });
         let live = !phase.ended();
         let pid = session.attached.map(|held| held.pid).or_else(|| debuggees.get(session.first_program()).and_then(|debuggee| debuggee.pid));
+
         let released = stream::iter(debuggees.iter().enumerate().rev().filter(|(_, debuggee)| !debuggee.ended && !debuggee.connection.is_closed()));
         released
             .for_each(async |(index, debuggee)| {
@@ -92,9 +87,11 @@ impl Released {
                 connection.close(None);
             })
             .await;
+
         session.quit.cancel();
         session.spawned.close();
         session.spawned.wait().await;
+
         let ended = ends || matches!(phase, Phase::Exited);
         let wait = async |target_pid| match session.attached {
             Some(original) if original.refresh().await?.is_none() => Ok(()),
@@ -106,6 +103,7 @@ impl Released {
             Phase::Failed(_) => session.start.language.profile().refused,
             Phase::Starting | Phase::Running | Phase::Stopped(_) | Phase::Exited | Phase::Detached => None,
         };
+
         let (outcome, observed) = match (pid, exited, ended) {
             (None, _, true) | (Some(_), Some(()), _) => (DetachOutcome::Ended, None),
             (None, _, false) => (DetachOutcome::Unwatched, None),
@@ -124,7 +122,18 @@ impl Released {
         };
         Self { outcome, observed }
     }
+
+    pub(super) async fn outcome(&self, refresh: bool) -> DetachOutcome {
+        match OptionFuture::from(self.observed.filter(|_| refresh).map(ProcessObservation::refresh)).await {
+            Some(Ok(None)) => DetachOutcome::Ended,
+            Some(Err(error)) => DetachOutcome::Unread(Arc::new(error)),
+            Some(Ok(Some(held))) if matches!(self.outcome, DetachOutcome::Live(_)) => DetachOutcome::Live(held.liveness),
+            Some(Ok(Some(_))) | None => self.outcome.clone(),
+        }
+    }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 async fn observe_released(original: Option<ProcessObservation>, pid: u32, resume: bool) -> Result<Option<(ProcessObservation, Option<Arc<DerangError>>)>, DerangError> {
     let observed = match original {

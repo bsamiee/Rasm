@@ -6,7 +6,7 @@ use core::iter;
 use serde::de::value;
 use serde::{Deserialize, Deserializer};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Deserialize)]
 struct Port {
@@ -45,6 +45,13 @@ impl<'de> Deserialize<'de> for Wrapped {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+fn unit<'de, D>(deserializer: D) -> Result<(), D::Error>
+where D: Deserializer<'de> {
+    <()>::deserialize(deserializer)
+}
+
+// --- [JSON_VALUES]
+
 fn decoded(text: &str) -> Result<Port, serde_json::Error> { Port::deserialize(&mut serde_json::Deserializer::from_str(text)) } //~ decode_without_path
 //~| trailing_json
 
@@ -62,6 +69,8 @@ fn passed(values: Vec<serde_json::Value>) -> Result<Vec<Port>, serde_json::Error
 fn document(text: &str) -> Result<serde_json::Value, serde_json::Error> { serde_json::from_str::<serde_json::Value>(text) }
 
 fn documents(texts: &[&str]) -> Result<Vec<serde_json::Value>, serde_json::Error> { texts.iter().copied().map(serde_json::from_str::<serde_json::Value>).collect() }
+
+// --- [INPUT_COMPLETION]
 
 fn tracked(text: &str) -> Result<Wrapped, serde_path_to_error::Error<serde_json::Error>> { serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_str(text)) } //~ trailing_json
 
@@ -99,12 +108,16 @@ fn complete(bytes: &[u8]) -> Result<Port, serde_json::Error> {
     Port::deserialize(serde_path_to_error::Deserializer::new(&mut input, &mut track)).and_then(|port| input.end().map(|()| port))
 }
 
+// --- [STREAMS]
+
 fn sequence(bytes: &[u8]) -> Result<Vec<Port>, serde_json::Error> { serde_json::Deserializer::from_slice(bytes).into_iter().collect() }
 
 fn successive(bytes: &[u8], count: usize) -> Result<Vec<Port>, serde_path_to_error::Error<serde_json::Error>> {
     let mut input = serde_json::Deserializer::from_slice(bytes);
     iter::repeat_n((), count).map(|()| serde_path_to_error::deserialize(&mut input)).collect()
 }
+
+// --- [VALUE_DESERIALIZERS]
 
 fn keyword(text: &str) -> Result<Keyword, value::Error> { Keyword::deserialize(value::StrDeserializer::new(text)) }
 
@@ -123,14 +136,9 @@ fn indexed(number: u16) -> Result<Vec<Reply>, value::Error> { Vec::deserialize(v
 
 fn missing() -> Result<Option<Port>, value::Error> { Option::deserialize(value::UnitDeserializer::new()) }
 
-fn unit<'de, D>(deserializer: D) -> Result<(), D::Error>
-where D: Deserializer<'de> {
-    <()>::deserialize(deserializer)
-}
-
 fn custom_unit(text: &str) -> Result<Delegated, value::Error> { Delegated::deserialize(value::StrDeserializer::new(text)) } //~ decode_without_path
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let read = |port: Port| port.number;

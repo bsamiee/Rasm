@@ -14,7 +14,7 @@ use rustworkx_core::connectivity::johnson_simple_cycles;
 
 use super::{DependencyError, acyclic};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub struct Block<E> {
@@ -30,6 +30,12 @@ pub struct Torn<N, E> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+pub fn simple<N, E>(graph: &StableDiGraph<N, E>) -> impl Iterator<Item = Vec<NodeIndex>> {
+    let loops = graph.node_indices().filter(|&node| graph.contains_edge(node, node)).collect::<Vec<_>>();
+    let mut cycles = johnson_simple_cycles(graph, None);
+    loops.into_iter().rev().map(|node| vec![node]).chain(iter::from_fn(move || cycles.next(graph)).filter(|cycle| cycle.len() > 1))
+}
+
 #[must_use]
 pub fn condensed<N, E>(graph: &StableDiGraph<N, E>) -> Acyclic<StableDiGraph<NEVec<NodeIndex>, EdgeIndex>> {
     let blocks = kosaraju_scc(graph).into_iter().filter_map(NEVec::try_from_vec).collect::<Vec<_>>();
@@ -39,12 +45,6 @@ pub fn condensed<N, E>(graph: &StableDiGraph<N, E>) -> Acyclic<StableDiGraph<NEV
         (source != target).then_some(Element::Edge { source, target, weight: edge.id() })
     });
     acyclic(StableDiGraph::from_elements(blocks.into_iter().map(|weight| Element::Node { weight }).chain(links)))
-}
-
-pub fn simple<N, E>(graph: &StableDiGraph<N, E>) -> impl Iterator<Item = Vec<NodeIndex>> {
-    let loops = graph.node_indices().filter(|&node| graph.contains_edge(node, node)).collect::<Vec<_>>();
-    let mut cycles = johnson_simple_cycles(graph, None);
-    loops.into_iter().rev().map(|node| vec![node]).chain(iter::from_fn(move || cycles.next(graph)).filter(|cycle| cycle.len() > 1))
 }
 
 #[must_use]
@@ -57,6 +57,7 @@ where K: Ord {
         .filter(|&node| graph.neighbors(node).any(|target| node != target && components[&node] == components[&target]))
         .map(|node| (node, Build::add_node(&mut kept, ())))
         .collect::<HashMap<_, _>>();
+
     let cut = graph
         .edge_references()
         .filter(|edge| components[&edge.source()] == components[&edge.target()])
@@ -69,6 +70,7 @@ where K: Ord {
                 .map(|(AcyclicEdgeError::Cycle(_) | AcyclicEdgeError::SelfLoop | AcyclicEdgeError::InvalidEdge)| (edge.id(), source, target)),
         })
         .collect::<Vec<_>>();
+
     let mut torn = cut.into_iter().filter_map(|(edge, source, target)| graph.remove_edge(edge).map(|weight| (components[&source], (source, target, weight)))).into_group_map();
     let evaluation = acyclic(graph);
     let blocks = evaluation
@@ -80,6 +82,10 @@ where K: Ord {
         .filter_map(|(component, members)| Some(Block { members: NEVec::try_from_vec(members)?, torn: torn.remove(&component).unwrap_or_default() }))
         .collect();
     Torn { evaluation, blocks }
+}
+
+fn components<N, E>(graph: &StableDiGraph<N, E>) -> HashMap<NodeIndex, usize> {
+    kosaraju_scc(graph).into_iter().rev().enumerate().flat_map(|(component, members)| members.into_iter().map(move |node| (node, component))).collect()
 }
 
 pub(super) fn cycle<N, E>(graph: &StableDiGraph<N, E>) -> Option<DependencyError> {
@@ -107,10 +113,6 @@ pub(super) fn refused<N, E>(evaluation: &Acyclic<StableDiGraph<N, E>>, edges: NE
             })
             .collect(),
     }
-}
-
-fn components<N, E>(graph: &StableDiGraph<N, E>) -> HashMap<NodeIndex, usize> {
-    kosaraju_scc(graph).into_iter().rev().enumerate().flat_map(|(component, members)| members.into_iter().map(move |node| (node, component))).collect()
 }
 
 fn path<N, E>(graph: &StableDiGraph<N, E>, members: impl Fn(NodeIndex) -> bool, start: NodeIndex, goal: NodeIndex) -> Either<Vec<NodeIndex>, (NodeIndex, NodeIndex)> {

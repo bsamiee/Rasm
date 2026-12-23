@@ -33,6 +33,7 @@ lint!(|tcx, shared| Pass<'tcx> {
     bodies: Rc<Bodies<'tcx>> = shared.bodies.clone(),
     formatter: Gate = Gate::item(tcx, shared.msrv, path(tcx, PathNS::Value, "core::fmt::from_fn")),
     generator: Gate = Gate::language(tcx, shared.msrv, sym::gen_blocks),
+
     implemented: Vec<(LocalDefId, LocalDefId)> = Vec::new(),
     mentions: FxIndexMap<LocalDefId, Option<HirId>> = FxIndexMap::default(),
 };
@@ -108,6 +109,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                     _ => false,
                 }
         };
+
         let implementations = self.bodies.implementations(tcx);
         let candidates = self
             .mentions
@@ -152,6 +154,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                                     && self.bodies.equal(cx, left, right, |_, _, _, _| false, |left_type, right_type| left_type == right_type).is_some()
                             })
             });
+
         candidates.for_each(|(structure, site, owned, anonymous)| {
             let (name, traits) = (tcx.item_name(structure), owned.iter().map(|&(implemented, _)| implemented).unique().map(|implemented| tcx.item_name(implemented)).format("`, `"));
             let (lint, help) = match anonymous {

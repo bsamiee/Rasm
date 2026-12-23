@@ -18,7 +18,35 @@ use rstest::rstest;
 use crate::errors::Failure;
 use crate::fixtures::{TOLERANCE, base_options, filled_layer, simple_page};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+#[rstest]
+#[case::first(0)]
+#[case::middle(1)]
+fn empty_layer_does_not_shift_content_associations(#[case] insertion: usize) -> Result<(), Failure> {
+    let mut layers = vec![filled_layer("Walls".into(), [(Rect::new(10.0, 12.0, 50.0, 39.0), [0.2, 0.5, 0.2])])?, filled_layer("Doors".into(), [(Rect::new(70.0, 60.0, 92.0, 87.0), [0.8, 0.1, 0.5])])?];
+    layers.insert(insertion, Layer { name: Arc::from("Empty"), elements: Vec::new(), .. });
+    let pdf = author(nev![simple_page(Size::new(100.0, 100.0), layers)?], base_options()?)?;
+
+    let found = groups(&pdf)?.into_iter().map(|(_, group)| group.name).collect::<BTreeSet<_>>();
+    assert_eq!(found, ["Walls", "Doors", "Empty"].into_iter().map(Arc::<str>::from).collect::<BTreeSet<_>>());
+
+    let extracted = paths(&pdf, [0], None, TOLERANCE)?;
+    let page = extracted.first().ok_or(Location::caller())?;
+    let actual = page
+        .layers
+        .iter()
+        .flat_map(|layer| {
+            layer.elements.iter().filter_map(|element| match element {
+                Element::Fill { region, .. } => Some((layer.name.as_ref(), region.bounding_box())),
+                Element::Stroke { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
+            })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(actual, vec![("Walls", Rect::new(10.0, 12.0, 50.0, 39.0)), ("Doors", Rect::new(70.0, 60.0, 92.0, 87.0))]);
+    assert_eq!(page.elements, vec![]);
+    Ok(())
+}
 
 #[rstest]
 #[case::shown(Visibility::Visible, Visibility::Visible)]
@@ -34,6 +62,7 @@ fn layer_visibility_writes_default_configuration_and_usage(#[case] print: Visibi
     let ids = properties.get_deref(b"OCGs", &parsed)?.as_array()?;
     assert_eq!(ids.len(), 1);
     let id = ids[0].as_reference()?;
+
     let config = properties.get_deref(b"D", &parsed)?.as_dict()?;
     let (on, off) = match view {
         Visibility::Visible => (ids.as_slice(), &[][..]),
@@ -42,6 +71,7 @@ fn layer_visibility_writes_default_configuration_and_usage(#[case] print: Visibi
     assert_eq!(config.get_deref(b"ON", &parsed)?.as_array()?.as_slice(), on);
     assert_eq!(config.get_deref(b"OFF", &parsed)?.as_array()?.as_slice(), off);
     assert_eq!(config.has(b"AS"), print != view);
+
     let usage = parsed.get_dictionary(id)?.get_deref(b"Usage", &parsed)?.as_dict()?;
     let expected = |visibility| match visibility {
         Visibility::Visible => b"ON".as_slice(),
@@ -50,6 +80,15 @@ fn layer_visibility_writes_default_configuration_and_usage(#[case] print: Visibi
     assert_eq!(usage.get_deref(b"Print", &parsed)?.as_dict()?.get(b"PrintState")?.as_name()?, expected(print));
     assert_eq!(usage.get_deref(b"View", &parsed)?.as_dict()?.get(b"ViewState")?.as_name()?, expected(view));
     assert_eq!(groups(&pdf)?, vec![(id, Group { name: Arc::from("Walls"), print, view })]);
+    Ok(())
+}
+
+#[test]
+fn pdfa2b_forbids_disagreeing_print_and_view_usage() -> Result<(), Failure> {
+    let layer = Layer { print: Visibility::Hidden, view: Visibility::Visible, ..filled_layer("Split".into(), [(Rect::new(5.0, 5.0, 20.0, 20.0), [0.0; 3])])? };
+    let page = simple_page(Size::new(100.0, 100.0), vec![layer])?;
+    let options = rasm_pdf::authoring::Options { standards: Standards { archival: Some(Archival::A2_B), .. }, ..base_options()?.clone() };
+    assert_matches!(author(nev![page], &options), Err(PdfError::Named { name, refusal: Refusal::Usage }) if name.as_ref() == "Split");
     Ok(())
 }
 
@@ -66,40 +105,5 @@ fn updating_one_layer_preserves_other_group_and_refuses_unknown_id() -> Result<(
     assert_eq!(groups(&changed)?, vec![(*walls_id, updated), (*guides_id, Group { name: Arc::from("Guides"), print: Visibility::Hidden, view: Visibility::Visible })]);
 
     assert_matches!(set(&doc, "rasm-test", [((9999, 0), Group { name: Arc::from("Ghost"), print: Visibility::Visible, view: Visibility::Visible })]), Err(PdfError::Group((9999, 0))));
-    Ok(())
-}
-
-#[test]
-fn pdfa2b_forbids_disagreeing_print_and_view_usage() -> Result<(), Failure> {
-    let layer = Layer { print: Visibility::Hidden, view: Visibility::Visible, ..filled_layer("Split".into(), [(Rect::new(5.0, 5.0, 20.0, 20.0), [0.0; 3])])? };
-    let page = simple_page(Size::new(100.0, 100.0), vec![layer])?;
-    let options = rasm_pdf::authoring::Options { standards: Standards { archival: Some(Archival::A2_B), .. }, ..base_options()?.clone() };
-    assert_matches!(author(nev![page], &options), Err(PdfError::Named { name, refusal: Refusal::Usage }) if name.as_ref() == "Split");
-    Ok(())
-}
-
-#[rstest]
-#[case::first(0)]
-#[case::middle(1)]
-fn empty_layer_does_not_shift_content_associations(#[case] insertion: usize) -> Result<(), Failure> {
-    let mut layers = vec![filled_layer("Walls".into(), [(Rect::new(10.0, 12.0, 50.0, 39.0), [0.2, 0.5, 0.2])])?, filled_layer("Doors".into(), [(Rect::new(70.0, 60.0, 92.0, 87.0), [0.8, 0.1, 0.5])])?];
-    layers.insert(insertion, Layer { name: Arc::from("Empty"), elements: Vec::new(), .. });
-    let pdf = author(nev![simple_page(Size::new(100.0, 100.0), layers)?], base_options()?)?;
-    let found = groups(&pdf)?.into_iter().map(|(_, group)| group.name).collect::<BTreeSet<_>>();
-    assert_eq!(found, ["Walls", "Doors", "Empty"].into_iter().map(Arc::<str>::from).collect::<BTreeSet<_>>());
-    let extracted = paths(&pdf, [0], None, TOLERANCE)?;
-    let page = extracted.first().ok_or(Location::caller())?;
-    let actual = page
-        .layers
-        .iter()
-        .flat_map(|layer| {
-            layer.elements.iter().filter_map(|element| match element {
-                Element::Fill { region, .. } => Some((layer.name.as_ref(), region.bounding_box())),
-                Element::Stroke { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
-            })
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(actual, vec![("Walls", Rect::new(10.0, 12.0, 50.0, 39.0)), ("Doors", Rect::new(70.0, 60.0, 92.0, 87.0))]);
-    assert_eq!(page.elements, vec![]);
     Ok(())
 }

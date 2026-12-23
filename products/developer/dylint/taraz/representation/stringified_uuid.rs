@@ -40,6 +40,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 _ => None,
             }
         };
+
         let built = constructed(typeck, expr)
             .filter(|_| checked)
             .into_iter()
@@ -54,6 +55,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             )
             | None => None,
         };
+
         built.chain(assigned).filter_map(|(field, value)| Some((field, rendered(value)?))).for_each(|(field, (span, origin))| {
             emit(cx, STRINGIFIED_UUID, expr.hir_id, span, format!("field `{field}` holds a `Uuid` rendered to text"), |diag| {
                 self.renderings.record(cx, origin);

@@ -20,7 +20,9 @@ use rstest::rstest;
 
 use crate::{AUTHORING, Failure, PROJECTION, TOLERANCE, assert_refused, layout_for_block, mm_doc, mm_unit, rect_region, stroke_line, visible_layer};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [ROUNDTRIPS]
 
 #[test]
 fn layouts_drawing_and_pages_roundtrip_sheet_viewports_and_sheet_set_fields() -> Result<(), Failure> {
@@ -39,9 +41,11 @@ fn layouts_drawing_and_pages_roundtrip_sheet_viewports_and_sheet_set_fields() ->
         fields: fields.into_iter().map(|(name, value)| (Arc::from(name), Arc::from(value))).collect(),
         ..
     };
+
     let input = vec![(Arc::from("Sheet1"), page)];
     let mut doc = author_pages(input.clone(), &AUTHORING)?;
     let database = SheetSetDatabase::from_bytes(&sheet_set(&doc, "Project Set", "plan.dwg", &input).to_bytes())?;
+
     let out = project_pages(&mut doc, &PROJECTION, Some((&database, "plan.dwg")))?;
     let [(name, got)] = out.as_array().ok_or(Location::caller())?;
     let [viewport] = got.viewports.as_array().ok_or(Location::caller())?;
@@ -102,48 +106,7 @@ fn multiple_viewports_roundtrip_independent_placements_clips_and_frozen_layers(#
         })?;
 }
 
-#[test]
-fn viewport_xrecords_override_only_the_target_viewport() -> Result<(), Failure> {
-    let mut doc = mm_doc();
-    doc.header.paper_space_linetype_scaling = false;
-    let layer = doc.allocate_handle();
-    doc.layers.add_or_replace(Layer { handle: layer, color: Color::from_rgb(1, 2, 3), line_weight: LineWeight::from_value(25), ..Layer::new("Walls") });
-    let dash = doc.allocate_handle();
-    doc.line_types.add_or_replace(LineType { handle: dash, elements: vec![LineTypeElement::dash(2.0), LineTypeElement::space(3.0)], pattern_length: 5.0, ..LineType::new("Dash") });
-    let mut line = Line::from_coords(1.0, 2.0, 0.0, 11.0, 17.0, 0.0);
-    line.common.layer = "Walls".to_owned();
-    line.common.color = Color::ByLayer;
-    line.common.transparency = Transparency::ByLayer;
-    line.common.line_weight = LineWeight::ByLayer;
-    line.common.linetype = "ByLayer".to_owned();
-    doc.add_entity(EntityType::Line(line))?;
-    let port = |id, x| Viewport { id, ..Viewport::with_size(Vector3::new(x, 50.0, 0.0), 40.0, 40.0) };
-    let target = doc.add_entity_to_layout(EntityType::Viewport(Box::new(port(2, 50.0))), "Layout1")?;
-    doc.add_entity_to_layout(EntityType::Viewport(Box::new(port(3, 120.0))), "Layout1")?;
-    [
-        (KnownXRecordKind::LayerViewportColorOverride, XRecordValue::Int32(0x0014_283C)),
-        (KnownXRecordKind::LayerViewportLineweightOverride, XRecordValue::Int32(70)),
-        (KnownXRecordKind::LayerViewportAlphaOverride, XRecordValue::Int32(0x0200_0080)),
-        (KnownXRecordKind::LayerViewportLinetypeOverride, XRecordValue::Handle(dash)),
-    ]
-    .into_iter()
-    .for_each(|(kind, value)| assert!(doc.set_layer_viewport_override(layer, kind, target, value)));
-    let out = project_pages(&mut doc, &PROJECTION, None)?;
-    let [(_, page)] = out.as_array().ok_or(Location::caller())?;
-    let [first, second] = page.viewports.as_array().ok_or(Location::caller())?;
-    let (pen, linetype, original_pen, original_linetype) = match [first, second].map(|viewport| viewport.layers[0].elements.as_slice()) {
-        [[Element::Stroke { pen, linetype, .. }], [Element::Stroke { pen: original_pen, linetype: original_linetype, .. }]] => Ok((pen, linetype, original_pen, original_linetype)),
-        _ => Err(Location::caller()),
-    }?;
-    assert_eq!(pen.color, rasm_drawing::Color::Srgb(color::OpaqueColor::from_rgb8(20, 40, 60)));
-    assert_abs_diff_eq!(pen.width.get(), 0.7, epsilon = 1.0e-6);
-    assert_abs_diff_eq!(pen.opacity.get(), 128.0 / 255.0, epsilon = 1.0e-6);
-    assert_eq!(linetype.as_ref().ok_or(Location::caller())?.dashes.iter().copied().collect::<Vec<_>>(), vec![2.0, 3.0]);
-    assert_eq!(original_pen.color, rasm_drawing::Color::Srgb(color::OpaqueColor::from_rgb8(1, 2, 3)));
-    assert_abs_diff_eq!(original_pen.width.get(), 0.25, epsilon = 1.0e-6);
-    assert_eq!(original_linetype, &None);
-    Ok(())
-}
+// --- [PAPER_SPACE]
 
 #[rstest]
 #[case::rot_0(0, 200.0, 100.0, Point::new(20.0, 70.0))]
@@ -189,6 +152,51 @@ fn layouts_refuse_pixel_paper_units() -> Result<(), Failure> {
     let layout = layout_for_block(&mut pixel_doc, paper).ok_or(Location::caller())?;
     layout.plot_paper_units = PlotPaperUnits::Pixels.to_code();
     assert_refused(project_pages(&mut pixel_doc, &PROJECTION, None), Refusal::Units);
+    Ok(())
+}
+
+// --- [VIEWPORTS]
+
+#[test]
+fn viewport_xrecords_override_only_the_target_viewport() -> Result<(), Failure> {
+    let mut doc = mm_doc();
+    doc.header.paper_space_linetype_scaling = false;
+    let layer = doc.allocate_handle();
+    doc.layers.add_or_replace(Layer { handle: layer, color: Color::from_rgb(1, 2, 3), line_weight: LineWeight::from_value(25), ..Layer::new("Walls") });
+    let dash = doc.allocate_handle();
+    doc.line_types.add_or_replace(LineType { handle: dash, elements: vec![LineTypeElement::dash(2.0), LineTypeElement::space(3.0)], pattern_length: 5.0, ..LineType::new("Dash") });
+    let mut line = Line::from_coords(1.0, 2.0, 0.0, 11.0, 17.0, 0.0);
+    line.common.layer = "Walls".to_owned();
+    line.common.color = Color::ByLayer;
+    line.common.transparency = Transparency::ByLayer;
+    line.common.line_weight = LineWeight::ByLayer;
+    line.common.linetype = "ByLayer".to_owned();
+    doc.add_entity(EntityType::Line(line))?;
+    let port = |id, x| Viewport { id, ..Viewport::with_size(Vector3::new(x, 50.0, 0.0), 40.0, 40.0) };
+    let target = doc.add_entity_to_layout(EntityType::Viewport(Box::new(port(2, 50.0))), "Layout1")?;
+    doc.add_entity_to_layout(EntityType::Viewport(Box::new(port(3, 120.0))), "Layout1")?;
+    [
+        (KnownXRecordKind::LayerViewportColorOverride, XRecordValue::Int32(0x0014_283C)),
+        (KnownXRecordKind::LayerViewportLineweightOverride, XRecordValue::Int32(70)),
+        (KnownXRecordKind::LayerViewportAlphaOverride, XRecordValue::Int32(0x0200_0080)),
+        (KnownXRecordKind::LayerViewportLinetypeOverride, XRecordValue::Handle(dash)),
+    ]
+    .into_iter()
+    .for_each(|(kind, value)| assert!(doc.set_layer_viewport_override(layer, kind, target, value)));
+    let out = project_pages(&mut doc, &PROJECTION, None)?;
+    let [(_, page)] = out.as_array().ok_or(Location::caller())?;
+    let [first, second] = page.viewports.as_array().ok_or(Location::caller())?;
+    let (pen, linetype, original_pen, original_linetype) = match [first, second].map(|viewport| viewport.layers[0].elements.as_slice()) {
+        [[Element::Stroke { pen, linetype, .. }], [Element::Stroke { pen: original_pen, linetype: original_linetype, .. }]] => Ok((pen, linetype, original_pen, original_linetype)),
+        _ => Err(Location::caller()),
+    }?;
+    assert_eq!(pen.color, rasm_drawing::Color::Srgb(color::OpaqueColor::from_rgb8(20, 40, 60)));
+    assert_abs_diff_eq!(pen.width.get(), 0.7, epsilon = 1.0e-6);
+    assert_abs_diff_eq!(pen.opacity.get(), 128.0 / 255.0, epsilon = 1.0e-6);
+    assert_eq!(linetype.as_ref().ok_or(Location::caller())?.dashes.iter().copied().collect::<Vec<_>>(), vec![2.0, 3.0]);
+    assert_eq!(original_pen.color, rasm_drawing::Color::Srgb(color::OpaqueColor::from_rgb8(1, 2, 3)));
+    assert_abs_diff_eq!(original_pen.width.get(), 0.25, epsilon = 1.0e-6);
+    assert_eq!(original_linetype, &None);
     Ok(())
 }
 

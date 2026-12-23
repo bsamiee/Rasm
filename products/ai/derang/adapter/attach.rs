@@ -47,43 +47,6 @@ pub(crate) enum Liveness {
     Stopped,
 }
 
-#[derive(Debug, derive_more::Display)]
-pub(crate) enum DebugpyFailure {
-    #[display("its executable unread")]
-    Unread,
-    #[display("{_0} defines and imports no Py_BytesMain, so it embeds Python; call debugpy.listen((\"127.0.0.1\", 5678)) inside it, then attach by address")]
-    Embedded(Utf8PathBuf),
-    #[display(
-        "sudo -n sys.remote_exec failed: {}; restart it as {executable} {debugpy} --listen 127.0.0.1:5678 {}, then attach by address 127.0.0.1:5678",
-        String::from_utf8_lossy(stderr).trim(),
-        arguments.iter().map(|argument| argument.display()).format(" ")
-    )]
-    Remote { stderr: Vec<u8>, executable: Utf8PathBuf, debugpy: Utf8PathBuf, arguments: Vec<OsString> },
-    #[display(
-        "no thread of it ran Python within {} s; read its stacks with sample {pid}{}",
-        limit.as_secs(),
-        fmt::from_fn(|text| match version {
-            (3, 15..) | (4.., _) => write!(text, " or {executable} -m profiling.sampling dump -a {pid}"),
-            (..=2, _) | (3, ..=14) => Ok(()),
-        })
-    )]
-    Blocked { pid: u32, executable: Utf8PathBuf, version: (u8, u8), limit: Duration },
-    #[display("debugpy is already listening, but its address could not be resolved. Attach by the address returned by debugpy.listen")]
-    Unserved,
-}
-
-#[derive(Debug, derive_more::Display)]
-pub(crate) enum InspectorFailure {
-    #[display("SIGUSR1 activation disabled; restart it under --inspect=127.0.0.1:<port> on a free port, then attach by that address")]
-    Disabled,
-    #[display("its executable is not a recognized Node runtime")]
-    Executable,
-    #[display("no answer within {} s of SIGUSR1. Check the process's inspector settings and port, or start it with --inspect=127.0.0.1:0 and attach by the printed address", limit.as_secs())]
-    Unanswered { limit: Duration },
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ProcessObservation {
     pub(crate) pid: u32,
@@ -91,35 +54,12 @@ pub(crate) struct ProcessObservation {
     pub(crate) liveness: Liveness,
 }
 
-#[derive(Debug)]
-pub(crate) struct TargetProcess {
-    pub(crate) observation: ProcessObservation,
-    folder: Option<Utf8PathBuf>,
-    pub(super) executable: Option<Utf8PathBuf>,
-    arguments: Vec<OsString>,
-    temporary: Utf8PathBuf,
-    node_options: Option<String>,
-    suspended: bool,
-    disabled: Option<&'static str>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum InjectionAnswer {
-    Listening(IpAddr, u16),
-    Listened,
-    Refused(String),
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
-enum InspectorTarget {
-    Node,
-    #[serde(other)]
-    Other,
-}
-
 impl ProcessObservation {
+    pub(crate) async fn observe(pid: u32) -> Result<Option<Self>, DerangError> {
+        let system = processes(vec![Pid::from_u32(pid)], ProcessRefreshKind::nothing()).await?;
+        Ok(system.process(Pid::from_u32(pid)).and_then(Self::of))
+    }
+
     fn of(process: &Process) -> Option<Self> {
         let liveness = match process.status() {
             ProcessStatus::Stop | ProcessStatus::Tracing | ProcessStatus::Suspended => Some(Liveness::Stopped),
@@ -137,11 +77,6 @@ impl ProcessObservation {
         liveness.map(|liveness| Self { pid: process.pid().as_u32(), started: process.start_time(), liveness })
     }
 
-    pub(crate) async fn observe(pid: u32) -> Result<Option<Self>, DerangError> {
-        let system = processes(vec![Pid::from_u32(pid)], ProcessRefreshKind::nothing()).await?;
-        Ok(system.process(Pid::from_u32(pid)).and_then(Self::of))
-    }
-
     pub(crate) async fn refresh(self) -> Result<Option<Self>, DerangError> { Ok(Self::observe(self.pid).await?.filter(|current| current.started == self.started)) }
 
     pub(crate) async fn current(self) -> Result<Self, DerangError> { self.refresh().await?.ok_or_else(|| Fault::Gone { pid: self.pid }.into()) }
@@ -156,6 +91,18 @@ impl ProcessObservation {
             current => Ok(current),
         }
     }
+}
+
+#[derive(Debug)]
+pub(crate) struct TargetProcess {
+    pub(crate) observation: ProcessObservation,
+    folder: Option<Utf8PathBuf>,
+    pub(super) executable: Option<Utf8PathBuf>,
+    arguments: Vec<OsString>,
+    temporary: Utf8PathBuf,
+    node_options: Option<String>,
+    suspended: bool,
+    disabled: Option<&'static str>,
 }
 
 impl TargetProcess {
@@ -188,6 +135,8 @@ impl TargetProcess {
         })
     }
 
+    // --- [CORECLR]
+
     pub(super) async fn debugger_pipe(&self) -> Result<Option<&Utf8Path>, DerangError> {
         let pid = self.observation.pid;
         let existing = async {
@@ -204,6 +153,8 @@ impl TargetProcess {
         };
         if self.suspended { Ok(Some(&self.temporary)) } else { existing.await }
     }
+
+    // --- [PYTHON]
 
     async fn debugpy(&self, environment: &Environment, children: bool) -> Result<SocketAddr, DerangError> {
         const INJECTED: Duration = Duration::from_secs(10);
@@ -260,21 +211,7 @@ impl TargetProcess {
         }))
     }
 
-    async fn listeners(&self) -> Result<BTreeSet<SocketAddr>, DerangError> {
-        let local = |tcp: TcpSocketInfo| {
-            let address = match tcp.local_addr {
-                IpAddr::V4(address) if address.is_unspecified() => Ipv4Addr::LOCALHOST.into(),
-                IpAddr::V6(address) if address.is_unspecified() => Ipv6Addr::LOCALHOST.into(),
-                address => address,
-            };
-            (tcp.state == TcpState::Listen && address.is_loopback()).then(|| SocketAddr::new(address, tcp.local_port))
-        };
-        let (owned, foreign): (BTreeSet<_>, BTreeSet<_>) = tcp_sockets().await?.into_iter().filter_map(|(pids, tcp)| Some((local(tcp)?, pids))).partition_map(|(address, pids)| match &pids {
-            deref!([pid]) if *pid == self.observation.pid => Either::Left(address),
-            _ => Either::Right(address),
-        });
-        Ok(&owned - &foreign)
-    }
+    // --- [NODE]
 
     async fn inspector(&self, environment: &Environment) -> Result<(SocketAddr, Option<&'static str>), DerangError> {
         let client = Client::builder().no_proxy().redirect(redirect::Policy::none()).timeout(Duration::from_millis(250)).build().map_err(io::Error::other)?;
@@ -303,6 +240,22 @@ impl TargetProcess {
         }
     }
 
+    async fn listeners(&self) -> Result<BTreeSet<SocketAddr>, DerangError> {
+        let local = |tcp: TcpSocketInfo| {
+            let address = match tcp.local_addr {
+                IpAddr::V4(address) if address.is_unspecified() => Ipv4Addr::LOCALHOST.into(),
+                IpAddr::V6(address) if address.is_unspecified() => Ipv6Addr::LOCALHOST.into(),
+                address => address,
+            };
+            (tcp.state == TcpState::Listen && address.is_loopback()).then(|| SocketAddr::new(address, tcp.local_port))
+        };
+        let (owned, foreign): (BTreeSet<_>, BTreeSet<_>) = tcp_sockets().await?.into_iter().filter_map(|(pids, tcp)| Some((local(tcp)?, pids))).partition_map(|(address, pids)| match &pids {
+            deref!([pid]) if *pid == self.observation.pid => Either::Left(address),
+            _ => Either::Right(address),
+        });
+        Ok(&owned - &foreign)
+    }
+
     async fn inspection(client: &Client, addresses: impl Iterator<Item = SocketAddr>) -> Option<SocketAddr> {
         let discover = async |address: SocketAddr| -> Result<Option<SocketAddr>, reqwest::Error> {
             let targets = client.get(format!("http://{address}/json/list")).send().await?.error_for_status()?.json::<Vec<InspectorTarget>>().await?;
@@ -320,6 +273,61 @@ impl TargetProcess {
         pin!(found).next().await
     }
 }
+
+#[derive(Debug, derive_more::Display)]
+pub(crate) enum DebugpyFailure {
+    #[display("its executable unread")]
+    Unread,
+    #[display("{_0} defines and imports no Py_BytesMain, so it embeds Python; call debugpy.listen((\"127.0.0.1\", 5678)) inside it, then attach by address")]
+    Embedded(Utf8PathBuf),
+    #[display(
+        "sudo -n sys.remote_exec failed: {}; restart it as {executable} {debugpy} --listen 127.0.0.1:5678 {}, then attach by address 127.0.0.1:5678",
+        String::from_utf8_lossy(stderr).trim(),
+        arguments.iter().map(|argument| argument.display()).format(" ")
+    )]
+    Remote { stderr: Vec<u8>, executable: Utf8PathBuf, debugpy: Utf8PathBuf, arguments: Vec<OsString> },
+    #[display(
+        "no thread of it ran Python within {} s; read its stacks with sample {pid}{}",
+        limit.as_secs(),
+        fmt::from_fn(|text| match version {
+            (3, 15..) | (4.., _) => write!(text, " or {executable} -m profiling.sampling dump -a {pid}"),
+            (..=2, _) | (3, ..=14) => Ok(()),
+        })
+    )]
+    Blocked { pid: u32, executable: Utf8PathBuf, version: (u8, u8), limit: Duration },
+    #[display("debugpy is already listening, but its address could not be resolved. Attach by the address returned by debugpy.listen")]
+    Unserved,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum InjectionAnswer {
+    Listening(IpAddr, u16),
+    Listened,
+    Refused(String),
+}
+
+#[derive(Debug, derive_more::Display)]
+pub(crate) enum InspectorFailure {
+    #[display("SIGUSR1 activation disabled; restart it under --inspect=127.0.0.1:<port> on a free port, then attach by that address")]
+    Disabled,
+    #[display("its executable is not a recognized Node runtime")]
+    Executable,
+    #[display("no answer within {} s of SIGUSR1. Check the process's inspector settings and port, or start it with --inspect=127.0.0.1:0 and attach by the printed address", limit.as_secs())]
+    Unanswered { limit: Duration },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum InspectorTarget {
+    Node,
+    #[serde(other)]
+    Other,
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [CONFIGURATION]
 
 impl AttachTarget {
     pub(crate) async fn prepare(
@@ -347,10 +355,12 @@ impl AttachTarget {
             }
             Self::Address(_) | Self::Websocket(_) | Self::Specifier(_) => (None, None),
         };
+
         let mut environment = Environment::of(start.cwd.clone().or(folder), caller).await?;
         let (language, native, running) = (start.language, start.language.profile().native, !start.stop_on_entry);
         let inspected = |address: SocketAddr| json!({ "continueOnAttach": running, "address": address.ip(), "port": address.port() });
         let connected = |address: SocketAddr| json!({ "connect": { "host": address.ip(), "port": address.port() }, "pathMappings": [{ "localRoot": "/", "remoteRoot": "/" }] });
+
         let (address, release, specific) = match (self, process) {
             (Self::Pid(_), Some(process)) if language == Language::Javascript => {
                 let (address, release) = process.inspector(&environment).await?;
@@ -384,11 +394,14 @@ impl AttachTarget {
             (unattached @ (Self::Pid(_) | Self::Address(_) | Self::Websocket(_) | Self::Uxp(_) | Self::Specifier(_) | Self::Wait(_) | Self::Core { .. }), _) =>
                 Err(Fault::Unsupported { language, target: unattached.into() }),
         }?;
+
         let mut prepared = super::configuration::adapter(start, environment, core::iter::empty(), None, binary.as_deref(), address, merge(specific, &[json!({ "request": "attach" })])).await?;
         prepared.adapter.release = release;
         Ok(prepared)
     }
 }
+
+// --- [SYSTEM_QUERIES]
 
 async fn processes(pids: Vec<Pid>, refresh: ProcessRefreshKind) -> Result<System, DerangError> {
     let refreshed = task::spawn_blocking(move || {

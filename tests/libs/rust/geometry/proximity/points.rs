@@ -19,7 +19,9 @@ use typed_floats::tf64::PositiveFinite;
 
 use crate::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [SEARCH]
 
 #[property_test]
 fn kd_tree_nearest_and_every_neighborhood_match_direct_euclidean_distance(
@@ -73,6 +75,23 @@ fn radius_includes_exact_boundary_and_returns_original_indices(#[case] radius: f
     Ok(())
 }
 
+// --- [NORMALS]
+
+#[test]
+fn pca_normal_of_symmetric_spherical_cap_is_radial() -> Result<(), Failure> {
+    let points: Vec<_> = (0..8)
+        .map(|index| {
+            let angle = f64::from(index) * core::f64::consts::FRAC_PI_4;
+            Point3::new(0.96, 0.28 * angle.cos(), 0.28 * angle.sin())
+        })
+        .chain([Point3::new(1.0, 0.0, 0.0)])
+        .collect();
+    let cloud = Cloud::new(&NESlice::try_from_slice(&points).ok_or(Location::caller())?)?;
+    let normal = cloud.normals(&[Point3::new(1.0, 0.0, 0.0)], Neighborhood::Within { radius: as_const!(PositiveFinite, 0.3) }, Some(Point3::new(3.0, 0.0, 0.0)))?[0].ok_or(Location::caller())?;
+    assert_abs_diff_eq!(normal.as_slice(), [1.0, 0.0, 0.0].as_slice(), epsilon = 1.0e-9);
+    Ok(())
+}
+
 #[rstest]
 #[case::above(Point3::new(2.0, 2.0, 10.0), 1.0)]
 #[case::below(Point3::new(2.0, 2.0, -10.0), -1.0)]
@@ -92,21 +111,6 @@ fn pca_normals_recovers_oblique_plane_and_orients_to_viewpoint(#[case] viewpoint
     Ok(())
 }
 
-#[test]
-fn pca_normal_of_symmetric_spherical_cap_is_radial() -> Result<(), Failure> {
-    let points: Vec<_> = (0..8)
-        .map(|index| {
-            let angle = f64::from(index) * core::f64::consts::FRAC_PI_4;
-            Point3::new(0.96, 0.28 * angle.cos(), 0.28 * angle.sin())
-        })
-        .chain([Point3::new(1.0, 0.0, 0.0)])
-        .collect();
-    let cloud = Cloud::new(&NESlice::try_from_slice(&points).ok_or(Location::caller())?)?;
-    let normal = cloud.normals(&[Point3::new(1.0, 0.0, 0.0)], Neighborhood::Within { radius: as_const!(PositiveFinite, 0.3) }, Some(Point3::new(3.0, 0.0, 0.0)))?[0].ok_or(Location::caller())?;
-    assert_abs_diff_eq!(normal.as_slice(), [1.0, 0.0, 0.0].as_slice(), epsilon = 1.0e-9);
-    Ok(())
-}
-
 #[rstest]
 #[case::empty_neighborhood(vec![Point3::origin()], Point3::new(100.0,100.0,100.0), 0.1)]
 #[case::two_points(vec![Point3::origin(), Point3::new(1.0,0.0,0.0)], Point3::origin(), 2.0)]
@@ -117,6 +121,8 @@ fn pca_refuses_neighborhoods_without_two_independent_tangents(#[case] points: Ve
     assert_eq!(cloud.normals(&[query], Neighborhood::Within { radius: PositiveFinite::try_from(radius)? }, None)?, vec![None]);
     Ok(())
 }
+
+// --- [INVALID_INPUTS]
 
 #[test]
 fn cloud_and_query_batches_accumulate_nonfinite_and_overflowing_indices() -> Result<(), Failure> {

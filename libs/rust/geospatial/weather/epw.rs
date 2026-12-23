@@ -44,7 +44,13 @@ use crate::errors::refused;
 use crate::series::{aligned, length, redated, runs};
 use crate::{Ceiling, Hour, HourDefect, Hours, Malformed, Record, Refusal, WeatherError};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const CEILINGS: [(u32, Option<Ceiling>); 3] = [(99_999, None), (88_888, Some(Ceiling::Cirroform)), (77_777, Some(Ceiling::Unlimited))];
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [HEADERS]
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, derive_more::Display)]
 #[display("{}", fmt::from_fn(|formatter| self.serialize(formatter)))]
@@ -81,15 +87,6 @@ pub enum Term {
     Month,
     Day,
 }
-
-pub(crate) trait Column {
-    type Quantity: Copy + PartialEq;
-    const MISSING: f64 = f64::INFINITY;
-    fn quantity(value: f64) -> Self::Quantity;
-    fn value(quantity: Self::Quantity) -> f64;
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, DeserializeFromStr)]
 pub enum Day {
@@ -203,6 +200,8 @@ pub struct Ground {
     pub monthly: [ThermodynamicTemperature; 12],
 }
 
+// --- [OBSERVATIONS]
+
 macro_rules! observations {
     ($($field:ident: $value:ty => $codec:literal $(=> $conversion:ident)?),* $(,)?) => {
         #[serde_as]
@@ -289,13 +288,14 @@ observations! {
     precipitation_period: Option<Time> => "Coded<Accumulation, 1>",
 }
 
-struct Coded<C, const DECIMALS: usize>(PhantomData<C>);
+// --- [COLUMN_CODECS]
 
-pub(crate) struct Stated<C, const DECIMALS: usize>(PhantomData<C>);
-
-struct Ceilings;
-
-struct WeatherCodes;
+pub(crate) trait Column {
+    type Quantity: Copy + PartialEq;
+    const MISSING: f64 = f64::INFINITY;
+    fn quantity(value: f64) -> Self::Quantity;
+    fn value(quantity: Self::Quantity) -> f64;
+}
 
 macro_rules! columns {
     ($($column:ident($quantity:ty, $unit:ty $(, $missing:expr $(, per $scale:expr)?)?);)*) => {$(
@@ -338,6 +338,8 @@ columns! {
     Elapsed(Time, time::hour);
 }
 
+struct Coded<C, const DECIMALS: usize>(PhantomData<C>);
+
 impl<'de, C, const DECIMALS: usize> DeserializeAs<'de, Option<C::Quantity>> for Coded<C, DECIMALS>
 where C: Column
 {
@@ -358,6 +360,8 @@ where C: Column
         }
     }
 }
+
+pub(crate) struct Stated<C, const DECIMALS: usize>(PhantomData<C>);
 
 impl<'de, C, const DECIMALS: usize> DeserializeAs<'de, C::Quantity> for Stated<C, DECIMALS>
 where C: Column
@@ -393,6 +397,8 @@ where C: Column
     }
 }
 
+struct Ceilings;
+
 impl<'de> DeserializeAs<'de, Option<Ceiling>> for Ceilings {
     fn deserialize_as<D>(deserializer: D) -> Result<Option<Ceiling>, D::Error>
     where D: Deserializer<'de> {
@@ -413,6 +419,8 @@ impl SerializeAs<Option<Ceiling>> for Ceilings {
     }
 }
 
+struct WeatherCodes;
+
 impl<'de> DeserializeAs<'de, Option<[u8; 9]>> for WeatherCodes {
     fn deserialize_as<D>(deserializer: D) -> Result<Option<[u8; 9]>, D::Error>
     where D: Deserializer<'de> {
@@ -428,11 +436,9 @@ impl SerializeAs<Option<[u8; 9]>> for WeatherCodes {
     }
 }
 
-// --- [TABLES] --------------------------------------------------------------------------
-
-const CEILINGS: [(u32, Option<Ceiling>); 3] = [(99_999, None), (88_888, Some(Ceiling::Cirroform)), (77_777, Some(Ceiling::Unlimited))];
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [DECODING]
 
 pub fn read<R>(reader: R) -> Result<Epw, WeatherError>
 where R: io::Read {
@@ -497,6 +503,7 @@ where R: io::Read {
             }
         })
         .transpose()?;
+
     let location = header(&headers, Keyword::Location, |record| {
         let (_, station, position, zone, elevation) = record.deserialize::<(IgnoredAny, Station, Position, f64, Elevation)>(None)?;
         Ok((station, position, Offset::try_from(SignedDuration::try_from_secs_f64(Time::new::<time::hour>(zone).get::<time::second>())?)?, elevation))
@@ -528,6 +535,7 @@ where R: io::Read {
         });
         iter::chain(leading_rows, rows).filter_map(observation).collect::<Validated<Vec<Hour>, _>>()
     })?;
+
     let design = header(&headers, Keyword::DesignConditions, |record| Ok(design::decode(&trailing(record, 1))?));
     let periods = header(&headers, Keyword::Periods, |record| {
         Ok(repeated::<(String, Kind, Day, Day)>(record, 2)?.map(|(name, kind, start, last)| Period { name, kind, days: RangeInclusive { start, last } }).collect_vec())
@@ -547,6 +555,7 @@ where R: io::Read {
         .map4(design, periods, ground, |location, design, periods, ground| (location, design, periods, ground))
         .map4(calendar, comments, data.map2(decoded, |data, records| (data, records)), |stated, calendar, comments, series| (stated, calendar, comments, series))
         .ok()?;
+
     let zone = TimeZone::fixed(offset);
     let start = |record: &Hour| offset.to_datetime(record.interval.start);
     let within = |record: &Hour| {
@@ -571,6 +580,18 @@ where R: io::Read {
         .transpose()?;
     Ok(Epw { station, design, periods, ground, daylight_saving, holidays, comments, weekday, years, hours: Hours::try_new(Place { position, elevation, zone }, records)? })
 }
+
+fn named<T>(field: fn(&BrokenDownTime) -> Option<T>, format: &str, term: Term, token: &str) -> Result<T, Malformed> {
+    field(&strtime::parse(format, token.get(..3).unwrap_or(token))?).ok_or_else(|| Malformed::Day { text: token.to_owned(), term })
+}
+
+fn trailing(record: &StringRecord, preceding: usize) -> StringRecord {
+    let mut trailing = record.iter().skip(preceding).collect::<StringRecord>();
+    trailing.set_position(record.position().cloned());
+    trailing
+}
+
+// --- [ENCODING]
 
 pub fn write<W>(epw: &Epw, writer: W) -> Result<(), WeatherError>
 where W: io::Write {
@@ -597,6 +618,7 @@ where W: io::Write {
     .collect::<Validated<Vec<_>, _>>()
     .ok()?;
     refused(years.as_ref().filter(|years| years.len() != series.len()).map(|years| Refusal::Years { stated: years.len(), hours: series.len() }))?;
+
     let dated = |record: &Hour| offset.to_datetime(record.interval.start);
     let source_year = |index, before: civil::DateTime| years.as_ref().and_then(|stated| stated.get(index).copied()).unwrap_or_else(|| before.year());
     let dated_period = years.is_none() && (runs(series).nth(1).is_some() || matches!(series, [first, .., last] if dated(first).year() != dated(last).year()));
@@ -609,6 +631,7 @@ where W: io::Write {
     };
     let located = (place.position.latitude(), place.position.longitude(), Time::new::<time::second>(f64::from(offset.seconds())), *place.elevation);
     let mut output = WriterBuilder::new().has_headers(false).flexible(true).from_writer(writer);
+
     output.serialize((Keyword::Location, station, SerializeAsWrap::<_, (Stated<Direction, 2>, Stated<Direction, 2>, Stated<Elapsed, 1>, Stated<Depth, 1>)>::new(&located)))?;
     output.serialize((Keyword::DesignConditions, design::encode(design.as_ref())))?;
     output.serialize((Keyword::Periods, periods.len(), periods.iter().map(|Period { name, kind, days }| (name, kind, days.start, days.last)).collect_vec()))?;
@@ -620,19 +643,10 @@ where W: io::Write {
     let opening = civil::Date::ZERO.nth_weekday(1, *weekday)?.strftime("%A").to_string();
     let period = (series.first().map(dated).map(date), series.last().map(dated).map(date));
     output.serialize((Keyword::DataPeriods, 1, hour.as_mins() / step.as_mins(), "Data", opening, period))?;
+
     series.iter().enumerate().try_for_each(|(index, record)| {
         let local = dated(record);
         output.serialize(Row::at(record, source_year(index, local), local, step))
     })?;
     output.flush().map_err(|source| WeatherError::Csv(source.into()))
-}
-
-fn named<T>(field: fn(&BrokenDownTime) -> Option<T>, format: &str, term: Term, token: &str) -> Result<T, Malformed> {
-    field(&strtime::parse(format, token.get(..3).unwrap_or(token))?).ok_or_else(|| Malformed::Day { text: token.to_owned(), term })
-}
-
-fn trailing(record: &StringRecord, preceding: usize) -> StringRecord {
-    let mut trailing = record.iter().skip(preceding).collect::<StringRecord>();
-    trailing.set_position(record.position().cloned());
-    trailing
 }

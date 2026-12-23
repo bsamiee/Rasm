@@ -15,7 +15,26 @@ use uuid::ContextV7;
 use crate::errors::Failure;
 use crate::fixtures::{ItemKind, ItemUuid};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [COLUMNS]
+
+#[rstest]
+#[case::uuid(ItemUuid::field("id"), Field::new("id", DataType::FixedSizeBinary(16), false).with_extension_type(Uuid))]
+#[case::timestamp(Timestamp::field("at"), Field::new("at", DataType::Timestamp(TimeUnit::Nanosecond, Some("UTC".into())), false))]
+#[case::optional_uuid(<Option<ItemUuid>>::field("opt_id"), Field::new("opt_id", DataType::FixedSizeBinary(16), true).with_extension_type(Uuid))]
+#[case::optional_list(<Option<Vec<Option<ItemUuid>>>>::field("ids"), Field::new_list("ids", Field::new("item", DataType::FixedSizeBinary(16), true).with_extension_type(Uuid), true))]
+fn columns_preserve_name_storage_type_extension_and_nullability(#[case] found: Field, #[case] want: Field) {
+    assert_eq!(found, want);
+}
+
+#[test]
+fn nested_required_lists_keep_both_levels_non_nullable() {
+    let inner = Field::new("item", DataType::Timestamp(TimeUnit::Nanosecond, Some("UTC".into())), false);
+    assert_eq!(<Vec<Vec<Timestamp>>>::field("times"), Field::new_list("times", Field::new_list("item", inner, false), false));
+}
+
+// --- [UNITS]
 
 #[rstest]
 #[case::length(Length::field("d"), "m")]
@@ -37,21 +56,6 @@ fn quantity_column_field_encodes_si_dimensions_as_units_extension(#[case] field:
 }
 
 #[rstest]
-#[case::uuid(ItemUuid::field("id"), Field::new("id", DataType::FixedSizeBinary(16), false).with_extension_type(Uuid))]
-#[case::timestamp(Timestamp::field("at"), Field::new("at", DataType::Timestamp(TimeUnit::Nanosecond, Some("UTC".into())), false))]
-#[case::optional_uuid(<Option<ItemUuid>>::field("opt_id"), Field::new("opt_id", DataType::FixedSizeBinary(16), true).with_extension_type(Uuid))]
-#[case::optional_list(<Option<Vec<Option<ItemUuid>>>>::field("ids"), Field::new_list("ids", Field::new("item", DataType::FixedSizeBinary(16), true).with_extension_type(Uuid), true))]
-fn columns_preserve_name_storage_type_extension_and_nullability(#[case] found: Field, #[case] want: Field) {
-    assert_eq!(found, want);
-}
-
-#[test]
-fn nested_required_lists_keep_both_levels_non_nullable() {
-    let inner = Field::new("item", DataType::Timestamp(TimeUnit::Nanosecond, Some("UTC".into())), false);
-    assert_eq!(<Vec<Vec<Timestamp>>>::field("times"), Field::new_list("times", Field::new_list("item", inner, false), false));
-}
-
-#[rstest]
 #[case::float32(DataType::Float32)]
 #[case::int64(DataType::Int64)]
 fn units_extension_rejects_storage_other_than_float64(#[case] data_type: DataType) {
@@ -62,6 +66,8 @@ fn units_extension_rejects_storage_other_than_float64(#[case] data_type: DataTyp
 fn units_extension_requires_metadata() {
     assert_matches!(Units::deserialize_metadata(None), Err(ArrowError::InvalidArgumentError(_)));
 }
+
+// --- [KEYS]
 
 #[rstest]
 #[case::unix_epoch(0, 0)]

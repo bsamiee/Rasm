@@ -1,7 +1,7 @@
 use core::hint::black_box;
 use std::process::{ExitStatus, Output};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Buffer {
     bytes: Vec<u8>,
@@ -16,6 +16,8 @@ struct Borrowed<'output> {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [OWNERSHIP]
 
 fn decoded(bytes: Vec<u8>) -> String { String::from_utf8_lossy(&bytes).into_owned() } //~ manual_from_utf8_lossy_owned
 
@@ -34,17 +36,7 @@ fn drained(buffer: Buffer) -> String { String::from_utf8_lossy(&buffer.bytes).in
 
 fn referenced(borrowed: Borrowed<'_>) -> String { String::from_utf8_lossy(&borrowed.output.stdout).into_owned() }
 
-fn uppercased(bytes: Vec<u8>) -> String { String::from_utf8_lossy(&bytes).to_uppercase() }
-
-fn boxed(bytes: Vec<u8>) -> Box<str> { String::from_utf8_lossy(&bytes).into() }
-
 fn fixed(bytes: [u8; 2]) -> String { String::from_utf8_lossy(&bytes).into_owned() }
-
-fn qualified(bytes: Vec<u8>) -> String { std::borrow::Cow::into_owned(String::from_utf8_lossy(&bytes)) } //~ manual_from_utf8_lossy_owned
-
-fn converted(bytes: Vec<u8>) -> String { String::from_utf8_lossy(&bytes).into() } //~ manual_from_utf8_lossy_owned
-
-fn displayed(bytes: Vec<u8>) -> String { String::from_utf8_lossy(&bytes).to_string() } //~ manual_from_utf8_lossy_owned
 
 fn allocated() -> String {
     let mut bytes = Vec::new_in(std::alloc::System);
@@ -79,6 +71,18 @@ fn closure_local() -> String {
     decode()
 }
 
+// --- [CONVERSIONS]
+
+fn uppercased(bytes: Vec<u8>) -> String { String::from_utf8_lossy(&bytes).to_uppercase() }
+
+fn boxed(bytes: Vec<u8>) -> Box<str> { String::from_utf8_lossy(&bytes).into() }
+
+fn qualified(bytes: Vec<u8>) -> String { std::borrow::Cow::into_owned(String::from_utf8_lossy(&bytes)) } //~ manual_from_utf8_lossy_owned
+
+fn converted(bytes: Vec<u8>) -> String { String::from_utf8_lossy(&bytes).into() } //~ manual_from_utf8_lossy_owned
+
+fn displayed(bytes: Vec<u8>) -> String { String::from_utf8_lossy(&bytes).to_string() } //~ manual_from_utf8_lossy_owned
+
 fn shadowed(bytes: Vec<u8>) -> String {
     struct String;
     black_box(String);
@@ -91,7 +95,7 @@ fn decoder_value(bytes: Vec<u8>) -> String {
     decode(&bytes).into_owned()
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let output = Output { status: ExitStatus::default(), stdout: vec![110], stderr: Vec::new() };

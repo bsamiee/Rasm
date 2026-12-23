@@ -18,17 +18,22 @@ use crate::markup::{TOPIC, Topic};
 use crate::xml::{AndThen as _, Codec, GUID, Keyed, Keys, Reader, Upgrade, Writer, XmlFile, codec, named, unique};
 use crate::{BcfError, Text};
 
-const VERSION: XmlFile<'static> = XmlFile::new("bcf.version", "Version");
-const EXTENSIONS: XmlFile<'static> = XmlFile::new("extensions.xml", "Extensions");
-const PROJECT_INFO: XmlFile<'static> = XmlFile::new("project.bcfp", "ProjectInfo").with_legacy_root("ProjectExtension");
+// --- [VALUES] --------------------------------------------------------------------------
+
 const DOCUMENT_INFO: XmlFile<'static> = XmlFile::new("documents.xml", "DocumentInfo");
+const EXTENSIONS: XmlFile<'static> = XmlFile::new("extensions.xml", "Extensions");
 const MARKUP: XmlFile<'static> = XmlFile::new("markup.bcf", "Markup");
-const VERSION_ID: &str = "VersionId";
-const PROJECT: &str = "Project";
-const DOCUMENTS: &str = "Documents";
-const DOCUMENT: &str = "Document";
-const FILENAME: &str = "Filename";
+const PROJECT_INFO: XmlFile<'static> = XmlFile::new("project.bcfp", "ProjectInfo").with_legacy_root("ProjectExtension");
+const VERSION: XmlFile<'static> = XmlFile::new("bcf.version", "Version");
+
 const DESCRIPTION: &str = "Description";
+const DOCUMENT: &str = "Document";
+const DOCUMENTS: &str = "Documents";
+const FILENAME: &str = "Filename";
+const PROJECT: &str = "Project";
+const VERSION_ID: &str = "VersionId";
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, strum::EnumString, strum::IntoStaticStr)]
 enum Release {
@@ -36,18 +41,6 @@ enum Release {
     V2_1,
     #[strum(serialize = "3.0")]
     V3_0,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, enum_map::Enum, strum::EnumString, strum::IntoStaticStr, strum::VariantArray)]
-pub enum Extension {
-    TopicType,
-    TopicStatus,
-    Priority,
-    TopicLabel,
-    #[strum(serialize = "UserIdType", to_string = "User")]
-    User,
-    SnippetType,
-    Stage,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -78,6 +71,7 @@ impl Issues {
             })
             .collect::<Validated<(), _>>()
             .ok()?;
+
         topics
             .values()
             .flat_map(|topic| {
@@ -115,6 +109,7 @@ impl Issues {
             Release::V3_0 => None,
         };
         let upgrade = upgraded.as_ref();
+
         let topic = |entry: &str, folder: &str| {
             let expected = folder.parse::<TypedUuid<Topic>>().ok();
             MARKUP.at(entry).required(&archive, upgrade, |reader, root| {
@@ -128,6 +123,7 @@ impl Issues {
                 _ => None,
             }),
         );
+
         let info = PROJECT_INFO.read(&archive, upgrade, |reader, root| {
             reader.element::<Option<Project>>(root, &[], PROJECT).map2(reader.element::<Option<Text>>(root, &[], "ExtensionSchema"), |project, schema| (project, schema))
         });
@@ -141,6 +137,7 @@ impl Issues {
             let (project, schema) = value.unwrap_or_default();
             schema.map_or(Validated::Good(EnumMap::default()), read_schema).map(|listed| (project, listed))
         });
+
         let ((project, mut extensions), explicit, documents, topics) = project
             .map4(
                 EXTENSIONS.read(&archive, None, EnumMap::read),
@@ -166,6 +163,7 @@ impl Issues {
             writer.xot.set_attribute(root, name, <&str>::from(Release::V3_0));
             Ok(())
         })?;
+
         extensions.values().any(|values| !values.is_empty()).then(|| EXTENSIONS.write(&mut archive, |writer, root| extensions.write(writer, root))).transpose()?;
         project.iter().try_for_each(|info| PROJECT_INFO.write(&mut archive, |writer, root| writer.element(root, &[], PROJECT, info)))?;
         (!documents.is_empty())
@@ -174,6 +172,7 @@ impl Issues {
                 DOCUMENT_INFO.write(&mut archive, |writer, root| writer.keyed(root, &[DOCUMENTS], DOCUMENT, Keys::Guid, documents))
             })
             .transpose()?;
+
         topics.iter().try_for_each(|(guid, topic)| {
             let folder = guid.to_string();
             archive.store(Utf8UnixPath::new(&folder), EntryContents::Directory)?;
@@ -208,6 +207,13 @@ pub struct Project {
     pub name: Option<Text>,
 }
 
+codec! {
+    Project {
+        attribute id(&[], "ProjectId"),
+        element name(&[], "Name"),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Document {
     pub filename: Text,
@@ -217,21 +223,6 @@ pub struct Document {
 
 impl TypedUuidKind for Document {
     fn tag() -> TypedUuidTag { const { TypedUuidTag::new("document") } }
-}
-
-codec! {
-    Project {
-        attribute id(&[], "ProjectId"),
-        element name(&[], "Name"),
-    }
-}
-
-impl Codec for EnumMap<Extension, IndexSet<Text>> {
-    fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
-        Extension::VARIANTS.iter().copied().map(|kind| reader.element(node, &[kind.container()], kind.into()).map(|values| (kind, values))).collect()
-    }
-
-    fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> { self.iter().try_for_each(|(kind, values)| writer.element(node, &[kind.container()], kind.into(), values)) }
 }
 
 impl Keyed for Document {
@@ -250,6 +241,42 @@ impl Keyed for Document {
         writer.file(&document_entry(key), content, None, CompressionMethod::Deflated)
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, enum_map::Enum, strum::EnumString, strum::IntoStaticStr, strum::VariantArray)]
+pub enum Extension {
+    TopicType,
+    TopicStatus,
+    Priority,
+    TopicLabel,
+    #[strum(serialize = "UserIdType", to_string = "User")]
+    User,
+    SnippetType,
+    Stage,
+}
+
+impl Extension {
+    const fn container(self) -> &'static str {
+        match self {
+            Self::TopicType => "TopicTypes",
+            Self::TopicStatus => "TopicStatuses",
+            Self::Priority => "Priorities",
+            Self::TopicLabel => "TopicLabels",
+            Self::User => "Users",
+            Self::SnippetType => "SnippetTypes",
+            Self::Stage => "Stages",
+        }
+    }
+}
+
+impl Codec for EnumMap<Extension, IndexSet<Text>> {
+    fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
+        Extension::VARIANTS.iter().copied().map(|kind| reader.element(node, &[kind.container()], kind.into()).map(|values| (kind, values))).collect()
+    }
+
+    fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> { self.iter().try_for_each(|(kind, values)| writer.element(node, &[kind.container()], kind.into(), values)) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn document_entry(guid: TypedUuid<Document>) -> String { format!("{DOCUMENTS}/{guid}") }
 
@@ -272,18 +299,4 @@ fn schema_extensions(reader: &Reader<'_>, root: Node) -> Validated<EnumMap<Exten
         })
         .collect::<Validated<(), _>>()
         .map(|()| declared)
-}
-
-impl Extension {
-    const fn container(self) -> &'static str {
-        match self {
-            Self::TopicType => "TopicTypes",
-            Self::TopicStatus => "TopicStatuses",
-            Self::Priority => "Priorities",
-            Self::TopicLabel => "TopicLabels",
-            Self::User => "Users",
-            Self::SnippetType => "SnippetTypes",
-            Self::Stage => "Stages",
-        }
-    }
 }

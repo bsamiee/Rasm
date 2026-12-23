@@ -30,8 +30,6 @@ enum Scenario {
     Held,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Parser)]
 struct Arguments {
     #[arg(value_enum)]
@@ -84,8 +82,6 @@ enum Row {
     Partial(Partial),
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
 #[derive(Debug, thiserror::Error)]
 enum Failure {
     #[error(transparent)]
@@ -132,7 +128,7 @@ fn records(Arguments { scenario, count, text }: Arguments) -> impl Stream<Item =
     rows.chain(stream::once(pending()).take(usize::from(matches!(scenario, Scenario::Held))))
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() -> ExitCode {
     rasm_cli::console::run(

@@ -12,13 +12,13 @@ use crate::report::Call;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [RECOVERY]
+
 pub trait Remedy: Error {
     fn next(&self) -> Option<Next>;
 
     fn code(&self) -> ErrorCode { ErrorCode::INTERNAL_ERROR }
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Serialize, derive_more::Display)]
 #[display(rename_all = "snake_case")]
@@ -29,6 +29,50 @@ pub enum Next {
     Without(&'static str),
     Method(&'static str),
     Call(Call),
+}
+
+// --- [RESPONSES]
+
+#[derive(Debug, Serialize, thiserror::Error)]
+#[serde(tag = "_tag")]
+#[non_exhaustive]
+pub enum McpError {
+    #[error("resource {uri} not found")]
+    ResourceNotFound { uri: String },
+    #[error("server stopping")]
+    Stopping,
+    #[error("task {task} owned by another connection")]
+    Task { task: String },
+    #[cfg(feature = "routing")]
+    #[error(transparent)]
+    #[serde(untagged)]
+    Router(#[from] crate::routing::RouterError),
+}
+
+impl Remedy for McpError {
+    fn next(&self) -> Option<Next> {
+        match self {
+            Self::ResourceNotFound { .. } => Some(Next::Method(ListResourcesRequestMethod::VALUE)),
+            Self::Stopping => Some(Next::Retry),
+            Self::Task { .. } => None,
+            #[cfg(feature = "routing")]
+            Self::Router(error) => error.next(),
+        }
+    }
+
+    fn code(&self) -> ErrorCode {
+        match self {
+            Self::ResourceNotFound { .. } => ErrorCode::RESOURCE_NOT_FOUND,
+            Self::Stopping => ErrorCode::INTERNAL_ERROR,
+            Self::Task { .. } => ErrorCode::INVALID_PARAMS,
+            #[cfg(feature = "routing")]
+            Self::Router(error) => error.code(),
+        }
+    }
+}
+
+impl From<McpError> for ErrorData {
+    fn from(value: McpError) -> Self { ToolError(value).into() }
 }
 
 #[derive(Serialize, derive_more::Display)]
@@ -65,23 +109,7 @@ where E: Remedy
     }
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
-#[derive(Debug, Serialize, thiserror::Error)]
-#[serde(tag = "_tag")]
-#[non_exhaustive]
-pub enum McpError {
-    #[error("resource {uri} not found")]
-    ResourceNotFound { uri: String },
-    #[error("server stopping")]
-    Stopping,
-    #[error("task {task} owned by another connection")]
-    Task { task: String },
-    #[cfg(feature = "routing")]
-    #[error(transparent)]
-    #[serde(untagged)]
-    Router(#[from] crate::routing::RouterError),
-}
+// --- [STDIO]
 
 #[cfg(feature = "stdio")]
 #[derive(Debug, Clone, Copy, derive_more::Display)]
@@ -116,32 +144,6 @@ impl From<StdioError> for sysexits::ExitCode {
             StdioError::Serve { .. } => Self::Software,
             #[cfg(feature = "routing")]
             StdioError::Router(_) => Self::Software,
-        }
-    }
-}
-
-impl From<McpError> for ErrorData {
-    fn from(value: McpError) -> Self { ToolError(value).into() }
-}
-
-impl Remedy for McpError {
-    fn next(&self) -> Option<Next> {
-        match self {
-            Self::ResourceNotFound { .. } => Some(Next::Method(ListResourcesRequestMethod::VALUE)),
-            Self::Stopping => Some(Next::Retry),
-            Self::Task { .. } => None,
-            #[cfg(feature = "routing")]
-            Self::Router(error) => error.next(),
-        }
-    }
-
-    fn code(&self) -> ErrorCode {
-        match self {
-            Self::ResourceNotFound { .. } => ErrorCode::RESOURCE_NOT_FOUND,
-            Self::Stopping => ErrorCode::INTERNAL_ERROR,
-            Self::Task { .. } => ErrorCode::INVALID_PARAMS,
-            #[cfg(feature = "routing")]
-            Self::Router(error) => error.code(),
         }
     }
 }

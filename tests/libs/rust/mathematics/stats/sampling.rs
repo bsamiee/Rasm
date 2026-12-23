@@ -14,11 +14,13 @@ use rstest::rstest;
 
 use crate::errors::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn space() -> Result<NEBTreeMap<&'static str, Bounds>, BoundsError> {
     Ok(nebtm!["length" => Bounds::try_new(RangeInclusive { start: -4.0, last: 2.0 })?, "width" => Bounds::try_new(RangeInclusive { start: 10.0, last: 16.0 })?])
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::equal(2.0, 2.0)]
@@ -31,8 +33,13 @@ fn bounds_require_a_positive_finite_span(#[case] start: f64, #[case] last: f64) 
 }
 
 #[test]
-fn reversed_sobol_window_is_refused() {
-    assert_matches!(Window::try_new(RangeInclusive { start: 12, last: 11 }), Err(WindowError::PredicateViolated));
+fn factorial_overflow_is_refused_before_allocation() -> Result<(), Failure> {
+    let bounds = Bounds::try_new(RangeInclusive { start: 0.0, last: 1.0 })?;
+    let space = NEBTreeMap::try_from_map((0..usize::BITS).map(|index| (index, bounds)).collect()).ok_or(core::panic::Location::caller())?;
+    let levels = const { NonZero::new(2).unwrap() };
+    let result = sample(&space, Design::Factorial { levels }, &mut StdRng::seed_from_u64(42));
+    assert_matches!(result, Err(StatsError::Factorial { levels: actual, dimensions }) if actual == levels && dimensions.get() == usize::BITS.strict_cast::<usize>());
+    Ok(())
 }
 
 #[rstest]
@@ -44,16 +51,6 @@ fn factorial_spans_the_entire_cartesian_grid(#[case] levels: NonZero<u16>, #[cas
     points.as_mut_slice().as_chunks_mut::<2>().0.sort_unstable_by(|left, right| left[0].total_cmp(&right[0]).then_with(|| left[1].total_cmp(&right[1])));
     let squared_error = iter::zip(points.as_slice(), expected.as_flattened()).map(|(actual, expected)| (actual - expected).powi(2)).sum::<f64>();
     assert_abs_diff_eq!(squared_error.sqrt(), 0.0, epsilon = 1.0e-12);
-    Ok(())
-}
-
-#[test]
-fn factorial_overflow_is_refused_before_allocation() -> Result<(), Failure> {
-    let bounds = Bounds::try_new(RangeInclusive { start: 0.0, last: 1.0 })?;
-    let space = NEBTreeMap::try_from_map((0..usize::BITS).map(|index| (index, bounds)).collect()).ok_or(core::panic::Location::caller())?;
-    let levels = const { NonZero::new(2).unwrap() };
-    let result = sample(&space, Design::Factorial { levels }, &mut StdRng::seed_from_u64(42));
-    assert_matches!(result, Err(StatsError::Factorial { levels: actual, dimensions }) if actual == levels && dimensions.get() == usize::BITS.strict_cast::<usize>());
     Ok(())
 }
 
@@ -73,22 +70,6 @@ fn latin_hypercube_covers_each_stratum_exactly_once(#[strategy = (0_usize..127).
 }
 
 #[test]
-fn sobol_inclusive_window_is_a_repeatable_subsequence_independent_of_rng() -> Result<(), Failure> {
-    let space = space()?;
-    let draw = |start, last, seed, rng_seed| -> Result<_, Failure> {
-        sample(&space, Design::Sobol { window: Window::try_new(RangeInclusive { start, last })?, seed }, &mut StdRng::seed_from_u64(rng_seed)).map_err(Failure::from)
-    };
-    let all = draw(7, 21, 93, 4)?;
-    let middle = draw(13, 17, 93, 8)?;
-    let singleton = draw(21, 21, 93, 9)?;
-    assert_eq!(middle.shape(), (2, 5));
-    assert_eq!(middle, all.columns(6, 5));
-    assert_eq!(singleton, all.columns(14, 1));
-    assert!((middle - draw(13, 17, 94, 8)?).norm() > 1.0e-6, "scramble seed changes the design");
-    Ok(())
-}
-
-#[test]
 fn random_design_respects_bounds_and_honors_rng_seed() -> Result<(), Failure> {
     let space = space()?;
     let points = const { NonZero::new(256).unwrap() };
@@ -102,5 +83,26 @@ fn random_design_respects_bounds_and_honors_rng_seed() -> Result<(), Failure> {
         assert!(row.iter().all(|coordinate| range.contains(coordinate)), "{name} draws respect {range:?}");
         assert_abs_diff_eq!(row.mean(), bounds.start.midpoint(bounds.last), epsilon = 0.5);
     });
+    Ok(())
+}
+
+#[test]
+fn reversed_sobol_window_is_refused() {
+    assert_matches!(Window::try_new(RangeInclusive { start: 12, last: 11 }), Err(WindowError::PredicateViolated));
+}
+
+#[test]
+fn sobol_inclusive_window_is_a_repeatable_subsequence_independent_of_rng() -> Result<(), Failure> {
+    let space = space()?;
+    let draw = |start, last, seed, rng_seed| -> Result<_, Failure> {
+        sample(&space, Design::Sobol { window: Window::try_new(RangeInclusive { start, last })?, seed }, &mut StdRng::seed_from_u64(rng_seed)).map_err(Failure::from)
+    };
+    let all = draw(7, 21, 93, 4)?;
+    let middle = draw(13, 17, 93, 8)?;
+    let singleton = draw(21, 21, 93, 9)?;
+    assert_eq!(middle.shape(), (2, 5));
+    assert_eq!(middle, all.columns(6, 5));
+    assert_eq!(singleton, all.columns(14, 1));
+    assert!((middle - draw(13, 17, 94, 8)?).norm() > 1.0e-6, "scramble seed changes the design");
     Ok(())
 }

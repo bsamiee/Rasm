@@ -37,6 +37,7 @@ pub fn mesh(shape: &Shape, evaluation: &Evaluation<'_>, size: f64, boundary: Bou
         Boundary::Open => (None, half),
         Boundary::Capped => (Some(half), Vector3::repeat(half.max())),
     };
+
     let parameters = evaluation.variables();
     let (shape, framed) = shape.framed(center, clip, parameters);
     let vars = framed.as_ref().unwrap_or(parameters);
@@ -49,6 +50,7 @@ pub fn mesh(shape: &Shape, evaluation: &Evaluation<'_>, size: f64, boundary: Bou
             Classification::Inside | Classification::Outside | Classification::Straddling => Ok(ControlFlow::Break(())),
         }
     })?;
+
     let settings = Settings { depth, world_to_model: Matrix4::new_nonuniform_scaling(&extent), threads: evaluation.threads, cancel: evaluation.cancel.clone().unwrap_or_default() };
     let Mesh { triangles, mut vertices } = Octree::build(&shape.jit.bind(vars)?, &settings).ok_or(ImplicitError::Cancelled)?.walk_dual();
     match &triangles {

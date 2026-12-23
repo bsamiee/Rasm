@@ -4,33 +4,82 @@
 use core::hint::black_box;
 use core::sync::atomic::{AtomicU8, Ordering};
 
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod model {
+
+    // --- [TYPES] -----------------------------------------------------------------------
+
+    #[derive(Debug)]
+    pub(crate) struct Config {
+        pub attempts: u8,
+    }
+}
+
+mod producer {
+
+    // --- [VALUES] ----------------------------------------------------------------------
+
+    const PRIVATE_LIMIT: u8 = 6;
+
+    // --- [TYPES] -----------------------------------------------------------------------
+
+    impl Default for super::model::Config {
+        fn default() -> Self { Self { attempts: PRIVATE_LIMIT } }
+    }
+}
+
+mod converted {
+    #![no_implicit_prelude]
+
+    use ::std::string::String;
+
+    // --- [TYPES] -----------------------------------------------------------------------
+
+    trait From {
+        fn from(value: &str) -> Self;
+    }
+
+    impl From for String {
+        fn from(_: &str) -> Self {
+            let mut text = String::new();
+            text.push('x');
+            text
+        }
+    }
+
+    #[derive(::core::fmt::Debug)]
+    pub(crate) struct Config {
+        pub text: String,
+        pub attempts: u8,
+    }
+
+    impl ::core::default::Default for Config {
+        fn default() -> Self { Self { text: String::from(""), attempts: 3 } }
+    }
+}
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const BASE: Based = Based { attempts: 0, label: String::new() };
+static SEQUENCE: AtomicU8 = AtomicU8::new(0);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 trait New {
     fn new() -> Self;
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const BASE: Based = Based { attempts: 0, label: String::new() };
-static SEQUENCE: AtomicU8 = AtomicU8::new(0);
-
-// --- [MODELS] --------------------------------------------------------------------------
+impl New for Vec<u8, std::alloc::System> {
+    fn new() -> Self {
+        let mut bytes = Self::new_in(std::alloc::System);
+        bytes.push(1);
+        bytes
+    }
+}
 
 #[derive(Debug)]
 struct Retry {
-    attempts: u8,
-    label: String,
-}
-
-#[derive(Debug)]
-struct Buffered {
-    attempts: u8,
-    bytes: Vec<u8>,
-}
-
-#[derive(Debug)]
-struct Blank {
     attempts: u8,
     label: String,
 }
@@ -39,8 +88,20 @@ impl Default for Retry {
     fn default() -> Self { Self { attempts: 3, label: String::new() } } //~ manual_default_field_values
 }
 
+#[derive(Debug)]
+struct Buffered {
+    attempts: u8,
+    bytes: Vec<u8>,
+}
+
 impl Default for Buffered {
     fn default() -> Self { Self { attempts: 3, bytes: Vec::with_capacity(8) } }
+}
+
+#[derive(Debug)]
+struct Blank {
+    attempts: u8,
+    label: String,
 }
 
 impl Default for Blank {
@@ -321,14 +382,6 @@ impl Default for Indirect {
     }
 }
 
-impl New for Vec<u8, std::alloc::System> {
-    fn new() -> Self {
-        let mut bytes = Self::new_in(std::alloc::System);
-        bytes.push(1);
-        bytes
-    }
-}
-
 #[derive(Debug)]
 struct Allocated {
     bytes: Vec<u8, std::alloc::System>,
@@ -384,59 +437,7 @@ impl Default for Tuple {
     fn default() -> Self { Self { 0: 3 } } //~ manual_default_field_values
 }
 
-mod model {
-    #[derive(Debug)]
-    pub(crate) struct Config {
-        pub attempts: u8,
-    }
-}
-
-mod producer {
-
-    // --- [CONSTANTS]
-
-    const PRIVATE_LIMIT: u8 = 6;
-
-    // --- [MODELS]
-
-    impl Default for super::model::Config {
-        fn default() -> Self { Self { attempts: PRIVATE_LIMIT } }
-    }
-}
-
-mod converted {
-    #![no_implicit_prelude]
-
-    use ::std::string::String;
-
-    // --- [TYPES]
-
-    trait From {
-        fn from(value: &str) -> Self;
-    }
-
-    // --- [MODELS]
-
-    impl From for String {
-        fn from(_: &str) -> Self {
-            let mut text = String::new();
-            text.push('x');
-            text
-        }
-    }
-
-    #[derive(::core::fmt::Debug)]
-    pub(crate) struct Config {
-        pub text: String,
-        pub attempts: u8,
-    }
-
-    impl ::core::default::Default for Config {
-        fn default() -> Self { Self { text: String::from(""), attempts: 3 } }
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let (retry, buffered, blank) = (Retry::default(), Buffered::default(), Blank::default());

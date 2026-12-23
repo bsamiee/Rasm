@@ -20,7 +20,27 @@ use xxhash_rust::xxh3::Xxh3Default;
 
 use super::{Peer, RESPONSE_LIMIT};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 const CHUNK: usize = 4096;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+async fn write_pending(terminal: &AsyncFd<OwnedFd>, pending: &[u8]) -> io::Result<usize> {
+    terminal.async_io(Interest::WRITABLE, |fd| retry_on_intr(|| write(fd, pending)).map_err(io::Error::from)).await
+}
+
+async fn received(terminal: &AsyncFd<OwnedFd>, buffer: &mut [u8]) -> io::Result<usize> {
+    terminal
+        .async_io(Interest::READABLE, |fd| match retry_on_intr(|| read(fd, &mut *buffer)) {
+            Ok(0) | Err(Errno::IO) => Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(bytes) => Ok(bytes),
+            Err(error) => Err(error.into()),
+        })
+        .await
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 struct Session {
     terminal: AsyncFd<OwnedFd>,
@@ -50,6 +70,7 @@ impl Session {
         .take(events)
         .chain(['\r'])
         .collect();
+
         let OpenptyResult { master, slave } = openpty(&Winsize { ws_row: 24, ws_col: 80, ws_xpixel: 0, ws_ypixel: 0 }, None)?;
         [&master, &slave].into_iter().try_for_each(|fd| fcntl_setfd(fd, fcntl_getfd(fd)? | FdFlags::CLOEXEC))?;
         let input = slave.try_clone()?;
@@ -58,6 +79,7 @@ impl Session {
         })?;
         let report = peer.child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
         fcntl_setfl(&master, fcntl_getfl(&master)? | OFlags::NONBLOCK)?;
+
         #[expect(unsafe_code, reason = "the owned PTY master keeps the same open descriptor until Tokio deregisters it")]
         let terminal = {
             let _entered = peer.runtime.enter();
@@ -81,6 +103,7 @@ impl Session {
             }
         })
         .try_collect::<()>();
+
         let completed = async {
             sending.await?;
             let mut wire = [0; DIGITS + 1];
@@ -88,12 +111,14 @@ impl Session {
             let text = str::from_utf8(wire.strip_suffix(b"\n").ok_or(io::ErrorKind::InvalidData)?).map_err(io::Error::other)?;
             u64::from_str_radix(text, 16).map_err(io::Error::other)
         };
+
         let mut scratch = [0; CHUNK];
         let draining = stream::try_unfold(scratch.as_mut_slice(), async |buffer| {
             received(terminal, buffer).await?;
             Ok::<_, io::Error>(Some(((), buffer)))
         })
         .try_collect::<()>();
+
         let exchange = async {
             tokio::select! {
                 biased;
@@ -103,20 +128,6 @@ impl Session {
         };
         self.peer.runtime.block_on(async { timeout(RESPONSE_LIMIT, exchange).await? })
     }
-}
-
-async fn write_pending(terminal: &AsyncFd<OwnedFd>, pending: &[u8]) -> io::Result<usize> {
-    terminal.async_io(Interest::WRITABLE, |fd| retry_on_intr(|| write(fd, pending)).map_err(io::Error::from)).await
-}
-
-async fn received(terminal: &AsyncFd<OwnedFd>, buffer: &mut [u8]) -> io::Result<usize> {
-    terminal
-        .async_io(Interest::READABLE, |fd| match retry_on_intr(|| read(fd, &mut *buffer)) {
-            Ok(0) | Err(Errno::IO) => Err(io::ErrorKind::UnexpectedEof.into()),
-            Ok(bytes) => Ok(bytes),
-            Err(error) => Err(error.into()),
-        })
-        .await
 }
 
 async fn ready(terminal: &AsyncFd<OwnedFd>) -> io::Result<()> {
@@ -134,6 +145,8 @@ async fn ready(terminal: &AsyncFd<OwnedFd>) -> io::Result<()> {
     .try_collect::<()>()
     .await
 }
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::stateful(

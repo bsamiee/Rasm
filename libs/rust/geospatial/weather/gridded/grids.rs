@@ -13,6 +13,79 @@ use validated::Validated;
 use super::{Cell, GRID_RELATIVE, RESOLUTION};
 use crate::Malformed;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(super) fn geographic<G>(grid: &G, geometry: impl Fn(&mut G) -> &mut Grid, basis: Option<(Rotation3<f64>, bool)>, locations: &[(f64, f64)]) -> Result<Vec<Cell<(usize, usize)>>, Malformed>
+where G: Clone + GridPointIndex + LatLons {
+    let full = Angle::FULL_TURN.get::<degree>();
+    let (ni, nj) = grid.grid_shape();
+    (ni >= 2 && nj >= 2).ok_or(Malformed::Grid)?;
+    let sign = directed(grid.scanning_mode().scans_positively_for_i());
+    let [mut meridian, mut parallel] = [grid.clone(), grid.clone()];
+    geometry(&mut meridian).ni = 2;
+    geometry(&mut parallel).nj = 2;
+    let coordinates = |view: &G, coordinate: fn((usize, usize), (f64, f64)) -> Option<(usize, f64)>| {
+        Validated::from(view.ij()).map2(Validated::from(view.latlons()), |indices, points| indices.zip(points).filter_map(|(index, point)| coordinate(index, point)).collect_vec())
+    };
+    let (mut latitudes, mut meridians) = coordinates(&meridian, |(column, row), (latitude, _)| (column == 0).then_some((row, latitude)))
+        .map2(coordinates(&parallel, |(column, row), (_, longitude)| (row == 0).then_some((column, longitude))), |latitudes, meridians| (latitudes, meridians))
+        .ok()
+        .map_err(Malformed::Decode)?;
+    let &(_, origin) = meridians.iter().find(|&&(column, _)| column == 0).ok_or(Malformed::Grid)?;
+    latitudes.sort_by(|south, north| south.1.total_cmp(&north.1));
+    meridians.iter_mut().for_each(|(_, longitude)| *longitude = sign.mul_add((sign * (*longitude - origin)).rem_euclid(full), origin));
+    meridians.sort_by(|west, east| west.1.total_cmp(&east.1));
+    let angular_error = 8.0 * f64::EPSILON * full;
+    meridians.dedup_by(|east, west| east.1 - west.1 <= angular_error);
+    let closing = meridians.first().zip(meridians.get(1)).zip(meridians.last()).and_then(|((&(column, first), &(_, next)), &(_, last))| {
+        let step = next - first;
+        ((first + full - last - step).abs() < step / 2.0).then_some((column, first + full))
+    });
+    meridians.extend(closing);
+    let bracket = |axis: &[(usize, f64)], at: f64| {
+        let (first, last) = (axis.first()?.1, axis.last()?.1);
+        let aligned = (first - angular_error..=last + angular_error).contains(&at).then(|| at.clamp(first, last))?;
+        let index = axis.partition_point(|&(_, node)| node < aligned).saturating_sub(1).min(axis.len().saturating_sub(2));
+        let &[(lower, start), (upper, end)] = axis.get(index..)?.first_chunk()?;
+        let share = match aligned {
+            node if node - start <= angular_error => 0.0,
+            node if end - node <= angular_error => 1.0,
+            node => (node - start) / (end - start),
+        };
+        Some(([lower, upper], share))
+    };
+    (latitudes.len() >= 2 && meridians.len() >= 2 && latitudes.is_sorted_by(|south, north| south.1 < north.1)).ok_or(Malformed::Grid)?;
+
+    locations
+        .iter()
+        .map(|&(latitude, longitude)| {
+            let (latitude, longitude, rotation) = basis.map_or((latitude, longitude, None), |(basis, relative)| {
+                let [(sin_latitude, cos_latitude), (sin_longitude, cos_longitude)] = [latitude, longitude].map(|angle| angle.to_radians().sin_cos());
+                let radial = Vector3::new(cos_latitude * cos_longitude, cos_latitude * sin_longitude, sin_latitude);
+                let native = basis.inverse_transform_vector(&radial);
+                let native_latitude = native.z.atan2(native.x.hypot(native.y));
+                let native_longitude = native.y.atan2(native.x);
+                let rotation = relative.then(|| {
+                    let (sine, cosine) = native_longitude.sin_cos();
+                    let grid_east = basis * Vector3::new(-sine, cosine, 0.0);
+                    let true_east = Vector3::new(-sin_longitude, cos_longitude, 0.0);
+                    let true_north = Vector3::new(-sin_latitude * cos_longitude, -sin_latitude * sin_longitude, cos_latitude);
+                    Rotation2::new(grid_east.dot(&true_north).atan2(grid_east.dot(&true_east)))
+                });
+                (native_latitude.to_degrees(), native_longitude.to_degrees(), rotation)
+            });
+            let longitude = meridians.first().map_or(longitude, |&(_, first)| {
+                let displacement = (longitude - first).rem_euclid(full);
+                match displacement {
+                    wrapped if full - wrapped <= angular_error => first,
+                    _ => first + displacement,
+                }
+            });
+            bracket(&latitudes, latitude).zip(bracket(&meridians, longitude)).map(|(rows, columns)| Cell::new(rows, columns, rotation)).ok_or(Malformed::Outside)
+        })
+        .collect()
+}
+
 pub(super) fn rotated(grid: &Grid, rotation: &Rotation) -> Result<(Rotation3<f64>, bool), Malformed> {
     let unit = match (grid.initial_production_domain_basic_angle, grid.basic_angle_subdivisions) {
         (0, _) => Some(RESOLUTION),
@@ -108,76 +181,6 @@ pub(super) fn projected((ni, nj): (usize, usize), template: &GridDefinitionTempl
         }
         _ => Err(Malformed::Grid),
     }
-}
-
-pub(super) fn geographic<G>(grid: &G, geometry: impl Fn(&mut G) -> &mut Grid, basis: Option<(Rotation3<f64>, bool)>, locations: &[(f64, f64)]) -> Result<Vec<Cell<(usize, usize)>>, Malformed>
-where G: Clone + GridPointIndex + LatLons {
-    let full = Angle::FULL_TURN.get::<degree>();
-    let (ni, nj) = grid.grid_shape();
-    (ni >= 2 && nj >= 2).ok_or(Malformed::Grid)?;
-    let sign = directed(grid.scanning_mode().scans_positively_for_i());
-    let [mut meridian, mut parallel] = [grid.clone(), grid.clone()];
-    geometry(&mut meridian).ni = 2;
-    geometry(&mut parallel).nj = 2;
-    let coordinates = |view: &G, coordinate: fn((usize, usize), (f64, f64)) -> Option<(usize, f64)>| {
-        Validated::from(view.ij()).map2(Validated::from(view.latlons()), |indices, points| indices.zip(points).filter_map(|(index, point)| coordinate(index, point)).collect_vec())
-    };
-    let (mut latitudes, mut meridians) = coordinates(&meridian, |(column, row), (latitude, _)| (column == 0).then_some((row, latitude)))
-        .map2(coordinates(&parallel, |(column, row), (_, longitude)| (row == 0).then_some((column, longitude))), |latitudes, meridians| (latitudes, meridians))
-        .ok()
-        .map_err(Malformed::Decode)?;
-    let &(_, origin) = meridians.iter().find(|&&(column, _)| column == 0).ok_or(Malformed::Grid)?;
-    latitudes.sort_by(|south, north| south.1.total_cmp(&north.1));
-    meridians.iter_mut().for_each(|(_, longitude)| *longitude = sign.mul_add((sign * (*longitude - origin)).rem_euclid(full), origin));
-    meridians.sort_by(|west, east| west.1.total_cmp(&east.1));
-    let angular_error = 8.0 * f64::EPSILON * full;
-    meridians.dedup_by(|east, west| east.1 - west.1 <= angular_error);
-    let closing = meridians.first().zip(meridians.get(1)).zip(meridians.last()).and_then(|((&(column, first), &(_, next)), &(_, last))| {
-        let step = next - first;
-        ((first + full - last - step).abs() < step / 2.0).then_some((column, first + full))
-    });
-    meridians.extend(closing);
-    let bracket = |axis: &[(usize, f64)], at: f64| {
-        let (first, last) = (axis.first()?.1, axis.last()?.1);
-        let aligned = (first - angular_error..=last + angular_error).contains(&at).then(|| at.clamp(first, last))?;
-        let index = axis.partition_point(|&(_, node)| node < aligned).saturating_sub(1).min(axis.len().saturating_sub(2));
-        let &[(lower, start), (upper, end)] = axis.get(index..)?.first_chunk()?;
-        let share = match aligned {
-            node if node - start <= angular_error => 0.0,
-            node if end - node <= angular_error => 1.0,
-            node => (node - start) / (end - start),
-        };
-        Some(([lower, upper], share))
-    };
-    (latitudes.len() >= 2 && meridians.len() >= 2 && latitudes.is_sorted_by(|south, north| south.1 < north.1)).ok_or(Malformed::Grid)?;
-    locations
-        .iter()
-        .map(|&(latitude, longitude)| {
-            let (latitude, longitude, rotation) = basis.map_or((latitude, longitude, None), |(basis, relative)| {
-                let [(sin_latitude, cos_latitude), (sin_longitude, cos_longitude)] = [latitude, longitude].map(|angle| angle.to_radians().sin_cos());
-                let radial = Vector3::new(cos_latitude * cos_longitude, cos_latitude * sin_longitude, sin_latitude);
-                let native = basis.inverse_transform_vector(&radial);
-                let native_latitude = native.z.atan2(native.x.hypot(native.y));
-                let native_longitude = native.y.atan2(native.x);
-                let rotation = relative.then(|| {
-                    let (sine, cosine) = native_longitude.sin_cos();
-                    let grid_east = basis * Vector3::new(-sine, cosine, 0.0);
-                    let true_east = Vector3::new(-sin_longitude, cos_longitude, 0.0);
-                    let true_north = Vector3::new(-sin_latitude * cos_longitude, -sin_latitude * sin_longitude, cos_latitude);
-                    Rotation2::new(grid_east.dot(&true_north).atan2(grid_east.dot(&true_east)))
-                });
-                (native_latitude.to_degrees(), native_longitude.to_degrees(), rotation)
-            });
-            let longitude = meridians.first().map_or(longitude, |&(_, first)| {
-                let displacement = (longitude - first).rem_euclid(full);
-                match displacement {
-                    wrapped if full - wrapped <= angular_error => first,
-                    _ => first + displacement,
-                }
-            });
-            bracket(&latitudes, latitude).zip(bracket(&meridians, longitude)).map(|(rows, columns)| Cell::new(rows, columns, rotation)).ok_or(Malformed::Outside)
-        })
-        .collect()
 }
 
 fn directed(positive: bool) -> f64 { f64::from(positive).mul_add(2.0, -1.0) }

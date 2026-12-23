@@ -23,8 +23,6 @@ pub enum Unanswered {
     Abandoned,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub enum Outer<Content> {
@@ -37,8 +35,6 @@ pub struct Shouted<Text: AsRef<str>>(pub Text);
 impl<Text: AsRef<str>> core::fmt::Display for Shouted<Text> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { self.0.as_ref().chars().try_for_each(|character| core::fmt::Display::fmt(&character.to_uppercase(), f)) }
 }
-
-// --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 #[error("single failure")]

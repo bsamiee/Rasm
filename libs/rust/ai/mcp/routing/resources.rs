@@ -29,6 +29,12 @@ pub trait IntoResourceContents {
     fn into_resource_contents(self, uri: String, mime: Option<String>) -> Result<Vec<ResourceContents>, ErrorData>;
 }
 
+pub(super) trait Route<A>: Send + Sync {
+    fn read(&self, app: A, uri: &str, variables: &str) -> Result<BoxFuture<'static, Result<Vec<ResourceContents>, ErrorData>>, RouterError>;
+    fn subscribe(&self, app: A, uri: &str, variables: &str) -> Result<BoxStream<'static, ()>, RouterError>;
+    fn accepts(&self, uri: &str, variables: &str) -> Result<(), RouterError>;
+}
+
 impl IntoResourceContents for Vec<ResourceContents> {
     fn into_resource_contents(self, _: String, _: Option<String>) -> Result<Vec<ResourceContents>, ErrorData> { Ok(self) }
 }
@@ -61,14 +67,6 @@ where
     fn into_resource_contents(self, uri: String, mime: Option<String>) -> Result<Vec<ResourceContents>, ErrorData> { self?.into_resource_contents(uri, mime) }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-pub(super) trait Route<A>: Send + Sync {
-    fn read(&self, app: A, uri: &str, variables: &str) -> Result<BoxFuture<'static, Result<Vec<ResourceContents>, ErrorData>>, RouterError>;
-    fn subscribe(&self, app: A, uri: &str, variables: &str) -> Result<BoxStream<'static, ()>, RouterError>;
-    fn accepts(&self, uri: &str, variables: &str) -> Result<(), RouterError>;
-}
-
 struct Handler<R, S, P> {
     mime: Option<String>,
     read: R,
@@ -97,8 +95,6 @@ where
     fn accepts(&self, uri: &str, variables: &str) -> Result<(), RouterError> { (self.parameters)(uri, variables).map(drop) }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 #[derive_where(Debug, Default)]
 #[derive_where(skip_inner(Debug))]
 pub struct ResourceRouter<A> {
@@ -110,13 +106,6 @@ pub struct ResourceRouter<A> {
 impl<A> ResourceRouter<A>
 where A: 'static
 {
-    #[must_use]
-    pub fn list<Q>(mut self, list: impl Fn(A, Option<String>, NonZero<usize>) -> Q + Send + Sync + 'static) -> Self
-    where Q: TryFuture<Ok = Vec<Resource>, Error: Into<ErrorData>> + Send + 'static {
-        self.lists.push(Box::new(move |app, after, limit| list(app, after, limit).map_err(Into::into).boxed()));
-        self
-    }
-
     #[must_use]
     pub fn resource<R, S>(mut self, resource: Resource, read: impl Fn(A) -> R + Send + Sync + 'static, subscribe: impl Fn(A) -> S + Send + Sync + 'static) -> Self
     where
@@ -150,6 +139,13 @@ where A: 'static
         self.templates.push((template, box_completer(complete), Box::new(Handler { mime, read, subscribe, parameters })));
         self
     }
+
+    #[must_use]
+    pub fn list<Q>(mut self, list: impl Fn(A, Option<String>, NonZero<usize>) -> Q + Send + Sync + 'static) -> Self
+    where Q: TryFuture<Ok = Vec<Resource>, Error: Into<ErrorData>> + Send + 'static {
+        self.lists.push(Box::new(move |app, after, limit| list(app, after, limit).map_err(Into::into).boxed()));
+        self
+    }
 }
 
 pub(super) struct Resources<A> {
@@ -170,6 +166,7 @@ impl<A> TryFrom<ResourceRouter<A>> for Resources<A> {
             .duplicates()
             .map(|uri| Err(DeclarationError::Route { pattern: uri.clone(), source: matchit::InsertError::Conflict { with: uri.clone() } }))
             .collect::<Validated<(), _>>();
+
         let templates = templates
             .into_iter()
             .map(|(template, complete, route)| {
@@ -178,6 +175,7 @@ impl<A> TryFrom<ResourceRouter<A>> for Resources<A> {
                 Ok::<_, DeclarationError>((template.uri_template.clone(), (template, complete)))
             })
             .collect::<Validated<BTreeMap<_, _>, _>>();
+
         conflicts
             .map2(templates, |(), templates| Self { patterns, lists, declared: resources.into_iter().map(|(resource, route)| (resource.uri.clone(), (resource, route))).collect(), templates })
             .ok()
@@ -227,6 +225,7 @@ fn translate(template: &str) -> Result<(String, Vec<(String, String)>, HashSet<S
     let (prefix, initial_query) = head.split_once('?').unzip();
     let required = initial_query.into_iter().flat_map(|pairs| form_urlencoded::parse(pairs.as_bytes()).into_owned()).collect_vec();
     let start = (prefix.unwrap_or(head).to_owned(), required, HashSet::new(), initial_query.map_or(Part::Path, |_| Part::Query));
+
     let (pattern, literals, variables, _) = body.into_iter().flat_map(|tail| tail.split('{')).try_fold(start, |(mut pattern, mut literals, mut variables, part), piece| {
         let (expression, literal) = piece.split_once('}').ok_or_else(|| refused(piece))?;
         (!literal.contains('}')).ok_or_else(|| refused(literal))?;

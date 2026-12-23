@@ -12,11 +12,11 @@ use itertools::Itertools as _;
 use taraz_auxiliary::{DroppedError, OpenError, SingleError};
 use tokio::sync::{broadcast, oneshot};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const PARSED: u32 = u32::from_str_radix("21", 10).ok().unwrap();
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Results(std::vec::IntoIter<Result<u32, ParseIntError>>);
 
@@ -41,8 +41,6 @@ impl Record {
         Err(Rejected { value: self, reason })
     }
 }
-
-// --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 enum Reason {
@@ -73,6 +71,12 @@ struct Rejected<T: fmt::Debug> {
     reason: Reason,
 }
 
+struct Closing(mpsc::Sender<String>);
+
+impl Drop for Closing {
+    fn drop(&mut self) { drop(self.0.send(String::new())); }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn parse(text: &str) -> Result<u32, ParseIntError> { text.parse() }
@@ -82,6 +86,8 @@ fn effect(text: &str) -> Result<(), ParseIntError> { parse(text).map(drop) }
 fn infallible(value: u32) -> Result<u32, Infallible> { Ok(value) }
 
 fn reported(error: &ParseIntError) -> u32 { u32::from(error.to_string().is_empty()) }
+
+// --- [RESULT_COMBINATORS]
 
 fn fallbacks(text: &str) -> [u32; 5] {
     [
@@ -102,6 +108,10 @@ fn successes(text: &str) -> [Result<(), ParseIntError>; 2] { [effect(text).or(Ok
 fn absences(text: &str) -> Option<u32> { parse(text).ok()?.checked_add(parse(text).ok().map_or(0, |value| value)) }
 
 fn returned(text: &str) -> Option<u32> { parse(text).ok() } //~ discarded_error
+
+fn absent(value: Option<u32>) -> u32 { value.unwrap_or(0) }
+
+fn asserted(text: &str) -> [u32; 2] { [const { u32::from_str_radix("22", 10).ok().expect("radix 10 parses decimal digits") }, parse(text).ok().unwrap()] } //~ discarded_error
 
 fn received(receiver: &mpsc::Receiver<u32>) -> Option<u32> { receiver.recv().ok() }
 
@@ -130,6 +140,8 @@ fn views(text: &str) -> [bool; 4] {
         matches!(parse(text), Ok(1)),     //~ discarded_error
     ]
 }
+
+// --- [PATTERNS]
 
 fn patterns(texts: &[&str]) -> u32 {
     //~v discarded_error
@@ -185,16 +197,6 @@ fn skipped(texts: &[&str]) -> u32 {
     sum
 }
 
-fn single(values: &[u32]) -> Option<&u32> { values.iter().exactly_one().ok() }
-
-fn single_batch(groups: &[Vec<u32>]) -> (Vec<&u32>, Vec<&u32>) {
-    (groups.iter().map(|values| values.iter().exactly_one()).filter_map(Result::ok).collect(), groups.iter().map(|values| values.iter().exactly_one()).flatten().collect())
-}
-
-fn single_pattern(values: &[u32]) { let (Ok(_) | Err(_)) = values.iter().exactly_one(); }
-
-fn rejected(record: Record) -> Record { record.step().unwrap_or_default() } //~ discarded_error
-
 fn bounded(text: &str) -> u32 {
     match parse(text) {
         Ok(value @ 1..) => value,
@@ -208,6 +210,38 @@ fn unqualified(text: &str) -> u32 {
         Ok(_) | Err(_) => u32::default(), //~ discarded_error
     }
 }
+
+fn alternatives(text: &str) {
+    fn returned_back(values: Vec<u32>) -> Result<(), Vec<u32>> { if values.is_empty() { Ok(()) } else { Err(values) } }
+    let (Ok(()) | Err(_)) = effect(text); //~ discarded_error
+    let (Ok(()) | Err(ParseIntError { .. })) = effect(text); //~ discarded_error
+    let (Ok(()) | Err(_)) = returned_back(vec![1]); //~ discarded_error
+    let (Ok(()) | Err(Vec { .. })) = returned_back(vec![2]);
+    match effect(text) {
+        Ok(()) | Err(_) => (), //~ discarded_error
+    }
+}
+
+fn nested(value: Result<Result<(), ParseIntError>, ParseIntError>) {
+    match value {
+        Ok(Err(_)) | Ok(Ok(())) => (),
+        Err(error) => {
+            black_box(error);
+        }
+    }
+}
+
+// --- [RESULT_CONSUMPTION]
+
+fn single(values: &[u32]) -> Option<&u32> { values.iter().exactly_one().ok() }
+
+fn single_batch(groups: &[Vec<u32>]) -> (Vec<&u32>, Vec<&u32>) {
+    (groups.iter().map(|values| values.iter().exactly_one()).filter_map(Result::ok).collect(), groups.iter().map(|values| values.iter().exactly_one()).flatten().collect())
+}
+
+fn single_pattern(values: &[u32]) { let (Ok(_) | Err(_)) = values.iter().exactly_one(); }
+
+fn rejected(record: Record) -> Record { record.step().unwrap_or_default() } //~ discarded_error
 
 fn rejected_absence(record: Record) -> Option<Record> { record.step().ok() } //~ discarded_error
 
@@ -242,11 +276,19 @@ macro_rules! defaulted {
 
 fn expanded(text: &str) -> u32 { defaulted!(text) }
 
+// --- [RECOVERY]
+
 fn handled(text: &str) -> [u32; 2] { [parse(text).unwrap_or_else(|error| reported(&error)), parse(text).map_or_else(|error| reported(&error), |value| value)] }
 
 fn translated(text: &str) -> ExitCode { parse(text).map_or(ExitCode::FAILURE, |_| ExitCode::SUCCESS) }
 
 fn certain(value: u32) -> u32 { infallible(value).unwrap_or_default() }
+
+fn propagated(text: &str) -> Result<u32, ParseIntError> { parse(text).or_else(|error| if error.to_string().is_empty() { Ok(0) } else { Err(error) }) }
+
+fn preserved(text: &str) -> Result<Vec<u32>, ParseIntError> { Results(vec![parse(text)].into_iter()).flatten() }
+
+// --- [NUMERIC_CONVERSIONS]
 
 //~vv discarded_error `unwrap_or` replaces
 //~v discarded_error `unwrap_or_else` replaces
@@ -274,34 +316,6 @@ fn saturated_at_floor(count: u64, ceiling: i32) -> i32 { i32::try_from(count).un
 
 fn saturated_below(count: u64, budget: u32) -> u32 { u32::try_from(count).map_or(budget, |held| held.max(budget)) } //~ discarded_error
 
-fn absent(value: Option<u32>) -> u32 { value.unwrap_or(0) }
-
-fn propagated(text: &str) -> Result<u32, ParseIntError> { parse(text).or_else(|error| if error.to_string().is_empty() { Ok(0) } else { Err(error) }) }
-
-fn alternatives(text: &str) {
-    fn returned_back(values: Vec<u32>) -> Result<(), Vec<u32>> { if values.is_empty() { Ok(()) } else { Err(values) } }
-    let (Ok(()) | Err(_)) = effect(text); //~ discarded_error
-    let (Ok(()) | Err(ParseIntError { .. })) = effect(text); //~ discarded_error
-    let (Ok(()) | Err(_)) = returned_back(vec![1]); //~ discarded_error
-    let (Ok(()) | Err(Vec { .. })) = returned_back(vec![2]);
-    match effect(text) {
-        Ok(()) | Err(_) => (), //~ discarded_error
-    }
-}
-
-fn asserted(text: &str) -> [u32; 2] { [const { u32::from_str_radix("22", 10).ok().expect("radix 10 parses decimal digits") }, parse(text).ok().unwrap()] } //~ discarded_error
-
-fn preserved(text: &str) -> Result<Vec<u32>, ParseIntError> { Results(vec![parse(text)].into_iter()).flatten() }
-
-fn nested(value: Result<Result<(), ParseIntError>, ParseIntError>) {
-    match value {
-        Ok(Err(_)) | Ok(Ok(())) => (),
-        Err(error) => {
-            black_box(error);
-        }
-    }
-}
-
 fn partial(value: u64) -> Option<u16> { u16::try_from(value).ok() }
 
 fn partial_mapped(value: u64) -> Option<u32> { Some(u32::from(u16::try_from(value).ok()?)) }
@@ -310,6 +324,8 @@ fn partial_mapped(value: u64) -> Option<u32> { Some(u32::from(u16::try_from(valu
 //~vv discarded_error `unwrap_or_default` replaces
 //~v discarded_error `or_else` turns
 fn conversion_outcomes(value: u64) -> (bool, u16, Result<u16, ParseIntError>) { (u16::try_from(value).is_ok(), u16::try_from(value).unwrap_or_default(), u16::try_from(value).or_else(|_| Ok(0))) }
+
+// --- [ERROR_SHAPES]
 
 fn local_singleton(value: Result<u32, Refusal>) -> Option<u32> { value.ok() }
 
@@ -337,6 +353,8 @@ fn singleton_outcomes(read: impl Fn() -> Result<u32, SingleError>) -> (bool, u32
     //~v discarded_error `or` turns
     (read().is_ok(), read().unwrap_or_default(), read().or(Ok(0)))
 }
+
+// --- [OPTIONAL_OUTCOMES]
 
 fn optional_fallback(value: Result<u32, SingleError>) -> u32 { value.ok().unwrap_or_default() } //~ discarded_error
 
@@ -400,6 +418,8 @@ fn optional_try_insert_break(value: Result<u32, SingleError>, choose: bool) -> R
         .copied()
 }
 
+// --- [CHANNELS]
+
 fn publications(sender: &broadcast::Sender<String>) {
     drop(sender.send(String::new()));
     sender.send(String::new()).ok();
@@ -436,13 +456,7 @@ fn asked(asks: &mpsc::Sender<(u32, oneshot::Sender<u32>)>) -> oneshot::Receiver<
     answer
 }
 
-struct Closing(mpsc::Sender<String>);
-
-impl Drop for Closing {
-    fn drop(&mut self) { drop(self.0.send(String::new())); }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     statements("1");

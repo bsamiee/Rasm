@@ -19,7 +19,22 @@ use rasm_stats::Bounds;
 use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const SAMPLES: [usize; 2] = [1024, 102_400];
+const SEED: u64 = 0x7265_6772_6573_7321;
+
+const DEGREE: u8 = 2;
+const DIMENSIONS: usize = 3;
+
+const DECAY: [f64; 3] = [0.8, 2.5, 4.0];
+const STARTS: usize = 4;
+
+const LAGS: NonZero<usize> = NonZero::new(8).unwrap();
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [POLYNOMIAL_MODELS]
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -28,13 +43,19 @@ enum Weighting {
     Huber,
 }
 
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Fitting {
-    Joint,
-    #[strum(serialize = "projection")]
-    VariableProjection,
+struct Surface {
+    weighting: Weighting,
+    observations: Observations,
+    exponents: DMatrix<u8>,
+    clean: DMatrix<f64>,
 }
+
+fn quadric(site: DVectorView<'_, f64>) -> f64 {
+    let (x, y, z) = (site[0], site[1], site[2]);
+    (0.25 * z).mul_add(z, (0.4 * x).mul_add(y, 0.1_f64.mul_add(z, 0.8_f64.mul_add(-y, 1.2_f64.mul_add(x, 2.0)))))
+}
+
+fn scattered(rng: &mut ChaCha8Rng, samples: usize) -> DMatrix<f64> { DMatrix::from_fn(DIMENSIONS, samples, |_, _| rng.random_range(-1.0..1.0)) }
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -43,17 +64,21 @@ enum Sandwich {
     NeweyWest,
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+struct Residuals {
+    sandwich: Sandwich,
+    estimate: Estimate,
+    expected: DMatrix<f64>,
+}
 
-const SEED: u64 = 0x7265_6772_6573_7321;
-const SAMPLES: [usize; 2] = [1024, 102_400];
-const DIMENSIONS: usize = 3;
-const DEGREE: u8 = 2;
-const STARTS: usize = 4;
-const DECAY: [f64; 3] = [0.8, 2.5, 4.0];
-const LAGS: NonZero<usize> = NonZero::new(8).unwrap();
+// --- [NONLINEAR_MODELS]
 
-// --- [MODELS] --------------------------------------------------------------------------
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Fitting {
+    Joint,
+    #[strum(serialize = "projection")]
+    VariableProjection,
+}
 
 struct Exponential;
 
@@ -76,13 +101,6 @@ impl Separable for Exponential {
     }
 }
 
-struct Surface {
-    weighting: Weighting,
-    observations: Observations,
-    exponents: DMatrix<u8>,
-    clean: DMatrix<f64>,
-}
-
 struct Decay {
     starts: DMatrix<f64>,
     fitting: Fitting,
@@ -90,22 +108,7 @@ struct Decay {
     space: NEBTreeMap<usize, Bounds>,
 }
 
-struct Residuals {
-    sandwich: Sandwich,
-    estimate: Estimate,
-    expected: DMatrix<f64>,
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn quadric(site: DVectorView<'_, f64>) -> f64 {
-    let (x, y, z) = (site[0], site[1], site[2]);
-    (0.25 * z).mul_add(z, (0.4 * x).mul_add(y, 0.1_f64.mul_add(z, 0.8_f64.mul_add(-y, 1.2_f64.mul_add(x, 2.0)))))
-}
-
-fn scattered(rng: &mut ChaCha8Rng, samples: usize) -> DMatrix<f64> { DMatrix::from_fn(DIMENSIONS, samples, |_, _| rng.random_range(-1.0..1.0)) }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::new(
@@ -203,6 +206,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     Some(quadric(site) + *previous)
                 }),
             );
+
             let exponents = total_degree(DIMENSIONS, DEGREE);
             let observations = must(Observations::new(sites, DMatrix::from_row_slice(1, samples, response.as_slice()), None).map_err(Refused::joining("noisy sites and responses pair")));
             let design = DMatrix::from_fn(samples, exponents.ncols(), |sample, term| {
@@ -211,6 +215,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             let inverse = must(design.tr_mul(&design).cholesky().or_refuse("design gram is positive definite")).inverse();
             let errors = &response - &design * (&inverse * design.tr_mul(&response));
             let terms = design.ncols();
+
             let (deflation, reach, correction) = match sandwich {
                 Sandwich::Hc3 => (DVector::from_iterator(samples, iter::zip(design.row_iter(), (&design * &inverse).row_iter()).map(|(row, projected)| 1.0 - row.dot(&projected))), 0, 1.0),
                 Sandwich::NeweyWest => (DVector::from_element(samples, 1.0), LAGS.get().min(samples - 1), samples as f64 / (samples - terms) as f64),
@@ -220,6 +225,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let cross = scores.rows(lag, samples - lag).tr_mul(&scores.rows(0, samples - lag));
                 total + (&cross + cross.transpose()) * (1.0 - lag as f64 / (reach + 1) as f64)
             }) * correction;
+
             let (_, estimate) = must(fit(&observations, exponents, Options { .. }, SearchControl::default()).map_err(Refused::joining("noisy response fits")));
             Residuals { sandwich, estimate, expected: &inverse * meat * inverse }
         },

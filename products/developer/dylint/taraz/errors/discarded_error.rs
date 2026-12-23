@@ -53,105 +53,6 @@ enum Gate {
     Relayed,
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-lint!(|tcx, _| {
-    let methods: [(&[&str], _); _] = [
-        (
-            &[
-                "core::result::Result::unwrap_or",
-                "core::option::Option::unwrap_or",
-                "core::result::Result::unwrap_or_default",
-                "core::option::Option::unwrap_or_default",
-                "core::result::Result::map_or",
-                "core::option::Option::map_or",
-                "core::result::Result::map_or_default",
-                "core::option::Option::map_or_default",
-            ],
-            Some((Discard::Fallback, Gate::Always)),
-        ),
-        (
-            &["core::result::Result::unwrap_or_else", "core::option::Option::unwrap_or_else", "core::result::Result::map_or_else", "core::option::Option::map_or_else"],
-            Some((Discard::Fallback, Gate::Unread)),
-        ),
-        (
-            &[
-                "core::result::Result::or",
-                "core::option::Option::or",
-                "core::option::Option::xor",
-                "core::option::Option::reduce",
-                "core::result::Result::or_else",
-                "core::option::Option::or_else",
-                "core::option::Option::get_or_try_insert_with",
-            ],
-            Some((Discard::Success, Gate::Succeeds)),
-        ),
-        (&["core::result::Result::ok"], Some((Discard::Absence, Gate::Relayed))),
-        (
-            &[
-                "core::result::Result::is_ok",
-                "core::option::Option::is_some",
-                "core::result::Result::is_err",
-                "core::option::Option::is_none",
-                "core::result::Result::is_ok_and",
-                "core::option::Option::is_some_and",
-                "core::option::Option::is_none_or",
-            ],
-            Some((Discard::View, Gate::Always)),
-        ),
-        (&["core::result::Result::is_err_and"], Some((Discard::View, Gate::Unread))),
-        (
-            &["core::result::Result::iter", "core::option::Option::iter", "core::result::Result::iter_mut", "core::option::Option::iter_mut", "core::iter::IntoIterator::into_iter"],
-            Some((Discard::Iterated, Gate::Always)),
-        ),
-        (&["tokio::sync::broadcast::Sender::send", "tokio::sync::oneshot::Sender::send"], None),
-    ];
-} Pass {
-    exit_code: Option<DefId> = path(tcx, PathNS::Type, "std::process::ExitCode"),
-    methods: FxHashMap<DefId, Option<(Discard, Gate)>> = methods
-        .into_iter()
-        .flat_map(|(listed, classification)| paths(tcx, PathNS::Value, listed).into_iter().map(move |method| (method, classification)))
-        .collect(),
-    query_results: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["itertools::structs::ExactlyOneError", "itertools::structs::AllEqualValueError"]),
-    inspect_err: Option<DefId> = path(tcx, PathNS::Value, "core::result::Result::inspect_err"),
-    reply: Option<DefId> = path(tcx, PathNS::Type, "tokio::sync::oneshot::Sender"),
-};
-    DISCARDED_ERROR:
-        "`Result` errors replaced by a non-saturating fallback, success, or `None`, skipped by a pattern or loop, tested into a `bool` outside a `bool` body, or dropped by a statement or `Err(_)`",
-);
-
-impl Pass {
-    fn query_result<'tcx>(&self, cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool { pointee(cx, error).opt_def_id().is_some_and(|result| self.query_results.contains(&result)) }
-
-    fn failing<'tcx>(&self, cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool { !self.query_result(cx, error) && crate::errors::classification::failing(cx, error) }
-
-    fn settled<'tcx>(&self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> bool {
-        let arguments = match expr.kind {
-            ExprKind::MethodCall(_, _, arguments, _) | ExprKind::Call(_, arguments) => arguments,
-            _ => &[],
-        };
-        matches!(fn_def_id(cx, expr).and_then(|method| self.methods.get(&method)), Some(None))
-            || for_each_expr_without_closures(arguments, |part| match part.kind {
-                ExprKind::AddrOf(..) => ControlFlow::Continue(Descend::No),
-                _ if self.reply.is_some_and(|reply| cx.typeck_results().expr_ty(part).opt_def_id() == Some(reply)) => ControlFlow::Break(()),
-                _ => ControlFlow::Continue(Descend::Yes),
-            })
-            .is_some()
-            || associated_trait(cx.tcx, cx.tcx.hir_enclosing_body_owner(expr.hir_id).to_def_id()).is_lang_item(cx, LangItem::Drop)
-    }
-
-    fn failure<'tcx>(&self, cx: &LateContext<'tcx>, held: &'tcx Expr<'tcx>, site: &Expr<'_>) -> Option<Ty<'tcx>> {
-        let (_, error) = result_parts(cx, cx.typeck_results().expr_ty_adjusted(held).peel_refs())?;
-        let called = fn_def_id(cx, held);
-        let viewed = match (called.map(|method| cx.tcx.item_name(method)), receiver_and_arguments(held)) {
-            (Some(sym::as_ref | sym::as_mut | sym::as_deref | sym::as_deref_mut), Some((_, base, []))) if called.opt_parent(cx).opt_impl_ty(cx).is_diag_item(cx, sym::Result) => base,
-            _ => held,
-        };
-        (self.failing(cx, error) && self.inspect_err.is_none_or(|inspect_err| called != Some(inspect_err)) && viewed.res_local_id().is_none_or(|local| !local_used_after_expr(cx, local, site)))
-            .then_some(error)
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn skipped(cx: &LateContext<'_>, pattern: &Pat<'_>, discard: Discard) -> bool {
@@ -189,6 +90,75 @@ fn report<'tcx>(cx: &LateContext<'tcx>, node: HirId, span: Span, discard: Discar
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+lint!(|tcx, _| {
+    let methods: [(&[&str], _); _] = [
+        (
+            &[
+                "core::result::Result::unwrap_or",
+                "core::option::Option::unwrap_or",
+                "core::result::Result::unwrap_or_default",
+                "core::option::Option::unwrap_or_default",
+                "core::result::Result::map_or",
+                "core::option::Option::map_or",
+                "core::result::Result::map_or_default",
+                "core::option::Option::map_or_default",
+            ],
+            Some((Discard::Fallback, Gate::Always)),
+        ),
+        (
+            &["core::result::Result::unwrap_or_else", "core::option::Option::unwrap_or_else", "core::result::Result::map_or_else", "core::option::Option::map_or_else"],
+            Some((Discard::Fallback, Gate::Unread)),
+        ),
+
+        (
+            &[
+                "core::result::Result::or",
+                "core::option::Option::or",
+                "core::option::Option::xor",
+                "core::option::Option::reduce",
+                "core::result::Result::or_else",
+                "core::option::Option::or_else",
+                "core::option::Option::get_or_try_insert_with",
+            ],
+            Some((Discard::Success, Gate::Succeeds)),
+        ),
+        (&["core::result::Result::ok"], Some((Discard::Absence, Gate::Relayed))),
+
+        (
+            &[
+                "core::result::Result::is_ok",
+                "core::option::Option::is_some",
+                "core::result::Result::is_err",
+                "core::option::Option::is_none",
+                "core::result::Result::is_ok_and",
+                "core::option::Option::is_some_and",
+                "core::option::Option::is_none_or",
+            ],
+            Some((Discard::View, Gate::Always)),
+        ),
+        (&["core::result::Result::is_err_and"], Some((Discard::View, Gate::Unread))),
+
+        (
+            &["core::result::Result::iter", "core::option::Option::iter", "core::result::Result::iter_mut", "core::option::Option::iter_mut", "core::iter::IntoIterator::into_iter"],
+            Some((Discard::Iterated, Gate::Always)),
+        ),
+
+        (&["tokio::sync::broadcast::Sender::send", "tokio::sync::oneshot::Sender::send"], None),
+    ];
+} Pass {
+    exit_code: Option<DefId> = path(tcx, PathNS::Type, "std::process::ExitCode"),
+    methods: FxHashMap<DefId, Option<(Discard, Gate)>> = methods
+        .into_iter()
+        .flat_map(|(listed, classification)| paths(tcx, PathNS::Value, listed).into_iter().map(move |method| (method, classification)))
+        .collect(),
+    query_results: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["itertools::structs::ExactlyOneError", "itertools::structs::AllEqualValueError"]),
+    inspect_err: Option<DefId> = path(tcx, PathNS::Value, "core::result::Result::inspect_err"),
+    reply: Option<DefId> = path(tcx, PathNS::Type, "tokio::sync::oneshot::Sender"),
+};
+    DISCARDED_ERROR:
+        "`Result` errors replaced by a non-saturating fallback, success, or `None`, skipped by a pattern or loop, tested into a `bool` outside a `bool` body, or dropped by a statement or `Err(_)`",
+);
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
@@ -238,6 +208,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 (Some(_), _) => false,
             })
         };
+
         let discarded = |relayed: Option<Ty<'tcx>>, call: &'tcx Expr<'tcx>| {
             let called = fn_def_id(cx, call)?;
             let (discard, gate) = (*self.methods.get(&called)?)?;
@@ -264,6 +235,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             }
             .then(|| (span.to(call.span.shrink_to_hi()), discard, cx.tcx.item_name(called), error, call))
         };
+
         let foreign = expanded_externally(cx, expr.span) || is_from_proc_macro(cx, expr);
         let called = match expr.kind {
             ExprKind::MethodCall(..) | ExprKind::Call(..) if !foreign => discarded(None, expr).zip(receiver_and_arguments(expr)).filter(|_| saturates(expr) != Some(true)),
@@ -292,6 +264,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             _ => None,
         });
         let reported = called.map(|(found, _)| if relaying.is_some() { relayed } else { Some(found) });
+
         let found = match expr.kind {
             ExprKind::Match(scrutinee, [Arm { pat: Pat { kind: PatKind::TupleStruct(..), .. }, .. }, ..], MatchSource::Normal)
                 if let Some(call) = matching_root_macro_call(cx, expr.span, sym::matches_macro)
@@ -387,5 +360,37 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         {
             report(cx, local.hir_id, local.span.source_callsite(), discard, &label, error);
         }
+    }
+}
+
+impl Pass {
+    fn failure<'tcx>(&self, cx: &LateContext<'tcx>, held: &'tcx Expr<'tcx>, site: &Expr<'_>) -> Option<Ty<'tcx>> {
+        let (_, error) = result_parts(cx, cx.typeck_results().expr_ty_adjusted(held).peel_refs())?;
+        let called = fn_def_id(cx, held);
+        let viewed = match (called.map(|method| cx.tcx.item_name(method)), receiver_and_arguments(held)) {
+            (Some(sym::as_ref | sym::as_mut | sym::as_deref | sym::as_deref_mut), Some((_, base, []))) if called.opt_parent(cx).opt_impl_ty(cx).is_diag_item(cx, sym::Result) => base,
+            _ => held,
+        };
+        (self.failing(cx, error) && self.inspect_err.is_none_or(|inspect_err| called != Some(inspect_err)) && viewed.res_local_id().is_none_or(|local| !local_used_after_expr(cx, local, site)))
+            .then_some(error)
+    }
+
+    fn failing<'tcx>(&self, cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool { !self.query_result(cx, error) && crate::errors::classification::failing(cx, error) }
+
+    fn query_result<'tcx>(&self, cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool { pointee(cx, error).opt_def_id().is_some_and(|result| self.query_results.contains(&result)) }
+
+    fn settled<'tcx>(&self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> bool {
+        let arguments = match expr.kind {
+            ExprKind::MethodCall(_, _, arguments, _) | ExprKind::Call(_, arguments) => arguments,
+            _ => &[],
+        };
+        matches!(fn_def_id(cx, expr).and_then(|method| self.methods.get(&method)), Some(None))
+            || for_each_expr_without_closures(arguments, |part| match part.kind {
+                ExprKind::AddrOf(..) => ControlFlow::Continue(Descend::No),
+                _ if self.reply.is_some_and(|reply| cx.typeck_results().expr_ty(part).opt_def_id() == Some(reply)) => ControlFlow::Break(()),
+                _ => ControlFlow::Continue(Descend::Yes),
+            })
+            .is_some()
+            || associated_trait(cx.tcx, cx.tcx.hir_enclosing_body_owner(expr.hir_id).to_def_id()).is_lang_item(cx, LangItem::Drop)
     }
 }

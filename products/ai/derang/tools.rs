@@ -29,7 +29,11 @@ use crate::session::stops::{self, Resume};
 use crate::session::{Session, SessionId};
 use crate::uxp::DeveloperTools;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 const RETENTION: SignedDuration = SignedDuration::from_hours(4);
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "action", rename_all = "lowercase")]
@@ -50,8 +54,6 @@ pub(crate) enum Lifecycle {
     },
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 #[derive(Debug, Clone)]
 pub(crate) struct Derang {
     folder: Utf8PathBuf,
@@ -66,6 +68,8 @@ impl Server for Derang {
 
     async fn drain(&self) { self.sessions.drain().for_each(drop); }
 }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 #[tool_router(vis = "pub(crate)")]
 impl Derang {
@@ -159,6 +163,7 @@ impl Derang {
             Target::Attach(_) => 0,
         };
         let waited = Duration::from_secs(start.wait_seconds.unwrap_or(default));
+
         let holder = matches!(start.target, Target::Attach(_))
             .then(|| self.sessions.list().into_iter().find_map(|(other, session)| (other != id && session.start.target == start.target).then_some(other)))
             .flatten();
@@ -170,6 +175,7 @@ impl Derang {
         };
         let opened = cancelled.run_until_cancelled(opening).await.unwrap_or(Err(Fault::Cancelled.into()));
         let (session, adapter) = opened.map_err(|source| DerangError::Session { session: id, program: None, source: Box::new(source) })?;
+
         let settled = cancelled
             .run_until_cancelled(async {
                 stops::settle(&session, None, None, waited, progress).await;
@@ -177,6 +183,7 @@ impl Derang {
             })
             .await;
         let rows = settled.ok_or_else(|| DerangError::from(Fault::Cancelled))?;
+
         let head = iter::once(Row::new(["session"]).value(id)).chain(adapter).chain(session.listener());
         let rebound = kept.map_or_default(|before| session.read(|held| before.changes(&held.registry)));
         self.sessions.hold(id, session);

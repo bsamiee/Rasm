@@ -201,7 +201,7 @@ pcd-rs   = "0.13.0"
 # --- [LINTING]
 
 cargo_metadata = "0.23.1"
-clippy_utils   = { git = "https://github.com/rust-lang/rust-clippy", rev = "2dd71153b54873bce06a89b65653f346fb528d13" }
+clippy_utils   = { git = "https://github.com/rust-lang/rust-clippy", rev = "d1368e7c01761e5e737124ac3724b2d6f86bd04d" }
 dylint_linting = "6.7.0"
 
 # --- [MATHEMATICS]

@@ -9,7 +9,12 @@ use tokio::net::TcpListener;
 
 use crate::errors::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod bind;
+mod serve;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 pub(super) async fn endpoint<S, T>(hub: &Arc<Hub<S>>, config: StreamableHttpServerConfig, exercise: impl AsyncFnOnce(SocketAddr) -> Result<T, Failure>) -> Result<T, Failure>
 where S: Publisher + ServerHandler {
@@ -26,8 +31,3 @@ where S: Publisher + ServerHandler {
     shutdown_result?;
     outcome
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-mod bind;
-mod serve;

@@ -15,11 +15,19 @@ use rstest::rstest;
 use crate::at_origin;
 use crate::errors::Failure;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn sampled_volume_fraction(shape: &Shape, shift: Vector3<f64>) -> Result<f64, Failure> {
+    let resolution = 37_u32;
+    let jitter = Vector3::new(0.37, 0.19, 0.81);
+    let points = iproduct!(0..resolution, 0..resolution, 0..resolution).map(|(x, y, z)| (Point3::new(f64::from(x), f64::from(y), f64::from(z)) + jitter) / f64::from(resolution) + shift);
+    let inside = sample::<f64>(shape, &EVALUATION, points)?.into_iter().filter(|&value| value < 0.0).count();
+    Ok(inside as f64 / f64::from(resolution.pow(3)))
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const EVALUATION: Evaluation<'static> = Evaluation { batch: NonZero::new(256).unwrap(), threads: None, .. };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn gyroid_solid(form: Form, density: impl Into<Tree>) -> Result<Shape, Failure> {
     let cell = UnitCell::new(Matrix3::identity()).ok_or(Location::caller())?;
@@ -31,13 +39,9 @@ fn body_centered_cubic(fillet: f64) -> Result<Shape, Failure> {
     Ok(at_origin(truss(Truss::BodyCenteredCubic, cell, 0.1_f32, fillet)))
 }
 
-fn sampled_volume_fraction(shape: &Shape, shift: Vector3<f64>) -> Result<f64, Failure> {
-    let resolution = 37_u32;
-    let jitter = Vector3::new(0.37, 0.19, 0.81);
-    let points = iproduct!(0..resolution, 0..resolution, 0..resolution).map(|(x, y, z)| (Point3::new(f64::from(x), f64::from(y), f64::from(z)) + jitter) / f64::from(resolution) + shift);
-    let inside = sample::<f64>(shape, &EVALUATION, points)?.into_iter().filter(|&value| value < 0.0).count();
-    Ok(inside as f64 / f64::from(resolution.pow(3)))
-}
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [LATTICE_FIELDS]
 
 #[rstest]
 #[case::singular(Matrix3::new(1.0, 2.0, 0.0, 2.0, 4.0, 0.0, 0.0, 0.0, 1.0))]
@@ -68,14 +72,7 @@ fn tpms_lattice_nodal_values_and_sheared_periodicity(#[case] kind: Lattice, #[ca
     Ok(())
 }
 
-#[rstest]
-#[case::network(Form::Network)]
-#[case::sheet(Form::Sheet)]
-fn solid_volume_fraction_matches_requested_density(#[case] form: Form, #[values(0.1, 0.5, 0.9)] density: f32) -> Result<(), Failure> {
-    let shape = gyroid_solid(form, density)?;
-    assert_abs_diff_eq!(sampled_volume_fraction(&shape, Vector3::zeros())?, f64::from(density), epsilon = 0.02);
-    Ok(())
-}
+// --- [SOLIDS]
 
 #[rstest]
 #[case::network(Form::Network, [false, true, false])]
@@ -88,6 +85,15 @@ fn solid_forms_select_different_nodal_regions(#[case] form: Form, #[case] expect
 }
 
 #[rstest]
+#[case::network(Form::Network)]
+#[case::sheet(Form::Sheet)]
+fn solid_volume_fraction_matches_requested_density(#[case] form: Form, #[values(0.1, 0.5, 0.9)] density: f32) -> Result<(), Failure> {
+    let shape = gyroid_solid(form, density)?;
+    assert_abs_diff_eq!(sampled_volume_fraction(&shape, Vector3::zeros())?, f64::from(density), epsilon = 0.02);
+    Ok(())
+}
+
+#[rstest]
 fn density_field_grades_neighboring_cells_independently(#[values(Form::Network, Form::Sheet)] form: Form) -> Result<(), Failure> {
     let density = Tree::x().floor() * 0.4 + 0.3;
     let shape = gyroid_solid(form, density)?;
@@ -95,6 +101,8 @@ fn density_field_grades_neighboring_cells_independently(#[values(Form::Network, 
     assert_abs_diff_eq!(occupied.as_slice(), [0.3, 0.7].as_slice(), epsilon = 0.02);
     Ok(())
 }
+
+// --- [TRUSSES]
 
 #[rstest]
 #[case::bcc(Truss::BodyCenteredCubic, Point3::new(0.5, 0.5, 0.5), Point3::new(0.5, 0.0, 0.0), false)]

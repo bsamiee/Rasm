@@ -22,7 +22,7 @@ use crate::definitions::{item_path, path, paths};
 use crate::origins::expanded_externally;
 use crate::report::{emit, suggest};
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, _| Pass {
     conversions: FxHashSet<DefId> = paths(tcx, PathNS::Value, &[
@@ -71,8 +71,6 @@ lint!(|tcx, _| Pass {
     boxed: Option<DefId> = path(tcx, PathNS::Value, "core::intrinsics::write_box_via_move"),
 }; NEEDLESS_CONVERSION_FOR_TRAIT: "conversions passed to a generic parameter whose bounds their input already satisfies");
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 impl Pass {
     fn conversion<'tcx>(&self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> Option<(DefId, &'tcx Expr<'tcx>)> {
         let argument = match expr.kind {
@@ -80,13 +78,13 @@ impl Pass {
             _ => None,
         }?;
         let conversion = fn_def_id_with_node_args(cx, expr).map(|(item, _)| item).or_else(|| match expr.kind {
-            ExprKind::Call(callee @ Expr { kind: ExprKind::Path(_), .. }, _) if let ty::FnDef(called, _) = *cx.typeck_results().expr_ty(callee).kind() => Some(called),
+            ExprKind::Call(callee @ Expr { kind: ExprKind::Path(_), .. }, _) if let ty::FnDef(called, _) = cx.typeck_results().expr_ty(callee).kind() => Some(called),
             _ => None,
         })?;
         (self.conversions.contains(&conversion) || conversion.is_diag_item(cx, sym::box_assume_init_into_vec_unsafe)).then(|| {
             let operand = match argument.kind {
                 ExprKind::Call(callee, [_, array @ Expr { kind: ExprKind::Array(_), .. }])
-                    if let ty::FnDef(called, _) = *cx.typeck_results().expr_ty(callee).kind()
+                    if let ty::FnDef(called, _) = cx.typeck_results().expr_ty(callee).kind()
                         && self.boxed == Some(called) =>
                     array,
                 _ => argument,
@@ -95,8 +93,6 @@ impl Pass {
         })
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
@@ -119,9 +115,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 _ => None,
             }?;
             let (callee, arguments) = fn_def_id_with_node_args(cx, call)?;
+
             let signature = tcx.fn_sig(callee).instantiate_identity().skip_normalization().skip_binder();
             let parameter = match signature.inputs().get(position).copied().map(Ty::kind) {
-                Some(&ty::Param(parameter)) => Some(parameter),
+                Some(ty::Param(parameter)) => Some(parameter),
                 _ => None,
             }?;
             let generics = tcx.generics_of(callee);
@@ -151,8 +148,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     !trivial_bounds.contains(&Some(bound)) && !bound.is_diag_item(cx, sym::Any)
                 })
                 .then_some(())?;
+
             let is_const = tcx.hir_is_inside_const_context(call.hir_id);
-            let clauses = env.caller_bounds().all_clauses(tcx).iter().filter(|clause| is_const || !matches!(clause.kind().skip_binder(), ClauseKind::HostEffect(_))).collect::<Vec<_>>();
+            let clauses = env.caller_bounds().all_clauses_interned(tcx).iter().filter(|clause| is_const || !matches!(clause.kind().skip_binder(), ClauseKind::HostEffect(_))).collect::<Vec<_>>();
             let inferred = clauses
                 .iter()
                 .filter_map(|clause| clause.as_projection_clause()?.skip_binder().term.as_type())
@@ -189,11 +187,13 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 );
                 obligations.evaluate_obligations_error_on_ambiguity().no_errors().then_some((inner, borrows, count))
             };
+
             let written_borrows = borrowing.into_iter().map(|(_, mutability)| mutability).collect::<SmallVec<[_; 4]>>();
             let (inner, references, applied) =
                 iter::successors(accepted(first_operand, &written_borrows), |(inner, references, _)| self.conversion(cx, inner).and_then(|(_, next)| accepted(next, references))).last()?;
             (conversion, callee, written, inner, references, applied)
         };
+
         finding.into_iter().for_each(|(conversion, callee, written, inner, references, applied)| {
             let mut applicability = Applicability::MachineApplicable;
             let suffix = written.span.with_lo(inner.span.hi());

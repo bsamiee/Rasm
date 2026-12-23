@@ -15,7 +15,7 @@ use crate::regions::{LinearRegion, Region};
 use crate::strokes::Dashes;
 use crate::{LineworkError, Placement, Side, Target};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Descriptor {
@@ -37,15 +37,6 @@ pub struct Pattern {
     pub target: Target,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-pub fn expand(region: &Region, pattern: &Pattern, placement: Placement, tolerance: StrictlyPositiveFinite) -> Result<BezPath, NEVec<LineworkError>> {
-    let extent = region.bounding_box();
-    let families = pattern.families.iter().enumerate().map(|(index, family)| Rows::new(family, placement, extent, tolerance, index)).collect::<Validated<Vec<_>, _>>().ok()?;
-    let boundary = region.linearized(tolerance);
-    Ok(BezPath::from_vec(families.into_par_iter().flat_map_iter(|family| family.elements(&boundary, tolerance)).collect()))
-}
-
 struct Rows<'family> {
     frame: Affine,
     inverse: Affine,
@@ -60,6 +51,7 @@ impl<'family> Rows<'family> {
         let [x, y, ..] = frame.as_coeffs();
         let spacing = (frame.determinant() * family.delta.y).abs() / Vec2::new(x, y).hypot();
         (spacing >= tolerance.get()).ok_or(LineworkError::Spacing { family: index, spacing })?;
+
         let inverse = frame.inverse();
         let local = inverse.transform_rect_bbox(extent);
         let [first, last] = cmp::minmax_by((local.y0 / family.delta.y).round(), (local.y1 / family.delta.y).round(), f64::total_cmp);
@@ -82,7 +74,9 @@ impl<'family> Rows<'family> {
                 })
             })
             .collect::<Vec<_>>();
+
         let clipped = boundary.clip(&rows.iter().map(<[[f64; 2]; 2]>::as_slice).collect::<Vec<_>>(), Side::Inside);
+
         match &family.dashes {
             None => Either::Left(clipped.into_iter().flat_map(|mut line| {
                 let closed = line.len() > 2 && line.first() == line.last();
@@ -113,4 +107,13 @@ impl<'family> Rows<'family> {
             }
         }
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub fn expand(region: &Region, pattern: &Pattern, placement: Placement, tolerance: StrictlyPositiveFinite) -> Result<BezPath, NEVec<LineworkError>> {
+    let extent = region.bounding_box();
+    let families = pattern.families.iter().enumerate().map(|(index, family)| Rows::new(family, placement, extent, tolerance, index)).collect::<Validated<Vec<_>, _>>().ok()?;
+    let boundary = region.linearized(tolerance);
+    Ok(BezPath::from_vec(families.into_par_iter().flat_map_iter(|family| family.elements(&boundary, tolerance)).collect()))
 }

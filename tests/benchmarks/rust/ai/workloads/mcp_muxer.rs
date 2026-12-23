@@ -33,7 +33,7 @@ use validated::Validated;
 
 use super::{Call, Request, fixture, runtime, text};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -42,19 +42,14 @@ enum Routing {
     Spread,
 }
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [PROCESS_SUPERVISION]
+
 struct Daemon {
     stop: Option<oneshot::Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
-
-struct Relay {
-    http: Client,
-    endpoints: Vec<Url>,
-    calls: Vec<(usize, Call)>,
-    _daemon: Daemon,
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 impl Daemon {
     async fn start() -> Result<(Self, Url), Refused> {
@@ -149,6 +144,15 @@ async fn stop_daemon(child: &mut Child, wait: Option<oneshot::Receiver<()>>) -> 
     }
 }
 
+// --- [REQUEST_BATCHES]
+
+struct Relay {
+    http: Client,
+    endpoints: Vec<Url>,
+    calls: Vec<(usize, Call)>,
+    _daemon: Daemon,
+}
+
 impl Relay {
     async fn new(routing: Routing, count: usize) -> Result<Self, Refused> {
         let (daemon, origin) = Daemon::start().await?;
@@ -181,7 +185,7 @@ impl Relay {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::awaited(

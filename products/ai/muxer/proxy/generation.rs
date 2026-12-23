@@ -30,17 +30,13 @@ use super::relay::{Caller, Relay};
 use super::upstream::Upstream;
 use crate::command::{GRACE, Launch};
 
-#[derive(Debug)]
-pub(super) enum Termination {
-    Retired,
-    Failed(Arc<[Cause]>),
-    Stopped,
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 pub(super) struct Activity {
     pub(super) callers: Vec<Arc<Caller>> = Vec::new(),
     responsive: BTreeSet<(String, Option<String>)> = BTreeSet::new(),
+
     idle_at: Instant,
     heard: Instant,
     pub(super) linger: Option<Duration> = Some(Duration::ZERO),
@@ -54,13 +50,22 @@ impl Activity {
 }
 
 #[derive(Debug)]
+pub(super) enum Termination {
+    Retired,
+    Failed(Arc<[Cause]>),
+    Stopped,
+}
+
+#[derive(Debug)]
 pub(super) struct Generation {
     pub(super) ready: OnceLock<(Peer<RoleClient>, Arc<ServerPeerInfo>)>,
     pub(super) launch: Mutex<Launch>,
+
     pub(super) activity: watch::Sender<Activity>,
     pub(super) stopping: CancellationToken,
     ended: watch::Sender<Option<Termination>>,
     failure: OnceLock<Arc<DynamicTransportError>>,
+
     pub(super) progress: ProgressDispatcher,
 }
 
@@ -78,34 +83,7 @@ impl Generation {
         })
     }
 
-    pub(super) fn hear(&self) {
-        self.activity.send_if_modified(|held| {
-            held.heard = Instant::now();
-            false
-        });
-    }
-
-    pub(super) fn retire(&self) { self.activity.send_modify(|held| held.linger = None); }
-
-    pub(super) fn available(&self) -> bool { !self.stopping.is_cancelled() && self.ready.get().is_some_and(|(peer, _)| !peer.is_transport_closed()) }
-
-    pub(super) fn register(&self, caller: &Arc<Caller>) -> Option<((Peer<RoleClient>, Arc<ServerPeerInfo>), impl Send + use<>)> {
-        let connection = self.ready.get()?;
-        let admitted = self.activity.send_if_modified(|held| match held {
-            active if !self.stopping.is_cancelled() => {
-                active.callers.is_empty().then(|| active.heard = Instant::now());
-                active.callers.push(caller.clone());
-                true
-            }
-            _ => false,
-        });
-        admitted.then(|| {
-            let registration = DropGuard::new((self.activity.clone(), caller.clone()), |(activity, caller)| {
-                activity.send_modify(|held| held.release(&caller));
-            });
-            (connection.clone(), registration)
-        })
-    }
+    // --- [LIFECYCLE]
 
     pub(super) async fn run(self: Arc<Self>, relay: Relay) {
         let _stop = self.stopping.drop_guard_ref();
@@ -116,6 +94,7 @@ impl Generation {
             Some(Err(reason)) => Err(Arc::from([Cause::Launch { reason }])),
             None => Ok(()),
         };
+
         self.stopping.cancel();
         self.launch.with_mut(|held| held.pid = None);
         let ended = match outcome {
@@ -142,8 +121,10 @@ impl Generation {
                 tail.push_back(Box::from(line));
             })
         });
+
         let reaping = child.reap(GRACE, self.stopping.cancelled().map(|()| GRACE), OptionFuture::from(stderr)).inspect(|_| self.stopping.cancel());
         let (reaped, session) = join(reaping, self.session(relay, startup, transport)).await;
+
         let status = reaped.as_ref().map_or_else(|error| Report::new(error).to_string(), |(status, _)| status.to_string());
         let exited = Cause::Exited { status, stderr: tail.into() };
         tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&exited), "server stopped");
@@ -171,6 +152,7 @@ impl Generation {
         let info = running.peer_info().ok_or_else(|| Some(Cause::Handshake { reason: Box::new(Either::Right(ClientInitializeError::ExpectedInitResult(None))) }))?;
         let cost = startup.start.elapsed();
         tracing::debug!(protocol = %info.protocol_version, ?cost, "server linked");
+
         self.activity.send_modify(|held| {
             held.idle_at = Instant::now();
             held.heard = held.idle_at;
@@ -181,6 +163,7 @@ impl Generation {
             self.ready.get_or_init(|| (peer.clone(), info.clone()));
             held.last = Some((info, cost));
         });
+
         let run = async {
             let quit = running.waiting().await;
             self.stopping.cancel();
@@ -198,21 +181,36 @@ impl Generation {
         join(run, closing).await.1
     }
 
-    fn deadlines<D>(&self, deadline: D) -> impl Stream<Item = Instant> + Send + use<D>
-    where D: Fn(&Activity) -> Option<Instant> + Copy + Send {
-        stream::unfold((self.activity.subscribe(), deadline), async |(mut watched, due)| {
-            let at = due(&watched.borrow_and_update());
-            let fired = tokio::select! {
-                Some(()) = OptionFuture::from(at.map(time::sleep_until)) => at,
-                changed = watched.changed() => {
-                    changed.ok()?;
-                    None
-                }
-            };
-            Some((fired, (watched, due)))
+    // --- [ACTIVITY]
+
+    pub(super) fn available(&self) -> bool { !self.stopping.is_cancelled() && self.ready.get().is_some_and(|(peer, _)| !peer.is_transport_closed()) }
+
+    pub(super) fn register(&self, caller: &Arc<Caller>) -> Option<((Peer<RoleClient>, Arc<ServerPeerInfo>), impl Send + use<>)> {
+        let connection = self.ready.get()?;
+        let admitted = self.activity.send_if_modified(|held| match held {
+            active if !self.stopping.is_cancelled() => {
+                active.callers.is_empty().then(|| active.heard = Instant::now());
+                active.callers.push(caller.clone());
+                true
+            }
+            _ => false,
+        });
+        admitted.then(|| {
+            let registration = DropGuard::new((self.activity.clone(), caller.clone()), |(activity, caller)| {
+                activity.send_modify(|held| held.release(&caller));
+            });
+            (connection.clone(), registration)
         })
-        .filter_map(ready)
     }
+
+    pub(super) fn hear(&self) {
+        self.activity.send_if_modified(|held| {
+            held.heard = Instant::now();
+            false
+        });
+    }
+
+    pub(super) fn retire(&self) { self.activity.send_modify(|held| held.linger = None); }
 
     async fn idle(&self) {
         let deadline = |held: &Activity| held.callers.is_empty().then(|| held.idle_at.checked_add(held.linger.unwrap_or_default())).flatten();
@@ -270,6 +268,24 @@ impl Generation {
             })
             .await;
     }
+
+    fn deadlines<D>(&self, deadline: D) -> impl Stream<Item = Instant> + Send + use<D>
+    where D: Fn(&Activity) -> Option<Instant> + Copy + Send {
+        stream::unfold((self.activity.subscribe(), deadline), async |(mut watched, due)| {
+            let at = due(&watched.borrow_and_update());
+            let fired = tokio::select! {
+                Some(()) = OptionFuture::from(at.map(time::sleep_until)) => at,
+                changed = watched.changed() => {
+                    changed.ok()?;
+                    None
+                }
+            };
+            Some((fired, (watched, due)))
+        })
+        .filter_map(ready)
+    }
+
+    // --- [MESSAGES]
 
     pub(super) async fn receive(&self, handle: RequestHandle<RoleClient>, cancelled: &CancellationToken, progress: &Progress) -> Result<ServerResult, ServiceError> {
         const SILENCE: Duration = Duration::from_secs(30);
@@ -360,6 +376,8 @@ impl Generation {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) async fn answer<R>(mut request: RequestHandle<R>, cancelled: impl Future<Output = ()>) -> Result<R::PeerResp, ServiceError>
 where R: ServiceRole {

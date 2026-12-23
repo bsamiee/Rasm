@@ -15,17 +15,21 @@ use typed_floats::tf64::StrictlyPositiveFinite;
 use crate::splines::nurbs;
 use crate::{CadError, Refusal, Subject};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 pub(crate) const NOISE: f64 = f64::EPSILON * 64.0;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [COORDINATES]
 
 #[must_use]
 pub(crate) fn transform(frame: Affine) -> Transform {
     let [across_x, across_y, up_x, up_y, origin_x, origin_y] = frame.as_coeffs();
     Transform::from_matrix(Matrix4 { m: [[across_x, up_x, 0.0, origin_x], [across_y, up_y, 0.0, origin_y], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]] })
 }
+
+pub(crate) fn ocs(frame: &Transform, normal: Vector3, elevation: f64) -> Affine { plane(frame, normal, normal.normalize() * elevation) }
 
 pub(crate) fn plane(frame: &Transform, normal: Vector3, origin: Vector3) -> Affine {
     let axes = Matrix3::arbitrary_axis(normal);
@@ -34,13 +38,18 @@ pub(crate) fn plane(frame: &Transform, normal: Vector3, origin: Vector3) -> Affi
     Affine::new([x.x, x.y, y.x, y.y, origin.x, origin.y])
 }
 
-pub(crate) fn ocs(frame: &Transform, normal: Vector3, elevation: f64) -> Affine { plane(frame, normal, normal.normalize() * elevation) }
+const fn planar(vector: Vector2) -> Point { Point::new(vector.x, vector.y) }
+
+const fn point(vector: Vector3) -> Point { Point::new(vector.x, vector.y) }
+
+// --- [PROJECTION]
 
 pub(crate) fn path(entity: &EntityType, frame: &Transform, tolerance: StrictlyPositiveFinite) -> Result<Option<BezPath>, Refusal> {
     fn connected(mut points: impl Iterator<Item = Point>, closed: bool) -> Option<BezPath> {
         let start = points.next()?;
         Some(iter::once(PathEl::MoveTo(start)).chain(points.map(PathEl::LineTo)).chain(closed.then_some(PathEl::ClosePath)).collect())
     }
+
     let projected = |vertex| point(frame.apply(vertex));
     let splined = |spline: &Spline| -> Result<Option<BezPath>, Refusal> {
         let weights = Some(spline.weights.as_slice()).filter(|weights| spline.flags.rational && !weights.is_empty());
@@ -77,6 +86,7 @@ pub(crate) fn path(entity: &EntityType, frame: &Transform, tolerance: StrictlyPo
                 .collect(),
         }
     };
+
     match entity {
         EntityType::Line(line) => Ok(Some(Line::new(projected(line.start), projected(line.end)).to_path(0.0))),
         EntityType::Arc(arc) => Ok(Some(framed(ocs(frame, arc.normal, arc.center.z), tolerance.get(), |local| {
@@ -112,6 +122,7 @@ pub(crate) fn polyline(entity: &EntityType, frame: &Transform, tolerance: Strict
         let mut points = points.into_iter();
         positively_wound(iter::chain(points.next().map(PathEl::MoveTo), points.map(PathEl::LineTo)).chain(iter::once(PathEl::ClosePath)).collect())
     }
+
     lightweight(entity, frame)
         .map(|(plane, closed, constant_width, vertices)| {
             let local = tolerance.get() / plane.spectral_norm();
@@ -124,6 +135,7 @@ pub(crate) fn polyline(entity: &EntityType, frame: &Transform, tolerance: Strict
             };
             let width = spans().next().map_or(0.0, |(from, _)| widths(from).0);
             let constant = spans().all(|(from, _)| widths(from) == (width, width));
+
             let sides = |station, offset: Vec2| (station + offset, station - offset);
             let sampled = |curve: Arc, origin, target, (start, end): (f64, f64)| {
                 let span = curve.sweep_angle.abs();
@@ -158,6 +170,7 @@ pub(crate) fn polyline(entity: &EntityType, frame: &Transform, tolerance: Strict
                 };
                 (polygon(edges.iter().map(|(left, _)| *left).chain(edges.iter().rev().map(|(_, right)| *right))), (target, edges[0], edges[edges.len() - 1]))
             });
+
             let outline = match (constant, width) {
                 (true, 0.0) => None,
                 (true, width) => Some(stroke(chained().iter(), &Stroke::new(width).with_caps(Cap::Butt).with_join(Join::Miter), &StrokeOpts::default(), local)),
@@ -206,6 +219,7 @@ pub(crate) fn boundary(hatch: &Hatch, plane: Affine, tolerance: StrictlyPositive
         BoundaryEdge::Spline(spline) => splined(spline),
         BoundaryEdge::Polyline(polyline) => Ok(bulged(polyline.vertices.iter().map(|&vertex| (point(vertex), vertex.z)), polyline.is_closed, local)),
     };
+
     let stitched = |contour: &mut BezPath, element| match (element, contour.current_position()) {
         (PathEl::MoveTo(start), None) => contour.move_to(start),
         (PathEl::MoveTo(start), Some(previous)) if previous != start => contour.line_to(start),
@@ -231,6 +245,7 @@ pub(crate) fn boundary(hatch: &Hatch, plane: Affine, tolerance: StrictlyPositive
             Ok(())
         })
         .map_err(|reason| CadError::Refused { subject: subject.clone(), reason })?;
+
     let rule = match hatch.style {
         HatchStyleType::Ignore => FillRule::NonZero,
         HatchStyleType::Normal | HatchStyleType::Outer => FillRule::EvenOdd,
@@ -245,6 +260,66 @@ pub(crate) fn boundary(hatch: &Hatch, plane: Affine, tolerance: StrictlyPositive
         HatchStyleType::Normal | HatchStyleType::Ignore => Ok(region),
     }
 }
+
+fn lightweight<'entity>(entity: &'entity EntityType, frame: &Transform) -> Option<(Affine, bool, f64, impl Iterator<Item = LwVertex> + Clone + use<'entity>)> {
+    let width = |stated, inherited| match stated {
+        0.0 => inherited,
+        stated => stated,
+    };
+    match entity {
+        EntityType::LwPolyline(polyline) => Some((ocs(frame, polyline.normal, polyline.elevation), polyline.is_closed, polyline.constant_width, Either::Left(polyline.vertices.iter().copied()))),
+        EntityType::Polyline2D(polyline) => Some((
+            ocs(frame, polyline.normal, polyline.elevation),
+            polyline.flags.is_closed(),
+            0.0,
+            Either::Right(polyline.vertices.iter().filter(|vertex| vertex.flags.bits() & VertexFlags::SPLINE_CONTROL.bits() == 0).map(move |vertex| {
+                let (start_width, end_width) = (width(vertex.start_width, polyline.start_width), width(vertex.end_width, polyline.end_width));
+                LwVertex { location: Vector2::new(vertex.location.x, vertex.location.y), bulge: vertex.bulge, start_width, end_width, vertex_id: vertex.id }
+            })),
+        )),
+        _ => None,
+    }
+}
+
+fn bulged(vertices: impl Iterator<Item = (Point, f64)> + Clone, closed: bool, tolerance: f64) -> BezPath {
+    let first = vertices.clone().next();
+    let start = first.map(|(point, _)| PathEl::MoveTo(point));
+    let elements = vertices.chain(first.filter(|_| closed)).tuple_windows().flat_map(|((from, bulge), (to, _))| match arc(from, to, bulge) {
+        Some(curve) => Either::Left(curve.append_iter(tolerance)),
+        None => Either::Right(iter::once(PathEl::LineTo(to))),
+    });
+    iter::chain(start, elements).chain(start.filter(|_| closed).map(|_| PathEl::ClosePath)).collect()
+}
+
+fn arc(from: Point, to: Point, bulge: f64) -> Option<Arc> {
+    (bulge != 0.0)
+        .then(|| {
+            let delta = to - from;
+            let radius = (delta.x.hypot(delta.y) / 2.0) * (bulge.abs() / 2.0 + 0.5 / bulge.abs());
+            SvgArc { from, to, radii: Vec2::new(radius, radius), x_rotation: 0.0, large_arc: bulge.abs() > 1.0, sweep: bulge > 0.0 }
+        })
+        .as_ref()
+        .and_then(Arc::from_svg_arc)
+}
+
+fn sweep(start: f64, end: f64) -> f64 {
+    let delta = end - start;
+    match delta.rem_euclid(TAU) {
+        0.0 if delta != 0.0 => TAU,
+        swept => swept,
+    }
+}
+
+fn framed(affine: Affine, tolerance: f64, local: impl FnOnce(f64) -> BezPath) -> BezPath { affine * local(tolerance / affine.spectral_norm()) }
+
+fn positively_wound(path: BezPath) -> BezPath {
+    match path.area().partial_cmp(&0.0) {
+        Some(Ordering::Less) => path.reverse_subpaths(),
+        Some(Ordering::Equal | Ordering::Greater) | None => path,
+    }
+}
+
+// --- [AUTHORING]
 
 pub(crate) fn curves(path: &BezPath) -> impl Iterator<Item = EntityType> {
     path.subpaths().filter_map(|elements| {
@@ -303,43 +378,19 @@ pub(crate) fn signed(dashes: &Dashes, offset: f64) -> impl Iterator<Item = f64> 
     });
     let (index, within) =
         located.enumerate().find_map(|(index, (start, end))| (phase.partial_cmp(&start) == Some(Ordering::Equal) || phase < end).then_some((index, phase - start))).unwrap_or_default();
+
     let runs = || lengths.clone().zip([1.0, -1.0].into_iter().cycle()).map(|(length, sign)| length * sign);
     let (before, mut after) = (runs().take(index), runs().skip(index));
     let run = (within > 0.0).then(|| after.next()).flatten();
     iter::chain(run.map(|run| (-run.signum()).mul_add(within, run)), after).chain(before).chain(run.map(|run| run.signum() * within))
 }
 
-fn lightweight<'entity>(entity: &'entity EntityType, frame: &Transform) -> Option<(Affine, bool, f64, impl Iterator<Item = LwVertex> + Clone + use<'entity>)> {
-    let width = |stated, inherited| match stated {
-        0.0 => inherited,
-        stated => stated,
-    };
-    match entity {
-        EntityType::LwPolyline(polyline) => Some((ocs(frame, polyline.normal, polyline.elevation), polyline.is_closed, polyline.constant_width, Either::Left(polyline.vertices.iter().copied()))),
-        EntityType::Polyline2D(polyline) => Some((
-            ocs(frame, polyline.normal, polyline.elevation),
-            polyline.flags.is_closed(),
-            0.0,
-            Either::Right(polyline.vertices.iter().filter(|vertex| vertex.flags.bits() & VertexFlags::SPLINE_CONTROL.bits() == 0).map(move |vertex| {
-                let (start_width, end_width) = (width(vertex.start_width, polyline.start_width), width(vertex.end_width, polyline.end_width));
-                LwVertex { location: Vector2::new(vertex.location.x, vertex.location.y), bulge: vertex.bulge, start_width, end_width, vertex_id: vertex.id }
-            })),
-        )),
-        _ => None,
-    }
-}
-
-fn bulged(vertices: impl Iterator<Item = (Point, f64)> + Clone, closed: bool, tolerance: f64) -> BezPath {
-    let first = vertices.clone().next();
-    let start = first.map(|(point, _)| PathEl::MoveTo(point));
-    let elements = vertices.chain(first.filter(|_| closed)).tuple_windows().flat_map(|((from, bulge), (to, _))| match arc(from, to, bulge) {
-        Some(curve) => Either::Left(curve.append_iter(tolerance)),
-        None => Either::Right(iter::once(PathEl::LineTo(to))),
-    });
-    iter::chain(start, elements).chain(start.filter(|_| closed).map(|_| PathEl::ClosePath)).collect()
-}
-
 fn linear(path: &[PathEl]) -> bool { path.iter().all(|element| matches!(element, PathEl::MoveTo(_) | PathEl::LineTo(_) | PathEl::ClosePath)) }
+
+fn corners(pieces: impl Iterator<Item = PathSeg> + Clone, closed: bool) -> impl Iterator<Item = Point> {
+    let last = (!closed).then(|| pieces.clone().last()).flatten().map(|piece| piece.end());
+    pieces.map(|piece| piece.start()).chain(last)
+}
 
 fn cubic(pieces: impl Iterator<Item = PathSeg>, first: Point, closed: bool) -> Spline {
     let control_points = iter::once(first)
@@ -363,40 +414,3 @@ fn cubic(pieces: impl Iterator<Item = PathSeg>, first: Point, closed: bool) -> S
         ..Spline::new()
     }
 }
-
-fn corners(pieces: impl Iterator<Item = PathSeg> + Clone, closed: bool) -> impl Iterator<Item = Point> {
-    let last = (!closed).then(|| pieces.clone().last()).flatten().map(|piece| piece.end());
-    pieces.map(|piece| piece.start()).chain(last)
-}
-
-fn arc(from: Point, to: Point, bulge: f64) -> Option<Arc> {
-    (bulge != 0.0)
-        .then(|| {
-            let delta = to - from;
-            let radius = (delta.x.hypot(delta.y) / 2.0) * (bulge.abs() / 2.0 + 0.5 / bulge.abs());
-            SvgArc { from, to, radii: Vec2::new(radius, radius), x_rotation: 0.0, large_arc: bulge.abs() > 1.0, sweep: bulge > 0.0 }
-        })
-        .as_ref()
-        .and_then(Arc::from_svg_arc)
-}
-
-fn sweep(start: f64, end: f64) -> f64 {
-    let delta = end - start;
-    match delta.rem_euclid(TAU) {
-        0.0 if delta != 0.0 => TAU,
-        swept => swept,
-    }
-}
-
-fn framed(affine: Affine, tolerance: f64, local: impl FnOnce(f64) -> BezPath) -> BezPath { affine * local(tolerance / affine.spectral_norm()) }
-
-fn positively_wound(path: BezPath) -> BezPath {
-    match path.area().partial_cmp(&0.0) {
-        Some(Ordering::Less) => path.reverse_subpaths(),
-        Some(Ordering::Equal | Ordering::Greater) | None => path,
-    }
-}
-
-const fn point(vector: Vector3) -> Point { Point::new(vector.x, vector.y) }
-
-const fn planar(vector: Vector2) -> Point { Point::new(vector.x, vector.y) }

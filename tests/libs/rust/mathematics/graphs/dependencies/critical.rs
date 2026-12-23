@@ -15,12 +15,14 @@ use rstest::rstest;
 use super::forward_pairs;
 use crate::{Failure, from_parts};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const fn finish_to_start<T>(lag: &T) -> Precedence<T>
 where T: Copy {
     Precedence { predecessor: Event::Finish, successor: Event::Start, lag: *lag }
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn schedule_matches_hand_computed_critical_path() -> Result<(), Failure> {
@@ -45,45 +47,6 @@ fn schedule_matches_hand_computed_critical_path() -> Result<(), Failure> {
             (edge(long, last)?, EnumMap::from_array([0, 0])),
         ]),
         "total and free float per precedence",
-    );
-    Ok(())
-}
-
-#[rstest]
-#[case::zero_duration_allowed(&[0, 5], &[])]
-#[case::single_negative(&[1, -2], &[1])]
-#[case::three_negatives_accumulated(&[-1, 4, -5, -9], &[0, 2, 3])]
-fn schedule_validates_activity_durations(#[case] durations: &[i32], #[case] bad_indices: &[usize]) -> Result<(), Failure> {
-    let graph = from_parts(durations.iter().copied(), [(0, 1, 0)]);
-    let network = evaluation(graph)?;
-    let outcome = schedule(&network, |duration: &i32| *duration, |_: &i32| EnumMap::default(), finish_to_start, 0, None);
-    match NEBTreeSet::try_from_set(bad_indices.iter().copied().map(NodeIndex::new).collect()) {
-        None => {
-            let planned = outcome?;
-            assert_eq!(planned.makespan, 5, "zero-duration milestone allowed");
-        }
-        Some(expected_nodes) => {
-            assert_eq!(outcome, Err(DependencyError::Refused { reason: Refusal::Duration, nodes: expected_nodes }), "all negative durations accumulated");
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn schedule_supports_tight_deadline_negative_float_and_refuses_date_overflow() -> Result<(), Failure> {
-    let graph = from_parts([4_i64, 6], [(0, 1, 0)]);
-    let [first, second] = [0, 1].map(NodeIndex::new);
-    let network = evaluation(graph)?;
-    let planned = schedule(&network, |dur: &i64| *dur, |_: &i64| EnumMap::default(), finish_to_start, 0, Some(8))?;
-    assert_eq!(planned.makespan, 10, "makespan reflects unconstrained early completion");
-    assert_eq!(planned.activities[&first].float[Float::Total], -2, "tight deadline produces negative total float");
-    assert_eq!(planned.activities[&second].float[Float::Free], -2, "sink free float compares against tight deadline");
-
-    let overflow_net = evaluation(from_parts([i64::MAX], []))?;
-    assert_eq!(
-        schedule(&overflow_net, |dur: &i64| *dur, |_: &i64| EnumMap::default(), finish_to_start, 10, None),
-        Err(DependencyError::Refused { reason: Refusal::Date, nodes: NEBTreeSet::new(NodeIndex::new(0)) }),
-        "date overflow reports Refusal::Date",
     );
     Ok(())
 }
@@ -133,6 +96,7 @@ fn schedule_matches_forward_and_backward_pass_with_constraints_deadlines_negativ
         Event::Start => node_start,
         Event::Finish => node_start + durations[node],
     };
+
     let mut early = vec![start; count];
     graph.node_indices().for_each(|id| {
         let node = graph[id];
@@ -146,6 +110,7 @@ fn schedule_matches_forward_and_backward_pass_with_constraints_deadlines_negativ
             .fold(start, i64::max);
     });
     let completion = iter::zip(&early, &durations).map(|(early, duration)| early + duration).max().unwrap_or(start);
+
     let close = deadline.unwrap_or(completion);
     let mut latest = vec![close; count];
     graph.node_indices().rev().for_each(|id| {
@@ -159,6 +124,7 @@ fn schedule_matches_forward_and_backward_pass_with_constraints_deadlines_negativ
             }))
             .fold(close, i64::min);
     });
+
     let expected_relationships = graph
         .edge_references()
         .map(|edge| {
@@ -180,8 +146,48 @@ fn schedule_matches_forward_and_backward_pass_with_constraints_deadlines_negativ
             })
         })
         .collect();
+
     let planned = schedule(&evaluation(graph)?, |&idx: &usize| durations[idx], bound_map, |prec: &Precedence<i64>| *prec, start, deadline)?;
     proptest::prop_assert_eq!(planned.makespan, completion - start, "makespan matches CPM oracle");
     proptest::prop_assert_eq!(planned.activities, expected_activities, "activities match CPM oracle");
     proptest::prop_assert_eq!(planned.relationships, expected_relationships, "relationships match CPM oracle");
+}
+
+#[rstest]
+#[case::zero_duration_allowed(&[0, 5], &[])]
+#[case::single_negative(&[1, -2], &[1])]
+#[case::three_negatives_accumulated(&[-1, 4, -5, -9], &[0, 2, 3])]
+fn schedule_validates_activity_durations(#[case] durations: &[i32], #[case] bad_indices: &[usize]) -> Result<(), Failure> {
+    let graph = from_parts(durations.iter().copied(), [(0, 1, 0)]);
+    let network = evaluation(graph)?;
+    let outcome = schedule(&network, |duration: &i32| *duration, |_: &i32| EnumMap::default(), finish_to_start, 0, None);
+    match NEBTreeSet::try_from_set(bad_indices.iter().copied().map(NodeIndex::new).collect()) {
+        None => {
+            let planned = outcome?;
+            assert_eq!(planned.makespan, 5, "zero-duration milestone allowed");
+        }
+        Some(expected_nodes) => {
+            assert_eq!(outcome, Err(DependencyError::Refused { reason: Refusal::Duration, nodes: expected_nodes }), "all negative durations accumulated");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn schedule_supports_tight_deadline_negative_float_and_refuses_date_overflow() -> Result<(), Failure> {
+    let graph = from_parts([4_i64, 6], [(0, 1, 0)]);
+    let [first, second] = [0, 1].map(NodeIndex::new);
+    let network = evaluation(graph)?;
+    let planned = schedule(&network, |dur: &i64| *dur, |_: &i64| EnumMap::default(), finish_to_start, 0, Some(8))?;
+    assert_eq!(planned.makespan, 10, "makespan reflects unconstrained early completion");
+    assert_eq!(planned.activities[&first].float[Float::Total], -2, "tight deadline produces negative total float");
+    assert_eq!(planned.activities[&second].float[Float::Free], -2, "sink free float compares against tight deadline");
+
+    let overflow_net = evaluation(from_parts([i64::MAX], []))?;
+    assert_eq!(
+        schedule(&overflow_net, |dur: &i64| *dur, |_: &i64| EnumMap::default(), finish_to_start, 10, None),
+        Err(DependencyError::Refused { reason: Refusal::Date, nodes: NEBTreeSet::new(NodeIndex::new(0)) }),
+        "date overflow reports Refusal::Date",
+    );
+    Ok(())
 }

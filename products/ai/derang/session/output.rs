@@ -11,6 +11,8 @@ use super::Core;
 use super::inspection::{Read, Subject};
 use crate::tools::Derang;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Origin {
     pub(super) program: Option<usize> = None,
@@ -46,15 +48,16 @@ impl Output {
     const KEPT: usize = 4000;
     const LINE_BYTES: usize = 4096;
 
-    const fn first(&self) -> u64 { self.next.saturating_sub(self.lines.len().saturating_cast()) }
-
     pub(super) fn lines(&self) -> impl Iterator<Item = (u64, &Line)> { iter::zip(self.first().., &self.lines) }
+
+    const fn first(&self) -> u64 { self.next.saturating_sub(self.lines.len().saturating_cast()) }
 
     pub(super) fn record(&mut self, origin: Origin, chunk: &str) {
         let (origin, (mut decoder, buffered, was_clipped)) = match self.partial.remove_entry(&origin) {
             Some(partial) => partial,
             None => (Arc::new(origin), (StripBytes::new(), String::new(), false)),
         };
+
         let (line, clipped) = decoder.strip_next(chunk.as_bytes()).fold((buffered, was_clipped), |carry, plain| {
             let (plain, carry) = match memchr::memrchr_iter(b'\n', plain).nth(Self::KEPT) {
                 Some(last_dropped) => {
@@ -82,6 +85,7 @@ impl Output {
                 }
             })
         });
+
         let saved = (!line.is_empty() || decoder != StripBytes::default()).then_some((origin, (decoder, line, clipped)));
         saved
             .as_ref()
@@ -108,6 +112,8 @@ impl Output {
         self.next = self.next.strict_add(1);
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) fn read(session: &Core, since: u64, program: Option<usize>) -> Row {
     session.state.send_modify(|held| {
@@ -136,12 +142,14 @@ pub(super) fn take_output(session: &Core, head: &str) -> Vec<Row> {
         let output = &mut held.output;
         output.flush();
         let since = mem::replace(&mut output.seen, output.next);
+
         let known = mem::replace(&mut held.seen.children, held.debuggees.iter().map(|debuggee| debuggee.ended || debuggee.connection.is_closed()).collect());
         let changed = iter::zip(&held.debuggees, &held.seen.children).enumerate().skip(first_program.strict_add(1)).filter(|(index, (_, closed))| known.get(*index) != Some(*closed));
         let children = changed.map(|(index, (debuggee, closed))| {
             let facts = iter::chain(debuggee.pid.map(|pid| Either::Left(format!("pid {pid}"))), closed.then_some(Either::Right("ended")));
             Row::new([format_args!("child {index}")]).value(&debuggee.name).facts(facts)
         });
+
         let start = output.first();
         let fresh = output.lines.iter().skip(since.saturating_sub(start).saturating_cast()).rev().filter(|line| !line.origin.quiet);
         let mut runs = fresh.dedup_by_with_count(|first, next| (&first.text, &first.origin, first.clipped) == (&next.text, &next.origin, next.clipped));

@@ -24,8 +24,6 @@ pub(crate) enum Cause {
     Below,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Clone, Copy, strum::IntoStaticStr)]
 pub(crate) enum UntypedKind<'tcx> {
     #[strum(serialize = "text callers cannot match")]
@@ -50,8 +48,20 @@ pub(crate) enum UntypedKind<'tcx> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [ERROR_TYPES]
+
 pub(crate) fn derives<'tcx>(cx: &LateContext<'tcx>, ty: Ty<'tcx>, derived: Symbol) -> bool {
     cx.tcx.get_diagnostic_item(derived).is_some_and(|implemented| cx.tcx.non_blanket_impls_for_ty(implemented, ty).any(|implementation| derived_impl(cx.tcx, implementation)))
+}
+
+pub(crate) fn failing<'tcx>(cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool {
+    !error.is_privately_uninhabited(cx.tcx, cx.typing_env())
+        && (is_error(cx, error)
+            || error.ty_adt_def().is_some_and(|adt| workspace_def(cx, adt.did()))
+            || match untyped_kind(cx, error) {
+                Some(UntypedKind::Text | UntypedKind::Erased | UntypedKind::Report | UntypedKind::Many(_) | UntypedKind::Messages | UntypedKind::NoError(_)) => true,
+                Some(UntypedKind::Code | UntypedKind::Tuple | UntypedKind::Unit) | None => false,
+            })
 }
 
 pub(crate) fn singular<'tcx>(cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool {
@@ -60,43 +70,6 @@ pub(crate) fn singular<'tcx>(cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool {
         && error.ty_adt_def().is_some_and(|adt| adt.variants().len() == 1 && !adt.is_variant_list_non_exhaustive() && adt.variants().iter().all(|variant| !variant.is_field_list_non_exhaustive()))
         && !error.needs_drop(cx.tcx, cx.typing_env())
         && cx.layout_of(error).is_ok_and(|layout| layout.is_zst() && !layout.is_uninhabited())
-}
-
-pub(crate) fn failure_cause<'tcx>(cx: &LateContext<'tcx>, conversion: &'tcx Expr<'tcx>) -> Option<Cause> {
-    let typeck = cx.typeck_results();
-    let expr = (!contains_return(conversion) && !contains_break_or_continue(conversion)).then(|| peel_blocks(conversion))?;
-    let selected = match *typeck.expr_ty(expr).kind() {
-        ty::FnDef(callee, arguments) => Some((callee, arguments)),
-        _ => None,
-    };
-    let callee = selected.map(|(callee, _)| callee).or_else(|| fn_def_id(cx, expr))?;
-    let owner = associated_trait(cx.tcx, callee);
-    let array = owner.is_none() && impl_owner(cx.tcx, callee).is_lang_item(cx, LangItem::AllocLayout) && cx.tcx.item_name(callee) == sym::array;
-    let converted = match (array || matches!(owner.opt_diag_name(cx), Some(sym::TryFrom | sym::TryInto)), selected, expr.kind) {
-        (true, Some((_, arguments)), _) => {
-            let declared = cx.tcx.fn_sig(callee).instantiate(cx.tcx, arguments.no_bound_vars()?).skip_normalization().skip_binder();
-            Some(Some((declared.inputs()[0], result_parts(cx, declared.output())?.0)))
-        }
-        (true, None, ExprKind::Call(_, [source]) | ExprKind::MethodCall(_, source, [], _)) => Some(Some((typeck.expr_ty_adjusted(source), result_parts(cx, typeck.expr_ty(expr))?.0))),
-        (true, None, _) => None,
-        (false, ..) => Some(None),
-    }?;
-    match (converted, impl_owner(cx.tcx, callee).is_diag_item(cx, sym::Result), cx.tcx.item_name(callee), expr.kind) {
-        (Some(_), ..) if array => Some(Cause::Layout),
-        (Some((source, target)), ..) if matches!((source.kind(), target.kind()), (ty::Uint(_), ty::Int(_) | ty::Uint(_))) => Some(Cause::Above),
-        (Some((source, target)), ..) if matches!((source.kind(), target.kind()), (ty::Int(_), ty::Uint(_))) && source.int_size_and_signed(cx.tcx).0 <= target.int_size_and_signed(cx.tcx).0 =>
-            Some(Cause::Below),
-        (None, true, sym::map, ExprKind::MethodCall(_, receiver, [_], _) | ExprKind::Call(_, [receiver, _])) => failure_cause(cx, receiver),
-        (None, true, sym::and_then, ExprKind::MethodCall(_, receiver, [handler], _) | ExprKind::Call(_, [receiver, handler])) => {
-            let continued = match handler.kind {
-                ExprKind::Closure(closure) => cx.tcx.hir_body(closure.body).value,
-                _ => handler,
-            };
-            let cause = failure_cause(cx, receiver)?;
-            (failure_cause(cx, continued)? == cause).then_some(cause)
-        }
-        _ => None,
-    }
 }
 
 pub(crate) fn untyped_kind<'tcx>(cx: &LateContext<'tcx>, error: Ty<'tcx>) -> Option<UntypedKind<'tcx>> {
@@ -134,30 +107,49 @@ pub(crate) fn untyped_kind<'tcx>(cx: &LateContext<'tcx>, error: Ty<'tcx>) -> Opt
     }
 }
 
-pub(crate) fn failing<'tcx>(cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool {
-    !error.is_privately_uninhabited(cx.tcx, cx.typing_env())
-        && (is_error(cx, error)
-            || error.ty_adt_def().is_some_and(|adt| workspace_def(cx, adt.did()))
-            || match untyped_kind(cx, error) {
-                Some(UntypedKind::Text | UntypedKind::Erased | UntypedKind::Report | UntypedKind::Many(_) | UntypedKind::Messages | UntypedKind::NoError(_)) => true,
-                Some(UntypedKind::Code | UntypedKind::Tuple | UntypedKind::Unit) | None => false,
-            })
-}
+// --- [CONVERSIONS]
 
-pub(crate) fn body_output<'tcx>(cx: &LateContext<'tcx>, body: LocalDefId) -> Option<Ty<'tcx>> {
+pub(crate) fn failure_cause<'tcx>(cx: &LateContext<'tcx>, conversion: &'tcx Expr<'tcx>) -> Option<Cause> {
     let typeck = cx.typeck_results();
-    let node = cx.tcx.local_def_id_to_hir_id(body);
-    typeck
-        .liberated_fn_sigs()
-        .get(node)
-        .map(|signature| signature.output())
-        .or_else(|| if let ty::Coroutine(_, args) = typeck.node_type_opt(node)?.kind() { Some(args.as_coroutine().return_ty()) } else { None })
+    let expr = (!contains_return(conversion) && !contains_break_or_continue(conversion)).then(|| peel_blocks(conversion))?;
+    let selected = match typeck.expr_ty(expr).kind() {
+        ty::FnDef(callee, arguments) => Some((callee, arguments)),
+        _ => None,
+    };
+    let callee = selected.map(|(callee, _)| callee).or_else(|| fn_def_id(cx, expr))?;
+    let owner = associated_trait(cx.tcx, callee);
+    let array = owner.is_none() && impl_owner(cx.tcx, callee).is_lang_item(cx, LangItem::AllocLayout) && cx.tcx.item_name(callee) == sym::array;
+    let converted = match (array || matches!(owner.opt_diag_name(cx), Some(sym::TryFrom | sym::TryInto)), selected, expr.kind) {
+        (true, Some((_, arguments)), _) => {
+            let declared = cx.tcx.fn_sig(callee).instantiate(cx.tcx, arguments.no_bound_vars()?).skip_normalization().skip_binder();
+            Some(Some((declared.inputs()[0], result_parts(cx, declared.output())?.0)))
+        }
+        (true, None, ExprKind::Call(_, [source]) | ExprKind::MethodCall(_, source, [], _)) => Some(Some((typeck.expr_ty_adjusted(source), result_parts(cx, typeck.expr_ty(expr))?.0))),
+        (true, None, _) => None,
+        (false, ..) => Some(None),
+    }?;
+    match (converted, impl_owner(cx.tcx, callee).is_diag_item(cx, sym::Result), cx.tcx.item_name(callee), expr.kind) {
+        (Some(_), ..) if array => Some(Cause::Layout),
+        (Some((source, target)), ..) if matches!((source.kind(), target.kind()), (ty::Uint(_), ty::Int(_) | ty::Uint(_))) => Some(Cause::Above),
+        (Some((source, target)), ..) if matches!((source.kind(), target.kind()), (ty::Int(_), ty::Uint(_))) && source.int_size_and_signedness(cx.tcx).0 <= target.int_size_and_signedness(cx.tcx).0 =>
+            Some(Cause::Below),
+        (None, true, sym::map, ExprKind::MethodCall(_, receiver, [_], _) | ExprKind::Call(_, [receiver, _])) => failure_cause(cx, receiver),
+        (None, true, sym::and_then, ExprKind::MethodCall(_, receiver, [handler], _) | ExprKind::Call(_, [receiver, handler])) => {
+            let continued = match handler.kind {
+                ExprKind::Closure(closure) => cx.tcx.hir_body(closure.body).value,
+                _ => handler,
+            };
+            let cause = failure_cause(cx, receiver)?;
+            (failure_cause(cx, continued)? == cause).then_some(cause)
+        }
+        _ => None,
+    }
 }
 
 pub(crate) fn text_source<'tcx, 'hir>(cx: &LateContext<'tcx>, typeck: &TypeckResults<'tcx>, call: &Expr<'hir>) -> Option<&'hir Expr<'hir>> {
     let (callee, source) = match call.kind {
         ExprKind::MethodCall(_, source, [], _) => typeck.type_dependent_def_id(call.hir_id).map(|callee| (callee, source)),
-        ExprKind::Call(function, [source]) if let ty::FnDef(callee, _) = *typeck.expr_ty(function).kind() => Some((callee, source)),
+        ExprKind::Call(function, [source]) if let ty::FnDef(callee, _) = typeck.expr_ty(function).kind() => Some((callee, source)),
         _ => None,
     }?;
     let canonical = cx.tcx.opt_associated_item(callee).and_then(|item| item.trait_item_or_self().ok());
@@ -168,6 +160,18 @@ pub(crate) fn text_source<'tcx, 'hir>(cx: &LateContext<'tcx>, typeck: &TypeckRes
         || text && matches!(owner.opt_diag_name(cx), Some(sym::From | sym::Into))
         || text && typeck.expr_ty(call).is_diag_item(cx, sym::Cow) && callee.ctor_parent(cx).is_some())
     .then_some(source)
+}
+
+// --- [BODIES]
+
+pub(crate) fn body_output<'tcx>(cx: &LateContext<'tcx>, body: LocalDefId) -> Option<Ty<'tcx>> {
+    let typeck = cx.typeck_results();
+    let node = cx.tcx.local_def_id_to_hir_id(body);
+    typeck
+        .liberated_fn_sigs()
+        .get(node)
+        .map(|signature| signature.output())
+        .or_else(|| if let ty::Coroutine(_, args) = typeck.node_type_opt(node)?.kind() { Some(args.as_coroutine().return_ty()) } else { None })
 }
 
 pub(crate) fn unread<'tcx>(cx: &LateContext<'tcx>, handler: &Expr<'tcx>) -> Option<&'tcx Expr<'tcx>> {

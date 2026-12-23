@@ -22,24 +22,15 @@ use uom::si::time::second;
 
 use crate::errors::Failure;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const OFFSET: PositiveFinite = as_const!(PositiveFinite, 1.0e-6);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 fn sensor(normal: Vector3<f64>) -> Sensor { Sensor { point: Point3::origin(), normal: Unit::new_normalize(normal) } }
 
-#[rstest]
-#[case::view_factor_of_a_tilted_sensor(SkyMeasure::ViewFactor, Vector3::new(0.6, 0.0, 0.8), 0.9)]
-#[case::exposure_of_a_tilted_sensor(SkyMeasure::Exposure, Vector3::new(0.6, 0.0, 0.8), 1.0 - 0.8_f64.acos() / PI)]
-#[case::vertical_sky_component_of_a_window(SkyMeasure::VerticalComponent, Vector3::x(), 3.0_f64.mul_add(PI, 8.0) / (14.0 * PI))]
-fn unobstructed_sensor_sees_its_closed_form_share_of_the_sky(#[case] measure: SkyMeasure, #[case] normal: Vector3<f64>, #[case] share: f64) -> Result<(), Failure> {
-    let open = Assembly::new(BvhBuildStrategy::default(), [])?;
-    let seen = Occlusion { assembly: &open, translucent: &HashMap::new(), offset: OFFSET }.sky_view(&[sensor(normal)], const { NonZero::new(4).unwrap() }, measure)?;
-    assert_abs_diff_eq!(seen[0].get::<ratio>(), share, epsilon = 2.0e-3);
-    Ok(())
-}
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [SKY_VIEW]
 
 #[rstest]
 #[case::both_translucent(Some(NormalizedF64::new_clamped(0.25)), 0.15)]
@@ -52,6 +43,19 @@ fn sky_through_stacked_sheets_is_the_product_of_their_transmittances(#[case] upp
     assert_abs_diff_eq!(seen[0].get::<ratio>(), share, epsilon = 1.0e-12);
     Ok(())
 }
+
+#[rstest]
+#[case::view_factor_of_a_tilted_sensor(SkyMeasure::ViewFactor, Vector3::new(0.6, 0.0, 0.8), 0.9)]
+#[case::exposure_of_a_tilted_sensor(SkyMeasure::Exposure, Vector3::new(0.6, 0.0, 0.8), 1.0 - 0.8_f64.acos() / PI)]
+#[case::vertical_sky_component_of_a_window(SkyMeasure::VerticalComponent, Vector3::x(), 3.0_f64.mul_add(PI, 8.0) / (14.0 * PI))]
+fn unobstructed_sensor_sees_its_closed_form_share_of_the_sky(#[case] measure: SkyMeasure, #[case] normal: Vector3<f64>, #[case] share: f64) -> Result<(), Failure> {
+    let open = Assembly::new(BvhBuildStrategy::default(), [])?;
+    let seen = Occlusion { assembly: &open, translucent: &HashMap::new(), offset: OFFSET }.sky_view(&[sensor(normal)], const { NonZero::new(4).unwrap() }, measure)?;
+    assert_abs_diff_eq!(seen[0].get::<ratio>(), share, epsilon = 2.0e-3);
+    Ok(())
+}
+
+// --- [SOLAR_EXPOSURE]
 
 #[test]
 fn incidence_follows_cosine_law_backface_zero_and_sheet_attenuation() -> Result<(), Failure> {

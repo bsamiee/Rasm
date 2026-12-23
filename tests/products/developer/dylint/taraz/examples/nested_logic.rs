@@ -5,6 +5,8 @@ use futures::{StreamExt as _, stream};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [OPTION_CHAINS]
+
 fn deep(rows: &[u32]) -> Option<u32> {
     //~^ nested_logic nests logic 4 levels
     rows.first().and_then(|row| {
@@ -22,6 +24,17 @@ fn deep(rows: &[u32]) -> Option<u32> {
     })
 }
 
+fn refused(rows: &[u32]) -> Option<u32> {
+    //~^ nested_logic nests logic 4 levels
+    rows.first().copied().and_then(|row| {
+        black_box(Some(row)).and_then(|cell| {
+            //~v statement_control_flow `return` exits before the tail
+            let Some(held) = cell.checked_add(1) else { return black_box(Some(cell)).map(|kept| kept) };
+            Some(held)
+        })
+    })
+}
+
 fn shallow(rows: &[u32]) -> Option<u32> {
     rows.first().and_then(|row| {
         black_box(row);
@@ -35,14 +48,24 @@ fn shallow(rows: &[u32]) -> Option<u32> {
     })
 }
 
-fn flat(rows: &[u32]) -> u32 { rows.iter().filter(|row| row.is_multiple_of(2)).map(|row| row.strict_add(1)).sum() }
+// --- [ITERATOR_CHAINS]
 
-fn discarded(rows: &[u32]) { rows.iter().for_each(|row| black_box(Some(row)).into_iter().for_each(|cell| black_box(Some(cell)).into_iter().for_each(|held| _ = black_box(held)))); }
-
-fn discarded_closure(rows: &[u32]) {
+fn branched(rows: &[u32]) -> u32 {
     //~^ nested_logic nests logic 4 levels
-    rows.iter().for_each(|row| black_box(Some(row)).into_iter().for_each(|cell| black_box(Some(cell)).into_iter().for_each(|held| _ = black_box(held).checked_add(1).map(|sum| sum))));
+    rows.iter()
+        .copied()
+        .map(|row| {
+            black_box(Some(row)).map_or(0, |cell| {
+                black_box(Some(cell)).map_or(0, |held| {
+                    let doubled = held.strict_mul(2);
+                    if doubled > 2 { doubled.strict_add(1) } else { doubled }
+                })
+            })
+        })
+        .sum()
 }
+
+fn flat(rows: &[u32]) -> u32 { rows.iter().filter(|row| row.is_multiple_of(2)).map(|row| row.strict_add(1)).sum() }
 
 fn scoped(rows: &[u32]) -> u32 {
     rows.iter()
@@ -61,36 +84,13 @@ fn scoped(rows: &[u32]) -> u32 {
         .sum()
 }
 
-fn branched(rows: &[u32]) -> u32 {
+// --- [DISCARDED_RESULTS]
+
+fn discarded(rows: &[u32]) { rows.iter().for_each(|row| black_box(Some(row)).into_iter().for_each(|cell| black_box(Some(cell)).into_iter().for_each(|held| _ = black_box(held)))); }
+
+fn discarded_closure(rows: &[u32]) {
     //~^ nested_logic nests logic 4 levels
-    rows.iter()
-        .copied()
-        .map(|row| {
-            black_box(Some(row)).map_or(0, |cell| {
-                black_box(Some(cell)).map_or(0, |held| {
-                    let doubled = held.strict_mul(2);
-                    if doubled > 2 { doubled.strict_add(1) } else { doubled }
-                })
-            })
-        })
-        .sum()
-}
-
-async fn awaited(rows: Vec<u32>) -> Vec<u32> { stream::iter(rows).then(async |row| ready(black_box(Some(row)).map_or(0, |cell| black_box(Some(cell)).map_or(0, |held| held))).await).collect().await }
-
-async fn awaited_block(rows: Vec<u32>) -> Vec<u32> {
-    stream::iter(rows)
-        .then(async |row| {
-            let cell = ready(row).await;
-            black_box(Some(cell)).map_or(0, |held| black_box(Some(held)).map_or(0, |inner| inner))
-        })
-        .collect()
-        .await
-}
-
-async fn awaited_deep(rows: Vec<u32>) -> Vec<u32> {
-    //~^ nested_logic nests logic 4 levels
-    stream::iter(rows).then(async |row| ready(black_box(Some(row)).map_or(0, |cell| black_box(Some(cell)).map_or(0, |held| black_box(Some(held)).map_or(0, |inner| inner)))).await).collect().await
+    rows.iter().for_each(|row| black_box(Some(row)).into_iter().for_each(|cell| black_box(Some(cell)).into_iter().for_each(|held| _ = black_box(held).checked_add(1).map(|sum| sum))));
 }
 
 fn looped(rows: &[u32]) {
@@ -116,18 +116,26 @@ fn looped_deep(rows: &[u32]) {
     });
 }
 
-fn refused(rows: &[u32]) -> Option<u32> {
-    //~^ nested_logic nests logic 4 levels
-    rows.first().copied().and_then(|row| {
-        black_box(Some(row)).and_then(|cell| {
-            //~v statement_control_flow `return` exits before the tail
-            let Some(held) = cell.checked_add(1) else { return black_box(Some(cell)).map(|kept| kept) };
-            Some(held)
+// --- [ASYNC_STREAMS]
+
+async fn awaited(rows: Vec<u32>) -> Vec<u32> { stream::iter(rows).then(async |row| ready(black_box(Some(row)).map_or(0, |cell| black_box(Some(cell)).map_or(0, |held| held))).await).collect().await }
+
+async fn awaited_block(rows: Vec<u32>) -> Vec<u32> {
+    stream::iter(rows)
+        .then(async |row| {
+            let cell = ready(row).await;
+            black_box(Some(cell)).map_or(0, |held| black_box(Some(held)).map_or(0, |inner| inner))
         })
-    })
+        .collect()
+        .await
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+async fn awaited_deep(rows: Vec<u32>) -> Vec<u32> {
+    //~^ nested_logic nests logic 4 levels
+    stream::iter(rows).then(async |row| ready(black_box(Some(row)).map_or(0, |cell| black_box(Some(cell)).map_or(0, |held| black_box(Some(held)).map_or(0, |inner| inner)))).await).collect().await
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 #[tokio::main]
 async fn main() {

@@ -13,7 +13,7 @@ use validated::Validated;
 
 use crate::{Input, OptimizeError};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub struct Block {
@@ -51,25 +51,6 @@ impl Block {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct Update {
-    pub quadratic: Option<CscMatrix<f64>> = None,
-    pub linear: Vec<f64> = Vec::new(),
-    pub blocks: Vec<Block> = Vec::new(),
-}
-
-#[derive(derive_more::Debug)]
-pub struct Problem<'blocks> {
-    #[debug(skip)]
-    solver: DefaultSolver<f64>,
-    blocks: &'blocks [Block],
-    coefficients: Vec<f64>,
-    constants: Vec<f64>,
-    limit: f64,
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Refusal {
     #[error(
@@ -88,18 +69,21 @@ pub enum Refusal {
     Coefficient { row: usize, column: usize },
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn sparse_format(matrix: &CscMatrix<f64>) -> Result<(), SparseFormatError> {
-    match matrix.colptr.first() {
-        Some(1..) => Err(SparseFormatError::BadColptr),
-        _ => matrix.check_format(),
-    }
+#[derive(Debug, Clone)]
+pub struct Update {
+    pub quadratic: Option<CscMatrix<f64>> = None,
+    pub linear: Vec<f64> = Vec::new(),
+    pub blocks: Vec<Block> = Vec::new(),
 }
 
-fn column_entries(matrix: &CscMatrix<f64>, column: usize) -> impl Iterator<Item = (usize, f64)> {
-    let entries = matrix.colptr[column]..matrix.colptr[column + 1];
-    iter::zip(&matrix.rowval[entries.clone()], &matrix.nzval[entries]).map(|(&row, &value)| (row, value))
+#[derive(derive_more::Debug)]
+pub struct Problem<'blocks> {
+    #[debug(skip)]
+    solver: DefaultSolver<f64>,
+    blocks: &'blocks [Block],
+    coefficients: Vec<f64>,
+    constants: Vec<f64>,
+    limit: f64,
 }
 
 impl<'blocks> Problem<'blocks> {
@@ -129,6 +113,7 @@ impl<'blocks> Problem<'blocks> {
             }
         };
         let (quadratic, matrix) = quadratic.map_or_else(Validated::Fail, Validated::Good).map2(matrix().map_or_else(Validated::Fail, Validated::Good), |quadratic, matrix| (quadratic, matrix)).ok()?;
+
         let constants = blocks.iter().flat_map(|block| block.b.iter().copied()).collect::<Vec<_>>();
         let (matrix, constants) = match constants.iter().find(|&&constant| constant == f64::INFINITY) {
             Some(_) => {
@@ -139,6 +124,7 @@ impl<'blocks> Problem<'blocks> {
             }
             None => (matrix, constants),
         };
+
         let cones = blocks.iter().map(|block| block.cone.clone()).collect::<Vec<_>>();
         let mut solver = DefaultSolver::new(&quadratic, linear, &matrix, &constants, &cones, settings).map_err(OptimizeError::from)?;
         solver.set_termination_callback(termination);
@@ -168,6 +154,7 @@ impl<'blocks> Problem<'blocks> {
                 block_shape(revised, variables, self.limit).collect::<Validated<(), _>>().ok()
             })
             .transpose()?;
+
         (try bikeshed Result<(), DataUpdateError> {
             (update.linear.is_empty() || update.linear.len() == variables).ok_or(SparseFormatError::IncompatibleDimension)?;
             revised.map(|revised| iter::zip(self.blocks, revised).try_for_each(|(base, revised)| base.matrix.check_equal_sparsity(&revised.matrix))).transpose()?;
@@ -194,52 +181,9 @@ impl<'blocks> Problem<'blocks> {
     }
 }
 
-fn triangle(variables: usize, quadratic: &CscMatrix<f64>) -> Result<Cow<'_, CscMatrix<f64>>, NEVec<OptimizeError>> {
-    sparse_format(quadratic).map_err(OptimizeError::from)?;
-    iter::chain([Input::QuadraticRows.extent(variables, quadratic.m), Input::QuadraticColumns.extent(variables, quadratic.n)], nonfinite(Input::QuadraticValues, &quadratic.nzval))
-        .collect::<Validated<(), _>>()
-        .ok()?;
-    match quadratic {
-        upper if upper.is_triu() => Ok(Cow::Borrowed(upper)),
-        lower if lower.is_tril() => Ok(Cow::Owned(lower.t().into())),
-        full => {
-            (0..variables)
-                .flat_map(|column| {
-                    column_entries(full, column)
-                        .filter(move |&(row, value)| row != column && OrderedFloat(value) != OrderedFloat(full.get_entry((column, row)).unwrap_or_default()))
-                        .map(move |(row, _)| Err(OptimizeError::Quadratic { row, column }))
-                })
-                .collect::<Validated<(), _>>()
-                .ok()?;
-            Ok(Cow::Owned(full.to_triu()))
-        }
-    }
-}
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn nonfinite(input: Input, values: &[f64]) -> impl Iterator<Item = Result<(), OptimizeError>> {
-    values.iter().positions(|value| !value.is_finite()).map(move |index| Err(OptimizeError::Entry { input, index }))
-}
-
-fn block_shape(blocks: &[Block], variables: usize, limit: f64) -> impl Iterator<Item = Result<(), OptimizeError>> {
-    blocks.iter().enumerate().flat_map(move |(block, data)| {
-        iter::once(Input::Block { block }.extent(variables, data.matrix.n))
-            .chain(data.b.iter().positions(move |&value| value.is_finite() && value >= limit).map(move |row| Err(OptimizeError::ConeRange { block, row, limit })))
-    })
-}
-
-fn coefficient(constant: f64, value: f64) -> f64 {
-    match constant {
-        f64::INFINITY => 0.0,
-        _ => value,
-    }
-}
-
-fn rhs(limit: f64, constant: f64) -> f64 {
-    match constant {
-        f64::INFINITY => 1.0_f64.min(limit * 0.5),
-        _ => constant,
-    }
-}
+// --- [SOLVING]
 
 pub fn solve(
     settings: DefaultSettings<f64>,
@@ -270,4 +214,65 @@ pub fn solve(
     let base = outcome(0, None);
     let remaining = updates.iter().enumerate().map(|(index, update)| outcome(index + 1, Some(update))).collect();
     Ok(NEVec::from((base, remaining)))
+}
+
+// --- [PROBLEM_DATA]
+
+fn triangle(variables: usize, quadratic: &CscMatrix<f64>) -> Result<Cow<'_, CscMatrix<f64>>, NEVec<OptimizeError>> {
+    sparse_format(quadratic).map_err(OptimizeError::from)?;
+    iter::chain([Input::QuadraticRows.extent(variables, quadratic.m), Input::QuadraticColumns.extent(variables, quadratic.n)], nonfinite(Input::QuadraticValues, &quadratic.nzval))
+        .collect::<Validated<(), _>>()
+        .ok()?;
+    match quadratic {
+        upper if upper.is_triu() => Ok(Cow::Borrowed(upper)),
+        lower if lower.is_tril() => Ok(Cow::Owned(lower.t().into())),
+        full => {
+            (0..variables)
+                .flat_map(|column| {
+                    column_entries(full, column)
+                        .filter(move |&(row, value)| row != column && OrderedFloat(value) != OrderedFloat(full.get_entry((column, row)).unwrap_or_default()))
+                        .map(move |(row, _)| Err(OptimizeError::Quadratic { row, column }))
+                })
+                .collect::<Validated<(), _>>()
+                .ok()?;
+            Ok(Cow::Owned(full.to_triu()))
+        }
+    }
+}
+
+fn sparse_format(matrix: &CscMatrix<f64>) -> Result<(), SparseFormatError> {
+    match matrix.colptr.first() {
+        Some(1..) => Err(SparseFormatError::BadColptr),
+        _ => matrix.check_format(),
+    }
+}
+
+fn column_entries(matrix: &CscMatrix<f64>, column: usize) -> impl Iterator<Item = (usize, f64)> {
+    let entries = matrix.colptr[column]..matrix.colptr[column + 1];
+    iter::zip(&matrix.rowval[entries.clone()], &matrix.nzval[entries]).map(|(&row, &value)| (row, value))
+}
+
+fn block_shape(blocks: &[Block], variables: usize, limit: f64) -> impl Iterator<Item = Result<(), OptimizeError>> {
+    blocks.iter().enumerate().flat_map(move |(block, data)| {
+        iter::once(Input::Block { block }.extent(variables, data.matrix.n))
+            .chain(data.b.iter().positions(move |&value| value.is_finite() && value >= limit).map(move |row| Err(OptimizeError::ConeRange { block, row, limit })))
+    })
+}
+
+fn nonfinite(input: Input, values: &[f64]) -> impl Iterator<Item = Result<(), OptimizeError>> {
+    values.iter().positions(|value| !value.is_finite()).map(move |index| Err(OptimizeError::Entry { input, index }))
+}
+
+fn coefficient(constant: f64, value: f64) -> f64 {
+    match constant {
+        f64::INFINITY => 0.0,
+        _ => value,
+    }
+}
+
+fn rhs(limit: f64, constant: f64) -> f64 {
+    match constant {
+        f64::INFINITY => 1.0_f64.min(limit * 0.5),
+        _ => constant,
+    }
 }

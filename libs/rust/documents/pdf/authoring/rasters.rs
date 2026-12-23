@@ -22,14 +22,16 @@ use uom::si::length::{centimeter, inch, point_computer};
 use crate::proofs::per_point;
 use crate::{PdfError, Refusal};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Hash)]
 pub(crate) struct Frame {
     color_channel: Data,
     alpha_channel: Option<Data>,
+
     bits_per_component: BitsPerComponent,
     size: (u32, u32),
+
     icc_profile: Option<Data>,
     color_space: ImageColorspace,
 }
@@ -55,6 +57,8 @@ pub(crate) enum Raster {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [DECODING]
 
 pub(crate) fn raster(bytes: &Arc<[u8]>) -> Result<Raster, PdfError> {
     let encoded = |read: fn(Data, bool) -> Result<Image, String>| {
@@ -83,6 +87,7 @@ pub(crate) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<
         }?;
         let layout = reader.image_buffer_layout()?;
         (layout.planes == 1).ok_or(TiffUnsupportedError::UnsupportedPlanarConfig(Some(PlanarConfiguration::Planar)))?;
+
         let unit = match reader.find_tag_unsigned(Tag::ResolutionUnit)?.map_or(Some(ResolutionUnit::Inch), ResolutionUnit::from_u16) {
             Some(ResolutionUnit::Inch) => Ok(Length::new::<inch>(1.0)),
             Some(ResolutionUnit::Centimeter) => Ok(Length::new::<centimeter>(1.0)),
@@ -96,6 +101,7 @@ pub(crate) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<
             (density.is_normal() && density.is_sign_positive()).ok_or(TiffFormatError::InvalidTag)?;
             Ok::<_, TiffError>((unit * (f64::from(pixels) / density)).get::<point_computer>())
         })?;
+
         let icc_profile = reader.find_tag(Tag::IccProfile)?.map(Value::into_u8_vec).transpose()?.map(Data::from);
         let buffer = reader.read_image()?;
         let depth = color.bit_depth();
@@ -117,6 +123,7 @@ pub(crate) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<
             (DecodingResult::U16(wide), 16) => Ok((wide.iter().flat_map(|sample| sample.to_be_bytes()).collect(), BitsPerComponent::Sixteen)),
             _ => Err(TiffUnsupportedError::UnsupportedBitsPerChannel(depth)),
         }?;
+
         let (color_channel, alpha_channel) = match pixel {
             stride if stride == painted => (bytes.into(), None),
             stride => {
@@ -126,10 +133,13 @@ pub(crate) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<
         };
         Ok((Size::new(across, down), Raster::Frame(Frame { color_channel, alpha_channel, bits_per_component, size, icc_profile, color_space })))
     };
+
     let mut reader = Decoder::new(Cursor::new(tiff))?.with_limits(Limits::unlimited());
     let first = decoded(&mut reader).map_err(PdfError::from);
     Ok(nonempty_collections::iter::once(first).chain(iter::from_fn(move || reader.more_images().then(|| reader.next_image().and_then(|()| decoded(&mut reader)).map_err(PdfError::from)))))
 }
+
+// --- [EMBEDDING]
 
 #[must_use]
 pub(crate) fn target(raster: &Raster, placed: Size, cap: Option<Resolution>) -> (u32, u32) {
@@ -155,6 +165,7 @@ pub(crate) fn image(raster: &Raster, (across, down): (u32, u32), resizer: &mut R
         };
         Data::from(bytes)
     }
+
     let mut rgba = |source: &RgbaImage| {
         let pixels = match source.dimensions() {
             dimensions if dimensions == (across, down) => source.as_raw().clone(),
@@ -166,6 +177,7 @@ pub(crate) fn image(raster: &Raster, (across, down): (u32, u32), resizer: &mut R
         };
         Ok::<_, PdfError>(Image::from_rgba8(pixels, across, down))
     };
+
     match raster {
         Raster::Encoded { image, .. } if image.size() == (across, down) => Ok(image.clone()),
         Raster::Encoded { bytes, pixels, .. } => rgba(pixels.get_or_try_init(|| image::load_from_memory(bytes).map(image::DynamicImage::into_rgba8))?),

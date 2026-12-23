@@ -22,10 +22,62 @@ fn solved(quadratic: Option<&CscMatrix<f64>>, linear: &[f64], blocks: &[Block]) 
     Ok(base?)
 }
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 fn cone_coordinates(cone: SupportedConeT<f64>, dimensions: usize) -> Result<Block, OptimizeError> {
     let mut matrix = CscMatrix::identity(dimensions);
     matrix.negate();
     Block::new(cone, matrix, vec![0.0; dimensions])
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [SOLUTIONS]
+
+#[test]
+fn exponential_cone_encodes_logarithm() -> Result<(), Failure> {
+    let exponential = Block::new(ExponentialConeT(), CscMatrix::from(&[[-1.0], [0.0], [0.0]]), vec![0.0, 1.0, E])?;
+    let solution = solved(None, &[-1.0], &[exponential])?;
+    assert_abs_diff_eq!(solution.x[0], 1.0, epsilon = 1.0e-7);
+    assert_abs_diff_eq!(solution.s.as_slice(), [1.0, 1.0, E].as_slice(), epsilon = 1.0e-7);
+    let dual = Vector3::from_column_slice(&solution.z);
+    let tolerance = DefaultSettings::<f64>::default().tol_feas;
+    assert_abs_diff_eq!(dual.x, -1.0, epsilon = tolerance);
+    assert_abs_diff_eq!(dual.z, -dual.x * (dual.y / dual.x - 1.0).exp(), epsilon = tolerance);
+    assert_abs_diff_eq!(dual.dot(&Vector3::from_column_slice(&solution.s)), 0.0, epsilon = tolerance);
+    assert_abs_diff_eq!(solution.obj_val, -1.0, epsilon = 1.0e-7);
+    Ok(())
+}
+
+#[test]
+fn generalized_power_cone_bounds_vector_norm() -> Result<(), Failure> {
+    let powers = [0.25_f64, 0.75];
+    let direction = vector![3.0, 4.0];
+    let power = cone_coordinates(GenPowerConeT(powers.to_vec(), direction.len()), powers.len() + direction.len())?;
+    let budget = Block::new(ZeroConeT(1), CscMatrix::from(&[[1.0, 1.0, 0.0, 0.0]]), vec![1.0])?;
+    let solution = solved(None, &[0.0, 0.0, -direction[0], -direction[1]], &[power, budget])?;
+    let peak = powers.into_iter().map(|exponent| exponent.powf(exponent)).product::<f64>();
+    let (weighted, bounded) = solution.x.split_at(powers.len());
+    assert_abs_diff_eq!(weighted, powers.as_slice(), epsilon = 1.0e-4);
+    assert_abs_diff_eq!(bounded, (direction.normalize() * peak).as_slice(), epsilon = 1.0e-6);
+    assert_abs_diff_eq!(weighted.iter().sum::<f64>(), 1.0, epsilon = 1.0e-7);
+    assert_abs_diff_eq!(solution.obj_val, -direction.norm() * peak, epsilon = 1.0e-6);
+    Ok(())
+}
+
+#[test]
+fn power_cone_maximizes_weighted_geometric_mean() -> Result<(), Failure> {
+    let alpha = 0.75_f64;
+    let power = cone_coordinates(PowerConeT(alpha), 3)?;
+    let budget = Block::new(ZeroConeT(1), CscMatrix::from(&[[1.0, 1.0, 0.0]]), vec![1.0])?;
+    let solution = solved(None, &[0.0, 0.0, -1.0], &[power, budget])?;
+    let peak = alpha.powf(alpha) * (1.0 - alpha).powf(1.0 - alpha);
+    assert_abs_diff_eq!(solution.x[0], alpha, epsilon = 1.0e-4);
+    assert_abs_diff_eq!(solution.x[1], 1.0 - alpha, epsilon = 1.0e-4);
+    assert_abs_diff_eq!(solution.x[2], peak, epsilon = 1.0e-7);
+    assert_abs_diff_eq!(solution.x[0] + solution.x[1], 1.0, epsilon = 1.0e-7);
+    assert_abs_diff_eq!(solution.obj_val, -peak, epsilon = 1.0e-7);
+    Ok(())
 }
 
 #[rstest]
@@ -38,11 +90,13 @@ fn quadratic_program_satisfies_kkt(#[case] stored_quadratic: CscMatrix<f64>) -> 
     let blocks = [Block::new(ZeroConeT(1), CscMatrix::from(&[equality]), vec![rhs[0]])?, Block::new(NonnegativeConeT(2), CscMatrix::from(&bounds), rhs.as_slice()[1..].to_vec())?];
     let quadratic = Matrix2::new(4.0, 1.0, 1.0, 2.0);
     let linear = Vector2::new(-6.0, -2.0);
+
     let solution = solved(Some(&stored_quadratic), linear.as_slice(), &blocks)?;
     let matrix = Matrix3x2::from_row_iterator(iter::once(equality).chain(bounds).flatten());
     let x = Vector2::from_column_slice(&solution.x);
     let slacks = Vector3::from_column_slice(&solution.s);
     let duals = Vector3::from_column_slice(&solution.z);
+
     let feasibility = DefaultSettings::<f64>::default().tol_feas * linear.amax();
     let gap = DefaultSettings::<f64>::default().tol_gap_rel;
     assert_abs_diff_eq!(x.as_slice(), [1.0, 0.0].as_slice(), epsilon = feasibility);
@@ -91,50 +145,19 @@ fn semidefinite_epigraph_finds_largest_eigenvalue() -> Result<(), Failure> {
 }
 
 #[test]
-fn exponential_cone_encodes_logarithm() -> Result<(), Failure> {
-    let exponential = Block::new(ExponentialConeT(), CscMatrix::from(&[[-1.0], [0.0], [0.0]]), vec![0.0, 1.0, E])?;
-    let solution = solved(None, &[-1.0], &[exponential])?;
-    assert_abs_diff_eq!(solution.x[0], 1.0, epsilon = 1.0e-7);
-    assert_abs_diff_eq!(solution.s.as_slice(), [1.0, 1.0, E].as_slice(), epsilon = 1.0e-7);
-    let dual = Vector3::from_column_slice(&solution.z);
-    let tolerance = DefaultSettings::<f64>::default().tol_feas;
-    assert_abs_diff_eq!(dual.x, -1.0, epsilon = tolerance);
-    assert_abs_diff_eq!(dual.z, -dual.x * (dual.y / dual.x - 1.0).exp(), epsilon = tolerance);
-    assert_abs_diff_eq!(dual.dot(&Vector3::from_column_slice(&solution.s)), 0.0, epsilon = tolerance);
-    assert_abs_diff_eq!(solution.obj_val, -1.0, epsilon = 1.0e-7);
+fn unbounded_rhs_removes_that_row_without_losing_other_rows() -> Result<(), Failure> {
+    let bounds = Block::new(NonnegativeConeT(2), CscMatrix::from(&[[1.0e30], [-1.0]]), vec![f64::INFINITY, -4.0])?;
+    let quadratic = CscMatrix::from(&[[2.0]]);
+    let outcomes = solve(DefaultSettings { presolve_enable: false, ..DefaultSettings::default() }, |_| false, Some(&quadratic), &[-6.0], &[bounds], &[])?;
+    let (solution, _) = outcomes.into_nonempty_iter().next();
+    let solution = solution?;
+    assert_abs_diff_eq!(solution.x[0], 4.0, epsilon = 1.0e-7);
+    assert_abs_diff_eq!(solution.obj_val, -8.0, epsilon = 1.0e-7);
+    assert_abs_diff_eq!(solution.z.as_slice(), [0.0, 2.0].as_slice(), epsilon = 1.0e-7);
     Ok(())
 }
 
-#[test]
-fn power_cone_maximizes_weighted_geometric_mean() -> Result<(), Failure> {
-    let alpha = 0.75_f64;
-    let power = cone_coordinates(PowerConeT(alpha), 3)?;
-    let budget = Block::new(ZeroConeT(1), CscMatrix::from(&[[1.0, 1.0, 0.0]]), vec![1.0])?;
-    let solution = solved(None, &[0.0, 0.0, -1.0], &[power, budget])?;
-    let peak = alpha.powf(alpha) * (1.0 - alpha).powf(1.0 - alpha);
-    assert_abs_diff_eq!(solution.x[0], alpha, epsilon = 1.0e-4);
-    assert_abs_diff_eq!(solution.x[1], 1.0 - alpha, epsilon = 1.0e-4);
-    assert_abs_diff_eq!(solution.x[2], peak, epsilon = 1.0e-7);
-    assert_abs_diff_eq!(solution.x[0] + solution.x[1], 1.0, epsilon = 1.0e-7);
-    assert_abs_diff_eq!(solution.obj_val, -peak, epsilon = 1.0e-7);
-    Ok(())
-}
-
-#[test]
-fn generalized_power_cone_bounds_vector_norm() -> Result<(), Failure> {
-    let powers = [0.25_f64, 0.75];
-    let direction = vector![3.0, 4.0];
-    let power = cone_coordinates(GenPowerConeT(powers.to_vec(), direction.len()), powers.len() + direction.len())?;
-    let budget = Block::new(ZeroConeT(1), CscMatrix::from(&[[1.0, 1.0, 0.0, 0.0]]), vec![1.0])?;
-    let solution = solved(None, &[0.0, 0.0, -direction[0], -direction[1]], &[power, budget])?;
-    let peak = powers.into_iter().map(|exponent| exponent.powf(exponent)).product::<f64>();
-    let (weighted, bounded) = solution.x.split_at(powers.len());
-    assert_abs_diff_eq!(weighted, powers.as_slice(), epsilon = 1.0e-4);
-    assert_abs_diff_eq!(bounded, (direction.normalize() * peak).as_slice(), epsilon = 1.0e-6);
-    assert_abs_diff_eq!(weighted.iter().sum::<f64>(), 1.0, epsilon = 1.0e-7);
-    assert_abs_diff_eq!(solution.obj_val, -direction.norm() * peak, epsilon = 1.0e-6);
-    Ok(())
-}
+// --- [CERTIFICATES]
 
 #[test]
 fn infeasible_constraints_return_farkas_certificate() -> Result<(), Failure> {
@@ -161,12 +184,7 @@ fn unbounded_objective_returns_improving_ray() -> Result<(), Failure> {
     Ok(())
 }
 
-#[test]
-fn mixed_triangle_requires_every_mirror() {
-    let quadratic = CscMatrix::from(&[[4.0, 1.0, 0.0], [0.0, 4.0, 1.0], [0.0, 1.0, 4.0]]);
-    let outcome = solve(DefaultSettings::default(), |_| false, Some(&quadratic), &[1.0, 1.0, 1.0], &[], &[]);
-    assert_matches!(outcome, Err(errors) if errors.iter().any(|err| matches!(err, OptimizeError::Quadratic { row: 0, column: 1 })));
-}
+// --- [UPDATES]
 
 #[test]
 fn empty_linear_update_retains_previous_objective() -> Result<(), Failure> {
@@ -209,18 +227,7 @@ fn sequential_updates_match_cold_programs() -> Result<(), Failure> {
     })
 }
 
-#[test]
-fn unbounded_rhs_removes_that_row_without_losing_other_rows() -> Result<(), Failure> {
-    let bounds = Block::new(NonnegativeConeT(2), CscMatrix::from(&[[1.0e30], [-1.0]]), vec![f64::INFINITY, -4.0])?;
-    let quadratic = CscMatrix::from(&[[2.0]]);
-    let outcomes = solve(DefaultSettings { presolve_enable: false, ..DefaultSettings::default() }, |_| false, Some(&quadratic), &[-6.0], &[bounds], &[])?;
-    let (solution, _) = outcomes.into_nonempty_iter().next();
-    let solution = solution?;
-    assert_abs_diff_eq!(solution.x[0], 4.0, epsilon = 1.0e-7);
-    assert_abs_diff_eq!(solution.obj_val, -8.0, epsilon = 1.0e-7);
-    assert_abs_diff_eq!(solution.z.as_slice(), [0.0, 2.0].as_slice(), epsilon = 1.0e-7);
-    Ok(())
-}
+// --- [INVALID_INPUTS]
 
 #[rstest]
 #[case::zero_rows(ZeroConeT(2), 2, 1, 2)]
@@ -237,6 +244,14 @@ fn block_dimension_must_match_both_matrix_and_rhs(#[case] cone: SupportedConeT<f
 }
 
 #[rstest]
+#[case::nan(NonnegativeConeT(1), f64::NAN)]
+#[case::negative_infinity(NonnegativeConeT(1), f64::NEG_INFINITY)]
+#[case::zero_cone_infinity(ZeroConeT(1), f64::INFINITY)]
+fn block_rejects_illegal_constant(#[case] cone: SupportedConeT<f64>, #[case] constant: f64) {
+    assert_matches!(Block::new(cone, CscMatrix::zeros((1, 1)), vec![constant]), Err(OptimizeError::Cone { reason: Refusal::Constant { index: 0 }, .. }));
+}
+
+#[rstest]
 #[case::zero(PowerConeT(0.0))]
 #[case::one(PowerConeT(1.0))]
 #[case::nan(PowerConeT(f64::NAN))]
@@ -246,12 +261,11 @@ fn block_rejects_invalid_powers(#[case] cone: SupportedConeT<f64>) {
     assert_matches!(Block::new(cone, CscMatrix::zeros((3, 1)), vec![0.0; 3]), Err(OptimizeError::Cone { reason: Refusal::Power, .. }));
 }
 
-#[rstest]
-#[case::nan(NonnegativeConeT(1), f64::NAN)]
-#[case::negative_infinity(NonnegativeConeT(1), f64::NEG_INFINITY)]
-#[case::zero_cone_infinity(ZeroConeT(1), f64::INFINITY)]
-fn block_rejects_illegal_constant(#[case] cone: SupportedConeT<f64>, #[case] constant: f64) {
-    assert_matches!(Block::new(cone, CscMatrix::zeros((1, 1)), vec![constant]), Err(OptimizeError::Cone { reason: Refusal::Constant { index: 0 }, .. }));
+#[test]
+fn mixed_triangle_requires_every_mirror() {
+    let quadratic = CscMatrix::from(&[[4.0, 1.0, 0.0], [0.0, 4.0, 1.0], [0.0, 1.0, 4.0]]);
+    let outcome = solve(DefaultSettings::default(), |_| false, Some(&quadratic), &[1.0, 1.0, 1.0], &[], &[]);
+    assert_matches!(outcome, Err(errors) if errors.iter().any(|err| matches!(err, OptimizeError::Quadratic { row: 0, column: 1 })));
 }
 
 #[test]

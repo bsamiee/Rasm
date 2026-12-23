@@ -10,7 +10,7 @@ use serde_content::{Data, Enum, Number, Serializer, Struct, Value};
 
 use super::{EncodingError, OutputError};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, PartialEq, Eq, Hash, derive_more::Display)]
 enum Segment {
@@ -50,13 +50,6 @@ pub(super) struct Columns {
     names: IndexMap<Box<[Segment]>, Box<str>>,
     path: Vec<Segment>,
     pub(super) fields: Vec<Option<Field>>,
-}
-
-impl Serialize for Columns {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where S: serde::Serializer {
-        serializer.collect_seq((0..self.names.len()).map(|index| self.fields.get(index).and_then(Option::as_ref).map(|field| &field.text)))
-    }
 }
 
 impl Columns {
@@ -105,7 +98,32 @@ impl Columns {
     }
 }
 
+impl Serialize for Columns {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where S: serde::Serializer {
+        serializer.collect_seq((0..self.names.len()).map(|index| self.fields.get(index).and_then(Option::as_ref).map(|field| &field.text)))
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(super) fn escaped(text: Cow<'_, str>) -> Cow<'_, str> {
+    let control = |character: char| character.is_control() && character != '\n';
+    match text.find(control) {
+        Some(start) => {
+            let (prefix, rest) = text.split_at(start);
+            let suffix = rest.chars().flat_map(|character| match character {
+                character if control(character) => Either::Left(character.escape_default()),
+                plain => Either::Right(iter::once(plain)),
+            });
+            let mut escaped = String::with_capacity(text.len());
+            escaped.push_str(prefix);
+            escaped.extend(suffix);
+            Cow::Owned(escaped)
+        }
+        None => text,
+    }
+}
 
 fn rendered(value: Value<'static>) -> Result<Option<Field>, serde_json::Error> {
     let textual = |text| Some(Field { text, alignment: CellAlignment::Left });
@@ -125,23 +143,5 @@ fn rendered(value: Value<'static>) -> Result<Option<Field>, serde_json::Error> {
         })),
         Value::Enum(Enum { variant, data: Data::Unit, .. }) => Ok(textual(variant)),
         compound @ (Value::Seq(_) | Value::Map(_) | Value::Struct(_) | Value::Enum(_) | Value::Tuple(_)) => serde_json::to_string(&compound).map(Cow::Owned).map(textual),
-    }
-}
-
-pub(super) fn escaped(text: Cow<'_, str>) -> Cow<'_, str> {
-    let control = |character: char| character.is_control() && character != '\n';
-    match text.find(control) {
-        Some(start) => {
-            let (prefix, rest) = text.split_at(start);
-            let suffix = rest.chars().flat_map(|character| match character {
-                character if control(character) => Either::Left(character.escape_default()),
-                plain => Either::Right(iter::once(plain)),
-            });
-            let mut escaped = String::with_capacity(text.len());
-            escaped.push_str(prefix);
-            escaped.extend(suffix);
-            Cow::Owned(escaped)
-        }
-        None => text,
     }
 }

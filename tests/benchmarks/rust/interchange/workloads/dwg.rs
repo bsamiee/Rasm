@@ -15,7 +15,17 @@ use rasm_dwg::{Authoring, Projection, Unit, layouts};
 use strum::VariantArray as _;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const BLOCK: &str = "FACADE_MODULE";
+const ENTITIES: [u32; 2] = [250, 25_000];
+const PAPER: &str = "Layout1";
+const PAPER_SIZE: [f64; 2] = [420.0, 297.0];
+const TOLERANCE: f64 = 0.001;
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [ENTITIES]
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
@@ -39,30 +49,6 @@ impl Stroke {
     }
 }
 
-#[derive(Clone, Copy, strum::IntoStaticStr, strum::VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Encoding {
-    Compact,
-    Complex,
-}
-
-#[derive(Clone, Copy, strum::IntoStaticStr, strum::VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Content {
-    Inserts,
-    Splines,
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const ENTITIES: [u32; 2] = [250, 25_000];
-const BLOCK: &str = "FACADE_MODULE";
-const PAPER: &str = "Layout1";
-const PAPER_SIZE: [f64; 2] = [420.0, 297.0];
-const TOLERANCE: f64 = 0.001;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Copy)]
 enum Shape {
     Drawn(Stroke),
@@ -76,25 +62,6 @@ struct Mix {
 }
 
 impl Mix {
-    fn positioned(&self, model: u32) -> impl Iterator<Item = (&Shape, f64)> { self.cycle.iter().cycle().zip((0..model).map(station)) }
-
-    fn strokes(&self, model: u32) -> impl Iterator<Item = (Stroke, Rect)> {
-        self.positioned(model).flat_map(move |(shape, x)| {
-            let drawn = match shape {
-                Shape::Drawn(stroke) => slice::from_ref(stroke),
-                Shape::Insert => self.block,
-            };
-            drawn.iter().map(move |&stroke| {
-                let bounds = match stroke {
-                    Stroke::Line => Rect::new(x, 0.0, x + 4.0, 0.0),
-                    Stroke::Arc => Rect::new(x + 2.0, 2.0, x + 4.0, 4.0),
-                    Stroke::Spline => Rect::new(x, 0.0, x + 4.0, 12.0 / 7.0),
-                };
-                (stroke, bounds)
-            })
-        })
-    }
-
     fn document(self, model: u32, viewports: u32) -> CadDocument {
         let mut document = CadDocument::with_version(DxfVersion::AC1032);
         let unit = Unit::Millimeters;
@@ -142,7 +109,71 @@ impl Mix {
         stream.set_position(0);
         must(DwgReader::from_stream_with_options(stream, DwgReadOptions { failsafe: false, ..DwgReadOptions::default() }).read())
     }
+
+    fn strokes(&self, model: u32) -> impl Iterator<Item = (Stroke, Rect)> {
+        self.positioned(model).flat_map(move |(shape, x)| {
+            let drawn = match shape {
+                Shape::Drawn(stroke) => slice::from_ref(stroke),
+                Shape::Insert => self.block,
+            };
+            drawn.iter().map(move |&stroke| {
+                let bounds = match stroke {
+                    Stroke::Line => Rect::new(x, 0.0, x + 4.0, 0.0),
+                    Stroke::Arc => Rect::new(x + 2.0, 2.0, x + 4.0, 4.0),
+                    Stroke::Spline => Rect::new(x, 0.0, x + 4.0, 12.0 / 7.0),
+                };
+                (stroke, bounds)
+            })
+        })
+    }
+
+    fn positioned(&self, model: u32) -> impl Iterator<Item = (&Shape, f64)> { self.cycle.iter().cycle().zip((0..model).map(station)) }
 }
+
+// --- [PROJECTION]
+
+#[derive(Clone, Copy, strum::IntoStaticStr, strum::VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Content {
+    Inserts,
+    Splines,
+}
+
+#[derive(Clone)]
+struct Drafted {
+    document: CadDocument,
+    projection: Projection,
+    mix: Mix,
+    model: u32,
+    viewports: u32,
+}
+
+impl Drafted {
+    fn new(mix: Mix, entities: u32, viewports: u32) -> Self {
+        let model = entities - must(u32::try_from(mix.block.len())) - 2 - viewports;
+        Self { document: mix.document(model, viewports), projection: projection(), mix, model, viewports }
+    }
+}
+
+// --- [AUTHORING]
+
+#[derive(Clone, Copy, strum::IntoStaticStr, strum::VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Encoding {
+    Compact,
+    Complex,
+}
+
+struct Sketched {
+    layers: Vec<Layer>,
+    unit: PositiveLength,
+    authoring: Authoring,
+    projection: Projection,
+    mix: Mix,
+    model: u32,
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn traced(expected: &[(Stroke, Rect)], layers: &[Layer]) -> Result<u64, Refused> {
     let found = strokes(layers).process_results(|paths| {
@@ -163,32 +194,34 @@ fn traced(expected: &[(Stroke, Rect)], layers: &[Layer]) -> Result<u64, Refused>
     Ok(digest(found.flat_map(|(stroke, bounds)| [f64::from(stroke as u8), bounds.x0, bounds.y0, bounds.x1, bounds.y1]).map(|value| ((value * 10.0).round() + 0.0).to_le_bytes())))
 }
 
-#[derive(Clone)]
-struct Drafted {
-    document: CadDocument,
-    projection: Projection,
-    mix: Mix,
-    model: u32,
-    viewports: u32,
+fn strokes(layers: &[Layer]) -> impl Iterator<Item = Result<(&Path, Rect), Refused>> {
+    layers.iter().flat_map(|layer| &layer.elements).map(|element| match element {
+        Element::Stroke { path, .. } => Ok((path, path.bounding_box())),
+        Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => Err(Refused::from("strokes alone")),
+    })
 }
 
-impl Drafted {
-    fn new(mix: Mix, entities: u32, viewports: u32) -> Self {
-        let model = entities - must(u32::try_from(mix.block.len())) - 2 - viewports;
-        Self { document: mix.document(model, viewports), projection: projection(), mix, model, viewports }
-    }
+fn ordered((left_stroke, left): &(Stroke, Rect), (right_stroke, right): &(Stroke, Rect)) -> core::cmp::Ordering { left.x0.total_cmp(&right.x0).then(left_stroke.cmp(right_stroke)) }
+
+fn close(found: Rect, expected: Rect) -> bool {
+    [found.x0 - expected.x0, found.y0 - expected.y0, found.x1 - expected.x1, found.y1 - expected.y1].into_iter().all(|delta| delta.abs() <= TOLERANCE * 2.0)
 }
 
-struct Sketched {
-    layers: Vec<Layer>,
-    unit: PositiveLength,
-    authoring: Authoring,
-    projection: Projection,
-    mix: Mix,
-    model: u32,
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn projection() -> Projection { Projection { tolerance: must(StrictlyPositiveFinite::new(TOLERANCE)), .. } }
+
+fn frames(viewports: u32) -> impl Iterator<Item = (Point, kurbo::Size)> {
+    let root = viewports.isqrt();
+    let columns = root + u32::from(root * root < viewports);
+    let (width, height) = ((PAPER_SIZE[0] - 20.0) / f64::from(columns), (PAPER_SIZE[1] - 40.0) / f64::from(viewports.div_ceil(columns)));
+    let size = kurbo::Size::new(width - 10.0, height - 10.0);
+    (0..viewports).map(move |index| (Point::new((f64::from(index % columns) + 0.5).mul_add(width, 10.0), (f64::from(index / columns) + 0.5).mul_add(height, 20.0)), size))
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+fn station(index: u32) -> f64 { 10.0 * f64::from(index) }
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     use Shape::{Drawn, Insert};
@@ -260,29 +293,4 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
             Ok(digest(traced.flat_map(|bounds| [bounds.x0, bounds.y0, bounds.x1, bounds.y1]).map(|value| ((value * 10.0).round() + 0.0).to_le_bytes())))
         },
     ))
-}
-
-fn station(index: u32) -> f64 { 10.0 * f64::from(index) }
-
-fn projection() -> Projection { Projection { tolerance: must(StrictlyPositiveFinite::new(TOLERANCE)), .. } }
-
-fn frames(viewports: u32) -> impl Iterator<Item = (Point, kurbo::Size)> {
-    let root = viewports.isqrt();
-    let columns = root + u32::from(root * root < viewports);
-    let (width, height) = ((PAPER_SIZE[0] - 20.0) / f64::from(columns), (PAPER_SIZE[1] - 40.0) / f64::from(viewports.div_ceil(columns)));
-    let size = kurbo::Size::new(width - 10.0, height - 10.0);
-    (0..viewports).map(move |index| (Point::new((f64::from(index % columns) + 0.5).mul_add(width, 10.0), (f64::from(index / columns) + 0.5).mul_add(height, 20.0)), size))
-}
-
-fn strokes(layers: &[Layer]) -> impl Iterator<Item = Result<(&Path, Rect), Refused>> {
-    layers.iter().flat_map(|layer| &layer.elements).map(|element| match element {
-        Element::Stroke { path, .. } => Ok((path, path.bounding_box())),
-        Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => Err(Refused::from("strokes alone")),
-    })
-}
-
-fn ordered((left_stroke, left): &(Stroke, Rect), (right_stroke, right): &(Stroke, Rect)) -> core::cmp::Ordering { left.x0.total_cmp(&right.x0).then(left_stroke.cmp(right_stroke)) }
-
-fn close(found: Rect, expected: Rect) -> bool {
-    [found.x0 - expected.x0, found.y0 - expected.y0, found.x1 - expected.x1, found.y1 - expected.y1].into_iter().all(|delta| delta.abs() <= TOLERANCE * 2.0)
 }

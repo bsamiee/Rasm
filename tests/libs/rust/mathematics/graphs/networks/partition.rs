@@ -11,7 +11,17 @@ use typed_floats::tf64::PositiveFinite;
 use super::graph;
 use crate::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+#[test]
+fn empty_network_returns_zero_quality_hierarchy() -> Result<(), Failure> {
+    let network = graph::<u16, Undirected>(0, []);
+    let result = communities(&network, &BTreeMap::new(), |edge| PositiveFinite::from(*edge.weight()), |_| PositiveFinite::from(1_u16), LeidenConfig::default())?;
+    assert_eq!(result.membership, BTreeMap::new());
+    assert_eq!(result.quality.to_bits(), 0.0_f64.to_bits());
+    assert_eq!(result.trace, Trace::Levels(vec![(BTreeMap::new(), 0.0)]));
+    Ok(())
+}
 
 #[rstest]
 #[case::full_unique(&[(0, 9), (1, 12), (2, 29)])]
@@ -33,15 +43,5 @@ fn explicit_initial_membership_keeps_history_trace(#[case] labels: &[(usize, usi
     assert!(result.membership.keys().copied().eq((0..3).map(NodeIndex::new)));
     assert_eq!(result.membership.values().copied().collect::<BTreeSet<_>>().len(), 1, "all nodes in the connected weighted path form one modularity-maximizing cluster");
     approx::assert_abs_diff_eq!(result.quality, 0.0, epsilon = 1.0e-12);
-    Ok(())
-}
-
-#[test]
-fn empty_network_returns_zero_quality_hierarchy() -> Result<(), Failure> {
-    let network = graph::<u16, Undirected>(0, []);
-    let result = communities(&network, &BTreeMap::new(), |edge| PositiveFinite::from(*edge.weight()), |_| PositiveFinite::from(1_u16), LeidenConfig::default())?;
-    assert_eq!(result.membership, BTreeMap::new());
-    assert_eq!(result.quality.to_bits(), 0.0_f64.to_bits());
-    assert_eq!(result.trace, Trace::Levels(vec![(BTreeMap::new(), 0.0)]));
     Ok(())
 }

@@ -8,7 +8,7 @@ use stacksafe::StackSafe;
 
 use crate::strokes::Dash;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 pub enum LineworkError {
@@ -20,6 +20,7 @@ pub enum LineworkError {
     Scaled(Dash),
     #[error("hatch family {family} places its rows {spacing} apart on paper, under the tolerance")]
     Spacing { family: usize, spacing: f64 },
+
     #[error("element {index}: {}", errors.iter().format("; "))]
     Element { index: usize, errors: NEVec<StackSafe<Self>> },
     #[error("layer {name}: {}", errors.iter().format("; "))]

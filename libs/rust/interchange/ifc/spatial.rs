@@ -20,15 +20,19 @@ use crate::{Composed, IfcError, Model, Path};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[id("bsi::ifc::system::flowdirection")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum FlowDirection {
-    Source,
-    Sink,
-    SourceAndSink,
-    NotDefined,
+// --- [CLASSIFICATION]
+
+#[id("bsi::ifc::class")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Class {
+    pub code: Box<str>,
+    pub uri: Url,
 }
+
+#[id("bsi::ifc::material")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Material(pub Class);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::EnumString)]
 pub enum Kind {
@@ -51,6 +55,16 @@ pub enum Kind {
     ExternalSpatialElement,
 }
 
+// --- [RELATIONS]
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Relation<'model> {
+    Aggregates,
+    Contains,
+    Bounds { boundary: &'model Path },
+    Link(Link),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::IntoStaticStr, strum::VariantArray)]
 pub enum Link {
     #[strum(serialize = "bsi::ifc::system::connectsto")]
@@ -61,27 +75,26 @@ pub enum Link {
     ServicesFacility,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[id("bsi::ifc::class")]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Class {
-    pub code: Box<str>,
-    pub uri: Url,
+#[id("bsi::ifc::spaceBoundary")]
+#[derive(Debug, Deserialize)]
+pub struct SpaceBoundary {
+    #[serde(rename = "relatedelement")]
+    related_element: Target,
+    #[serde(rename = "relatingspace")]
+    relating_space: Target,
 }
 
-#[id("bsi::ifc::material")]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Material(pub Class);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Relation<'model> {
-    Aggregates,
-    Contains,
-    Bounds { boundary: &'model Path },
-    Link(Link),
+#[id("bsi::ifc::system::flowdirection")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum FlowDirection {
+    Source,
+    Sink,
+    SourceAndSink,
+    NotDefined,
 }
+
+// --- [GEOREFERENCE]
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(untagged, deny_unknown_fields, expecting = "latitude and longitude or eastings and northings with an optional height, or a height alone")]
@@ -101,15 +114,6 @@ pub enum Coordinates {
     Vertical {
         height: Length,
     },
-}
-
-#[id("bsi::ifc::spaceBoundary")]
-#[derive(Debug, Deserialize)]
-pub struct SpaceBoundary {
-    #[serde(rename = "relatedelement")]
-    related_element: Target,
-    #[serde(rename = "relatingspace")]
-    relating_space: Target,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -141,6 +145,7 @@ pub fn relations<'model>(model: &'model Model) -> Result<DiGraphMap<&'model Path
         decode::<Vec<Target>>(node, link.into(), value)
             .map_or_else(Validated::fail, |targets| targets.into_iter().map(|target| Ok::<_, IfcError>((&node.path, resolved(target)?, Relation::Link(link)))).collect::<Validated<Vec<_>, _>>())
     };
+
     let classified = model.holding(Class::ID).map(|node| kind(node).map(|spatial| (ptr::from_ref(node), (node, spatial)))).collect::<Validated<IndexMap<_, _>, _>>();
     let stated = model
         .attributed(iter::once((SpaceBoundary::ID, None)).chain(Link::VARIANTS.iter().map(|&link| (link.into(), Some(link)))))
@@ -149,6 +154,7 @@ pub fn relations<'model>(model: &'model Model) -> Result<DiGraphMap<&'model Path
             None => bounded(node, value),
         })
         .collect::<Validated<Vec<Vec<_>>, _>>();
+
     classified
         .map2(stated, |classified, stated| {
             let decomposed = classified.values().flat_map(|&(node, parent)| node.children.values().map(move |child| (node, parent, child))).filter_map(|(node, parent, child)| {
@@ -191,6 +197,7 @@ pub fn network<'model>(model: &'model Model) -> Result<DiGraphMap<&'model Path, 
             (Some(SourceAndSink | NotDefined) | None, Some(SourceAndSink | NotDefined) | None) => [Some((from, to)), Some((to, from))],
         })
     };
+
     model
         .holding(Link::ConnectsTo.into())
         .flat_map(|port| match record::<Vec<Target>>(port, Link::ConnectsTo.into()) {

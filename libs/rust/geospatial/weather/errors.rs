@@ -17,7 +17,7 @@ use uom::si::velocity::meter_per_second;
 
 use crate::epw;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
 pub enum HourDefect {
@@ -128,6 +128,8 @@ impl From<NEVec<Refusal>> for WeatherError {
 impl From<NEVec<(Record, Malformed)>> for WeatherError {
     fn from(value: NEVec<(Record, Malformed)>) -> Self { Self::Records { records: value } }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn refused<I>(refusals: I) -> Result<(), WeatherError>
 where I: IntoIterator<Item = Refusal> {

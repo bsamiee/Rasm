@@ -31,7 +31,7 @@ use super::GRACE;
 use super::{BOUND, peer, ready_reader};
 use crate::errors::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[cfg(unix)]
 fn fixture_shell(directory: &Path) -> io::Result<Command> {
@@ -39,6 +39,8 @@ fn fixture_shell(directory: &Path) -> io::Result<Command> {
     command.args(["--noprofile", "--norc"]).envs([("SHELL", "bash"), ("USER", "fixture"), ("LOGNAME", "fixture")]);
     Ok(command)
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn watching_live_process_waits_for_actual_exit() -> Result<(), Failure> {
@@ -71,6 +73,17 @@ async fn terminal_detach_succeeds_with_or_without_a_controlling_terminal(#[case]
 
 #[cfg(unix)]
 #[tokio::test]
+async fn shell_returns_fixture_account_identity() -> Result<(), Failure> {
+    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let got = timeout(BOUND, shell(fixture_shell(folder.path())?, Instant::now() + BOUND, GRACE)).await??.into_iter().collect::<std::collections::BTreeMap<_, _>>();
+    assert_eq!(got.get(OsStr::new("USER")).map(OsString::as_os_str), Some(OsStr::new("fixture")));
+    assert_eq!(got.get(OsStr::new("HOME")).map(OsString::as_os_str), Some(folder.path().as_os_str()));
+    assert_eq!(got.get(OsStr::new("SHELL")).map(OsString::as_os_str), Some(OsStr::new("bash")));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn shell_rejects_missing_working_directory_as_spawn_error() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
     let mut command = fixture_shell(folder.path())?;
@@ -78,17 +91,6 @@ async fn shell_rejects_missing_working_directory_as_spawn_error() -> Result<(), 
     let program = command.as_std().get_program().to_owned();
     let result = timeout(BOUND, shell(command, Instant::now() + BOUND, GRACE)).await?;
     assert_eq!(result.err().map(|error| (error.program, error.source.kind())), Some((program, io::ErrorKind::NotFound)));
-    Ok(())
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn shell_returns_fixture_account_identity() -> Result<(), Failure> {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let got = timeout(BOUND, shell(fixture_shell(folder.path())?, Instant::now() + BOUND, GRACE)).await??.into_iter().collect::<std::collections::BTreeMap<_, _>>();
-    assert_eq!(got.get(OsStr::new("USER")).map(OsString::as_os_str), Some(OsStr::new("fixture")));
-    assert_eq!(got.get(OsStr::new("HOME")).map(OsString::as_os_str), Some(folder.path().as_os_str()));
-    assert_eq!(got.get(OsStr::new("SHELL")).map(OsString::as_os_str), Some(OsStr::new("bash")));
     Ok(())
 }
 

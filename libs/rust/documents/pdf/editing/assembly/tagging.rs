@@ -34,6 +34,7 @@ pub(super) fn merge(assembly: &mut Assembly, catalogs: &[Dictionary], placements
         Some(tree) => append(assembly, &tree, placement, next_key.unwrap_or_default()),
         None => Ok(next_key),
     })?;
+
     Ok(next_key.map(|next_key| {
         dictionary! {
             TYPE => Object::Name(STRUCT_TREE_ROOT.to_vec()),
@@ -92,6 +93,7 @@ fn tagging(assembly: &mut Assembly, tree: &Dictionary, originals: &[ObjectId], b
         path.remove(&root);
         kept
     }
+
     let mut numbers = nested(&assembly.structure, tree, &[PARENT_TREE])?
         .map(|numbers| leaves(&assembly.structure, numbers, NUMS, &|key, value| key.as_i64().map(|key| (key, value.clone()))))
         .transpose()?
@@ -118,6 +120,7 @@ fn tagging(assembly: &mut Assembly, tree: &Dictionary, originals: &[ObjectId], b
         })
         .filter_map(Result::transpose)
         .collect::<Result<BTreeMap<_, _>, _>>()?;
+
     let top_ids = children(&assembly.structure, tree)?.map_or_else(Vec::new, |children| references(children).collect());
     let mut path = HashSet::new();
     let kids = top_ids

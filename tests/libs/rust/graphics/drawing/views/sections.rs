@@ -9,7 +9,7 @@ use rasm_drawing::views::{Body, EdgeKind, Projection};
 use super::{TOLERANCE, box_solid, class_length, move_solid, quad_surface, rigid_motion, square_projection, unit_cube, view};
 use crate::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn near_plane_section_of_unit_cube_produces_unit_cap_and_four_units_of_cut_edges() -> Result<(), Failure> {

@@ -4,7 +4,7 @@ use core::hint::black_box;
 use core::panic::AssertUnwindSafe;
 use std::rc::Rc;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 struct Profile {
@@ -106,7 +106,7 @@ fn measured(owned: &String, profile: &Profile) -> (usize, usize) {
     (direct, contained)
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     black_box([named("a"), counted(&[1, 2]), leading(&[3]), optional(&Profile { name: Some(String::from("b")) }), shared(&Rc::new(5)), boxed(5), trimmed(" c ")]);

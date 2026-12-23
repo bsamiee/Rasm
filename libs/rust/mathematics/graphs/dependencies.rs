@@ -9,12 +9,25 @@ use petgraph::acyclic::{Acyclic, AcyclicEdgeError};
 use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableDiGraph};
 use petgraph::visit::EdgeRef as _;
 
+// --- [MODULES] -------------------------------------------------------------------------
+
+pub mod critical;
+pub mod cycles;
+pub mod invalidation;
+pub mod order;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Inputs {
     Extend,
     Replace,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Connected<E> {
+    pub added: Vec<EdgeIndex>,
+    pub replaced: Vec<(NodeIndex, NodeIndex, E)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display)]
@@ -27,16 +40,6 @@ pub enum Refusal {
     Date,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Connected<E> {
-    pub added: Vec<EdgeIndex>,
-    pub replaced: Vec<(NodeIndex, NodeIndex, E)>,
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DependencyError {
     #[error("dependency cycles {}", paths.iter().map(|path| fmt::from_fn(move |formatter| match path {
@@ -48,9 +51,36 @@ pub enum DependencyError {
     Refused { reason: Refusal, nodes: NEBTreeSet<NodeIndex> },
 }
 
+struct Order {
+    nodes: Vec<NodeIndex>,
+    ranks: HashMap<NodeIndex, usize>,
+}
+
+impl Order {
+    fn new<N, E>(graph: &Acyclic<StableDiGraph<N, E>>) -> Self {
+        let nodes: Vec<_> = graph.nodes_iter().collect();
+        let ranks = nodes.iter().copied().zip(0..).collect();
+        Self { nodes, ranks }
+    }
+
+    fn pass<V>(&self, direction: Direction, mut step: impl FnMut(NodeIndex, &[Option<V>]) -> V) -> Vec<Option<V>> {
+        let slots = self.nodes.iter().copied().enumerate();
+        let ordered = match direction {
+            Direction::Outgoing => Either::Left(slots),
+            Direction::Incoming => Either::Right(slots.rev()),
+        };
+        let mut values = iter::repeat_with(|| None).take(self.nodes.len()).collect::<Vec<_>>();
+        ordered.for_each(|(index, node)| values[index] = Some(step(node, &values)));
+        values
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn evaluation<N, E>(graph: StableDiGraph<N, E>) -> Result<Acyclic<StableDiGraph<N, E>>, DependencyError> { cycles::cycle(&graph).map_or_else(|| Ok(acyclic(graph)), Err) }
+
+#[expect(clippy::expect_used, reason = "petgraph requires checked Acyclic::try_from for graphs and subgraphs acyclic by construction")]
+fn acyclic<N, E>(graph: StableDiGraph<N, E>) -> Acyclic<StableDiGraph<N, E>> { Acyclic::try_from(graph).expect("an acyclic graph") }
 
 pub fn connect<N, E>(evaluation: &mut Acyclic<StableDiGraph<N, E>>, edges: impl IntoIterator<Item = (NodeIndex, NodeIndex, E)>, mode: Inputs) -> Result<Connected<E>, DependencyError>
 where E: 'static {
@@ -107,42 +137,8 @@ pub fn remove<N, E>(evaluation: &mut Acyclic<StableDiGraph<N, E>>, node: NodeInd
     evaluation.remove_node(node).map(|weight| (weight, edges))
 }
 
-#[expect(clippy::expect_used, reason = "petgraph requires checked Acyclic::try_from for graphs and subgraphs acyclic by construction")]
-fn acyclic<N, E>(graph: StableDiGraph<N, E>) -> Acyclic<StableDiGraph<N, E>> { Acyclic::try_from(graph).expect("an acyclic graph") }
-
 fn present<N, E>(graph: &StableDiGraph<N, E>, nodes: impl IntoIterator<Item = NodeIndex>) -> Result<(), DependencyError> {
     NEBTreeSet::try_from_set(nodes.into_iter().filter(|&node| !graph.contains_node(node)).collect()).map_or(Ok(()), |nodes| Err(DependencyError::Refused { reason: Refusal::Missing, nodes }))
 }
 
-struct Order {
-    nodes: Vec<NodeIndex>,
-    ranks: HashMap<NodeIndex, usize>,
-}
-
-impl Order {
-    fn new<N, E>(graph: &Acyclic<StableDiGraph<N, E>>) -> Self {
-        let nodes: Vec<_> = graph.nodes_iter().collect();
-        let ranks = nodes.iter().copied().zip(0..).collect();
-        Self { nodes, ranks }
-    }
-
-    fn pass<V>(&self, direction: Direction, mut step: impl FnMut(NodeIndex, &[Option<V>]) -> V) -> Vec<Option<V>> {
-        let slots = self.nodes.iter().copied().enumerate();
-        let ordered = match direction {
-            Direction::Outgoing => Either::Left(slots),
-            Direction::Incoming => Either::Right(slots.rev()),
-        };
-        let mut values = iter::repeat_with(|| None).take(self.nodes.len()).collect::<Vec<_>>();
-        ordered.for_each(|(index, node)| values[index] = Some(step(node, &values)));
-        values
-    }
-}
-
 fn indices<'nodes>(nodes: impl IntoIterator<Item = &'nodes NodeIndex>, separator: &'static str) -> impl fmt::Display { nodes.into_iter().map(|node| node.index()).format(separator) }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-pub mod critical;
-pub mod cycles;
-pub mod invalidation;
-pub mod order;

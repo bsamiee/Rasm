@@ -19,6 +19,8 @@ use crate::SiteError;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [HORIZON]
+
 pub fn events(sun: &Sun, interval: Range<Timestamp>, elevation: Angle) -> Result<Events<ZonedDateTime>, SiteError> {
     let delta_t = sun.delta_t(interval.start)?;
     let zoned = |at: Timestamp| at.to_zoned_datetime(sun.place.zone.clone());
@@ -60,47 +62,6 @@ pub fn windows(sun: &Sun, interval: Range<Timestamp>, elevation: Angle) -> Resul
     })?
 }
 
-pub fn sampled<I>(sun: &Sun, cells: I, rule: &GaussLegendre) -> Result<Vec<(usize, PreparedPositions, SolarPosition, Time)>, SiteError>
-where I: IntoIterator<Item = Range<Timestamp>> {
-    samples(sun, cells, rule)?.collect()
-}
-
-pub fn path(sun: &Sun, north: UnitQuaternion<f64>, interval: Range<Timestamp>, step: SignedDuration) -> Result<Vec<(UnitVector3<f64>, Time)>, SiteError> {
-    step.is_positive().ok_or(nev![Input::Step(step)])?;
-    let cells = interval.start.series(Span::try_from(step)?).take_while(|&at| at < interval.end).chain([interval.end]).array_windows::<2>().map(|[start, end]| Range { start, end });
-    let rule = GaussLegendre::new(NonZero::<usize>::MIN);
-    let samples = samples(sun, cells, &rule)?;
-    samples.map_ok(|(_, _, solar, duration)| (direction(Angle::new::<degree>(solar.azimuth()), Angle::new::<degree>(solar.elevation_angle()), north), duration)).collect()
-}
-
-pub fn samples<'sample, I>(sun: &'sample Sun, cells: I, rule: &'sample GaussLegendre) -> Result<impl Iterator<Item = Result<(usize, PreparedPositions, SolarPosition, Time), SiteError>>, SiteError>
-where I: IntoIterator<Item = Range<Timestamp>> {
-    let (cells, invalid): (Vec<_>, Vec<_>) = cells.into_iter().enumerate().filter(|(_, cell)| cell.start != cell.end).partition_map(|(index, cell)| match cell {
-        Range { start, end } if start > end => Either::Right(Input::Duration(index)),
-        _ => Either::Left((index, cell)),
-    });
-    refused(invalid)?;
-    let bounds = cells.iter().map(|(_, cell)| *cell).reduce(|left, right| Range { start: left.start.min(right.start), end: left.end.max(right.end) });
-    let lit = Arc::new(bounds.map(|interval| windows(sun, interval, Angle::default())).transpose()?.unwrap_or_default());
-    let search = lit.clone();
-    Ok(cells
-        .into_iter()
-        .flat_map(move |(index, cell)| {
-            let first = search.partition_point(|window| window.end <= cell.start);
-            let end = search.partition_point(|window| window.start < cell.end);
-            (first..end).map(move |offset| (index, cell, offset))
-        })
-        .flat_map(move |(index, cell, offset)| {
-            let window = lit[offset];
-            let part = Range { start: window.start.max(cell.start), end: window.end.min(cell.end) };
-            let half = part.end.duration_since(part.start).as_secs_f64() / 2.0;
-            rule.as_node_weight_pairs().iter().map(move |&(node, weight)| {
-                let (prepared, sampled) = sun.position(at(part, node.midpoint(1.0))?)?;
-                Ok((index, prepared, sampled, Time::new::<second>(half * weight)))
-            })
-        }))
-}
-
 fn crossings(sun: &Sun, interval: Range<Timestamp>, elevation: Angle, delta_t: f64) -> Result<(HorizonState, impl Iterator<Item = Result<(Timestamp, HorizonState), SiteError>> + use<>), SiteError> {
     let searched = positioning(Operation::Search(interval));
     let target = sun.target(elevation);
@@ -131,4 +92,49 @@ fn crossings(sun: &Sun, interval: Range<Timestamp>, elevation: Angle, delta_t: f
 fn occurrences<T, E>(first: Result<Option<T>, E>, next: impl Fn(T) -> Result<Option<T>, E>) -> impl Iterator<Item = Result<T, E>>
 where T: Copy {
     iter::successors(Some(first), move |previous| previous.as_ref().ok().copied().flatten().map(&next)).map_while(Result::transpose)
+}
+
+// --- [SAMPLING]
+
+pub fn path(sun: &Sun, north: UnitQuaternion<f64>, interval: Range<Timestamp>, step: SignedDuration) -> Result<Vec<(UnitVector3<f64>, Time)>, SiteError> {
+    step.is_positive().ok_or(nev![Input::Step(step)])?;
+    let cells = interval.start.series(Span::try_from(step)?).take_while(|&at| at < interval.end).chain([interval.end]).array_windows::<2>().map(|[start, end]| Range { start, end });
+    let rule = GaussLegendre::new(NonZero::<usize>::MIN);
+    let samples = samples(sun, cells, &rule)?;
+    samples.map_ok(|(_, _, solar, duration)| (direction(Angle::new::<degree>(solar.azimuth()), Angle::new::<degree>(solar.elevation_angle()), north), duration)).collect()
+}
+
+pub fn sampled<I>(sun: &Sun, cells: I, rule: &GaussLegendre) -> Result<Vec<(usize, PreparedPositions, SolarPosition, Time)>, SiteError>
+where I: IntoIterator<Item = Range<Timestamp>> {
+    samples(sun, cells, rule)?.collect()
+}
+
+pub fn samples<'sample, I>(sun: &'sample Sun, cells: I, rule: &'sample GaussLegendre) -> Result<impl Iterator<Item = Result<(usize, PreparedPositions, SolarPosition, Time), SiteError>>, SiteError>
+where I: IntoIterator<Item = Range<Timestamp>> {
+    let (cells, invalid): (Vec<_>, Vec<_>) = cells.into_iter().enumerate().filter(|(_, cell)| cell.start != cell.end).partition_map(|(index, cell)| match cell {
+        Range { start, end } if start > end => Either::Right(Input::Duration(index)),
+        _ => Either::Left((index, cell)),
+    });
+    refused(invalid)?;
+
+    let bounds = cells.iter().map(|(_, cell)| *cell).reduce(|left, right| Range { start: left.start.min(right.start), end: left.end.max(right.end) });
+    let lit = Arc::new(bounds.map(|interval| windows(sun, interval, Angle::default())).transpose()?.unwrap_or_default());
+    let search = lit.clone();
+
+    Ok(cells
+        .into_iter()
+        .flat_map(move |(index, cell)| {
+            let first = search.partition_point(|window| window.end <= cell.start);
+            let end = search.partition_point(|window| window.start < cell.end);
+            (first..end).map(move |offset| (index, cell, offset))
+        })
+        .flat_map(move |(index, cell, offset)| {
+            let window = lit[offset];
+            let part = Range { start: window.start.max(cell.start), end: window.end.min(cell.end) };
+            let half = part.end.duration_since(part.start).as_secs_f64() / 2.0;
+            rule.as_node_weight_pairs().iter().map(move |&(node, weight)| {
+                let (prepared, sampled) = sun.position(at(part, node.midpoint(1.0))?)?;
+                Ok((index, prepared, sampled, Time::new::<second>(half * weight)))
+            })
+        }))
 }

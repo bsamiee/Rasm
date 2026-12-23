@@ -29,7 +29,7 @@ use crate::bodies::{constructed, parameters_match};
 use crate::definitions::impl_owner;
 use crate::types::awaited_output;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 enum Resolved<'tcx> {
     Item(DefId),
@@ -45,8 +45,6 @@ pub(crate) struct Callable<'tcx> {
     pub(crate) declaration: (PolyFnSig<'tcx>, Clauses<'tcx>),
     pub(crate) attributes: Fingerprint,
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Default)]
 pub(crate) struct Bodies<'tcx> {
@@ -77,7 +75,7 @@ impl<'tcx> Bodies<'tcx> {
             let clauses = tcx.mk_clauses_from_iter(tcx.clauses_of(function).instantiate_identity(tcx).clauses.into_iter().map(Unnormalized::skip_normalization));
             let declaration = declaration(tcx, normalized(tcx, function.to_def_id(), Unnormalized::new((signature, clauses)))?, owner(tcx, function));
             let attributes = tcx.codegen_fn_attrs(function);
-            let exported = (attributes.contains_extern_indicator() || !attributes.foreign_item_symbol_aliases.is_empty()).then_some(function.to_def_id());
+            let exported = (attributes.contains_extern_indicator() || attributes.foreign_item_symbol_alias.is_some()).then_some(function.to_def_id());
             let qualifiers = (
                 tcx.constness(function),
                 tcx.asyncness(function),
@@ -91,6 +89,98 @@ impl<'tcx> Bodies<'tcx> {
             });
             Some(Callable { declaration, attributes })
         })
+    }
+
+    pub(crate) fn equal<F, E>(&self, cx: &LateContext<'tcx>, left_function: LocalDefId, right_function: LocalDefId, mut differ: F, equivalent: E) -> Option<Vec<(HirId, HirId)>>
+    where
+        F: FnMut(&TypeckResults<'tcx>, &Expr<'_>, &TypeckResults<'tcx>, &Expr<'_>) -> bool,
+        E: Fn(Ty<'tcx>, Ty<'tcx>) -> bool,
+    {
+        let [left_owner, right_owner] = [left_function, right_function].map(|item| impl_owner(cx.tcx, item.to_def_id()));
+        let same_type = |left_type, right_type| equivalent(canonical(cx.tcx, left_type, left_owner), canonical(cx.tcx, right_type, right_owner));
+        let [left_operations, right_operations] = [self.operations(cx.tcx, left_function)?, self.operations(cx.tcx, right_function)?];
+        over(&left_operations, &right_operations, |left_operation, right_operation| match (left_operation, right_operation) {
+            (Resolved::Item(left_item), Resolved::Item(right_item)) => left_item == right_item,
+            (Resolved::Type(left_type), Resolved::Type(right_type)) => equivalent(*left_type, *right_type),
+            (Resolved::Const(left_const), Resolved::Const(right_const)) => left_const == right_const,
+            (Resolved::ConstParameter(left_index), Resolved::ConstParameter(right_index)) => left_index == right_index,
+            (Resolved::Body(left_start), Resolved::Body(right_start)) => left_start == right_start,
+            (Resolved::Ordered(left_op, _), Resolved::Ordered(right_op, _)) => left_op == right_op,
+            (
+                Resolved::Item(_) | Resolved::Type(_) | Resolved::Const(_) | Resolved::ConstParameter(_) | Resolved::Body(_) | Resolved::Ordered(..),
+                Resolved::Item(_) | Resolved::Type(_) | Resolved::Const(_) | Resolved::ConstParameter(_) | Resolved::Body(_) | Resolved::Ordered(..),
+            ) => false,
+        })
+        .then_some(())?;
+
+        let [left_body, right_body] = [left_function, right_function].map(|function| cx.tcx.hir_body_owned_by(function));
+        let bodies = RefCell::new(vec![(left_body.id(), right_body.id())]);
+        let differences = RefCell::new(Vec::new());
+        let identity = |typeck: &TypeckResults<'tcx>, expr: &Expr<'_>| {
+            let path = expr.res(typeck);
+            const_parameter(cx.tcx, typeck, path).map(Either::Right).or_else(|| path.opt_def_id().map(Either::Left))
+        };
+        let mut spanless = SpanlessEq::new(cx).expr_fallback(|left_typeck, left_expr, right_typeck, right_expr| match (left_expr.kind, right_expr.kind) {
+            (ExprKind::Closure(left_closure), ExprKind::Closure(right_closure))
+                if left_closure.capture_clause == right_closure.capture_clause && left_closure.constness == right_closure.constness && left_closure.kind == right_closure.kind =>
+            {
+                bodies.borrow_mut().push((left_closure.body, right_closure.body));
+                true
+            }
+            (ExprKind::Path(_), ExprKind::Path(_))
+                if let Some(left) = identity(left_typeck, left_expr)
+                    && Some(left) == identity(right_typeck, right_expr)
+                    && same_type(left_typeck.expr_ty(left_expr), right_typeck.expr_ty(right_expr)) =>
+                true,
+            _ if differ(left_typeck, left_expr, right_typeck, right_expr) => {
+                differences.borrow_mut().push((left_expr.hir_id, right_expr.hir_id));
+                true
+            }
+            _ => false,
+        });
+        let mut inter = spanless.inter_expr(SyntaxContext::root());
+        let trivia = |gap: &str| {
+            tokenize_with_text(gap).all(|(kind, ..)| matches!(kind, Whitespace | OpenBrace | CloseBrace | Semi | LineComment { doc_style: None } | BlockComment { doc_style: None, terminated: true }))
+        };
+        let call_statements = |block: &Block<'_>| {
+            let span = block.span;
+            let atom = |expr: &Expr<'_>| matches!(expr.kind, ExprKind::Path(_) | ExprKind::Lit(_));
+            (block.expr.is_none()
+                && !block.stmts.is_empty()
+                && !span.from_expansion()
+                && block.stmts.iter().all(|statement| {
+                    span.contains(statement.span)
+                        && statement.span.ctxt() == span.ctxt()
+                        && match statement.kind {
+                            StmtKind::Semi(Expr { kind: ExprKind::Call(callee, args) | ExprKind::MethodCall(_, callee, args, _), .. }) => atom(callee) && args.iter().all(atom),
+                            _ => false,
+                        }
+                }))
+            .then_some(())?;
+            let range = span.get_source_range(cx)?;
+            let source = range.as_str()?;
+            iter::once(span.shrink_to_lo())
+                .chain(block.stmts.iter().map(|statement| statement.span))
+                .chain([span.shrink_to_hi()])
+                .tuple_windows()
+                .all(|(left, right)| source.get((left.hi() - span.lo()).to_usize()..(right.lo() - span.lo()).to_usize()).is_some_and(trivia))
+                .then_some(())
+        };
+        let ordered = |operation: &Resolved<'tcx>| match *operation {
+            Resolved::Ordered(_, operands) => Some(operands),
+            Resolved::Item(_) | Resolved::Type(_) | Resolved::Const(_) | Resolved::ConstParameter(_) | Resolved::Body(_) => None,
+        };
+
+        (iter::from_fn(|| bodies.borrow_mut().pop()).all(|(left, right)| {
+            parameters_match(cx.tcx, &mut inter.locals, left, right)
+                && match (cx.tcx.hir_body(left).value.kind, cx.tcx.hir_body(right).value.kind) {
+                    (ExprKind::Block(left, None), ExprKind::Block(right, None)) if left.rules == right.rules && call_statements(left).is_some() && call_statements(right).is_some() =>
+                        over(left.stmts, right.stmts, |left, right| inter.eq_stmt(left, right)),
+                    _ => inter.eq_body(left, right),
+                }
+        }) && iter::zip(left_operations.iter().filter_map(ordered), right_operations.iter().filter_map(ordered))
+            .all(|(left, right)| iter::zip(left, right).all(|(left, right)| inter.eq_expr(left, right))))
+        .then(|| differences.take())
     }
 
     fn operations(&self, tcx: TyCtxt<'tcx>, owner: LocalDefId) -> Option<Rc<[Resolved<'tcx>]>> {
@@ -183,99 +273,11 @@ impl<'tcx> Bodies<'tcx> {
             })
             .clone()
     }
-
-    pub(crate) fn equal<F, E>(&self, cx: &LateContext<'tcx>, left_function: LocalDefId, right_function: LocalDefId, mut differ: F, equivalent: E) -> Option<Vec<(HirId, HirId)>>
-    where
-        F: FnMut(&TypeckResults<'tcx>, &Expr<'_>, &TypeckResults<'tcx>, &Expr<'_>) -> bool,
-        E: Fn(Ty<'tcx>, Ty<'tcx>) -> bool,
-    {
-        let [left_owner, right_owner] = [left_function, right_function].map(|item| impl_owner(cx.tcx, item.to_def_id()));
-        let same_type = |left_type, right_type| equivalent(canonical(cx.tcx, left_type, left_owner), canonical(cx.tcx, right_type, right_owner));
-        let [left_operations, right_operations] = [self.operations(cx.tcx, left_function)?, self.operations(cx.tcx, right_function)?];
-        over(&left_operations, &right_operations, |left_operation, right_operation| match (left_operation, right_operation) {
-            (Resolved::Item(left_item), Resolved::Item(right_item)) => left_item == right_item,
-            (Resolved::Type(left_type), Resolved::Type(right_type)) => equivalent(*left_type, *right_type),
-            (Resolved::Const(left_const), Resolved::Const(right_const)) => left_const == right_const,
-            (Resolved::ConstParameter(left_index), Resolved::ConstParameter(right_index)) => left_index == right_index,
-            (Resolved::Body(left_start), Resolved::Body(right_start)) => left_start == right_start,
-            (Resolved::Ordered(left_op, _), Resolved::Ordered(right_op, _)) => left_op == right_op,
-            (
-                Resolved::Item(_) | Resolved::Type(_) | Resolved::Const(_) | Resolved::ConstParameter(_) | Resolved::Body(_) | Resolved::Ordered(..),
-                Resolved::Item(_) | Resolved::Type(_) | Resolved::Const(_) | Resolved::ConstParameter(_) | Resolved::Body(_) | Resolved::Ordered(..),
-            ) => false,
-        })
-        .then_some(())?;
-        let [left_body, right_body] = [left_function, right_function].map(|function| cx.tcx.hir_body_owned_by(function));
-        let bodies = RefCell::new(vec![(left_body.id(), right_body.id())]);
-        let differences = RefCell::new(Vec::new());
-        let identity = |typeck: &TypeckResults<'tcx>, expr: &Expr<'_>| {
-            let path = expr.res(typeck);
-            const_parameter(cx.tcx, typeck, path).map(Either::Right).or_else(|| path.opt_def_id().map(Either::Left))
-        };
-        let mut spanless = SpanlessEq::new(cx).expr_fallback(|left_typeck, left_expr, right_typeck, right_expr| match (left_expr.kind, right_expr.kind) {
-            (ExprKind::Closure(left_closure), ExprKind::Closure(right_closure))
-                if left_closure.capture_clause == right_closure.capture_clause && left_closure.constness == right_closure.constness && left_closure.kind == right_closure.kind =>
-            {
-                bodies.borrow_mut().push((left_closure.body, right_closure.body));
-                true
-            }
-            (ExprKind::Path(_), ExprKind::Path(_))
-                if let Some(left) = identity(left_typeck, left_expr)
-                    && Some(left) == identity(right_typeck, right_expr)
-                    && same_type(left_typeck.expr_ty(left_expr), right_typeck.expr_ty(right_expr)) =>
-                true,
-            _ if differ(left_typeck, left_expr, right_typeck, right_expr) => {
-                differences.borrow_mut().push((left_expr.hir_id, right_expr.hir_id));
-                true
-            }
-            _ => false,
-        });
-        let mut inter = spanless.inter_expr(SyntaxContext::root());
-        let trivia = |gap: &str| {
-            tokenize_with_text(gap).all(|(kind, ..)| matches!(kind, Whitespace | OpenBrace | CloseBrace | Semi | LineComment { doc_style: None } | BlockComment { doc_style: None, terminated: true }))
-        };
-        let call_statements = |block: &Block<'_>| {
-            let span = block.span;
-            let atom = |expr: &Expr<'_>| matches!(expr.kind, ExprKind::Path(_) | ExprKind::Lit(_));
-            (block.expr.is_none()
-                && !block.stmts.is_empty()
-                && !span.from_expansion()
-                && block.stmts.iter().all(|statement| {
-                    span.contains(statement.span)
-                        && statement.span.ctxt() == span.ctxt()
-                        && match statement.kind {
-                            StmtKind::Semi(Expr { kind: ExprKind::Call(callee, args) | ExprKind::MethodCall(_, callee, args, _), .. }) => atom(callee) && args.iter().all(atom),
-                            _ => false,
-                        }
-                }))
-            .then_some(())?;
-            let range = span.get_source_range(cx)?;
-            let source = range.as_str()?;
-            iter::once(span.shrink_to_lo())
-                .chain(block.stmts.iter().map(|statement| statement.span))
-                .chain([span.shrink_to_hi()])
-                .tuple_windows()
-                .all(|(left, right)| source.get((left.hi() - span.lo()).to_usize()..(right.lo() - span.lo()).to_usize()).is_some_and(trivia))
-                .then_some(())
-        };
-        let ordered = |operation: &Resolved<'tcx>| match *operation {
-            Resolved::Ordered(_, operands) => Some(operands),
-            Resolved::Item(_) | Resolved::Type(_) | Resolved::Const(_) | Resolved::ConstParameter(_) | Resolved::Body(_) => None,
-        };
-        (iter::from_fn(|| bodies.borrow_mut().pop()).all(|(left, right)| {
-            parameters_match(cx.tcx, &mut inter.locals, left, right)
-                && match (cx.tcx.hir_body(left).value.kind, cx.tcx.hir_body(right).value.kind) {
-                    (ExprKind::Block(left, None), ExprKind::Block(right, None)) if left.rules == right.rules && call_statements(left).is_some() && call_statements(right).is_some() =>
-                        over(left.stmts, right.stmts, |left, right| inter.eq_stmt(left, right)),
-                    _ => inter.eq_body(left, right),
-                }
-        }) && iter::zip(left_operations.iter().filter_map(ordered), right_operations.iter().filter_map(ordered))
-            .all(|(left, right)| iter::zip(left, right).all(|(left, right)| inter.eq_expr(left, right))))
-        .then(|| differences.take())
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [GROUPING]
 
 pub(crate) fn ordered_groups<K, V>(rows: impl Iterator<Item = (K, V)>) -> impl Iterator<Item = (K, Vec<V>)>
 where K: Eq + Hash {
@@ -284,16 +286,11 @@ where K: Eq + Hash {
     groups.into_iter()
 }
 
+// --- [RESOLUTION]
+
 pub(crate) fn owner(tcx: TyCtxt<'_>, function: LocalDefId) -> Option<Ty<'_>> {
     let item = function.to_def_id();
     impl_owner(tcx, item).or_else(|| tcx.trait_of_assoc(item).map(|_| tcx.types.self_param))
-}
-
-fn const_parameter(tcx: TyCtxt<'_>, typeck: &TypeckResults<'_>, path: Res) -> Option<u32> {
-    match path {
-        Res::Def(DefKind::ConstParam, parameter) => tcx.generics_of(typeck.hir_owner.def_id).param_def_id_to_index(tcx, parameter),
-        _ => None,
-    }
 }
 
 pub(crate) fn resolved_item<'tcx>(tcx: TyCtxt<'tcx>, called: DefId, arguments: GenericArgs<'tcx>) -> Option<(DefId, GenericArgs<'tcx>)> {
@@ -306,6 +303,15 @@ pub(crate) fn resolved_item<'tcx>(tcx: TyCtxt<'tcx>, called: DefId, arguments: G
         Some(ty::AssocContainer::Trait | ty::AssocContainer::InherentImpl) | None => Some((called, arguments)),
     }
 }
+
+fn const_parameter(tcx: TyCtxt<'_>, typeck: &TypeckResults<'_>, path: Res) -> Option<u32> {
+    match path {
+        Res::Def(DefKind::ConstParam, parameter) => tcx.generics_of(typeck.hir_owner.def_id).param_def_id_to_index(tcx, parameter),
+        _ => None,
+    }
+}
+
+// --- [TYPE_TRANSFORMS]
 
 pub(crate) fn canonical<'tcx, T>(tcx: TyCtxt<'tcx>, value: T, owner: Option<Ty<'tcx>>) -> T
 where T: TypeFoldable<TyCtxt<'tcx>> {

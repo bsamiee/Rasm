@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::spatial::class_attribute;
 use crate::{Failure, composed, layer, node, objects, path, schemas};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::ifc_guid_22("0000000000000000000001", Some(1))]

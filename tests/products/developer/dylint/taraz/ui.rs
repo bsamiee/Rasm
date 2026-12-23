@@ -22,17 +22,11 @@ use walkdir::WalkDir;
 
 use self::annotations::{Annotation, Claim, EditError};
 
+// --- [MODULES] -------------------------------------------------------------------------
+
 mod annotations;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, derive_more::Display)]
-#[display("{}:{line} {lint}", path.display())]
-struct Site<'fixture> {
-    path: Cow<'fixture, Path>,
-    line: usize,
-    lint: &'fixture str,
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Default)]
 struct Case<'fixture> {
@@ -73,7 +67,13 @@ impl Finding {
     }
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, derive_more::Display)]
+#[display("{}:{line} {lint}", path.display())]
+struct Site<'fixture> {
+    path: Cow<'fixture, Path>,
+    line: usize,
+    lint: &'fixture str,
+}
 
 #[derive(Debug, Error)]
 enum Failure {
@@ -97,7 +97,7 @@ enum Failure {
     Mismatch { problems: Vec<String> },
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
@@ -116,6 +116,7 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
         command.current_dir(root).arg("dylint").args(args).args(["--fail-on-no-libraries", "--path"]).arg(&library);
         command
     };
+
     let listed = dylint(&["list"]).output().map_err(|source| Failure::Start { source })?;
     let inventory = String::from_utf8_lossy(&listed.stdout);
     let declared = inventory
@@ -126,6 +127,7 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
         })
         .collect::<BTreeSet<_>>();
     (listed.status.success() && !declared.is_empty()).ok_or_else(|| Failure::List { errors: String::from_utf8_lossy(&listed.stderr).into_owned(), status: listed.status })?;
+
     let fixtures = WalkDir::new(manifest)
         .into_iter()
         .filter_ok(|entry| entry.path().extension().is_some_and(|extension| extension == "rs"))
@@ -144,6 +146,7 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
             cases.entry(site).or_default().annotations.push(annotation);
             Ok::<_, Failure>(())
         })?;
+
     let targets = metadata
         .packages
         .iter()
@@ -191,6 +194,7 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
         Ok::<_, Failure>((finished?, output.join().unwrap_or_else(|panic| resume_unwind(panic))?))
     })?;
     (status.success() && finished == Some(true) && errors.is_empty()).ok_or_else(|| Failure::Compile { errors, status, stderr: String::from_utf8_lossy(&stderr).into_owned() })?;
+
     let mut problems = Vec::new();
     let met = cases
         .iter()
@@ -216,6 +220,7 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
             }
         })
         .collect();
+
     problems.extend(declared.difference(&met).map(|lint| format!("{lint} fires in no fixture")));
     problems.extend(uncompiled.into_iter().map(|(path, target)| format!("{path} names target `{target}`, but Cargo compiled no such target")));
     let allowed = format!("dylint_lib = \"{}\", allow(", name.replace('-', "_"));

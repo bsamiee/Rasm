@@ -1,7 +1,7 @@
 use core::fmt;
 use std::{fs, io};
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(thiserror::Error)]
 enum Failure {
@@ -13,7 +13,7 @@ impl fmt::Debug for Failure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result { fmt::Display::fmt(self, formatter) }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() -> Result<(), Failure> {
     fs::read_to_string("settings.toml").map_err(Failure::Read)?;

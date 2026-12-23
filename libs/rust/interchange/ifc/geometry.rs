@@ -23,39 +23,38 @@ use crate::model::{reached, walk};
 use crate::schemas::{self, Attribute, Property, id};
 use crate::{Composed, Fault, IfcError, Model, Path, Value};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const POINT_ARRAY_BASE64: &str = "points::base64";
+#[cfg(feature = "pcd")]
+const POINT_CLOUD_BASE64: &str = "pcd::base64";
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum VisibilityToken {
-    Inherited,
-    Invisible,
-}
-
-#[cfg(feature = "pcd")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::IntoStaticStr, strum::Display)]
-pub enum Column {
-    #[strum(serialize = "x")]
-    East,
-    #[strum(serialize = "y")]
-    North,
-    #[strum(serialize = "z")]
-    Up,
-    #[strum(serialize = "rgb")]
-    Rgb,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum AlphaMode {
-    Opaque,
-    Mask,
-    Blend,
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 // --- [INSTANCES]
+
+#[derive(Debug, Clone)]
+pub struct Instance {
+    pub path: Path,
+    pub node: Path,
+    pub shape: Shape,
+    pub placement: Placement,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placement {
+    pub world: Affine3<f64>,
+    pub color: Option<AlphaColor<Srgb>>,
+    pub material: Option<Arc<Material>>,
+    pub visible: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum Shape {
+    Mesh(Arc<TriMesh>),
+    Curve(Arc<Polyline>),
+    Points(Arc<Points>),
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Points {
@@ -79,28 +78,7 @@ impl Points {
     fn shape(self) -> Option<Shape> { (!self.positions.is_empty()).then(|| Shape::Points(Arc::new(self))) }
 }
 
-#[derive(Debug, Clone)]
-pub enum Shape {
-    Mesh(Arc<TriMesh>),
-    Curve(Arc<Polyline>),
-    Points(Arc<Points>),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Placement {
-    pub world: Affine3<f64>,
-    pub color: Option<AlphaColor<Srgb>>,
-    pub material: Option<Arc<Material>>,
-    pub visible: bool,
-}
-
-#[derive(Debug, Clone)]
-pub struct Instance {
-    pub path: Path,
-    pub node: Path,
-    pub shape: Shape,
-    pub placement: Placement,
-}
+// --- [MATERIALS]
 
 #[id("gltf::material")]
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -109,8 +87,10 @@ pub struct Material {
     pub pbr_metallic_roughness: Option<PbrMetallicRoughness>,
     pub normal_texture: Option<TextureInfo>,
     pub occlusion_texture: Option<TextureInfo>,
+
     pub emissive_texture: Option<Box<str>>,
     pub emissive_factor: Option<[f32; 3]>,
+
     pub alpha_mode: Option<AlphaMode>,
     pub alpha_cutoff: Option<f32>,
     pub double_sided: Option<bool>,
@@ -133,13 +113,36 @@ pub struct TextureInfo {
     pub scale: Option<f32>,
 }
 
-// --- [ATTRIBUTES]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum AlphaMode {
+    Opaque,
+    Mask,
+    Blend,
+}
+
+// --- [PLACEMENT_ATTRIBUTES]
 
 #[id("usd::xformop")]
 #[derive(Serialize, Deserialize)]
 struct Transform {
     transform: [[f64; 4]; 4],
 }
+
+#[id("usd::usdgeom::visibility")]
+#[derive(Deserialize)]
+struct Visibility {
+    visibility: VisibilityToken,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum VisibilityToken {
+    Inherited,
+    Invisible,
+}
+
+// --- [SHAPE_ATTRIBUTES]
 
 #[id("usd::usdgeom::mesh")]
 #[derive(Serialize, Deserialize)]
@@ -181,12 +184,6 @@ struct Curves {
     points: Vec<[f64; 3]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     curve_vertex_counts: Option<Vec<u32>>,
-}
-
-#[id("usd::usdgeom::visibility")]
-#[derive(Deserialize)]
-struct Visibility {
-    visibility: VisibilityToken,
 }
 
 #[id("points::array")]
@@ -242,9 +239,18 @@ struct PointCloud<'bytes>(
     Cow<'bytes, [u8]>,
 );
 
-const POINT_ARRAY_BASE64: &str = "points::base64";
 #[cfg(feature = "pcd")]
-const POINT_CLOUD_BASE64: &str = "pcd::base64";
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::IntoStaticStr, strum::Display)]
+pub enum Column {
+    #[strum(serialize = "x")]
+    East,
+    #[strum(serialize = "y")]
+    North,
+    #[strum(serialize = "z")]
+    Up,
+    #[strum(serialize = "rgb")]
+    Rgb,
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -274,6 +280,7 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
             |rgb: [f32; 3]| rgb.iter().copied().find(|component| !(0.0..=1.0).contains(component)).map_or_else(|| Ok(OpaqueColor::new(rgb)), |outside| Err(Fault::Range { value: f64::from(outside) }));
         Points::with_colors(positions, colors, shade).map(Points::shape).map_err(|reason| IfcError::Attribute { node: node.path.clone(), attribute: id.into(), reason })
     }
+
     #[cfg(feature = "pcd")]
     fn point_cloud(node: &Composed, value: &Value) -> Result<Option<Shape>, NEVec<IfcError>> {
         let PointCloud(bytes) = schemas::decode(node, POINT_CLOUD_BASE64, value)?;
@@ -346,6 +353,7 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
         #[cfg(feature = "pcd")]
         (POINT_CLOUD_BASE64, &point_cloud),
     ];
+
     let own = |node: &Composed| {
         let local = Transform::read(node).and_then(|record| {
             record
@@ -360,6 +368,7 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
         Validated::from(local)
             .map4(color, Validated::from(Material::read(node)), Validated::from(shown), |local, (diffuse, opacity), material, shown| (local, diffuse, opacity, material.map(Arc::new), shown))
     };
+
     let chains = match scope {
         None => model.roots().map(|root| (&root.path, root, Vec::new())).collect(),
         Some(paths) => {
@@ -379,6 +388,7 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
                 .collect::<Vec<_>>()
         }
     };
+
     let mut placements = HashMap::new();
     let mut rejected_placements = HashSet::new();
     let mut placement_errors = Vec::new();
@@ -396,6 +406,7 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
         });
     };
     chains.iter().flat_map(|(_, root, chain)| chain.iter().copied().chain([*root])).for_each(&mut place);
+
     let mut decoded = IndexMap::new();
     let mut shape_errors = Vec::new();
     let mut refused = |errors: NEVec<IfcError>| {
@@ -416,6 +427,7 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
         .collect::<HashMap<_, _>>();
     placement_errors.extend(shape_errors);
     NEVec::try_from_vec(placement_errors).map_or(Ok(()), Err)?;
+
     let placed = |(inherited, inherited_alpha): &(Placement, Option<f32>), node: &Composed| {
         let (local, diffuse, opacity, material, shown) = &placements[&ptr::from_ref(node)];
         let alpha = opacity.map(NormalizedF32::get).or(*inherited_alpha);
@@ -424,6 +436,7 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
     };
     let origin = (Placement { world: Affine3::identity(), color: None, material: None, visible: true }, None);
     let (placed, shapes, decoded) = (&placed, &shapes, &decoded);
+
     Ok(chains
         .into_iter()
         .flat_map(|(scoped, root, chain)| {

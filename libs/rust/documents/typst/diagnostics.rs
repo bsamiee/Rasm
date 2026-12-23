@@ -15,15 +15,6 @@ use crate::TypstError;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Serialize)]
-#[serde(remote = "Severity", rename_all = "lowercase")]
-enum SeverityText {
-    Error,
-    Warning,
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Serialize)]
 pub struct Location {
     pub file: PathBuf,
@@ -33,6 +24,13 @@ pub struct Location {
     pub end_column: usize,
 }
 
+#[derive(Serialize)]
+#[serde(remote = "Severity", rename_all = "lowercase")]
+enum SeverityText {
+    Error,
+    Warning,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Diagnostic {
     #[serde(with = "SeverityText")]
@@ -40,16 +38,27 @@ pub struct Diagnostic {
     #[serde(flatten)]
     pub location: Option<Location>,
     pub message: EcoString,
+
     pub hints: Vec<(EcoString, Option<Location>)>,
     pub trace: Vec<(String, Location)>,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [REPORTS]
+
 #[must_use]
 pub fn report<'source>(world: &dyn DiagnosticWorld, diagnostics: impl IntoIterator<Item = &'source SourceDiagnostic>, format: DiagnosticFormat) -> String {
     let mut locate = locator(world);
     render(world, diagnostics, format, |span| locate(span).is_some())
+}
+
+pub(crate) fn typst_error<'source>(world: &dyn DiagnosticWorld, diagnostics: impl IntoIterator<Item = &'source SourceDiagnostic> + Clone) -> TypstError {
+    let mut locate = locator(world);
+    let mut spans = FxHashMap::default();
+    let mut cached = |span| *spans.entry(span).or_insert_with(|| locate(span));
+    let report = render(world, diagnostics.clone(), DiagnosticFormat::Human, |span| cached(span).is_some());
+    TypstError::Typst { diagnostics: describe(world, diagnostics, cached), report }
 }
 
 fn render<'source>(world: &dyn DiagnosticWorld, diagnostics: impl IntoIterator<Item = &'source SourceDiagnostic>, format: DiagnosticFormat, mut located: impl FnMut(DiagSpan) -> bool) -> String {
@@ -60,6 +69,7 @@ fn render<'source>(world: &dyn DiagnosticWorld, diagnostics: impl IntoIterator<I
             tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), diagnostic = %diagnostic.message, "diagnostic location refused");
         })
     };
+
     let mut output = NoColor::new(Vec::new());
     diagnostics.into_iter().for_each(|diagnostic| {
         let mut printable = SourceDiagnostic {
@@ -78,6 +88,15 @@ fn render<'source>(world: &dyn DiagnosticWorld, diagnostics: impl IntoIterator<I
     });
     String::from_utf8_lossy_owned(output.into_inner())
 }
+
+fn retained(span: DiagSpan, located: &mut impl FnMut(DiagSpan) -> bool) -> DiagSpan {
+    match span {
+        span if located(span) => span,
+        _ => DiagSpan::detached(),
+    }
+}
+
+// --- [LOCATIONS]
 
 #[must_use]
 pub fn locations<'source>(world: &dyn DiagnosticWorld, diagnostics: impl IntoIterator<Item = &'source SourceDiagnostic>) -> Vec<Diagnostic> {
@@ -111,19 +130,13 @@ fn describe<'source>(
         .collect()
 }
 
-fn retained(span: DiagSpan, located: &mut impl FnMut(DiagSpan) -> bool) -> DiagSpan {
-    match span {
-        span if located(span) => span,
-        _ => DiagSpan::detached(),
-    }
-}
-
 fn locator(world: &dyn DiagnosticWorld) -> impl FnMut(DiagSpan) -> Option<(FileId, (usize, usize), (usize, usize))> + '_ {
     let mut sources = FxHashMap::default();
     let mut files = FxHashMap::default();
     let refused = move |id| move |error: &FileError| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), file = %world.name(id), "diagnostic source refused");
     let read_source = move |id| world.source(id).inspect_err(refused(id)).ok();
     let read_lines = move |id| world.file(id).and_then(|bytes| bytes.lines().map_err(FileError::from)).inspect_err(refused(id)).ok();
+
     move |span: DiagSpan| {
         let (id, lines, range) = match span.get() {
             DiagSpanKind::Detached => None,
@@ -138,12 +151,4 @@ fn locator(world: &dyn DiagnosticWorld) -> impl FnMut(DiagSpan) -> Option<(FileI
         }?;
         Some((id, lines.byte_to_line_column(range.start)?, lines.byte_to_line_column(range.end)?))
     }
-}
-
-pub(crate) fn typst_error<'source>(world: &dyn DiagnosticWorld, diagnostics: impl IntoIterator<Item = &'source SourceDiagnostic> + Clone) -> TypstError {
-    let mut locate = locator(world);
-    let mut spans = FxHashMap::default();
-    let mut cached = |span| *spans.entry(span).or_insert_with(|| locate(span));
-    let report = render(world, diagnostics.clone(), DiagnosticFormat::Human, |span| cached(span).is_some());
-    TypstError::Typst { diagnostics: describe(world, diagnostics, cached), report }
 }

@@ -29,6 +29,10 @@ use uom::si::ratio::ratio;
 use super::{Context, Crs, Operation, rects};
 use crate::{Elevation, Position, SiteError};
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [COORDINATE_OPERATIONS]
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct GridUnits {
     pub easting: Length,
@@ -138,6 +142,7 @@ impl Projection {
         let [east, north] = self.wgs84.as_ref().map_or(Ok(native), locate)?;
         let position = Position::from_point(Point::new(east, north)).ok_or_else(|| outside(None))?;
         let [longitude, latitude] = native.map(f64::to_radians);
+
         let factors = self
             .horizontal
             .run(|horizontal| unsafe { proj_sys::proj_factors(horizontal, PJ_COORD { v: [longitude + self.prime_meridian, latitude, 0.0, 0.0] }) })
@@ -172,14 +177,14 @@ impl Transformation {
         Ok(Self { project: project.map_err(|source| SiteError::Create { operation: operation.clone(), source })?, operation })
     }
 
-    pub fn coordinate(&self, Coord { x, y }: Coord<f64>) -> Result<Coord<f64>, SiteError> {
-        self.project.transform(PJ_DIRECTION_PJ_FWD, (x, y)).map(|[x, y]| Coord { x, y }).map_err(|code| self.failed(self.project.context.conversion(code.get())))
-    }
-
     pub fn apply<G>(&self, mut geometry: G) -> Result<G, SiteError>
     where G: MapCoordsInPlace<f64> {
         geometry.try_map_coords_in_place(|coordinate| self.coordinate(coordinate))?;
         Ok(geometry)
+    }
+
+    pub fn coordinate(&self, Coord { x, y }: Coord<f64>) -> Result<Coord<f64>, SiteError> {
+        self.project.transform(PJ_DIRECTION_PJ_FWD, (x, y)).map(|[x, y]| Coord { x, y }).map_err(|code| self.failed(self.project.context.conversion(code.get())))
     }
 
     pub fn bounds<I>(&self, region: I, densify_points: i32) -> Result<Vec<Rect<f64>>, SiteError>
@@ -189,6 +194,8 @@ impl Transformation {
 
     fn failed(&self, source: ProjError) -> SiteError { SiteError::Proj { operation: self.operation.clone(), source } }
 }
+
+// --- [NATIVE_RESOURCES]
 
 #[derive(Debug)]
 struct Object {

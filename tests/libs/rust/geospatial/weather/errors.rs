@@ -7,6 +7,8 @@ use rasm_site::{ElevationError, SiteError};
 use rasm_weather::WeatherError;
 use rasm_weather::sky::Spectrum;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
 pub(super) enum Failure {
     Weather(WeatherError),

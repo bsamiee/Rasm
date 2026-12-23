@@ -14,38 +14,6 @@ use uom::si::{self, Unit as _, area, volume};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Subdivision {
-    Minute,
-    Second,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display)]
-pub enum Separator {
-    #[display(".")]
-    Point,
-    #[display(",")]
-    Comma,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display)]
-pub enum Grouping {
-    #[display("\u{202f}")]
-    Space,
-    #[display(",")]
-    Comma,
-    #[display(".")]
-    Point,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Sign {
-    Negative,
-    Explicit,
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unit<Quantity> {
     one: Quantity,
@@ -72,20 +40,45 @@ macro_rules! unit {
 
 unit!(Length in length, Area in area, Volume in volume, Angle in angle [degree, minute, second]);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display)]
+pub enum Grouping {
+    #[display("\u{202f}")]
+    Space,
+    #[display(",")]
+    Comma,
+    #[display(".")]
+    Point,
+}
+
 #[nutype::nutype(validate(predicate = |step: &rust_decimal::Decimal| step.is_sign_positive() && !step.is_zero()), derive(Debug, Clone, Copy, PartialEq, Eq, Hash))]
 pub struct Increment(rust_decimal::Decimal);
 
-#[nutype::nutype(validate(predicate = |denominator: &NonZero<u16>| denominator.is_power_of_two()), derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord))]
-pub struct Denominator(NonZero<u16>);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display)]
+pub enum Separator {
+    #[display(".")]
+    Point,
+    #[display(",")]
+    Comma,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Sign {
+    Negative,
+    Explicit,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Decimal {
     pub increment: Increment,
     pub leading: Visibility = Visibility::Visible,
     pub trailing: Visibility = Visibility::Visible,
+
     pub separator: Separator = Separator::Point,
     pub grouping: Option<Grouping> = None,
 }
+
+#[nutype::nutype(validate(predicate = |denominator: &NonZero<u16>| denominator.is_power_of_two()), derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord))]
+pub struct Denominator(NonZero<u16>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Inches {
@@ -112,6 +105,12 @@ pub enum Linear {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Subdivision {
+    Minute,
+    Second,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Angular {
     Decimal { unit: Unit<Angle>, decimal: Decimal },
@@ -127,6 +126,8 @@ pub enum Slope {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [DECIMALS]
+
 #[must_use]
 pub fn decimal(notation: &Decimal, value: f64, sign: Sign) -> impl fmt::Display {
     fmt::from_fn(move |formatter| match rounded(value, notation.increment.into_inner()) {
@@ -134,6 +135,46 @@ pub fn decimal(notation: &Decimal, value: f64, sign: Sign) -> impl fmt::Display 
         Some(total) => write!(formatter, "{}{}", signed(total, sign), written(notation, total.abs())),
     })
 }
+
+fn written(notation: &Decimal, magnitude: rust_decimal::Decimal) -> impl fmt::Display + use<> {
+    let Decimal { leading, trailing, separator, grouping, .. } = *notation;
+    let shown = match trailing {
+        Visibility::Visible => magnitude,
+        Visibility::Hidden => magnitude.normalize(),
+    };
+    fmt::from_fn(move |formatter| match (leading, separator, grouping) {
+        (Visibility::Visible, Separator::Point, None) => write!(formatter, "{shown}"),
+        (Visibility::Hidden, Separator::Point | Separator::Comma, _) | (Visibility::Visible, Separator::Comma, _) | (Visibility::Visible, Separator::Point, Some(_)) => {
+            let (places, digits) = (shown.scale(), shown.mantissa().unsigned_abs());
+            let divisor = 10_u128.pow(places);
+            let (integer, fraction) = (digits / divisor, digits % divisor);
+            _ = (!matches!((leading, places, integer), (Visibility::Hidden, 1.., 0))).then(|| grouped(formatter, integer, grouping)).transpose()?;
+            NonZero::new(places).map_or(Ok(()), |width| write!(formatter, "{separator}{fraction:0width$}", width = width.get().strict_cast::<usize>()))
+        }
+    })
+}
+
+fn grouped(formatter: &mut fmt::Formatter<'_>, integer: u128, grouping: Option<Grouping>) -> fmt::Result {
+    let groups = grouping.and_then(|_| integer.checked_ilog(1000)).unwrap_or_default();
+    (0..=groups).rev().zip(iter::chain([None], iter::repeat(grouping))).try_for_each(|(power, mark)| match mark {
+        None => write!(formatter, "{}", integer / 1000_u128.pow(power)),
+        Some(mark) => write!(formatter, "{mark}{:03}", integer / 1000_u128.pow(power) % 1000),
+    })
+}
+
+fn rounded(value: f64, step: rust_decimal::Decimal) -> Option<rust_decimal::Decimal> {
+    rust_decimal::Decimal::from_f64(value)?.checked_div(step)?.round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero).checked_mul(step)
+}
+
+const fn signed(value: rust_decimal::Decimal, sign: Sign) -> &'static str {
+    match (sign, value.is_zero(), value.is_sign_negative()) {
+        (Sign::Negative | Sign::Explicit, true, _) | (Sign::Negative, false, false) => "",
+        (Sign::Negative | Sign::Explicit, false, true) => "-",
+        (Sign::Explicit, false, false) => "+",
+    }
+}
+
+// --- [MEASUREMENTS]
 
 #[must_use]
 pub fn quantity<D>(notation: &Decimal, unit: Unit<si::Quantity<D, si::SI<f64>, f64>>, symbol: Visibility, value: si::Quantity<D, si::SI<f64>, f64>, sign: Sign) -> impl fmt::Display
@@ -180,6 +221,7 @@ fn imperial(formatter: &mut fmt::Formatter<'_>, length: Length, inches: Inches, 
         Inches::Fractional(denominator) => rust_decimal::Decimal::ONE / rust_decimal::Decimal::from(denominator.into_inner().get()),
         Inches::Decimal(digits) => digits.increment.into_inner(),
     };
+
     match rounded(value, step) {
         None => write!(formatter, "{value}"),
         Some(total) => {
@@ -255,45 +297,7 @@ pub fn slope(notation: &Slope, gradient: Ratio) -> impl fmt::Display {
     })
 }
 
-fn rounded(value: f64, step: rust_decimal::Decimal) -> Option<rust_decimal::Decimal> {
-    rust_decimal::Decimal::from_f64(value)?.checked_div(step)?.round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero).checked_mul(step)
-}
-
 fn split(value: rust_decimal::Decimal, radix: rust_decimal::Decimal) -> (rust_decimal::Decimal, rust_decimal::Decimal) {
     let rest = value % radix;
     (((value - rest) / radix).trunc(), rest)
-}
-
-const fn signed(value: rust_decimal::Decimal, sign: Sign) -> &'static str {
-    match (sign, value.is_zero(), value.is_sign_negative()) {
-        (Sign::Negative | Sign::Explicit, true, _) | (Sign::Negative, false, false) => "",
-        (Sign::Negative | Sign::Explicit, false, true) => "-",
-        (Sign::Explicit, false, false) => "+",
-    }
-}
-
-fn written(notation: &Decimal, magnitude: rust_decimal::Decimal) -> impl fmt::Display + use<> {
-    let Decimal { leading, trailing, separator, grouping, .. } = *notation;
-    let shown = match trailing {
-        Visibility::Visible => magnitude,
-        Visibility::Hidden => magnitude.normalize(),
-    };
-    fmt::from_fn(move |formatter| match (leading, separator, grouping) {
-        (Visibility::Visible, Separator::Point, None) => write!(formatter, "{shown}"),
-        (Visibility::Hidden, Separator::Point | Separator::Comma, _) | (Visibility::Visible, Separator::Comma, _) | (Visibility::Visible, Separator::Point, Some(_)) => {
-            let (places, digits) = (shown.scale(), shown.mantissa().unsigned_abs());
-            let divisor = 10_u128.pow(places);
-            let (integer, fraction) = (digits / divisor, digits % divisor);
-            _ = (!matches!((leading, places, integer), (Visibility::Hidden, 1.., 0))).then(|| grouped(formatter, integer, grouping)).transpose()?;
-            NonZero::new(places).map_or(Ok(()), |width| write!(formatter, "{separator}{fraction:0width$}", width = width.get().strict_cast::<usize>()))
-        }
-    })
-}
-
-fn grouped(formatter: &mut fmt::Formatter<'_>, integer: u128, grouping: Option<Grouping>) -> fmt::Result {
-    let groups = grouping.and_then(|_| integer.checked_ilog(1000)).unwrap_or_default();
-    (0..=groups).rev().zip(iter::chain([None], iter::repeat(grouping))).try_for_each(|(power, mark)| match mark {
-        None => write!(formatter, "{}", integer / 1000_u128.pow(power)),
-        Some(mark) => write!(formatter, "{mark}{:03}", integer / 1000_u128.pow(power) % 1000),
-    })
 }

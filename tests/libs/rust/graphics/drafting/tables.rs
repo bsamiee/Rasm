@@ -17,9 +17,49 @@ use typed_floats::as_const;
 use crate::errors::Failure;
 use crate::fixture::{Drafting, black_pen, glyph_run, glyph_texts, stroke_path};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn cell(text: &str) -> Cell { Cell { content: Content::Label(Label { content: Arc::from(text), .. }), .. } }
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+#[rstest]
+#[case::rowspan_clamped_to_header(1, const { NonZero::new(2).unwrap() })]
+#[case::header_larger_than_depth(5, NonZero::<u16>::MIN)]
+fn table_header_and_header_rowspan_clamp_to_existing_partition(#[case] header: usize, #[case] rowspan: NonZero<u16>) -> Result<(), Failure> {
+    let mut drafting = Drafting::new()?;
+    let table = Table {
+        at: Point::ORIGIN,
+        columns: nev![Column { width: Some(as_const!(PositiveFinite, 30.0)), .. }],
+        rows: nev![vec![Cell { rows: rowspan, ..cell("HDR") }], vec![cell("BODY")]],
+        header,
+        rules: enum_map! { _ => None },
+        height: None,
+    };
+    let drawn = drafting.draw([Annotation::Table(Box::new(table))])?;
+    assert_eq!(glyph_texts(&drawn.graphics[0].elements).collect::<Vec<_>>(), ["HDR", "BODY"]);
+    Ok(())
+}
+
+#[test]
+fn table_refuses_overlapping_or_overflowing_cells_and_too_narrow_fixed_column() -> Result<(), Failure> {
+    let mut drafting = Drafting::new()?;
+    let two = const { NonZero::new(2).unwrap() };
+
+    [
+        (nev![Column { .. }, Column { .. }], vec![cell("A"), Cell { columns: two, ..cell("WIDE") }], Geometry::Overlap),
+        (nev![Column { width: Some(as_const!(PositiveFinite, 0.5)), .. }], vec![cell("X")], Geometry::Gap),
+    ]
+    .into_iter()
+    .for_each(|(columns, cells, want)| {
+        let table = Table { at: Point::ORIGIN, columns, rows: nev![cells], header: 0, rules: enum_map! { _ => None }, height: None };
+        assert_matches!(
+            drafting.draw([Annotation::Table(Box::new(table))]).as_ref().map_err(NEVec::first),
+            Err(DraftingError::Within { source: DraftingError::Within { source: DraftingError::Geometry(got), .. }, .. }) if *got == want
+        );
+    });
+    Ok(())
+}
 
 #[test]
 fn table_handles_colspan_rowspan_and_pagination_repeating_headers() -> Result<(), Failure> {
@@ -57,43 +97,5 @@ fn table_handles_colspan_rowspan_and_pagination_repeating_headers() -> Result<()
     assert_eq!(glyph_texts(elements).collect::<Vec<_>>(), ["HDR", "VAL", "R1", "A1", "10", "HDR", "VAL", "SPAN", "A2", "20", "A3", "30", "HDR", "VAL", "R4", "A4", "40"]);
     let svg_paths = elements.iter().filter_map(stroke_path).map(|path| path.to_svg()).join("\n");
     insta::assert_snapshot!("paginated-table-grid", svg_paths);
-    Ok(())
-}
-
-#[rstest]
-#[case::rowspan_clamped_to_header(1, const { NonZero::new(2).unwrap() })]
-#[case::header_larger_than_depth(5, NonZero::<u16>::MIN)]
-fn table_header_and_header_rowspan_clamp_to_existing_partition(#[case] header: usize, #[case] rowspan: NonZero<u16>) -> Result<(), Failure> {
-    let mut drafting = Drafting::new()?;
-    let table = Table {
-        at: Point::ORIGIN,
-        columns: nev![Column { width: Some(as_const!(PositiveFinite, 30.0)), .. }],
-        rows: nev![vec![Cell { rows: rowspan, ..cell("HDR") }], vec![cell("BODY")]],
-        header,
-        rules: enum_map! { _ => None },
-        height: None,
-    };
-    let drawn = drafting.draw([Annotation::Table(Box::new(table))])?;
-    assert_eq!(glyph_texts(&drawn.graphics[0].elements).collect::<Vec<_>>(), ["HDR", "BODY"]);
-    Ok(())
-}
-
-#[test]
-fn table_refuses_overlapping_or_overflowing_cells_and_too_narrow_fixed_column() -> Result<(), Failure> {
-    let mut drafting = Drafting::new()?;
-    let two = const { NonZero::new(2).unwrap() };
-
-    [
-        (nev![Column { .. }, Column { .. }], vec![cell("A"), Cell { columns: two, ..cell("WIDE") }], Geometry::Overlap),
-        (nev![Column { width: Some(as_const!(PositiveFinite, 0.5)), .. }], vec![cell("X")], Geometry::Gap),
-    ]
-    .into_iter()
-    .for_each(|(columns, cells, want)| {
-        let table = Table { at: Point::ORIGIN, columns, rows: nev![cells], header: 0, rules: enum_map! { _ => None }, height: None };
-        assert_matches!(
-            drafting.draw([Annotation::Table(Box::new(table))]).as_ref().map_err(NEVec::first),
-            Err(DraftingError::Within { source: DraftingError::Within { source: DraftingError::Geometry(got), .. }, .. }) if *got == want
-        );
-    });
     Ok(())
 }

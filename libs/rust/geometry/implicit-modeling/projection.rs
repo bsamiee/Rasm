@@ -21,6 +21,7 @@ pub fn project(
     let mut gradients = Sampler::<(f64, Vector3<f64>)>::new(shape, evaluation, evaluation.variables());
     let inputs = points.into_iter().map(|point| *point.borrow()).enumerate().collect::<Vec<_>>();
     let mut projected = vec![None; inputs.len()];
+
     let mut advance = |pending: Vec<(usize, Point3<f64>)>, samples: &[(f64, Vector3<f64>)]| {
         iter::zip(pending, samples)
             .filter_map(|((index, point), &(value, gradient))| match value {
@@ -39,6 +40,7 @@ pub fn project(
             Ok(samples) => ControlFlow::Continue(advance(pending, samples)),
         },
     });
+
     let pending = match next {
         ControlFlow::Break(result) => result?,
         ControlFlow::Continue(unresolved) => unresolved,

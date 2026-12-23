@@ -26,17 +26,17 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::task;
 use tokio::time::{self, Instant};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const DIRECTORY: HeaderName = HeaderName::from_static("mcp-muxer-directory");
-pub(crate) const GRACE: Duration = Duration::from_millis(500);
-
 pub(crate) const PORT: u16 = 7492;
-const IDLE_RATIO: u32 = 300;
-const IDLE_FLOOR: Duration = Duration::from_mins(1);
-const IDLE_CEILING: Duration = Duration::from_hours(2);
 
-// --- [MODELS] --------------------------------------------------------------------------
+pub(crate) const GRACE: Duration = Duration::from_millis(500);
+const IDLE_CEILING: Duration = Duration::from_hours(2);
+const IDLE_FLOOR: Duration = Duration::from_mins(1);
+const IDLE_RATIO: u32 = 300;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Parser)]
 #[command(version, about, long_about = None)]
@@ -67,41 +67,9 @@ pub(crate) struct Timeouts {
 }
 
 impl Timeouts {
-    fn duration(text: &str) -> Result<Duration, jiff::Error> { SpanParser::new().parse_unsigned_duration(text) }
-
     pub(crate) fn linger(self, cost: Duration) -> Duration { self.idle.unwrap_or_else(|| cost.saturating_mul(IDLE_RATIO).clamp(IDLE_FLOOR, IDLE_CEILING)) }
-}
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct Binary {
-    pub(crate) path: PathBuf,
-    id: FileId,
-    modified: Timestamp,
-}
-
-impl Binary {
-    pub(crate) async fn read(path: PathBuf) -> io::Result<Self> { task::spawn_blocking(move || Self::identify(path)).await.map_err(io::Error::other)? }
-
-    fn identify(path: PathBuf) -> io::Result<Self> {
-        let metadata = fs_err::metadata(&path)?;
-        let modified = Timestamp::try_from(metadata.modified()?).map_err(io::Error::other)?;
-        let id = cfg_select! {
-            unix => {{
-                use std::os::unix::fs::MetadataExt as _;
-                FileId::new_inode(metadata.dev(), metadata.ino())
-            }}
-            windows => file_id::get_file_id(&path)?,
-        };
-        Ok(Self { path, id, modified })
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize)]
-pub(crate) struct Launch {
-    pub(crate) binary: Option<Arc<Binary>>,
-    pub(crate) pid: Option<u32>,
-    #[serde(skip)]
-    pub(crate) search: Option<Arc<OsStr>>,
+    fn duration(text: &str) -> Result<Duration, jiff::Error> { SpanParser::new().parse_unsigned_duration(text) }
 }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -135,16 +103,6 @@ impl Command {
         })
     }
 
-    pub(crate) async fn locate(&self, search: Option<Arc<OsStr>>) -> Result<Binary, LaunchError> {
-        let (program, directory) = (self.program.clone(), self.directory.clone());
-        task::spawn_blocking(move || {
-            let path = which::which_in(&program, search, directory).map_err(|source| LaunchError::Missing { program, source })?;
-            Binary::identify(path).map_err(LaunchError::Program)
-        })
-        .await
-        .map_err(io::Error::other)?
-    }
-
     pub(crate) async fn spawn(
         &self,
         launch: &Mutex<Launch>,
@@ -162,6 +120,7 @@ impl Command {
                 }
             })
             .map(|(_, value)| Arc::from(value));
+
         let found = time::timeout_at(deadline, self.locate(search.clone())).await.map_err(io::Error::from).map_err(LaunchError::from).flatten().map(Arc::new);
         let binary = found.as_ref().ok().cloned();
         let spawned = found.and_then(|executable| {
@@ -170,13 +129,22 @@ impl Command {
             command.args(&self.arguments).current_dir(&self.directory).env_clear().envs(environment).stderr(Stdio::piped());
             Group::connected(command, BUFFER, GRACE).map_err(LaunchError::from)
         });
+
         let pid = spawned.as_ref().ok().and_then(|(child, ..)| child.id());
         launch.set(Launch { binary, pid, search });
         spawned
     }
-}
 
-// --- [ERRORS] --------------------------------------------------------------------------
+    pub(crate) async fn locate(&self, search: Option<Arc<OsStr>>) -> Result<Binary, LaunchError> {
+        let (program, directory) = (self.program.clone(), self.directory.clone());
+        task::spawn_blocking(move || {
+            let path = which::which_in(&program, search, directory).map_err(|source| LaunchError::Missing { program, source })?;
+            Binary::identify(path).map_err(LaunchError::Program)
+        })
+        .await
+        .map_err(io::Error::other)?
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum RequestError {
@@ -190,6 +158,38 @@ pub(crate) enum RequestError {
 
 impl IntoResponse for RequestError {
     fn into_response(self) -> Response { (StatusCode::BAD_REQUEST, Report::new(&self).to_string()).into_response() }
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Binary {
+    pub(crate) path: PathBuf,
+    id: FileId,
+    modified: Timestamp,
+}
+
+impl Binary {
+    pub(crate) async fn read(path: PathBuf) -> io::Result<Self> { task::spawn_blocking(move || Self::identify(path)).await.map_err(io::Error::other)? }
+
+    fn identify(path: PathBuf) -> io::Result<Self> {
+        let metadata = fs_err::metadata(&path)?;
+        let modified = Timestamp::try_from(metadata.modified()?).map_err(io::Error::other)?;
+        let id = cfg_select! {
+            unix => {{
+                use std::os::unix::fs::MetadataExt as _;
+                FileId::new_inode(metadata.dev(), metadata.ino())
+            }}
+            windows => file_id::get_file_id(&path)?,
+        };
+        Ok(Self { path, id, modified })
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub(crate) struct Launch {
+    pub(crate) binary: Option<Arc<Binary>>,
+    pub(crate) pid: Option<u32>,
+    #[serde(skip)]
+    pub(crate) search: Option<Arc<OsStr>>,
 }
 
 #[derive(Debug, thiserror::Error)]

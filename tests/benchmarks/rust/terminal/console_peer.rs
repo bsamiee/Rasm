@@ -11,12 +11,10 @@ use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::runtime::Builder;
 use tracing_subscriber::layer::Identity;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Parser)]
 struct Arguments;
-
-// --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 enum Refusal {
@@ -35,7 +33,7 @@ impl From<Refusal> for sysexits::ExitCode {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() -> ExitCode {
     rasm_cli::console::run(

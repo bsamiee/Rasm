@@ -13,7 +13,7 @@ use typst_syntax::package::PackageSpec;
 
 use crate::diagnostics::Diagnostic;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 pub enum TypstError {
@@ -21,12 +21,15 @@ pub enum TypstError {
     Serialize { element: Option<usize>, source: serde_path_to_error::Error<encode::Error> },
     #[error("cannot decode value{}", fmt::from_fn(|formatter| .element.map_or(Ok(()), |index| write!(formatter, " at queried element {index}"))))]
     Deserialize { element: Option<usize>, source: serde_path_to_error::Error<decode::Error> },
+
     #[error("font buffer {index} face {face} is unreadable")]
     Font { index: usize, face: u32, source: Option<ReadError> },
     #[error("cannot read {spec} template")]
     Template { spec: PackageSpec, source: FileError },
+
     #[error("{report}")]
     Typst { diagnostics: Vec<Diagnostic>, report: String },
+
     #[error("{} page {page} rasterizes to {width} by {height} pixels past the pixmap size limit", path.get_without_slash())]
     Raster { path: VirtualPath, page: NonZero<usize>, width: u32, height: u32 },
     #[error("{} rasterizes to {pixels} pixels past the {budget} pixel budget", path.get_without_slash())]
@@ -35,6 +38,7 @@ pub enum TypstError {
     Encode { path: VirtualPath, page: NonZero<usize>, source: png::EncodingError },
     #[error("cannot write {}", path.get_without_slash())]
     Write { path: VirtualPath, source: io::Error },
+
     #[error(transparent)]
     NativeFont(NativeFontError),
     #[error("cannot render diagram {}", path.get_without_slash())]

@@ -20,6 +20,24 @@ use uom::si::f64::Angle;
 
 use super::{INK, TOLERANCE, grid_origin, key, key_digest, ordered_keys, stroke, stroke_paths};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const DASH: f64 = 2.5;
+const GAP: f64 = 1.5;
+const MICRO_GAP: f64 = 0.000_05;
+const PEN: Pen = Pen { width: as_const!(PositiveFinite, 0.25), color: INK, .. };
+const STEP: f64 = 10.0;
+
+const CHORDS: u32 = 16;
+const NOTCH: Rect = Rect::new(2.0, 4.0, 6.0, 8.0);
+const OFFSET: PositiveFinite = as_const!(PositiveFinite, 0.5);
+const PITCH: f64 = 12.0;
+const ROOM: Rect = Rect::new(0.0, 0.0, 8.0, 4.0);
+const ROW_PITCH: f64 = 0.5;
+const FIRST_ROW: f64 = ROW_PITCH / 2.0;
+
+const GROUP: u32 = 8;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
@@ -29,6 +47,11 @@ enum Accuracy {
     MicroGap,
 }
 
+struct Duplicates {
+    elements: Vec<Element>,
+    originals: Vec<[u64; 4]>,
+}
+
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
 enum Phase {
@@ -36,27 +59,11 @@ enum Phase {
     Corners,
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const MICRO_GAP: f64 = 0.000_05;
-const PITCH: f64 = 12.0;
-const ROOM: Rect = Rect::new(0.0, 0.0, 8.0, 4.0);
-const NOTCH: Rect = Rect::new(2.0, 4.0, 6.0, 8.0);
-const ROW_PITCH: f64 = 0.5;
-const FIRST_ROW: f64 = ROW_PITCH / 2.0;
-const CHORDS: u32 = 16;
-const GROUP: u32 = 8;
-const STEP: f64 = 10.0;
-const DASH: f64 = 2.5;
-const GAP: f64 = 1.5;
-const OFFSET: PositiveFinite = as_const!(PositiveFinite, 0.5);
-const PEN: Pen = Pen { width: as_const!(PositiveFinite, 0.25), color: INK, .. };
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Duplicates {
-    elements: Vec<Element>,
-    originals: Vec<[u64; 4]>,
+struct Dashing {
+    path: BezPath,
+    linetype: Linetype,
+    dashes: usize,
+    length: f64,
 }
 
 struct Notched {
@@ -79,13 +86,6 @@ impl Notched {
     }
 
     fn chord_length(&self) -> f64 { f64::from(self.count) * ROOM.width().mul_add(NOTCH.y1, -NOTCH.area()) / ROW_PITCH }
-}
-
-struct Dashing {
-    path: BezPath,
-    linetype: Linetype,
-    dashes: usize,
-    length: f64,
 }
 
 struct Nested {
@@ -112,12 +112,13 @@ fn points(elements: &[Element]) -> Vec<Point> {
     path_points
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     const SEGMENTS: [u32; 2] = [1_000, 100_000];
     const STROKES: [u32; 2] = [800, 80_000];
     const ROOMS: [u32; 2] = [50, 5_000];
+
     Case::per_call(
         iproduct!(Accuracy::VARIANTS, SEGMENTS),
         |(&accuracy, count)| Id::new("coincident", accuracy.into(), Size::new(u64::from(count), "segments")),

@@ -18,7 +18,7 @@ use url::Url;
 use crate::objects::{entry, resolved};
 use crate::{Document, PdfError};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub struct Authority {
@@ -39,6 +39,7 @@ pub fn sign(document: &Document, credentials: &SigningCredentials, options: Sign
     fn fielded(document: &Document) -> Result<Vec<u8>, PdfError> {
         const SIGNATURES_EXIST_APPEND_ONLY: i64 = 3;
         const PRINT_LOCKED: i64 = 132;
+
         fn appended(update: &mut IncrementalDocument, holder: ObjectId, key: &[u8], widget: ObjectId) -> Result<(), lopdf::Error> {
             let extend = |target: &mut Object| target.as_array_mut().map(|array| array.push(Object::Reference(widget)));
             update.opt_clone_object_to_new_document(holder)?;
@@ -51,6 +52,7 @@ pub fn sign(document: &Document, credentials: &SigningCredentials, options: Sign
                 held => extend(held),
             }
         }
+
         (!document.is_encrypted()?).ok_or(PdfError::Encrypted)?;
         let bytes = document.bytes().to_vec();
         let mut prior = document.structure()?.clone();
@@ -70,12 +72,14 @@ pub fn sign(document: &Document, credentials: &SigningCredentials, options: Sign
             .into_iter()
             .flatten()
             .collect::<HashSet<_>>();
+
         let mut update = IncrementalDocument::create_from(bytes, prior);
         let named = |ordinal: usize| format!("Signature{ordinal}");
         let name = (1..=taken.len()).map(named).find(|name| !taken.contains(name)).unwrap_or_else(|| named(taken.len() + 1));
         let widget = update
             .new_document
             .try_add_object(dictionary! { TYPE => "Annot", SUBTYPE => "Widget", FT => "Sig", T => text_string(&name), F => PRINT_LOCKED, RECT => vec![Object::from(0); 4], P => page })?;
+
         let holder = match form {
             Some(Object::Reference(held)) => Either::Left(held),
             Some(Object::Dictionary(inline)) => Either::Right(inline),
@@ -93,10 +97,12 @@ pub fn sign(document: &Document, credentials: &SigningCredentials, options: Sign
         update.new_document.get_dictionary_mut(holder)?.set(SIG_FLAGS, SIGNATURES_EXIST_APPEND_ONLY);
         let size = update.new_document.max_id.checked_add(1).ok_or(lopdf::Error::ObjectIdOverflow)?;
         update.new_document.get_dictionary_mut(widget)?.set(V, Object::Reference((size, 0)));
+
         let mut fielded = Vec::new();
         update.save_to(&mut fielded).map_err(lopdf::Error::from)?;
         Ok(fielded)
     }
+
     fn token(authority: &Authority, algorithm: DigestAlgorithm, message: &[u8]) -> Result<Vec<u8>, PdfError> {
         let (hash, oid) = match algorithm {
             DigestAlgorithm::Sha1 => (HashAlgorithm::Sha1, Oid::ISO_IDENTIFIED_ORGANISATION_OIW_SECSIG_ALGORITHM_SHA1),
@@ -119,6 +125,7 @@ pub fn sign(document: &Document, credentials: &SigningCredentials, options: Sign
             cert_req: true,
             extensions: None,
         };
+
         let response = authority.client.post(authority.url.clone()).header(CONTENT_TYPE, "application/timestamp-query").body(der::encode(&request)?).send()?.error_for_status()?.bytes()?;
         let response: TimeStampResp = der::decode(&response)?;
         let stamp = match response.status.status {
@@ -133,6 +140,7 @@ pub fn sign(document: &Document, credentials: &SigningCredentials, options: Sign
             .ok_or(PdfError::Imprint)?;
         Ok(der::encode(&stamp)?)
     }
+
     let unvalidated = RevocationMaterial::default();
     let (pades, authority, material) = match level {
         Level::Basic => (PadesLevel::BB, None, &unvalidated),

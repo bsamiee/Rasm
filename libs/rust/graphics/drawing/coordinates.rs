@@ -8,7 +8,7 @@ use crate::strokes::Linetype;
 use crate::text::{GlyphRun, Text};
 use crate::{Element, LineworkError, Path, Target};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[nutype::nutype(validate(predicate = |length: &Length| length.is_normal() && length.is_sign_positive()), derive(Debug, Clone, Copy, PartialEq, PartialOrd, Deref))]
 pub struct PositiveLength(Length);
@@ -18,19 +18,6 @@ pub struct Resolution(LinearNumberDensity);
 
 #[nutype::nutype(validate(with = invertible, error = LineworkError), default = Affine::IDENTITY, derive(Debug, Clone, Copy, PartialEq, Deref, Default))]
 pub struct Placement(Affine);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-pub fn transform(elements: Vec<Element>, affine: Placement) -> Result<Vec<Element>, NEVec<LineworkError>> {
-    match Mapping::new(affine) {
-        Some(mapping) => mapping.elements(elements).ok(),
-        None => Ok(elements),
-    }
-}
-
-pub fn rebase(elements: Vec<Element>, viewport: Placement) -> Result<Vec<Element>, NEVec<LineworkError>> {
-    Mapping { geometry: None, scale: viewport.determinant().abs().sqrt() }.elements(elements).ok()
-}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Mapping {
@@ -44,16 +31,6 @@ impl Mapping {
     #[stacksafe::stacksafe]
     pub(crate) fn elements(self, elements: Vec<Element>) -> Validated<Vec<Element>, LineworkError> {
         elements.into_iter().enumerate().map(|(index, element)| self.element(element).ok().map_err(LineworkError::element(index))).collect()
-    }
-
-    fn placed(self, placement: Placement, target: Target) -> Validated<(Placement, Target), LineworkError> {
-        let model = self.geometry.map_or(*placement, |affine| *affine * *placement);
-        let positioned = match (target, self.geometry) {
-            (Target::Drafting, _) => Placement::try_new(model * Affine::scale(self.scale.recip())),
-            (Target::Model, Some(_)) => Placement::try_new(model),
-            (Target::Model, None) => Ok(placement),
-        };
-        Validated::from(positioned.map(|position| (position, self.geometry.map_or(Target::Model, |_| target))))
     }
 
     fn element(self, element: Element) -> Validated<Element, LineworkError> {
@@ -86,6 +63,29 @@ impl Mapping {
             Element::Clip { region, keep, elements: grouped } => moved(region).map2(self.elements(grouped.into_inner()), |region, inner| Element::Clip { region, keep, elements: inner.into() }),
         }
     }
+
+    fn placed(self, placement: Placement, target: Target) -> Validated<(Placement, Target), LineworkError> {
+        let model = self.geometry.map_or(*placement, |affine| *affine * *placement);
+        let positioned = match (target, self.geometry) {
+            (Target::Drafting, _) => Placement::try_new(model * Affine::scale(self.scale.recip())),
+            (Target::Model, Some(_)) => Placement::try_new(model),
+            (Target::Model, None) => Ok(placement),
+        };
+        Validated::from(positioned.map(|position| (position, self.geometry.map_or(Target::Model, |_| target))))
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub fn transform(elements: Vec<Element>, affine: Placement) -> Result<Vec<Element>, NEVec<LineworkError>> {
+    match Mapping::new(affine) {
+        Some(mapping) => mapping.elements(elements).ok(),
+        None => Ok(elements),
+    }
+}
+
+pub fn rebase(elements: Vec<Element>, viewport: Placement) -> Result<Vec<Element>, NEVec<LineworkError>> {
+    Mapping { geometry: None, scale: viewport.determinant().abs().sqrt() }.elements(elements).ok()
 }
 
 fn invertible(affine: &Affine) -> Result<(), LineworkError> { (affine.is_finite() && affine.determinant().is_normal() && affine.inverse().is_finite()).ok_or(LineworkError::Placement(*affine)) }

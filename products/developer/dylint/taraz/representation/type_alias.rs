@@ -14,13 +14,6 @@ use crate::origins::{expanded_externally, workspace_def};
 use crate::places::{Access, access};
 use crate::report::emit;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-lint!(
-    TYPE_ALIAS: "free and inherent associated aliases that rename an existing type, and trait aliases that rename one bound",
-    VALUE_ALIAS: "a binding that only copies an immutable value under a second name"
-);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn report_type_alias(cx: &LateContext<'_>, node: HirId, span: Span, alias: Ident, bound: Option<&GenericBound<'_>>) {
@@ -34,7 +27,7 @@ fn report_type_alias(cx: &LateContext<'_>, node: HirId, span: Span, alias: Ident
                 let defines_opaque = held
                     .walk()
                     .filter_map(GenericArg::as_type)
-                    .filter_map(|written| match *written.kind() {
+                    .filter_map(|written| match written.kind() {
                         ty::Alias(_, ty::AliasTy { kind: ty::Opaque { def_id }, .. }) => def_id.as_local(),
                         _ => None,
                     })
@@ -52,7 +45,27 @@ fn report_type_alias(cx: &LateContext<'_>, node: HirId, span: Span, alias: Ident
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+lint!(
+    TYPE_ALIAS: "free and inherent associated aliases that rename an existing type, and trait aliases that rename one bound",
+    VALUE_ALIAS: "a binding that only copies an immutable value under a second name"
+);
+
 impl<'tcx> LateLintPass<'tcx> for Pass {
+    fn check_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx Item<'tcx>) {
+        match item.kind {
+            ItemKind::TyAlias(alias, ..) => report_type_alias(cx, item.hir_id(), item.span, alias, None),
+            ItemKind::TraitAlias(_, alias, generics, [bound @ (GenericBound::Trait(_) | GenericBound::Outlives(_))]) if generics.predicates.is_empty() =>
+                report_type_alias(cx, item.hir_id(), item.span, alias, Some(bound)),
+            _ => (),
+        }
+    }
+
+    fn check_impl_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx ImplItem<'tcx>) {
+        if matches!(item.kind, ImplItemKind::Type(_)) && cx.tcx.inherent_impl_of_assoc(item.owner_id.to_def_id()).is_some() {
+            report_type_alias(cx, item.hir_id(), item.span, item.ident, None);
+        }
+    }
+
     fn check_local(&mut self, cx: &LateContext<'tcx>, local: &'tcx LetStmt<'tcx>) {
         let tcx = cx.tcx;
         if let LetStmt { pat: &Pat { kind: PatKind::Binding(BindingMode::NONE, binding, alias, None), .. }, ty: None, init: Some(value), .. } = *local
@@ -79,21 +92,6 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             emit(cx, VALUE_ALIAS, local.hir_id, alias.span, format!("`{alias}` copies `{origin}` without changing it"), |diag| {
                 diag.help(format!("read `{origin}` directly where `{alias}` is used"));
             });
-        }
-    }
-
-    fn check_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx Item<'tcx>) {
-        match item.kind {
-            ItemKind::TyAlias(alias, ..) => report_type_alias(cx, item.hir_id(), item.span, alias, None),
-            ItemKind::TraitAlias(_, alias, generics, [bound @ (GenericBound::Trait(_) | GenericBound::Outlives(_))]) if generics.predicates.is_empty() =>
-                report_type_alias(cx, item.hir_id(), item.span, alias, Some(bound)),
-            _ => (),
-        }
-    }
-
-    fn check_impl_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx ImplItem<'tcx>) {
-        if matches!(item.kind, ImplItemKind::Type(_)) && cx.tcx.inherent_impl_of_assoc(item.owner_id.to_def_id()).is_some() {
-            report_type_alias(cx, item.hir_id(), item.span, item.ident, None);
         }
     }
 }

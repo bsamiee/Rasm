@@ -15,8 +15,6 @@ use crate::{Failure, from_parts};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn canonical_cycle(cycle: &[NodeIndex]) -> Vec<usize> { cycle.iter().position_min().map_or_else(Vec::new, |start| iter::chain(&cycle[start..], &cycle[..start]).map(|node| node.index()).collect()) }
-
 fn brute_force_simple_cycles(graph: &StableDiGraph<(), ()>) -> BTreeSet<Vec<usize>> {
     graph
         .node_indices()
@@ -31,6 +29,10 @@ fn brute_force_simple_cycles(graph: &StableDiGraph<(), ()>) -> BTreeSet<Vec<usiz
         })
         .collect()
 }
+
+fn canonical_cycle(cycle: &[NodeIndex]) -> Vec<usize> { cycle.iter().position_min().map_or_else(Vec::new, |start| iter::chain(&cycle[start..], &cycle[..start]).map(|node| node.index()).collect()) }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::self_loop(1, &[(0, 0)], vec![vec![0]])]
@@ -50,6 +52,17 @@ fn evaluation_refuses_every_cyclic_component_with_closed_paths(#[case] count: us
     let expected = expected.into_iter().map(BTreeSet::from_iter).collect::<BTreeSet<_>>();
     assert_eq!(reported, expected, "every distinct cyclic component is reported");
     Ok(())
+}
+
+#[property_test]
+fn simple_cycles_match_brute_force_enumeration(
+    #[strategy = (1_usize..=5).prop_flat_map(|count| (Just(count), proptest::collection::vec(proptest::bool::weighted(0.35), count * count)))] (count, adj): (usize, Vec<bool>),
+) {
+    let arcs = (0..count).cartesian_product(0..count).zip(adj).filter_map(|((source, target), linked)| linked.then_some((source, target, ())));
+    let graph = from_parts(iter::repeat_n((), count), arcs);
+    let found = cycles::simple(&graph).map(|cycle| canonical_cycle(&cycle)).sorted().collect_vec();
+    let expected = brute_force_simple_cycles(&graph).into_iter().collect::<Vec<_>>();
+    proptest::prop_assert_eq!(found, expected, "Johnson simple cycles match brute-force oracle");
 }
 
 #[test]
@@ -76,17 +89,6 @@ fn tear_prefers_keeping_high_cost_edges_over_low_cost_edges() {
     assert_eq!(torn.evaluation.edge_count(), 2, "two highest-cost edges kept");
     let torn_weights: Vec<u32> = torn.blocks.iter().flat_map(|block| block.torn.iter().map(|&(_, _, weight)| weight)).collect();
     assert_eq!(torn_weights, vec![10], "lowest-cost feedback edge torn");
-}
-
-#[property_test]
-fn simple_cycles_match_brute_force_enumeration(
-    #[strategy = (1_usize..=5).prop_flat_map(|count| (Just(count), proptest::collection::vec(proptest::bool::weighted(0.35), count * count)))] (count, adj): (usize, Vec<bool>),
-) {
-    let arcs = (0..count).cartesian_product(0..count).zip(adj).filter_map(|((source, target), linked)| linked.then_some((source, target, ())));
-    let graph = from_parts(iter::repeat_n((), count), arcs);
-    let found = cycles::simple(&graph).map(|cycle| canonical_cycle(&cycle)).sorted().collect_vec();
-    let expected = brute_force_simple_cycles(&graph).into_iter().collect::<Vec<_>>();
-    proptest::prop_assert_eq!(found, expected, "Johnson simple cycles match brute-force oracle");
 }
 
 #[property_test]

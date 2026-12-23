@@ -4,7 +4,12 @@ use core::hint::black_box;
 use std::alloc::System;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+static CALLS: AtomicUsize = AtomicUsize::new(0);
+static EMPTY: Catalog = Catalog { words: Vec::new() };
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Catalog {
     words: Vec<&'static str>,
@@ -39,12 +44,11 @@ impl<'a> FromIterator<&'a Catalog> for Vec<&'a Catalog, System> {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-static CALLS: AtomicUsize = AtomicUsize::new(0);
-static EMPTY: Catalog = Catalog { words: Vec::new() };
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn observed(_: &&u8) { CALLS.fetch_add(1, Ordering::Relaxed); }
+
+// --- [COMPLEMENTARY_FILTERS]
 
 fn halves(words: &[&'static str]) -> (Vec<&'static str>, Vec<&'static str>) {
     let blank = words.iter().filter(|word| str::is_empty(word)).copied().collect();
@@ -72,6 +76,8 @@ fn closure_halves(words: &[&'static str]) -> (Vec<&'static str>, Vec<&'static st
     };
     split()
 }
+
+// --- [TUPLES_AND_REFERENCES]
 
 fn tuple_members(items: &[(i32, i32)]) -> (Vec<(i32, i32)>, Vec<(i32, i32)>) {
     let left = items.iter().filter(|(left, _)| *left > 0).copied().collect();
@@ -101,6 +107,8 @@ fn mixed(items: &[u8]) -> (Vec<&u8>, Vec<u8>) {
     (selected, rejected)
 }
 
+// --- [COLLECTORS]
+
 fn discarded(items: &[u8]) -> Vec<u8> {
     //~v undestructured_closure_parameter
     drop(items.iter().filter(|value| **value > 0).copied().collect::<Vec<_>>());
@@ -129,6 +137,8 @@ fn qualified(items: &[u8]) -> (Vec<u8>, Vec<u8>) {
     (selected, rejected)
 }
 
+// --- [EVALUATION_ORDER]
+
 fn predicate_effect(items: &[u8], calls: &AtomicUsize) -> (Vec<u8>, Vec<u8>) {
     let selected = items.iter().filter(|_| calls.fetch_add(1, Ordering::Relaxed) < 2).copied().collect();
     let rejected = items.iter().filter(|_| !(calls.fetch_add(1, Ordering::Relaxed) < 2)).copied().collect();
@@ -140,8 +150,6 @@ fn trait_effect(items: &[u8]) -> (Vec<u8>, Vec<u8>, usize) {
     let rejected = items.iter().filter(|_| !AsRef::<Catalog>::as_ref(&items).words.is_empty()).copied().collect();
     (selected, rejected, CALLS.load(Ordering::Relaxed))
 }
-
-fn observed(_: &&u8) { CALLS.fetch_add(1, Ordering::Relaxed); }
 
 fn source_effect(items: &[u8]) -> (Vec<u8>, Vec<u8>, usize) {
     //~v undestructured_closure_parameter
@@ -178,7 +186,7 @@ fn changed_source(items: &mut [u8]) -> (Vec<u8>, Vec<u8>) {
     (selected, rejected)
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let words = ["", " ", "item"];

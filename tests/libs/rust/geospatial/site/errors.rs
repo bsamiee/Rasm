@@ -4,6 +4,8 @@ use nonempty_collections::NEVec;
 use rasm_proximity::ProximityError;
 use rasm_site::{ElevationError, SiteError};
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
 pub(super) enum Failure {
     Site(SiteError),

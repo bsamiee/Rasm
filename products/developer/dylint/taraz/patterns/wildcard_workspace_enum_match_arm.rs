@@ -27,7 +27,7 @@ use crate::places::{alternatives, pattern_fields, pattern_variant};
 use crate::report::emit;
 use crate::types::{is_error, result_parts};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 enum Pattern<'tcx> {
     Variant { adt: AdtDef<'tcx>, variant: DefId, required: bool },
@@ -52,22 +52,26 @@ impl Pattern<'_> {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-lint!(|tcx, _| Pass {
-    contains: FxHashSet<DefId> = paths(
-        tcx,
-        PathNS::Value,
-        &["slice::contains", "alloc::collections::VecDeque::contains", "std::collections::HashSet::contains", "alloc::collections::BTreeSet::contains"],
-    ),
-}; WILDCARD_WORKSPACE_ENUM_MATCH_ARM: "`match` catch-all arms short of relaying an error unchanged, `if .. else` variant tests, \
-    and `matches!` and `let .. else` patterns that send each workspace enum variant they leave unnamed to one branch");
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn workspace_enum<'tcx>(cx: &LateContext<'tcx>, held: Ty<'tcx>) -> Option<AdtDef<'tcx>> { held.peel_refs().ty_adt_def().filter(|&adt| adt.is_enum() && owned_enum(cx, adt)) }
 
 fn owned_enum(cx: &LateContext<'_>, adt: AdtDef<'_>) -> bool { !matches!(adt.opt_diag_name(cx), Some(sym::Option | sym::Result)) && workspace_def(cx, adt.did()) }
+
+fn named<'tcx>(cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) -> Option<(Symbol, usize)> {
+    (!has_enum_constants(cx.typeck_results(), pat)).then_some(())?;
+    shape(cx, &[], true, pat)
+        .into_iter()
+        .filter_map(|(position, part)| match part {
+            Pattern::Variant { adt, variant, .. } if owned_enum(cx, adt) && !adt.variant_list_has_applicable_non_exhaustive() => Some(((position, adt), variant)),
+            Pattern::Variant { .. } | Pattern::Scalar(..) | Pattern::CatchAll(..) => None,
+        })
+        .into_grouping_map_with_hasher(FxBuildHasher)
+        .collect::<FxHashSet<_>>()
+        .into_iter()
+        .filter_map(|((_, adt), variants)| (variants.len() < adt.variants().len()).then(|| (cx.tcx.item_name(adt.did()), variants.len())))
+        .max_by_key(|&(_, count)| count)
+}
 
 fn has_enum_constants(typeck: &TypeckResults<'_>, root: &Pat<'_>) -> bool {
     !root.walk_short(|pat| !(matches!(pat.res(typeck), Res::Def(DefKind::Const | DefKind::AssocConst, _)) && typeck.pat_ty(pat).peel_refs().is_enum()))
@@ -122,21 +126,6 @@ fn shape<'tcx>(cx: &LateContext<'tcx>, position: &[Either<DefId, usize>], requir
     }
 }
 
-fn named<'tcx>(cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) -> Option<(Symbol, usize)> {
-    (!has_enum_constants(cx.typeck_results(), pat)).then_some(())?;
-    shape(cx, &[], true, pat)
-        .into_iter()
-        .filter_map(|(position, part)| match part {
-            Pattern::Variant { adt, variant, .. } if owned_enum(cx, adt) && !adt.variant_list_has_applicable_non_exhaustive() => Some(((position, adt), variant)),
-            Pattern::Variant { .. } | Pattern::Scalar(..) | Pattern::CatchAll(..) => None,
-        })
-        .into_grouping_map_with_hasher(FxBuildHasher)
-        .collect::<FxHashSet<_>>()
-        .into_iter()
-        .filter_map(|((_, adt), variants)| (variants.len() < adt.variants().len()).then(|| (cx.tcx.item_name(adt.did()), variants.len())))
-        .max_by_key(|&(_, count)| count)
-}
-
 fn report(cx: &LateContext<'_>, node: HirId, span: Span, message: String) {
     emit(cx, WILDCARD_WORKSPACE_ENUM_MATCH_ARM, node, span, message, |diag| {
         diag.help("name each variant in a `match`, join variants that share a branch with an or-pattern, and keep a binding with `name @ (A | B)`");
@@ -144,6 +133,15 @@ fn report(cx: &LateContext<'_>, node: HirId, span: Span, message: String) {
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+lint!(|tcx, _| Pass {
+    contains: FxHashSet<DefId> = paths(
+        tcx,
+        PathNS::Value,
+        &["slice::contains", "alloc::collections::VecDeque::contains", "std::collections::HashSet::contains", "alloc::collections::BTreeSet::contains"],
+    ),
+}; WILDCARD_WORKSPACE_ENUM_MATCH_ARM: "`match` catch-all arms short of relaying an error unchanged, `if .. else` variant tests, \
+    and `matches!` and `let .. else` patterns that send each workspace enum variant they leave unnamed to one branch");
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
@@ -171,6 +169,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         let variant = |written: &'tcx Expr<'tcx>| {
             workspace_enum(cx, typeck.expr_ty(written)).filter(|adt| !adt.variant_list_has_applicable_non_exhaustive() && constructed(typeck, written).is_some()).map(|adt| cx.tcx.item_name(adt.did()))
         };
+
         match expr.kind {
             ExprKind::Match(_, [arm, ..], MatchSource::Normal)
                 if let Some(call) = matching_root_macro_call(cx, expr.span, sym::matches_macro)
@@ -198,6 +197,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     .filter(|&adt| !arms.iter().all(catch_all) && adt.variants().iter().filter(|candidate| !covered.contains(&candidate.def_id)).count() == 1)
                     .and_then(|_| arms.iter().rfind(|arm| catch_all(arm)))
                     .map(|arm| arm.hir_id);
+
                 let parts = arms
                     .iter()
                     .filter(|arm| single != Some(arm.hir_id) && !(raised && relaying(arm, error)))
@@ -213,6 +213,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                         Pattern::Variant { .. } | Pattern::CatchAll(..) | Pattern::Scalar(..) => None,
                     })
                     .partition_map(identity);
+
                 let disjoint = parts
                     .iter()
                     .array_combinations()
@@ -225,6 +226,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     })
                     .flatten()
                     .collect::<FxHashSet<_>>();
+
                 caught
                     .into_iter()
                     .filter_map(|(index, position, span, skipped)| {
@@ -267,6 +269,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     ExprKind::MethodCall(_, _, [argument], _) if contains(test) => found(test, variant(peel_hir_expr_refs(argument).0)),
                     _ => ControlFlow::Continue(Descend::No),
                 });
+
                 if let Some((name, span)) = tested {
                     report(cx, expr.hir_id, span, format!("`if` over `{name}` sends each variant its condition leaves unnamed to one branch"));
                 }

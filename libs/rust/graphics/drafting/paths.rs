@@ -6,7 +6,7 @@ use rasm_drawing::PositiveLength;
 use uom::si::f64::Length;
 use uom::si::ratio::ratio;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 pub(super) struct MeasuredPath {
     spans: Vec<(PathSeg, f64, f64)>,
@@ -39,6 +39,22 @@ impl MeasuredPath {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+pub(crate) fn measured(segments: impl IntoIterator<Item = PathSeg>, accuracy: f64) -> impl Iterator<Item = (PathSeg, f64, f64)> {
+    segments.into_iter().map(move |segment| (segment, segment.arclen(accuracy))).filter(|&(_, length)| length != 0.0).scan(0.0, |total, (segment, length)| {
+        let from = *total;
+        *total += length;
+        Some((segment, from, *total))
+    })
+}
+
+pub(super) fn parameter((segment, from, to): (PathSeg, f64, f64), at: f64, accuracy: f64) -> f64 {
+    match at {
+        at if at <= from => 0.0,
+        at if at >= to => 1.0,
+        _ => segment.inv_arclen(at - from, accuracy),
+    }
+}
+
 pub(crate) fn tangent(segment: PathSeg, parameter: f64) -> Option<Vec2> {
     let vector = match segment {
         PathSeg::Line(line) => line.p1 - line.p0,
@@ -54,22 +70,6 @@ pub(crate) fn tangent(segment: PathSeg, parameter: f64) -> Option<Vec2> {
     };
     let unit = vector.normalize();
     unit.is_finite().then_some(unit)
-}
-
-pub(crate) fn measured(segments: impl IntoIterator<Item = PathSeg>, accuracy: f64) -> impl Iterator<Item = (PathSeg, f64, f64)> {
-    segments.into_iter().map(move |segment| (segment, segment.arclen(accuracy))).filter(|&(_, length)| length != 0.0).scan(0.0, |total, (segment, length)| {
-        let from = *total;
-        *total += length;
-        Some((segment, from, *total))
-    })
-}
-
-pub(super) fn parameter((segment, from, to): (PathSeg, f64, f64), at: f64, accuracy: f64) -> f64 {
-    match at {
-        at if at <= from => 0.0,
-        at if at >= to => 1.0,
-        _ => segment.inv_arclen(at - from, accuracy),
-    }
 }
 
 pub(crate) fn polyline(points: impl IntoIterator<Item = Point>) -> BezPath {

@@ -14,23 +14,7 @@ use tokio::time::timeout;
 use super::{BOUND, BUFFER, GRACE, peer};
 use crate::errors::Failure;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-#[cfg(unix)]
-#[derive(Clone, Copy, Debug)]
-enum StandardStream {
-    Socket,
-    Pipe,
-    File,
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-async fn records(input: impl AsyncRead + Unpin, limit: u64) -> Vec<String> {
-    let mut received = Vec::new();
-    lines(input, limit, |line| received.push(line.to_owned())).await;
-    received
-}
 
 async fn exchange(mut reader: impl AsyncRead + Unpin, mut writer: impl AsyncWrite + Unpin, input: &[u8]) -> io::Result<Vec<u8>> {
     let sending = async move {
@@ -44,6 +28,26 @@ async fn exchange(mut reader: impl AsyncRead + Unpin, mut writer: impl AsyncWrit
     let (sent, received) = tokio::join!(sending, reading);
     sent.and(received)
 }
+
+async fn records(input: impl AsyncRead + Unpin, limit: u64) -> Vec<String> {
+    let mut received = Vec::new();
+    lines(input, limit, |line| received.push(line.to_owned())).await;
+    received
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug)]
+enum StandardStream {
+    Socket,
+    Pipe,
+    File,
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [LINE_RECORDS]
 
 #[rstest]
 #[case::empty(b"", 8, &[])]
@@ -66,9 +70,9 @@ async fn bounded_lines_keep_one_record_per_delimiter(#[case] bytes: &[u8], #[cas
 }
 
 #[tokio::test]
-async fn read_failure_keeps_preceding_complete_records() {
-    let reader = tokio_test::io::Builder::new().read(b"first\npartial").read_error(io::ErrorKind::ConnectionReset.into()).build();
-    assert_eq!(records(reader, 16).await, ["first"]);
+async fn a_record_larger_than_the_internal_buffer_does_not_create_extra_records() {
+    let input = format!("{}\nnext\n", "z".repeat(40_000));
+    assert_eq!(records(input.as_bytes(), 4).await, ["zzzz", "next"]);
 }
 
 #[tokio::test]
@@ -94,10 +98,12 @@ fn unicode_records_keep_whole_character_prefixes(#[strategy = "[^\\r\\n]{0,64}"]
 }
 
 #[tokio::test]
-async fn a_record_larger_than_the_internal_buffer_does_not_create_extra_records() {
-    let input = format!("{}\nnext\n", "z".repeat(40_000));
-    assert_eq!(records(input.as_bytes(), 4).await, ["zzzz", "next"]);
+async fn read_failure_keeps_preceding_complete_records() {
+    let reader = tokio_test::io::Builder::new().read(b"first\npartial").read_error(io::ErrorKind::ConnectionReset.into()).build();
+    assert_eq!(records(reader, 16).await, ["first"]);
 }
+
+// --- [BINARY_STREAMS]
 
 #[tokio::test]
 async fn sized_stream_exchanges_more_than_buffer_and_half_closes() -> Result<(), Failure> {
@@ -106,15 +112,6 @@ async fn sized_stream_exchanges_more_than_buffer_and_half_closes() -> Result<(),
     let payload = (0_u32..150_000).flat_map(u32::to_be_bytes).collect::<Vec<_>>();
     assert_eq!(timeout(BOUND, exchange(reader, writer, &payload)).await??, payload);
     assert_eq!(timeout(BOUND, child.wait()).await??.code(), Some(0));
-    Ok(())
-}
-
-#[tokio::test]
-async fn stream_spawn_reports_missing_executable_and_io_cause() -> Result<(), Failure> {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let absent = folder.path().join("absent");
-    let result = Group::connected(tokio::process::Command::new(&absent), BUFFER, GRACE);
-    assert_eq!(result.err().map(|error| (error.program, error.source.kind())), Some((absent.into(), io::ErrorKind::NotFound)));
     Ok(())
 }
 
@@ -153,5 +150,14 @@ async fn standard_streams_preserve_binary_bytes_until_eof(#[case] stream: Standa
     })
     .await??;
     assert_eq!((status.code(), echoed.as_slice()), (Some(0), input.as_slice()), "{stream:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn stream_spawn_reports_missing_executable_and_io_cause() -> Result<(), Failure> {
+    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let absent = folder.path().join("absent");
+    let result = Group::connected(tokio::process::Command::new(&absent), BUFFER, GRACE);
+    assert_eq!(result.err().map(|error| (error.program, error.source.kind())), Some((absent.into(), io::ErrorKind::NotFound)));
     Ok(())
 }

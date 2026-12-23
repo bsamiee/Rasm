@@ -18,6 +18,14 @@ use uom::si::f64::Angle;
 use uom::si::length::meter;
 use uom::si::ratio::ratio;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const ORIGIN: [f64; 2] = [3.0, 40.0];
+const SEMI_AXES: [f64; 2] = [0.5, 0.4];
+
+const MERIDIAN_EASTING: f64 = 500_000.0;
+const MERIDIAN_SCALE: f64 = 0.9996;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, strum::IntoStaticStr, strum::VariantArray)]
@@ -27,15 +35,6 @@ enum Placement {
     Antimeridian,
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const ORIGIN: [f64; 2] = [3.0, 40.0];
-const SEMI_AXES: [f64; 2] = [0.5, 0.4];
-const MERIDIAN_EASTING: f64 = 500_000.0;
-const MERIDIAN_SCALE: f64 = 0.9996;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 struct Surveyed {
     boundary: Boundary,
     edges: usize,
@@ -43,7 +42,14 @@ struct Surveyed {
     area: f64,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+pub(super) fn position() -> Position {
+    let [longitude, latitude] = ORIGIN.map(Angle::new::<degree>);
+    must(Position::try_new(latitude, longitude))
+}
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::new(
@@ -135,9 +141,4 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 .process_results(|courses| digest(courses.flatten().map(f64::to_le_bytes)))
         },
     ))
-}
-
-pub(super) fn position() -> Position {
-    let [longitude, latitude] = ORIGIN.map(Angle::new::<degree>);
-    must(Position::try_new(latitude, longitude))
 }

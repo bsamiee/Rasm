@@ -24,6 +24,18 @@ fn integral<const N: usize>(integrand: impl Fn([f64; N]) -> f64, domain: Domain)
     Ok(estimate[0])
 }
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const LAGUERRE_WEIGHT: Weight = Weight::Laguerre { alpha: const { Exponent::try_new(0.5).ok().unwrap() } };
+
+fn jacobi_weight() -> Result<Weight, Failure> {
+    Ok(Weight::Jacobi { interval: Bounds::try_new(RangeInclusive { start: 1.0, last: 5.0 })?, alpha: Exponent::try_new(0.5)?, beta: Exponent::try_new(-0.5)? })
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [DOMAINS]
+
 #[test]
 fn box_integrals_match_closed_forms_multipart_and_dual_derivatives() -> Result<(), Failure> {
     let interval = |start, last| Bounds::try_new(RangeInclusive { start, last });
@@ -64,17 +76,6 @@ fn triangle_integrals_scale_by_surface_area_including_degenerate_and_extreme_fbi
     Ok(())
 }
 
-#[test]
-fn spherical_integrals_match_closed_forms_including_antiparallel_negative_z() -> Result<(), Failure> {
-    assert_relative_eq!(integral(|[_, _, _]| 1.0, Domain::Sphere)?, 2.0 * TAU, max_relative = 1.0e-12);
-    assert_relative_eq!(integral(|[_, _, z]| z.powi(2), Domain::Sphere)?, 2.0 * TAU / 3.0, max_relative = 1.0e-12);
-    assert_relative_eq!(integral(|[_, _, _]| 1.0, Domain::Hemisphere(Vector3::x_axis()))?, TAU, max_relative = 1.0e-12);
-    assert_relative_eq!(integral(|[x, _, _]| x, Domain::Hemisphere(Vector3::x_axis()))?, PI, max_relative = 1.0e-12);
-    assert_relative_eq!(integral(|[_, _, _]| 1.0, Domain::Hemisphere(-Vector3::z_axis()))?, TAU, max_relative = 1.0e-12);
-    assert_relative_eq!(integral(|[_, _, z]| -z, Domain::Hemisphere(-Vector3::z_axis()))?, PI, max_relative = 1.0e-12);
-    Ok(())
-}
-
 #[property_test]
 fn hemisphere_integral_is_rotationally_invariant(#[strategy = 0.0_f64..TAU] azimuth: f64, #[strategy = -1.0_f64..=1.0] height: f64) {
     let radius = height.mul_add(-height, 1.0).sqrt();
@@ -86,38 +87,14 @@ fn hemisphere_integral_is_rotationally_invariant(#[strategy = 0.0_f64..TAU] azim
     proptest::prop_assert!((flux - PI).abs() < 1.0e-10, "hemisphere cosine flux {flux}");
 }
 
-fn jacobi_weight() -> Result<Weight, Failure> {
-    Ok(Weight::Jacobi { interval: Bounds::try_new(RangeInclusive { start: 1.0, last: 5.0 })?, alpha: Exponent::try_new(0.5)?, beta: Exponent::try_new(-0.5)? })
-}
-
-const LAGUERRE_WEIGHT: Weight = Weight::Laguerre { alpha: const { Exponent::try_new(0.5).ok().unwrap() } };
-
-#[rstest]
-#[case::jacobi_zeroth(jacobi_weight(), 0, TAU)]
-#[case::jacobi_first(jacobi_weight(), 1, 2.0 * TAU)]
-#[case::laguerre_zeroth(Ok(LAGUERRE_WEIGHT), 0, PI.sqrt() / 2.0)]
-#[case::laguerre_first(Ok(LAGUERRE_WEIGHT), 1, 3.0 * PI.sqrt() / 4.0)]
-#[case::hermite_zeroth(Ok(Weight::Hermite), 0, PI.sqrt())]
-#[case::hermite_odd_zero(Ok(Weight::Hermite), 1, 0.0)]
-#[case::hermite_second(Ok(Weight::Hermite), 2, PI.sqrt() / 2.0)]
-fn weighted_quadrature_matches_exact_moments(#[case] weight: Result<Weight, Failure>, #[case] power: i32, #[case] expected: f64) -> Result<(), Failure> {
-    let absolute = (expected == 0.0).then_some(as_const!(StrictlyPositiveFinite, 1.0e-12));
-    let found = weighted(|node| DVector::from_element(1, node.powi(power)), weight?, Settings { absolute, .. }, |value: &f64| value.abs())?;
-    assert_relative_eq!(found.estimate[0], expected, epsilon = 1.0e-12, max_relative = 1.0e-12);
-    Ok(())
-}
-
-#[rstest]
-#[case::at_minus_one(-1.0, ExponentError::GreaterViolated)]
-#[case::nan(f64::NAN, ExponentError::FiniteViolated)]
-fn exponent_refuses_nonintegrable_weight(#[case] value: f64, #[case] expected: ExponentError) {
-    assert_eq!(Exponent::try_new(value), Err(expected), "exponent {value}");
-}
-
 #[test]
-fn exponent_accepts_the_first_float_above_the_integrability_limit() -> Result<(), Failure> {
-    let value = (-1.0_f64).next_up();
-    assert_eq!(Exponent::try_new(value)?.into_inner(), value);
+fn spherical_integrals_match_closed_forms_including_antiparallel_negative_z() -> Result<(), Failure> {
+    assert_relative_eq!(integral(|[_, _, _]| 1.0, Domain::Sphere)?, 2.0 * TAU, max_relative = 1.0e-12);
+    assert_relative_eq!(integral(|[_, _, z]| z.powi(2), Domain::Sphere)?, 2.0 * TAU / 3.0, max_relative = 1.0e-12);
+    assert_relative_eq!(integral(|[_, _, _]| 1.0, Domain::Hemisphere(Vector3::x_axis()))?, TAU, max_relative = 1.0e-12);
+    assert_relative_eq!(integral(|[x, _, _]| x, Domain::Hemisphere(Vector3::x_axis()))?, PI, max_relative = 1.0e-12);
+    assert_relative_eq!(integral(|[_, _, _]| 1.0, Domain::Hemisphere(-Vector3::z_axis()))?, TAU, max_relative = 1.0e-12);
+    assert_relative_eq!(integral(|[_, _, z]| -z, Domain::Hemisphere(-Vector3::z_axis()))?, PI, max_relative = 1.0e-12);
     Ok(())
 }
 
@@ -137,5 +114,36 @@ fn integrate_refuses_non_finite_triangle_integrand_mismatch_and_non_convergence(
     let tight = Settings { degree: const { NonZero::new(2).unwrap() }, relative: as_const!(StrictlyPositiveFinite, 1.0e-14), limit: NonZero::<usize>::MIN, .. };
     let non_convergent = integrate(|point| DVector::from_element(1, (point[0] - 0.314_159).abs()), [Domain::Box(nev![interval])], tight, |value: &f64| value.abs());
     assert_matches!(non_convergent, Err(errors) if errors.iter().any(|err| matches!(err, AnalysisError::Integral { .. })), "exceeded subdivision limit refused");
+    Ok(())
+}
+
+// --- [WEIGHTS]
+
+#[test]
+fn exponent_accepts_the_first_float_above_the_integrability_limit() -> Result<(), Failure> {
+    let value = (-1.0_f64).next_up();
+    assert_eq!(Exponent::try_new(value)?.into_inner(), value);
+    Ok(())
+}
+
+#[rstest]
+#[case::at_minus_one(-1.0, ExponentError::GreaterViolated)]
+#[case::nan(f64::NAN, ExponentError::FiniteViolated)]
+fn exponent_refuses_nonintegrable_weight(#[case] value: f64, #[case] expected: ExponentError) {
+    assert_eq!(Exponent::try_new(value), Err(expected), "exponent {value}");
+}
+
+#[rstest]
+#[case::jacobi_zeroth(jacobi_weight(), 0, TAU)]
+#[case::jacobi_first(jacobi_weight(), 1, 2.0 * TAU)]
+#[case::laguerre_zeroth(Ok(LAGUERRE_WEIGHT), 0, PI.sqrt() / 2.0)]
+#[case::laguerre_first(Ok(LAGUERRE_WEIGHT), 1, 3.0 * PI.sqrt() / 4.0)]
+#[case::hermite_zeroth(Ok(Weight::Hermite), 0, PI.sqrt())]
+#[case::hermite_odd_zero(Ok(Weight::Hermite), 1, 0.0)]
+#[case::hermite_second(Ok(Weight::Hermite), 2, PI.sqrt() / 2.0)]
+fn weighted_quadrature_matches_exact_moments(#[case] weight: Result<Weight, Failure>, #[case] power: i32, #[case] expected: f64) -> Result<(), Failure> {
+    let absolute = (expected == 0.0).then_some(as_const!(StrictlyPositiveFinite, 1.0e-12));
+    let found = weighted(|node| DVector::from_element(1, node.powi(power)), weight?, Settings { absolute, .. }, |value: &f64| value.abs())?;
+    assert_relative_eq!(found.estimate[0], expected, epsilon = 1.0e-12, max_relative = 1.0e-12);
     Ok(())
 }

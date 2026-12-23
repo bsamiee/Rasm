@@ -13,15 +13,31 @@ use typed_floats::as_const;
 
 use crate::fixtures::{EPSILON, circle, island_in_moat, linear, rect};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [TOPOLOGY]
 
 #[test]
-fn vesica_piscis_arc_booleans_match_closed_form_areas() -> Result<(), PlanarError> {
-    let left = circle(Point2::origin(), 1.0)?;
-    let right = circle(Point2::new(1.0, 0.0), 1.0)?;
-    let lens = 2.0 * PI / 3.0 - 3.0_f64.sqrt() / 2.0;
-    let areas = [BooleanOp::And, BooleanOp::Or, BooleanOp::Not, BooleanOp::Xor].try_map(|operation| Region::boolean(&left, &right, operation, EPSILON).map(|region| region.area()))?;
-    assert_abs_diff_eq!(areas, [lens, 2.0_f64.mul_add(PI, -lens), PI - lens, 2.0 * (PI - lens)], epsilon = 1.0e-8);
+fn region_refuses_unenclosed_holes_and_overlapping_exteriors() -> Result<(), PlanarError> {
+    let outer = rect(0.0, 0.0, 4.0, 4.0)?;
+    let unenclosed = Region::new([(outer.clone(), [rect(6.0, 0.0, 8.0, 2.0)?])], EPSILON);
+    assert_matches!(&unenclosed, Err(PlanarError::Region { rings }) if rings.iter().any(|(_, defect)| *defect == Defect::Unenclosed));
+
+    let overlapping = Region::new([(outer, []), (rect(2.0, 2.0, 6.0, 6.0)?, [])], EPSILON);
+    assert_matches!(&overlapping, Err(PlanarError::Region { rings }) if rings.iter().any(|(_, defect)| *defect == Defect::Overlapping));
+    Ok(())
+}
+
+#[test]
+fn region_retains_hole_tangent_to_exterior_at_segment_zero() -> Result<(), PlanarError> {
+    let tangent_hole_cw = linear([(2.0, 10.0), (6.0, 10.0), (6.0, 6.0), (2.0, 6.0)], EPSILON)?;
+    let region = Region::new([(rect(0.0, 0.0, 10.0, 10.0)?, [tangent_hole_cw])], EPSILON)?;
+    assert_matches!(region.polygons().as_slice(), [(_, holes)] if holes.len() == 1, "tangent CW hole touching exterior on segment 0 must retain its owner");
+    assert_abs_diff_eq!(region.to_multi_polygon(EPSILON)?.unsigned_area(), 84.0, epsilon = 1.0e-8);
+
+    let inscribed = Region::new([(rect(-5.0, -5.0, 5.0, 5.0)?, [circle(Point2::origin(), 5.0)?])], EPSILON)?;
+    assert_matches!(inscribed.polygons().as_slice(), [(_, holes)] if holes.len() == 1, "inscribed 2-vertex circular hole must retain its owner");
+    assert_abs_diff_eq!(inscribed.to_multi_polygon(as_const!(StrictlyPositiveFinite, 1.0e-4))?.unsigned_area(), PI.mul_add(-25.0, 100.0), epsilon = 0.005);
     Ok(())
 }
 
@@ -52,27 +68,15 @@ fn winding_number_returns_none_for_non_finite_points(#[case] query: Point2<f64>)
     Ok(())
 }
 
-#[test]
-fn region_retains_hole_tangent_to_exterior_at_segment_zero() -> Result<(), PlanarError> {
-    let tangent_hole_cw = linear([(2.0, 10.0), (6.0, 10.0), (6.0, 6.0), (2.0, 6.0)], EPSILON)?;
-    let region = Region::new([(rect(0.0, 0.0, 10.0, 10.0)?, [tangent_hole_cw])], EPSILON)?;
-    assert_matches!(region.polygons().as_slice(), [(_, holes)] if holes.len() == 1, "tangent CW hole touching exterior on segment 0 must retain its owner");
-    assert_abs_diff_eq!(region.to_multi_polygon(EPSILON)?.unsigned_area(), 84.0, epsilon = 1.0e-8);
-
-    let inscribed = Region::new([(rect(-5.0, -5.0, 5.0, 5.0)?, [circle(Point2::origin(), 5.0)?])], EPSILON)?;
-    assert_matches!(inscribed.polygons().as_slice(), [(_, holes)] if holes.len() == 1, "inscribed 2-vertex circular hole must retain its owner");
-    assert_abs_diff_eq!(inscribed.to_multi_polygon(as_const!(StrictlyPositiveFinite, 1.0e-4))?.unsigned_area(), PI.mul_add(-25.0, 100.0), epsilon = 0.005);
-    Ok(())
-}
+// --- [BOOLEANS]
 
 #[test]
-fn region_refuses_unenclosed_holes_and_overlapping_exteriors() -> Result<(), PlanarError> {
-    let outer = rect(0.0, 0.0, 4.0, 4.0)?;
-    let unenclosed = Region::new([(outer.clone(), [rect(6.0, 0.0, 8.0, 2.0)?])], EPSILON);
-    assert_matches!(&unenclosed, Err(PlanarError::Region { rings }) if rings.iter().any(|(_, defect)| *defect == Defect::Unenclosed));
-
-    let overlapping = Region::new([(outer, []), (rect(2.0, 2.0, 6.0, 6.0)?, [])], EPSILON);
-    assert_matches!(&overlapping, Err(PlanarError::Region { rings }) if rings.iter().any(|(_, defect)| *defect == Defect::Overlapping));
+fn vesica_piscis_arc_booleans_match_closed_form_areas() -> Result<(), PlanarError> {
+    let left = circle(Point2::origin(), 1.0)?;
+    let right = circle(Point2::new(1.0, 0.0), 1.0)?;
+    let lens = 2.0 * PI / 3.0 - 3.0_f64.sqrt() / 2.0;
+    let areas = [BooleanOp::And, BooleanOp::Or, BooleanOp::Not, BooleanOp::Xor].try_map(|operation| Region::boolean(&left, &right, operation, EPSILON).map(|region| region.area()))?;
+    assert_abs_diff_eq!(areas, [lens, 2.0_f64.mul_add(PI, -lens), PI - lens, 2.0 * (PI - lens)], epsilon = 1.0e-8);
     Ok(())
 }
 

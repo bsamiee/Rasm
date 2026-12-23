@@ -19,6 +19,19 @@ use strum::{IntoStaticStr, VariantArray};
 
 use super::{closed_euler, surface_area, volume_and_centroid};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const COARSE: [u32; 2] = [25, 25];
+const DIVISIONS: [u16; 2] = [6, 64];
+const SPHERE_AREA: f64 = 4.0 * PI;
+const SPHERES: [[u32; 2]; 2] = [[50, 50], [500, 500]];
+
+const TOOL: f64 = 0.5;
+
+const CAVITY: f64 = 4.0;
+const OUTER: f64 = 6.0;
+const PITCH: f64 = 8.0;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
@@ -29,11 +42,10 @@ enum Placement {
     Sliver,
 }
 
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Tessellation {
-    Sphere,
-    OpenSeam,
+struct Boolean {
+    csg: Csg,
+    volume: f64,
+    area: f64,
 }
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
@@ -53,34 +65,28 @@ impl Body {
     }
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SPHERE_AREA: f64 = 4.0 * PI;
-const DIVISIONS: [u16; 2] = [6, 64];
-const SPHERES: [[u32; 2]; 2] = [[50, 50], [500, 500]];
-const COARSE: [u32; 2] = [25, 25];
-const TOOL: f64 = 0.5;
-const OUTER: f64 = 6.0;
-const CAVITY: f64 = 4.0;
-const PITCH: f64 = 8.0;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Boolean {
-    csg: Csg,
+struct Dilation {
+    solid: Solid,
+    tool: Solid,
     volume: f64,
-    area: f64,
+}
+
+struct Shells {
+    solid: Solid,
+    bodies: usize,
+    volume: f64,
+}
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Tessellation {
+    Sphere,
+    OpenSeam,
 }
 
 struct Imported {
     mesh: TriMesh,
     reference: Option<(f64, f64)>,
-}
-
-struct Dilation {
-    solid: Solid,
-    tool: Solid,
-    volume: f64,
 }
 
 struct Decimation {
@@ -100,15 +106,24 @@ struct Sections {
     heights: Vec<f64>,
 }
 
-struct Shells {
-    solid: Solid,
-    bodies: usize,
-    volume: f64,
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn faces([rings, longitude]: [u32; 2]) -> u64 { 2 * u64::from(rings) * u64::from(longitude) }
+fn produced(solid: &Result<Option<Solid>, MeshError>, fact: &'static str) -> Result<(TriMesh, isize), Refused> {
+    closed(solid.as_ref().or_refuse(fact)?.as_ref().or_refuse("result collapsed to no solid")?)
+}
+
+fn closed(solid: &Solid) -> Result<(TriMesh, isize), Refused> {
+    let (mesh, _) = solid.export().or_refuse("export refused")?;
+    closed_euler(&mesh, &[]).map(|euler| (mesh, euler))
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn cuboid([width, depth, height]: [f64; 3]) -> Solid { prism(&[[0.0, 0.0], [width, 0.0], [width, depth], [0.0, depth]], height) }
+
+fn prism(profile: &[[f64; 2]], height: f64) -> Solid {
+    must(must(Solid::extrude([profile.iter().map(|&[x, y]| Point2::new(x, y))], height, Extrusion { .. }, None)).ok_or("prism extrusion collapsed"))
+}
 
 fn sphere([rings, longitude]: [u32; 2], seam: Option<f64>) -> TriMesh {
     let columns = longitude + u32::from(seam.is_some());
@@ -132,13 +147,9 @@ fn sphere([rings, longitude]: [u32; 2], seam: Option<f64>) -> TriMesh {
     must(TriMesh::new(vertices, top.chain(sides).chain(bottom).collect()))
 }
 
+fn faces([rings, longitude]: [u32; 2]) -> u64 { 2 * u64::from(rings) * u64::from(longitude) }
+
 fn imported(mesh: &TriMesh) -> Solid { must(must(Solid::new(mesh, Import { .. }, None, None)).ok_or("sphere import collapsed")) }
-
-fn prism(profile: &[[f64; 2]], height: f64) -> Solid {
-    must(must(Solid::extrude([profile.iter().map(|&[x, y]| Point2::new(x, y))], height, Extrusion { .. }, None)).ok_or("prism extrusion collapsed"))
-}
-
-fn cuboid([width, depth, height]: [f64; 3]) -> Solid { prism(&[[0.0, 0.0], [width, 0.0], [width, depth], [0.0, depth]], height) }
 
 fn placed(solid: &Solid, [x, y, z]: [f64; 3]) -> Solid { must(must(solid.transform(&nalgebra::convert(Translation3::new(x, y, z)), None)).ok_or("placed solid collapsed")) }
 
@@ -147,16 +158,7 @@ fn divided(solid: &Solid, divisions: u16) -> Solid {
     must(must(refine(solid, Refinement::Divisions(count, None), None)).ok_or("refined solid collapsed"))
 }
 
-fn closed(solid: &Solid) -> Result<(TriMesh, isize), Refused> {
-    let (mesh, _) = solid.export().or_refuse("export refused")?;
-    closed_euler(&mesh, &[]).map(|euler| (mesh, euler))
-}
-
-fn produced(solid: &Result<Option<Solid>, MeshError>, fact: &'static str) -> Result<(TriMesh, isize), Refused> {
-    closed(solid.as_ref().or_refuse(fact)?.as_ref().or_refuse("result collapsed to no solid")?)
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     let booleans = Case::new(
@@ -181,6 +183,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Ok(digest([euler.to_le_bytes()]))
         },
     );
+
     let imports = Case::new(
         iproduct!(Tessellation::VARIANTS, SPHERES),
         |(&tessellation, tessellated)| Id::new("mesh-import", tessellation.into(), Size::new(faces(tessellated), "faces")),
@@ -208,6 +211,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             (_, Err(error @ (MeshError::Kernel { .. } | MeshError::Invalid { .. } | MeshError::Mesh { .. }))) => Err(Refused::from(format!("import refused as {error}"))),
         },
     );
+
     let dilations = Case::new(
         iproduct!(Body::VARIANTS, DIVISIONS),
         |(&body, divisions)| Id::new("minkowski", body.into(), Size::new(4 * (body.profile().0.len().strict_cast::<u64>() - 1) * u64::from(divisions).pow(2), "triangles")),
@@ -223,6 +227,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Ok(digest([euler.to_le_bytes()]))
         },
     );
+
     let reductions = Case::new(
         [[125_u32, 200], [1_250, 2_000]],
         |tessellated| Id::new("mesh-reduce", "sphere", Size::new(faces(tessellated), "faces")),
@@ -259,6 +264,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Ok(digest([mesh.indices().len().strict_cast::<u64>().to_le_bytes()]))
         },
     );
+
     let sections = Case::new(
         [10_u32, 1_000],
         |count| Id::new("mesh-section", "sphere", Size::new(u64::from(count), "planes")),
@@ -302,6 +308,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Ok(digest([mesh.vertices().len().strict_cast::<u64>().to_le_bytes()]))
         },
     );
+
     let shells = Case::new(
         [2_u32, 20],
         |side| Id::new("shell-decompose", "nested-voids", Size::new(2 * u64::from(side).pow(2), "shells")),
@@ -325,5 +332,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Ok(digest([output.len().strict_cast::<u64>().to_le_bytes()]))
         },
     );
+
     booleans.chain(imports).chain(dilations).map(Case::pooled).chain(reductions).chain(subdivisions.chain(sections).chain(curvatures).chain(shells).map(Case::pooled))
 }

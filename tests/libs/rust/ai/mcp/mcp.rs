@@ -1,6 +1,6 @@
 #![feature(default_field_values, deref_patterns)]
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
 
 mod conformance;
 mod errors;

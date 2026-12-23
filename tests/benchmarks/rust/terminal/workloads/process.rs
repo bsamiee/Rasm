@@ -18,32 +18,11 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::runtime::Builder;
 use tokio::time::sleep;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Lines {
-    Short,
-    Truncated,
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
+const GRACE: Duration = Duration::from_secs(2);
 const LIMIT: u64 = 1 << 16;
 const SEED: u64 = 0x6C69_6E65_7370_6C69;
-const GRACE: Duration = Duration::from_secs(2);
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-struct Tally {
-    lines: usize,
-    bytes: usize,
-}
-
-impl Tally {
-    const fn counted(self, line: &[u8]) -> Self { Self { lines: self.lines + 1, bytes: self.bytes + line.len() } }
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -51,6 +30,7 @@ async fn echoed(folder: &Path, payload: &[u8]) -> io::Result<(ExitStatus, Option
     let mut command = rasm_testing::process::isolated(env!("CARGO_BIN_EXE_echo-peer"), folder)?;
     command.stderr(Stdio::null());
     let (child, mut reader, mut writer) = rasm_cli::process::Group::connected(command, const { NonZero::new(4096).unwrap() }, GRACE).map_err(io::Error::other)?;
+
     let sending = async move {
         writer.write_all(payload).await?;
         writer.shutdown().await
@@ -60,6 +40,7 @@ async fn echoed(folder: &Path, payload: &[u8]) -> io::Result<(ExitStatus, Option
         let (sent, read) = tokio::join!(sending, reader.read_to_end(&mut output));
         sent.and(read).map(|_| output)
     };
+
     child
         .reap(
             GRACE,
@@ -72,7 +53,26 @@ async fn echoed(folder: &Path, payload: &[u8]) -> io::Result<(ExitStatus, Option
         .await
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Lines {
+    Short,
+    Truncated,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Tally {
+    lines: usize,
+    bytes: usize,
+}
+
+impl Tally {
+    const fn counted(self, line: &[u8]) -> Self { Self { lines: self.lines + 1, bytes: self.bytes + line.len() } }
+}
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::awaited(

@@ -1,29 +1,34 @@
 use manifold_rust::types::Error;
 use parry3d_f64::shape::TriMeshBuilderError;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
-#[display(rename_all = "lowercase")]
-pub enum Operation {
-    Import,
-    Extrude,
-    Revolve,
-    Transform,
-    Warp,
-    Boolean,
-    Hull,
-    Minkowski,
-    Trim,
-    Refine,
-    Simplify,
-    Export,
-    Reduce,
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
 #[display(rename_all = "kebab-case")]
 pub enum Defect {
     SelfIntersecting,
     Inverted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
+#[display(rename_all = "lowercase")]
+pub enum Operation {
+    Import,
+    Extrude,
+    Revolve,
+
+    Transform,
+    Warp,
+    Boolean,
+    Hull,
+    Minkowski,
+    Trim,
+
+    Refine,
+    Simplify,
+
+    Export,
+    Reduce,
 }
 
 #[derive(Debug, thiserror::Error)]

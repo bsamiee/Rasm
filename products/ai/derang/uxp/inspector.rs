@@ -11,8 +11,12 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Entry, UxpError, decode, text, texts};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 const RELAY: i32 = i32::MAX;
 const DISABLE: i32 = RELAY - 1;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Default, Deserialize)]
 enum Method {
@@ -60,6 +64,12 @@ struct Inspected {
     error: Option<Rejected>,
 }
 
+#[derive(Clone, Copy)]
+enum Direction {
+    Runtime,
+    Debugger,
+}
+
 #[derive(Debug)]
 enum Run {
     Held { events: Vec<Utf8Bytes>, entered: bool },
@@ -67,13 +77,7 @@ enum Run {
     Debugged,
 }
 
-#[derive(Clone, Copy)]
-enum Direction {
-    Runtime,
-    Debugger,
-}
-
-fn command(method: &str, params: &Value) -> Message { text(&json!({ "id": RELAY, "method": method, "params": params })) }
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) async fn start(runtime: &mut WebSocketStream<TcpStream>, entry: &Entry<'_>) -> Result<(), UxpError> {
     let enable = command("Debugger.enable", &json!({}));
@@ -83,13 +87,6 @@ pub(super) async fn start(runtime: &mut WebSocketStream<TcpStream>, entry: &Entr
         Entry::Plugin => (release, enable, Some(command("Debugger.setInstrumentationBreakpoint", &json!({ "instrumentation": "beforeScriptWithSourceMapExecution" })))),
     };
     Ok(runtime.send_all(&mut stream::iter(iter::chain([first, second], instrumented)).map(Ok)).await?)
-}
-
-pub(super) async fn disable(runtime: &mut WebSocketStream<TcpStream>) -> Result<(), UxpError> {
-    runtime.send(text(&json!({ "id": DISABLE, "method": "Debugger.disable" }))).await?;
-    let disabling = texts(&mut *runtime).and_then(|raw| ready(decode::<Inspected>("DevTools protocol message", &raw))).try_filter(|reply| ready(reply.id == Some(DISABLE))).try_next().await?;
-    disabling.ok_or(UxpError::Closed)?.error.map_or(Ok(()), |error| Err(UxpError::Disable { message: error.message }))?;
-    Ok(runtime.close(None).await?)
 }
 
 pub(super) async fn relay(runtime: &mut WebSocketStream<TcpStream>, debugger: &mut WebSocketStream<TcpStream>, reload: &CancellationToken, reloads: bool) -> Result<(), UxpError> {
@@ -138,6 +135,7 @@ pub(super) async fn relay(runtime: &mut WebSocketStream<TcpStream>, debugger: &m
         };
         Ok::<_, UxpError>(next)
     };
+
     let initial = Run::Held { events: Vec::new(), entered: false };
     stream::try_unfold((initial, runtime, debugger), async |(state, host, client)| {
         let (direction, frame) = tokio::select! {
@@ -154,3 +152,12 @@ pub(super) async fn relay(runtime: &mut WebSocketStream<TcpStream>, debugger: &m
     .try_for_each(|()| ready(Ok(())))
     .await
 }
+
+pub(super) async fn disable(runtime: &mut WebSocketStream<TcpStream>) -> Result<(), UxpError> {
+    runtime.send(text(&json!({ "id": DISABLE, "method": "Debugger.disable" }))).await?;
+    let disabling = texts(&mut *runtime).and_then(|raw| ready(decode::<Inspected>("DevTools protocol message", &raw))).try_filter(|reply| ready(reply.id == Some(DISABLE))).try_next().await?;
+    disabling.ok_or(UxpError::Closed)?.error.map_or(Ok(()), |error| Err(UxpError::Disable { message: error.message }))?;
+    Ok(runtime.close(None).await?)
+}
+
+fn command(method: &str, params: &Value) -> Message { text(&json!({ "id": RELAY, "method": method, "params": params })) }

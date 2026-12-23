@@ -15,11 +15,13 @@ use uom::si::f64::Angle;
 use super::{TOLERANCE, square_projection, unit_cube};
 use crate::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn projection_view(eye: Isometry3<f64>, projection: Projection) -> Result<View, Failure> {
     View::new(eye, projection, [], Deflection::try_new(Angle::new::<radian>(0.5))?, TOLERANCE, None).map_err(Failure::from)
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn orthographic_projection_preserves_view_plane_coordinates_and_bounds() -> Result<(), Failure> {

@@ -25,6 +25,14 @@ use self::visibility::{Lines, Piece};
 use crate::regions::Region;
 use crate::{Deflection, LineworkError, Path, Visibility, cleanup};
 
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod edges;
+mod faces;
+mod projection;
+mod shadows;
+mod visibility;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, enum_map::Enum)]
@@ -34,8 +42,6 @@ pub enum EdgeKind {
     Silhouette,
     Cut,
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, enum_map::Enum)]
 pub struct Class {
@@ -60,6 +66,7 @@ pub enum Body {
 struct Prepared {
     body: usize,
     mesh: Arc<TriMesh>,
+
     sources: Option<Vec<Option<Source>>>,
     normals: Vec<Option<Vector3<f64>>>,
 }
@@ -107,20 +114,12 @@ pub struct View {
     frame: Frame,
     scene: Arc<Scene>,
     lines: Arc<Lines>,
+
     crease: Deflection,
     tolerance: StrictlyPositiveFinite,
 }
 
 impl View {
-    #[must_use]
-    pub fn project(&self, point: &Point3<f64>) -> Option<Point> { self.frame.project(point) }
-
-    #[must_use]
-    pub fn window(&self) -> Rect {
-        let [corner, _, opposite, _] = self.frame.corners();
-        Rect::from_points(corner, opposite)
-    }
-
     pub fn new(
         eye: Isometry3<f64>,
         projection: Projection,
@@ -130,6 +129,7 @@ impl View {
         token: Option<&CancelToken>,
     ) -> Result<Self, NEVec<ViewError>> {
         let frame = Frame::new(eye, projection)?;
+
         let prepare = |index: usize, body: Body| -> Result<Option<Prepared>, ViewError> {
             match body {
                 Body::Solid(solid) => trim(&solid, &frame.plane, token).map_err(ViewError::mesh(index))?.map(|trimmed| Prepared::solid(index, trimmed)).transpose(),
@@ -144,6 +144,7 @@ impl View {
         let read = inputs.into_par_iter().enumerate().take_any_while(|_| !cancel::is_cancelled(token)).filter_map(|(index, body)| prepare(index, body).transpose()).collect::<Validated<Vec<_>, _>>();
         (!cancel::is_cancelled(token)).ok_or(ViewError::Cancelled)?;
         let bodies = read.ok()?;
+
         let renumbered = |error: ProximityError| {
             ViewError::from(match error {
                 ProximityError::NonFinite { indices } => ProximityError::NonFinite { indices: indices.into_nonempty_iter().map(|index| bodies[index].body).collect() },
@@ -158,9 +159,19 @@ impl View {
         let assembly = Assembly::new(BvhBuildStrategy::Ploc, bodies.iter().map(|prepared| (Isometry3::identity(), SharedShape(prepared.mesh.clone()))))
             .map_err(|errors| errors.into_nonempty_iter().map(renumbered).collect::<NEVec<_>>())?;
         let scene = Scene { bodies, assembly, seams: OnceLock::new() };
+
         let lines = outline(&frame, &scene, &HashSet::new(), crease, tolerance)?;
         (!cancel::is_cancelled(token)).ok_or(ViewError::Cancelled)?;
         Ok(Self { frame, scene: Arc::new(scene), lines: Arc::new(lines), crease, tolerance })
+    }
+
+    #[must_use]
+    pub fn project(&self, point: &Point3<f64>) -> Option<Point> { self.frame.project(point) }
+
+    #[must_use]
+    pub fn window(&self) -> Rect {
+        let [corner, _, opposite, _] = self.frame.corners();
+        Rect::from_points(corner, opposite)
     }
 
     pub fn edges(&self) -> Result<Vec<Edge>, NEVec<ViewError>> {
@@ -209,8 +220,6 @@ impl View {
     }
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
 #[derive(Debug, thiserror::Error)]
 pub enum ViewError {
     #[error("view from depth {near} to {far} is singular, not finite or out of order")]
@@ -221,6 +230,7 @@ pub enum ViewError {
     Topology { body: usize, source: TopologyError },
     #[error(transparent)]
     Proximity(#[from] ProximityError),
+
     #[error(transparent)]
     Triangulation(#[from] InsertionError),
     #[error("cannot trace edge run")]
@@ -229,6 +239,7 @@ pub enum ViewError {
     Region { body: usize, source: LineworkError },
     #[error("cannot clean up strokes")]
     Cleanup(#[source] LineworkError),
+
     #[error("view cancelled before hidden-line classification")]
     Cancelled,
 }
@@ -242,14 +253,6 @@ impl ViewError {
 impl From<ViewError> for NEVec<ViewError> {
     fn from(value: ViewError) -> Self { Self::new(value) }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-mod edges;
-mod faces;
-mod projection;
-mod shadows;
-mod visibility;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -14,17 +14,20 @@ use petgraph::{Directed, EdgeType};
 use strict_num::NormalizedF64;
 use uom::si::f64::Length;
 
+// --- [MODULES] -------------------------------------------------------------------------
+
+pub mod export;
+pub mod force;
+mod hierarchy;
+pub mod layered;
+mod routes;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, derive_more::Display)]
-pub enum Refusal {
-    #[display("outside the graph")]
-    Missing,
-    #[display("nesting under itself")]
-    Nesting,
-    #[display("constrained as a cluster")]
-    Constrained,
-}
+// --- [GEOMETRY]
+
+#[nutype::nutype(validate(predicate = |size| size.is_finite() && size.width >= 0.0 && size.height >= 0.0), derive(Debug, Clone, Copy, PartialEq, Into, AsRef))]
+pub struct Extent(Size);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display)]
 pub enum Shape {
@@ -36,16 +39,18 @@ pub enum Shape {
     Diamond,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Node {
+    pub extent: Extent,
+    pub parent: Option<NodeIndex> = None,
+    pub shape: Shape = Shape::Rectangle,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::IsVariant)]
 pub enum CurveStyle {
     Straight,
     Segments,
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[nutype::nutype(validate(predicate = |size| size.is_finite() && size.width >= 0.0 && size.height >= 0.0), derive(Debug, Clone, Copy, PartialEq, Into, AsRef))]
-pub struct Extent(Size);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Interpolation {
@@ -54,12 +59,7 @@ pub enum Interpolation {
     Cardinal(NormalizedF64),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Node {
-    pub extent: Extent,
-    pub parent: Option<NodeIndex> = None,
-    pub shape: Shape = Shape::Rectangle,
-}
+// --- [RESULTS]
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Placed<N> {
@@ -85,7 +85,17 @@ where Ty: EdgeType
     pub canvas: Rect,
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [ERRORS]
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, derive_more::Display)]
+pub enum Refusal {
+    #[display("outside the graph")]
+    Missing,
+    #[display("nesting under itself")]
+    Nesting,
+    #[display("constrained as a cluster")]
+    Constrained,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum DrawingError {
@@ -142,11 +152,3 @@ where
     );
     absent.into_inner().map_or_else(|| Ok(Drawing { graph, canvas: canvas.into_inner().unwrap_or_default() }), |element| Err(DrawingError::Absent { element }))
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-pub mod export;
-pub mod force;
-mod hierarchy;
-pub mod layered;
-mod routes;

@@ -37,34 +37,13 @@ use super::{CHUNK, ROWS, SEED, chunks};
 
 enum SensorKind {}
 
-impl TypedUuidKind for SensorKind {
-    fn tag() -> TypedUuidTag { const { TypedUuidTag::new("sensor") } }
-}
-
 impl SensorKind {
     const COLUMN: &str = "id";
 }
 
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Keys {
-    Clustered,
-    Scattered,
+impl TypedUuidKind for SensorKind {
+    fn tag() -> TypedUuidTag { const { TypedUuidTag::new("sensor") } }
 }
-
-impl Keys {
-    fn positions(self, rows: usize, count: usize) -> impl ExactSizeIterator<Item = usize> {
-        match self {
-            Self::Clustered => {
-                let start = (rows - count) / 2;
-                Either::Left(start..start + count)
-            }
-            Self::Scattered => Either::Right(index::sample(&mut ChaCha8Rng::seed_from_u64(SEED), rows, count).into_iter().sorted_unstable()),
-        }
-    }
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 #[serde_as]
 #[derive(Deserialize, Serialize)]
@@ -75,27 +54,46 @@ struct SensorRow<R> {
     reading: R,
 }
 
-impl<R> Record for SensorRow<R>
-where R: Record
-{
-    fn schema() -> SchemaRef { Arc::new(Schema::new(iter::once(Arc::new(TypedUuid::<SensorKind>::field(SensorKind::COLUMN))).chain(R::schema().fields().iter().cloned()).collect::<Vec<_>>())) }
-}
-
 impl<R> SensorRow<R>
 where R: Reading
 {
     fn generated(count: u32) -> impl ExactSizeIterator<Item = Self> { (0..count).map(u128::from).map(TypedUuid::from_u128).zip(R::readings(count)).map(|(id, reading)| Self { id, reading }) }
-
-    fn hash(&self, hash: &mut Xxh3) {
-        hash.update(self.id.as_bytes());
-        self.reading.hash(hash);
-    }
 
     fn digest<'row>(rows: impl IntoIterator<Item = &'row Self>) -> u64 {
         let mut hash = Xxh3::new();
         rows.into_iter().for_each(|row| row.hash(&mut hash));
         hash.digest()
     }
+
+    fn hash(&self, hash: &mut Xxh3) {
+        hash.update(self.id.as_bytes());
+        self.reading.hash(hash);
+    }
+}
+
+impl<R> Record for SensorRow<R>
+where R: Record
+{
+    fn schema() -> SchemaRef { Arc::new(Schema::new(iter::once(Arc::new(TypedUuid::<SensorKind>::field(SensorKind::COLUMN))).chain(R::schema().fields().iter().cloned()).collect::<Vec<_>>())) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn written<R>(chunks: impl IntoIterator<Item: Borrow<[SensorRow<R>]>>, settings: &WriterProperties, mut buffer: Vec<u8>) -> Result<(Vec<u8>, ParquetMetaData), RecordError>
+where R: Reading {
+    let metadata = block_on(write::<SensorRow<R>, _, _, RecordError>(&mut buffer, stream::iter(chunks.into_iter().map(Ok)), Some(settings)))?;
+    Ok((buffer, metadata))
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn settings() -> WriterProperties {
+    WriterProperties::builder()
+        .set_max_row_group_row_count(Some(CHUNK))
+        .set_data_page_row_count_limit(1_024)
+        .set_statistics_enabled(EnabledStatistics::Page)
+        .set_column_bloom_filter_enabled(ColumnPath::from(SensorKind::COLUMN), true)
+        .build()
 }
 
 #[derive(Clone)]
@@ -132,6 +130,25 @@ impl Stored {
     fn reader(&self) -> ParquetRecordBatchStreamBuilder<Memory> { ParquetRecordBatchStreamBuilder::new_with_metadata(self.source.clone(), self.metadata.clone()) }
 }
 
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Keys {
+    Clustered,
+    Scattered,
+}
+
+impl Keys {
+    fn positions(self, rows: usize, count: usize) -> impl ExactSizeIterator<Item = usize> {
+        match self {
+            Self::Clustered => {
+                let start = (rows - count) / 2;
+                Either::Left(start..start + count)
+            }
+            Self::Scattered => Either::Right(index::sample(&mut ChaCha8Rng::seed_from_u64(SEED), rows, count).into_iter().sorted_unstable()),
+        }
+    }
+}
+
 struct Probe {
     file: Stored,
     keys: Vec<TypedUuid<SensorKind>>,
@@ -158,21 +175,22 @@ impl Probe {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
-fn settings() -> WriterProperties {
-    WriterProperties::builder()
-        .set_max_row_group_row_count(Some(CHUNK))
-        .set_data_page_row_count_limit(1_024)
-        .set_statistics_enabled(EnabledStatistics::Page)
-        .set_column_bloom_filter_enabled(ColumnPath::from(SensorKind::COLUMN), true)
-        .build()
-}
-
-fn written<R>(chunks: impl IntoIterator<Item: Borrow<[SensorRow<R>]>>, settings: &WriterProperties, mut buffer: Vec<u8>) -> Result<(Vec<u8>, ParquetMetaData), RecordError>
-where R: Reading {
-    let metadata = block_on(write::<SensorRow<R>, _, _, RecordError>(&mut buffer, stream::iter(chunks.into_iter().map(Ok)), Some(settings)))?;
-    Ok((buffer, metadata))
+pub(super) fn cases() -> impl Iterator<Item = Case> {
+    writes::<Metered>().chain(writes::<Profiled>()).chain(scans::<Metered>()).chain(scans::<Profiled>()).chain(Case::per_call(
+        iproduct!(Keys::VARIANTS, [1_000_u32, 100_000]),
+        |(&keys, count)| Id::new("parquet-lookup", keys.into(), Size::new(u64::from(count), "keys")),
+        |(&distribution, count)| Probe::new(distribution, count),
+        |probe| probe.file.reader(),
+        |probe, reader| block_on(async { lookup::<SensorRow<Metered>, _, _, _>(reader, Scan::default(), SensorKind::COLUMN, &probe.keys).await?.try_collect::<Vec<_>>().await }),
+        |probe, batches| {
+            let batches = batches.as_ref().or_refuse("parquet lookup")?;
+            Refused::equal(batches.iter().map(Vec::len).sum::<usize>(), probe.keys.len(), "matched row count")?;
+            let actual = SensorRow::digest(batches.iter().flatten());
+            Refused::equal(actual, probe.expected, "lookup returns exactly the matching rows").map(|()| actual)
+        },
+    ))
 }
 
 fn writes<R>() -> impl Iterator<Item = Case>
@@ -213,20 +231,4 @@ where R: Reading {
         |_, reader| reader.and_then(|stream| block_on(stream.try_collect::<Vec<_>>())),
         |(_, count), readings| R::verified(*count, readings.as_ref().or_refuse("parquet scan")?.iter().flatten(), "scanned readings equal the generator's"),
     )
-}
-
-pub(super) fn cases() -> impl Iterator<Item = Case> {
-    writes::<Metered>().chain(writes::<Profiled>()).chain(scans::<Metered>()).chain(scans::<Profiled>()).chain(Case::per_call(
-        iproduct!(Keys::VARIANTS, [1_000_u32, 100_000]),
-        |(&keys, count)| Id::new("parquet-lookup", keys.into(), Size::new(u64::from(count), "keys")),
-        |(&distribution, count)| Probe::new(distribution, count),
-        |probe| probe.file.reader(),
-        |probe, reader| block_on(async { lookup::<SensorRow<Metered>, _, _, _>(reader, Scan::default(), SensorKind::COLUMN, &probe.keys).await?.try_collect::<Vec<_>>().await }),
-        |probe, batches| {
-            let batches = batches.as_ref().or_refuse("parquet lookup")?;
-            Refused::equal(batches.iter().map(Vec::len).sum::<usize>(), probe.keys.len(), "matched row count")?;
-            let actual = SensorRow::digest(batches.iter().flatten());
-            Refused::equal(actual, probe.expected, "lookup returns exactly the matching rows").map(|()| actual)
-        },
-    ))
 }

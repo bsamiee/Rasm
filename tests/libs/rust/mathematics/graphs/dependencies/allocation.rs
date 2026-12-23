@@ -7,7 +7,19 @@ use rasm_graphs::dependencies::invalidation::{Outcome, Propagation, Ready, propa
 use rasm_graphs::dependencies::{DependencyError, evaluation};
 use rasm_testing::{CountingAlloc, Reallocation};
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn release<'id>(mut propagation: Propagation<'_, 'id, (), ()>, mut ready: Vec<Ready<'id>>) -> usize {
+    iter::from_fn(|| {
+        let next = ready.pop()?;
+        let node = next.node;
+        ready.extend(propagation.finish(next, Outcome::Changed));
+        Some(node)
+    })
+    .count()
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
 enum Spread {
@@ -33,22 +45,7 @@ impl Spread {
     }
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-#[global_allocator]
-static ALLOCATOR: CountingAlloc = CountingAlloc::new(System, Reallocation::Moving);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn release<'id>(mut propagation: Propagation<'_, 'id, (), ()>, mut ready: Vec<Ready<'id>>) -> usize {
-    iter::from_fn(|| {
-        let next = ready.pop()?;
-        let node = next.node;
-        ready.extend(propagation.finish(next, Outcome::Changed));
-        Some(node)
-    })
-    .count()
-}
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn invalidation_allocates_linearly_in_the_nodes_it_releases() -> Result<(), DependencyError> {
@@ -61,3 +58,8 @@ fn invalidation_allocates_linearly_in_the_nodes_it_releases() -> Result<(), Depe
         Ok(())
     })
 }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+#[global_allocator]
+static ALLOCATOR: CountingAlloc = CountingAlloc::new(System, Reallocation::Moving);

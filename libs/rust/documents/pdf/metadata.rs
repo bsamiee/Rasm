@@ -46,6 +46,7 @@ where
         .map(|(index, fields)| sheets.get(index).copied().map(|sheet| (sheet, fields)).ok_or((Subject::Page(index), PdfError::Page { index, count: sheets.len() })))
         .collect::<Validated<Vec<_>, _>>()
         .ok()?;
+
     let mut changed = BTreeMap::<ObjectId, Dictionary>::new();
     placed.into_iter().try_for_each(|(page, fields)| {
         let reference = Object::Reference(page);
@@ -81,6 +82,7 @@ pub(crate) fn edited_fields(
                 piece.into()
             }),
         );
+
         let mut updated = sheet.clone();
         place(&mut updated, PIECE_INFO, (!pieces.is_empty()).then(|| pieces.into()));
         updated.set(LAST_MODIFIED, stamp);

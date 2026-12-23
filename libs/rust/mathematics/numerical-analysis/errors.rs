@@ -34,6 +34,7 @@ pub enum Input {
     #[display("integrand output")]
     Integrand,
     Equations,
+
     #[display("sites along dimension {dimension}")]
     AxisSites {
         dimension: usize,
@@ -44,12 +45,8 @@ pub enum Input {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
-pub enum Breakdown {
-    #[display("interpolant is not finite")]
-    Interpolant,
-    #[display("kernel covariance is not positive definite")]
-    Kernel,
+impl Input {
+    pub(crate) fn expects(self, expected: usize, found: usize) -> Result<(), AnalysisError> { (expected == found).ok_or(AnalysisError::Shape { input: self, expected, found }) }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
@@ -60,11 +57,13 @@ pub enum Placement {
     Unordered,
 }
 
-impl Input {
-    pub(crate) fn expects(self, expected: usize, found: usize) -> Result<(), AnalysisError> { (expected == found).ok_or(AnalysisError::Shape { input: self, expected, found }) }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
+pub enum Breakdown {
+    #[display("interpolant is not finite")]
+    Interpolant,
+    #[display("kernel covariance is not positive definite")]
+    Kernel,
 }
-
-// --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, derive_more::Display, derive_more::Error)]
 pub enum RootSource {
@@ -83,12 +82,14 @@ pub enum AnalysisError {
     Value { index: Vec<usize> },
     #[error("weight {point}{} is {weight}, not a positive finite number", fmt::from_fn(|formatter| .dimension.map_or(Ok(()), |dimension| write!(formatter, " along dimension {dimension}"))))]
     Weight { dimension: Option<usize>, point: usize, weight: f64 },
+
     #[error("{found} points where {needed} are needed")]
     Underdetermined { found: usize, needed: usize },
     #[error("{at} falls outside the span of dimension {dimension}")]
     Outside { dimension: usize, at: f64 },
     #[error("sites along dimension {dimension} span {span}, reaching their period {period}")]
     Period { dimension: usize, span: f64, period: f64 },
+
     #[error("{breakdown} at point {point}")]
     Point { breakdown: Breakdown, point: usize },
     #[error("numerical solver did not converge")]
@@ -109,10 +110,12 @@ pub enum AnalysisError {
     System { point: DVector<f64>, residual: f64 },
     #[error("integral {estimate} holds error estimate {error} past tolerance")]
     Integral { estimate: f64, error: f64 },
+
     #[error("breakline from site {from} to site {to} joins no two distinct sites or crosses another")]
     Breakline { from: usize, to: usize },
     #[error("drift term {term} is collinear with earlier terms at the sites")]
     Drift { term: usize },
+
     #[error(transparent)]
     Quadrature(#[from] QuadratureError),
     #[error(transparent)]

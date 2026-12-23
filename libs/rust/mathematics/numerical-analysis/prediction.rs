@@ -16,8 +16,6 @@ pub enum Band {
     Prediction,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Prediction<T> {
     pub mut(crate) mean: DVector<T>,

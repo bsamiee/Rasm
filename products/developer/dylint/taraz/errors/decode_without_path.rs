@@ -19,11 +19,18 @@ use crate::origins::expanded_externally;
 use crate::report::emit;
 use crate::types::{is_text, pointee, result_parts};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const HELP: &str = "decode through `serde_path_to_error::deserialize` over the format's deserializer";
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn untyped<'tcx>(cx: &LateContext<'tcx>, documents: &FxHashSet<DefId>, target: Ty<'tcx>) -> bool {
+    let held = pointee(cx, target);
+    held.is_primitive() || is_text(cx, held) || held.ty_adt_def().is_some_and(|document| documents.contains(&document.did()))
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, _| Pass {
     deserialize: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["serde::de::Deserialize::deserialize", "serde_core::de::Deserialize::deserialize"]),
@@ -71,9 +78,11 @@ lint!(|tcx, _| Pass {
             "plist::Dictionary",
         ],
     ),
+
     tracked: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["serde_path_to_error::Deserializer"]),
     tracked_read: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["serde_path_to_error::deserialize"]),
     track: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["serde_path_to_error::Deserializer::new"]),
+
     json: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["serde_json::Deserializer::from_str", "serde_json::Deserializer::from_slice"]),
     str_deserializers: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["serde::de::value::StrDeserializer", "serde_core::de::value::StrDeserializer"]),
     unit_deserializers: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["serde::de::value::UnitDeserializer", "serde_core::de::value::UnitDeserializer"]),
@@ -88,15 +97,6 @@ lint!(|tcx, _| Pass {
     DECODE_WITHOUT_PATH: "untracked decodes into types other than primitives, text, dynamic documents, or derived unit enums decoded by `StrDeserializer`",
     TRAILING_JSON: "one-shot JSON reads that drop a deserializer built from a string or byte slice without consuming its input",
 );
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn untyped<'tcx>(cx: &LateContext<'tcx>, documents: &FxHashSet<DefId>, target: Ty<'tcx>) -> bool {
-    let held = pointee(cx, target);
-    held.is_primitive() || is_text(cx, held) || held.ty_adt_def().is_some_and(|document| documents.contains(&document.did()))
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
@@ -115,6 +115,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 diag.help(HELP);
             });
         });
+
         let deserialized = match expr.kind {
             ExprKind::Call(head, [deserializer])
                 if let Some(operation) = fn_def_id(cx, expr)
@@ -150,6 +151,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 diag.help("keep the deserializer and call `Deserializer::end()` after successful decoding, or use a stream deserializer to read successive values");
             });
         });
+
         let delegated = |owner: DefId, keys: &[Symbol]| {
             helper_arguments(tcx, owner, sym::serde)
                 .flat_map(|(_, tokens)| tokens.iter())

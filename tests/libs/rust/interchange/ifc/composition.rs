@@ -12,7 +12,7 @@ use serde_json::json;
 
 use crate::{Failure, composed, layer, links, name, node, path, schemas};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn federate_opinions_conflicts_and_tombstones_follow_layer_strength() -> Result<(), Failure> {
@@ -44,6 +44,17 @@ fn federate_opinions_conflicts_and_tombstones_follow_layer_strength() -> Result<
 }
 
 #[test]
+fn acyclic_intra_head_reference_composes_without_false_cycle() -> Result<(), Failure> {
+    let target = path("A/x")?;
+    let root = Node { children: links([("y", "Y"), ("x", "X")])?, ..Node::new(path("A")?) };
+    let source = node(path("A/y")?, [("tag", json!("from-y"))]);
+    let inheritor = Node { inherits: links([("base", "A/y")])?, ..Node::new(target.clone()) };
+    let model = composed(layer("intra", schemas([("tag", DataType::String)]), vec![root, source, inheritor]))?;
+    assert_eq!(model.get(&target)?.attributes.get("tag").map(Arc::as_ref), Some(&Value::String("from-y".into())));
+    Ok(())
+}
+
+#[test]
 fn genuine_cross_head_and_self_cycles_return_cycle_error() -> Result<(), Failure> {
     let left = Node { inherits: links([("b", "B")])?, ..Node::new(path("A")?) };
     let right = Node { inherits: links([("a", "A")])?, ..Node::new(path("B")?) };
@@ -54,17 +65,6 @@ fn genuine_cross_head_and_self_cycles_return_cycle_error() -> Result<(), Failure
     let self_loop = Node { children: links([("self", "S")])?, ..Node::new(path("S")?) };
     let got_self = compose(nev![layer("self", IndexMap::new(), vec![self_loop])]);
     assert_matches!(got_self, Err(errors) if matches!(errors.first(), IfcError::Cycle { .. }));
-    Ok(())
-}
-
-#[test]
-fn acyclic_intra_head_reference_composes_without_false_cycle() -> Result<(), Failure> {
-    let target = path("A/x")?;
-    let root = Node { children: links([("y", "Y"), ("x", "X")])?, ..Node::new(path("A")?) };
-    let source = node(path("A/y")?, [("tag", json!("from-y"))]);
-    let inheritor = Node { inherits: links([("base", "A/y")])?, ..Node::new(target.clone()) };
-    let model = composed(layer("intra", schemas([("tag", DataType::String)]), vec![root, source, inheritor]))?;
-    assert_eq!(model.get(&target)?.attributes.get("tag").map(Arc::as_ref), Some(&Value::String("from-y".into())));
     Ok(())
 }
 

@@ -13,6 +13,14 @@ use uom::si::thermodynamic_temperature::{degree_celsius, kelvin};
 
 use crate::{Place, SiteError};
 
+// --- [MODULES] -------------------------------------------------------------------------
+
+pub mod dome;
+pub mod envelope;
+pub mod events;
+#[cfg(feature = "solar-exposure")]
+pub mod exposure;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, derive_more::Display)]
@@ -43,7 +51,9 @@ pub enum Input {
     Step(SignedDuration),
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
+impl From<NEVec<Input>> for SiteError {
+    fn from(value: NEVec<Input>) -> Self { Self::SolarInputs { inputs: value } }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Refraction {
@@ -99,10 +109,6 @@ impl Sun {
     }
 }
 
-impl From<NEVec<Input>> for SiteError {
-    fn from(value: NEVec<Input>) -> Self { Self::SolarInputs { inputs: value } }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[must_use]
@@ -142,11 +148,3 @@ fn refused<I>(inputs: I) -> Result<(), SiteError>
 where I: IntoIterator<Item = Input> {
     inputs.try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>).map_or(Ok(()), |inputs| Err(inputs.into()))
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-pub mod dome;
-pub mod envelope;
-pub mod events;
-#[cfg(feature = "solar-exposure")]
-pub mod exposure;

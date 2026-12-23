@@ -32,8 +32,6 @@ pub enum SkyMeasure {
     VerticalComponent,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sensor {
     pub point: Point3<f64>,
@@ -46,8 +44,6 @@ pub struct Occlusion<'scene, S = RandomState> {
     pub translucent: &'scene HashMap<usize, NormalizedF64, S>,
     pub offset: PositiveFinite,
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 impl<S> Occlusion<'_, S>
 where S: BuildHasher + Sync
@@ -64,17 +60,6 @@ where S: BuildHasher + Sync
         Ok(matrix)
     }
 
-    pub fn sun_hours<I>(&self, sensors: &[Sensor], suns: I) -> Result<Array1<Time>, SiteError>
-    where I: IntoIterator<Item: Borrow<(UnitVector3<f64>, Time)>> {
-        let checked = suns.into_iter().enumerate().map(|(index, sun)| match *sun.borrow() {
-            (direction, _) if !finite(direction.as_slice()) => Err(SiteError::from(nev![Input::Direction(index)])),
-            (_, duration) if !(duration.is_finite() && duration.get::<second>() >= 0.0) => Err(SiteError::from(nev![Input::Duration(index)])),
-            (direction, duration) => Ok((direction, duration.get::<second>())),
-        });
-        let (received, _) = self.accumulated(sensors, checked, |cosine| f64::from(cosine > 0.0))?;
-        Ok(received.mapv(Time::new::<second>))
-    }
-
     pub fn sky_view(&self, sensors: &[Sensor], subdivision: NonZero<u8>, measure: SkyMeasure) -> Result<Array1<Ratio>, SiteError> {
         let luminance: fn(f64) -> f64 = match measure {
             SkyMeasure::ViewFactor | SkyMeasure::Exposure => |_| 1.0,
@@ -87,6 +72,17 @@ where S: BuildHasher + Sync
         let sky = patches(subdivision, UnitQuaternion::identity()).map(|patch| Ok((patch.direction, luminance(patch.direction.z) * patch.solid_angle.get::<steradian>())));
         let (received, horizontal) = self.accumulated(sensors, sky, response)?;
         Ok(received.mapv(|received| Ratio::new::<ratio>(received / horizontal)))
+    }
+
+    pub fn sun_hours<I>(&self, sensors: &[Sensor], suns: I) -> Result<Array1<Time>, SiteError>
+    where I: IntoIterator<Item: Borrow<(UnitVector3<f64>, Time)>> {
+        let checked = suns.into_iter().enumerate().map(|(index, sun)| match *sun.borrow() {
+            (direction, _) if !finite(direction.as_slice()) => Err(SiteError::from(nev![Input::Direction(index)])),
+            (_, duration) if !(duration.is_finite() && duration.get::<second>() >= 0.0) => Err(SiteError::from(nev![Input::Duration(index)])),
+            (direction, duration) => Ok((direction, duration.get::<second>())),
+        });
+        let (received, _) = self.accumulated(sensors, checked, |cosine| f64::from(cosine > 0.0))?;
+        Ok(received.mapv(Time::new::<second>))
     }
 
     fn accumulated(

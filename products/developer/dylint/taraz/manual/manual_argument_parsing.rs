@@ -43,6 +43,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 Some(receiver),
             _ => None,
         };
+
         if let Some(source) = source
             && !expanded_externally(cx, expr.span)
             && let origin = peel_hir_expr_while(source, |part| match part.kind {

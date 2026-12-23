@@ -15,7 +15,82 @@ use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use super::{graph, positive_graph};
 use crate::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [CATCHMENT]
+
+#[test]
+fn catchment_incoming_reverses_the_search_but_retains_original_edges() -> Result<(), Failure> {
+    let network = positive_graph::<Directed>(3, [(0, 1, 2.0), (1, 2, 3.0)])?;
+    let reached = Paths::new(&network)
+        .catchment(NodeIndex::new(2), |edge| *edge.weight(), |_, cost| cost, Catchment { direction: petgraph::Direction::Incoming, .. })?
+        .get(NodeIndex::new(0))
+        .ok_or(Location::caller())?;
+    approx::assert_relative_eq!(reached.distance, 5.0);
+    assert_eq!(reached.predecessors.iter().map(|edge| (edge.source(), edge.target(), edge.id())).collect::<Vec<_>>(), vec![(NodeIndex::new(0), NodeIndex::new(1), EdgeIndex::new(0))]);
+    Ok(())
+}
+
+#[property_test]
+fn radius_and_path_multiplicity_match_enumerated_bounded_simple_walks(
+    #[strategy = proptest::collection::vec((0_usize..5, 0_usize..5, (1_u16..6, 0_u16..6)), 0..13)] edges: Vec<(usize, usize, (u16, u16))>,
+    #[strategy = 0_u16..13] radius: u16,
+) {
+    let network = graph::<_, Directed>(5, edges);
+    let origin = NodeIndex::new(0);
+    let mut search = Paths::new(&network);
+    let reached =
+        search.catchment(origin, |edge| PositiveFinite::from(edge.weight().0), |edge, _| PositiveFinite::from(edge.weight().1), Catchment { radius: Some(PositiveFinite::from(radius)), .. })?;
+    let mut pending = vec![(origin, 0_u32, 0_u32, 1_usize, None)];
+    let mut wanted = iter::from_fn(|| {
+        let (node, cost, extent, visited, last) = pending.pop()?;
+        pending.extend(network.edges(node).filter_map(|edge| {
+            let target = edge.target();
+            let bit = 1 << target.index();
+            let (step, span) = *edge.weight();
+            let extent = extent + u32::from(span);
+            (visited & bit == 0 && extent <= u32::from(radius)).then_some((target, cost + u32::from(step), extent, visited | bit, Some(edge.id())))
+        }));
+        Some((node, cost, extent, last))
+    })
+    .into_grouping_map_by(|&(node, ..)| node)
+    .aggregate::<_, (u32, u32, u32, BTreeSet<EdgeIndex>)>(|prior, _, (_, cost, extent, last)| {
+        Some(match prior {
+            Some(held @ (best, ..)) if best < cost => held,
+            Some((best, shortest, count, mut predecessors)) if best == cost => {
+                predecessors.extend(last);
+                (best, shortest.min(extent), count + 1, predecessors)
+            }
+            _ => (cost, extent, 1_u32, BTreeSet::from_iter(last)),
+        })
+    });
+    reached.into_iter().try_for_each(|(node, found)| {
+        let (cost, extent, count, predecessors) = wanted.remove(&node).ok_or_else(|| TestCaseError::fail(format!("unexpected reachable node {node:?}")))?;
+        prop_assert_eq!([found.distance, found.extent, found.paths].map(f64::to_bits), [cost, extent, count].map(|value| f64::from(value).to_bits()));
+        prop_assert_eq!(found.predecessors.iter().map(EdgeRef::id).collect::<BTreeSet<_>>(), predecessors);
+        Ok(())
+    })?;
+    prop_assert!(wanted.is_empty(), "bounded walks missing for {:?}", wanted.keys().collect::<Vec<_>>());
+}
+
+#[test]
+fn radius_pruning_uses_discovered_nodes_extent_even_when_distance_overflows() -> Result<(), Failure> {
+    let largest_cost = as_const!(PositiveFinite, f64::MAX);
+    let unit = PositiveFinite::from(1_u16);
+    let network = graph::<_, Directed>(4, [(0, 1, (largest_cost, unit)), (1, 2, (largest_cost, unit)), (2, 3, (unit, unit))]);
+    let mut search = Paths::new(&network);
+    let reached = search.catchment(NodeIndex::new(0), |edge| edge.weight().0, |edge, _| edge.weight().1, Catchment {
+        radius: Some(PositiveFinite::from(2_u16)),
+        tolerance: Some(as_const!(StrictlyPositiveFinite, 0.1)),
+        ..
+    })?;
+    let overflowed = reached.get(NodeIndex::new(2)).ok_or(Location::caller())?;
+    assert_eq!(reached.into_iter().map(|(node, _)| node.index()).collect::<BTreeSet<_>>(), BTreeSet::from([0, 1, 2]));
+    assert_eq!(overflowed.distance.to_bits(), f64::INFINITY.to_bits());
+    approx::assert_relative_eq!(overflowed.extent, 2.0);
+    approx::assert_relative_eq!(overflowed.paths, 1.0);
+    Ok(())
+}
 
 #[test]
 fn radius_rejects_cheaper_queued_path_without_losing_feasible_successors() -> Result<(), Failure> {
@@ -67,17 +142,7 @@ fn tolerated_prefixes_keep_their_extent_through_the_next_leg(#[case] radius: Opt
     Ok(())
 }
 
-#[test]
-fn catchment_incoming_reverses_the_search_but_retains_original_edges() -> Result<(), Failure> {
-    let network = positive_graph::<Directed>(3, [(0, 1, 2.0), (1, 2, 3.0)])?;
-    let reached = Paths::new(&network)
-        .catchment(NodeIndex::new(2), |edge| *edge.weight(), |_, cost| cost, Catchment { direction: petgraph::Direction::Incoming, .. })?
-        .get(NodeIndex::new(0))
-        .ok_or(Location::caller())?;
-    approx::assert_relative_eq!(reached.distance, 5.0);
-    assert_eq!(reached.predecessors.iter().map(|edge| (edge.source(), edge.target(), edge.id())).collect::<Vec<_>>(), vec![(NodeIndex::new(0), NodeIndex::new(1), EdgeIndex::new(0))]);
-    Ok(())
-}
+// --- [ROUTING]
 
 #[test]
 fn route_chooses_the_cheapest_parallel_leg_and_returns_no_reverse_route() -> Result<(), Failure> {
@@ -109,65 +174,4 @@ fn segment_turns_measure_angle_in_right_angle_units(#[case] degrees: f64, #[case
     assert_eq!((segments[edge.source()], segments[edge.target()]), (EdgeIndex::new(0), EdgeIndex::new(1)));
     approx::assert_abs_diff_eq!(edge.weight().get(), expected, epsilon = 1.0e-12);
     Ok(())
-}
-
-#[test]
-fn radius_pruning_uses_discovered_nodes_extent_even_when_distance_overflows() -> Result<(), Failure> {
-    let largest_cost = as_const!(PositiveFinite, f64::MAX);
-    let unit = PositiveFinite::from(1_u16);
-    let network = graph::<_, Directed>(4, [(0, 1, (largest_cost, unit)), (1, 2, (largest_cost, unit)), (2, 3, (unit, unit))]);
-    let mut search = Paths::new(&network);
-    let reached = search.catchment(NodeIndex::new(0), |edge| edge.weight().0, |edge, _| edge.weight().1, Catchment {
-        radius: Some(PositiveFinite::from(2_u16)),
-        tolerance: Some(as_const!(StrictlyPositiveFinite, 0.1)),
-        ..
-    })?;
-    let overflowed = reached.get(NodeIndex::new(2)).ok_or(Location::caller())?;
-    assert_eq!(reached.into_iter().map(|(node, _)| node.index()).collect::<BTreeSet<_>>(), BTreeSet::from([0, 1, 2]));
-    assert_eq!(overflowed.distance.to_bits(), f64::INFINITY.to_bits());
-    approx::assert_relative_eq!(overflowed.extent, 2.0);
-    approx::assert_relative_eq!(overflowed.paths, 1.0);
-    Ok(())
-}
-
-#[property_test]
-fn radius_and_path_multiplicity_match_enumerated_bounded_simple_walks(
-    #[strategy = proptest::collection::vec((0_usize..5, 0_usize..5, (1_u16..6, 0_u16..6)), 0..13)] edges: Vec<(usize, usize, (u16, u16))>,
-    #[strategy = 0_u16..13] radius: u16,
-) {
-    let network = graph::<_, Directed>(5, edges);
-    let origin = NodeIndex::new(0);
-    let mut search = Paths::new(&network);
-    let reached =
-        search.catchment(origin, |edge| PositiveFinite::from(edge.weight().0), |edge, _| PositiveFinite::from(edge.weight().1), Catchment { radius: Some(PositiveFinite::from(radius)), .. })?;
-    let mut pending = vec![(origin, 0_u32, 0_u32, 1_usize, None)];
-    let mut wanted = iter::from_fn(|| {
-        let (node, cost, extent, visited, last) = pending.pop()?;
-        pending.extend(network.edges(node).filter_map(|edge| {
-            let target = edge.target();
-            let bit = 1 << target.index();
-            let (step, span) = *edge.weight();
-            let extent = extent + u32::from(span);
-            (visited & bit == 0 && extent <= u32::from(radius)).then_some((target, cost + u32::from(step), extent, visited | bit, Some(edge.id())))
-        }));
-        Some((node, cost, extent, last))
-    })
-    .into_grouping_map_by(|&(node, ..)| node)
-    .aggregate::<_, (u32, u32, u32, BTreeSet<EdgeIndex>)>(|prior, _, (_, cost, extent, last)| {
-        Some(match prior {
-            Some(held @ (best, ..)) if best < cost => held,
-            Some((best, shortest, count, mut predecessors)) if best == cost => {
-                predecessors.extend(last);
-                (best, shortest.min(extent), count + 1, predecessors)
-            }
-            _ => (cost, extent, 1_u32, BTreeSet::from_iter(last)),
-        })
-    });
-    reached.into_iter().try_for_each(|(node, found)| {
-        let (cost, extent, count, predecessors) = wanted.remove(&node).ok_or_else(|| TestCaseError::fail(format!("unexpected reachable node {node:?}")))?;
-        prop_assert_eq!([found.distance, found.extent, found.paths].map(f64::to_bits), [cost, extent, count].map(|value| f64::from(value).to_bits()));
-        prop_assert_eq!(found.predecessors.iter().map(EdgeRef::id).collect::<BTreeSet<_>>(), predecessors);
-        Ok(())
-    })?;
-    prop_assert!(wanted.is_empty(), "bounded walks missing for {:?}", wanted.keys().collect::<Vec<_>>());
 }

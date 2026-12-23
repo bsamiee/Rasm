@@ -21,16 +21,18 @@ use crate::TypstError;
 use crate::compilation::{compile, transfer};
 use crate::files::Files;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(derive_more::Debug)]
 pub struct Project<F = Box<FileStore<Files>>> {
     library: LazyHash<Library>,
     #[debug(skip)]
     pub fonts: Arc<FontStore>,
+
     #[debug(skip)]
     pub files: F,
     pub main: FileId,
+
     pub now: ZonedDateTime,
 }
 
@@ -50,11 +52,6 @@ where L: FileLoader
 }
 
 impl<F> Project<F> {
-    pub fn set_inputs<I>(&mut self, inputs: &I) -> Result<(), TypstError>
-    where I: Serialize + ?Sized {
-        transfer(inputs, &mut Vec::new(), None).map(|inputs| set_inputs(&mut self.library, inputs))
-    }
-
     pub fn revise_files<L>(&mut self, edit: impl FnOnce(&mut L))
     where
         F: DerefMut<Target = FileStore<L>>,
@@ -63,6 +60,11 @@ impl<F> Project<F> {
         edit(self.files.loader_mut());
         self.files.reset();
     }
+
+    pub fn set_inputs<I>(&mut self, inputs: &I) -> Result<(), TypstError>
+    where I: Serialize + ?Sized {
+        transfer(inputs, &mut Vec::new(), None).map(|inputs| set_inputs(&mut self.library, inputs))
+    }
 }
 
 impl<F, L> Project<F>
@@ -70,6 +72,15 @@ where
     F: Deref<Target = FileStore<L>> + Send + Sync,
     L: FileLoader + Sync,
 {
+    #[must_use]
+    pub fn with_inputs(&self, inputs: Dict) -> Project<&FileStore<L>> {
+        let mut project = self.borrowed();
+        set_inputs(&mut project.library, inputs);
+        project
+    }
+
+    fn borrowed(&self) -> Project<&FileStore<L>> { Project { library: self.library.clone(), fonts: self.fonts.clone(), files: &self.files, main: self.main, now: self.now.clone() } }
+
     pub fn compile_records<T, I>(&self, records: I) -> Vec<Result<Warned<T>, TypstError>>
     where
         T: Output + Send,
@@ -86,15 +97,6 @@ where
             )
             .collect()
     }
-
-    #[must_use]
-    pub fn with_inputs(&self, inputs: Dict) -> Project<&FileStore<L>> {
-        let mut project = self.borrowed();
-        set_inputs(&mut project.library, inputs);
-        project
-    }
-
-    fn borrowed(&self) -> Project<&FileStore<L>> { Project { library: self.library.clone(), fonts: self.fonts.clone(), files: &self.files, main: self.main, now: self.now.clone() } }
 }
 
 impl<F, L> World for Project<F>

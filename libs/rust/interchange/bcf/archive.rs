@@ -16,7 +16,24 @@ use zip::{CompressionMethod, ZIP64_BYTES_THR, ZipArchive, ZipWriter};
 
 use crate::{BcfError, Collision};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 pub(crate) const CENTRAL_DIRECTORY: &str = "central directory";
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [CONTRACTS]
+
+pub(crate) trait ReadEntry {
+    fn read(&self, entry: &Utf8UnixPath) -> Result<Box<[u8]>, ZipError>;
+    fn xml_bytes(&self, entry: &Utf8UnixPath) -> Result<RefMut<'_, [u8]>, ZipError>;
+}
+
+pub(crate) trait WriteEntry {
+    fn store(&mut self, path: &Utf8UnixPath, contents: EntryContents<'_>) -> Result<(), BcfError>;
+}
+
+// --- [READING]
 
 pub(crate) struct ArchiveReader<R> {
     zip: RefCell<ZipArchive<R>>,
@@ -63,11 +80,6 @@ impl<R: Read + Seek> ArchiveReader<R> {
     }
 }
 
-pub(crate) trait ReadEntry {
-    fn read(&self, entry: &Utf8UnixPath) -> Result<Box<[u8]>, ZipError>;
-    fn xml_bytes(&self, entry: &Utf8UnixPath) -> Result<RefMut<'_, [u8]>, ZipError>;
-}
-
 impl<R: Read + Seek> ReadEntry for ArchiveReader<R> {
     fn read(&self, entry: &Utf8UnixPath) -> Result<Box<[u8]>, ZipError> {
         let mut content = Vec::new();
@@ -83,6 +95,14 @@ impl<R: Read + Seek> ReadEntry for ArchiveReader<R> {
     }
 }
 
+// --- [WRITING]
+
+pub(crate) enum EntryContents<'content> {
+    Directory,
+    Bytes { bytes: &'content [u8], digest: Option<Output<Sha256>>, method: CompressionMethod },
+    Xml(&'content mut dyn FnMut(&mut Vec<u8>) -> Result<(), BcfError>),
+}
+
 pub(crate) struct ArchiveWriter<W: Write + Seek> {
     zip: ZipWriter<W>,
     xml: Vec<u8>,
@@ -93,16 +113,6 @@ impl<W: Write + Seek> ArchiveWriter<W> {
     pub(crate) fn new(sink: W) -> Self { Self { zip: ZipWriter::new(sink), xml: Vec::new(), written: HashMap::new() } }
 
     pub(crate) fn finish(self) -> Result<W, BcfError> { self.zip.finish().map_err(archive_error(CENTRAL_DIRECTORY)) }
-}
-
-pub(crate) enum EntryContents<'content> {
-    Directory,
-    Bytes { bytes: &'content [u8], digest: Option<Output<Sha256>>, method: CompressionMethod },
-    Xml(&'content mut dyn FnMut(&mut Vec<u8>) -> Result<(), BcfError>),
-}
-
-pub(crate) trait WriteEntry {
-    fn store(&mut self, path: &Utf8UnixPath, contents: EntryContents<'_>) -> Result<(), BcfError>;
 }
 
 impl<W: Write + Seek> WriteEntry for ArchiveWriter<W> {
@@ -141,6 +151,10 @@ impl<W: Write + Seek> WriteEntry for ArchiveWriter<W> {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(crate) fn archive_error(entry: &str) -> impl Fn(ZipError) -> BcfError { move |source| BcfError::Archive { entry: entry.into(), source } }
+
 pub(crate) fn resolve(entry: &Utf8UnixPath, name: &str) -> Result<Utf8UnixPathBuf, BcfError> {
     let path = entry.parent().unwrap_or_else(|| Utf8UnixPath::new("")).join(&*unix_spelling(name));
     let target = normalized(path.as_str()).map_err(|source| BcfError::Path { entry: path.as_str().into(), source })?;
@@ -150,5 +164,3 @@ pub(crate) fn resolve(entry: &Utf8UnixPath, name: &str) -> Result<Utf8UnixPathBu
 fn normalized(name: &str) -> Result<Utf8UnixPathBuf, CheckedPathError> { Utf8UnixPath::new("").join_checked(name).map(|path| path.normalize()) }
 
 fn unix_spelling(name: &str) -> Cow<'_, str> { name.find('\\').map_or(Cow::Borrowed(name), |_| Cow::Owned(name.replace('\\', "/"))) }
-
-pub(crate) fn archive_error(entry: &str) -> impl Fn(ZipError) -> BcfError { move |source| BcfError::Archive { entry: entry.into(), source } }

@@ -8,7 +8,7 @@ use serde_json::json;
 use crate::errors::Failure;
 use crate::protocol::completed_text;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn report_renders_nested_multiline_rows_facts_and_calls() -> Result<(), Failure> {

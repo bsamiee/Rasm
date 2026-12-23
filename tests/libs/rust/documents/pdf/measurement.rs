@@ -21,7 +21,7 @@ use uom::si::ratio::ratio;
 use crate::errors::Failure;
 use crate::fixtures::{RAW_SIZE, TOLERANCE, base_options, filled_layer, point_unit, raw_pages};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn with_viewports(write: impl Fn(&mut Array<'_>)) -> Result<Document, Failure> {
     let mut pdf = Pdf::new();
@@ -43,6 +43,9 @@ fn rectilinear(viewports: &mut Array<'_>, bounds: [f32; 4], name: Option<&str>, 
 }
 
 fn number_format(measure: &mut Dict<'_>, axis: &[u8], unit: &str, factor: f32) { measure.insert(Name(axis)).array().push().dict().pair(Name(keys::U), TextStr(unit)).pair(Name(keys::C), factor); }
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
 #[rstest]
 #[case::metric(None, Length::new::<meter>(1.0))]
 #[case::feet(Some(Units::foot), Length::new::<foot>(1.0))]
@@ -113,19 +116,6 @@ fn measures_handles_anisotropic_y_scale_axis_flip_and_locate_topmost_overlap() -
 }
 
 #[test]
-fn measures_refuses_unknown_unit_string() -> Result<(), Failure> {
-    let doc = with_viewports(|viewports| rectilinear(viewports, [0.0, 0.0, 100.0, 100.0], None, |measure| number_format(measure, keys::X, "furlongs", 1.0)))?;
-    assert_matches!(
-        measures(&doc, 0),
-        Err(PdfError::Refused(errors)) if matches!(
-            errors.first(),
-            (Subject::Page(0), PdfError::Named { name, refusal: Refusal::Unit }) if name.as_ref() == "furlongs"
-        )
-    );
-    Ok(())
-}
-
-#[test]
 fn measures_honors_explicit_cyx_conversion_between_axis_units() -> Result<(), Failure> {
     let document = with_viewports(|viewports| {
         rectilinear(viewports, [0.0, 0.0, 200.0, 100.0], None, |measure| {
@@ -140,5 +130,18 @@ fn measures_honors_explicit_cyx_conversion_between_axis_units() -> Result<(), Fa
     let point = measure.model * Point::new(10.0, 90.0);
     assert_relative_eq!(point.x, 5.0, epsilon = 1.0e-5);
     assert_relative_eq!(point.y, 30.5, epsilon = 1.0e-5);
+    Ok(())
+}
+
+#[test]
+fn measures_refuses_unknown_unit_string() -> Result<(), Failure> {
+    let doc = with_viewports(|viewports| rectilinear(viewports, [0.0, 0.0, 100.0, 100.0], None, |measure| number_format(measure, keys::X, "furlongs", 1.0)))?;
+    assert_matches!(
+        measures(&doc, 0),
+        Err(PdfError::Refused(errors)) if matches!(
+            errors.first(),
+            (Subject::Page(0), PdfError::Named { name, refusal: Refusal::Unit }) if name.as_ref() == "furlongs"
+        )
+    );
     Ok(())
 }

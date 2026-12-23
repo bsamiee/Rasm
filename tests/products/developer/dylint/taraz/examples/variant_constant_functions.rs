@@ -4,19 +4,28 @@ use core::hint::black_box;
 use core::time::Duration;
 use std::collections::BTreeMap;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-//~v variant_constant_functions
-enum Unit {
-    Meter,
-    Foot,
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Level {
     Low,
     High,
+}
+
+impl Level {
+    const fn threshold(self) -> u8 {
+        match self {
+            Self::Low => 10,
+            Self::High => 90,
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::High => "high",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -25,13 +34,50 @@ enum Pace {
     Fast,
 }
 
+impl Pace {
+    const fn interval(self) -> Duration {
+        match self {
+            Self::Slow => Duration::from_millis(500),
+            Self::Fast => Duration::from_millis(50),
+        }
+    }
+
+    const fn timeout(self) -> Duration {
+        match self {
+            Self::Slow => Duration::from_secs(5),
+            Self::Fast => Duration::from_secs(1),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Tone {
     Warm,
     Cool,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+impl Tone {
+    const fn hue(self) -> u16 {
+        match self {
+            Self::Warm => 30,
+            Self::Cool => 210,
+        }
+    }
+
+    fn scaled(self, value: f64) -> f64 {
+        match self {
+            Self::Warm => value,
+            Self::Cool => value * f64::from(self.hue()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+//~v variant_constant_functions
+enum Unit {
+    Meter,
+    Foot,
+}
 
 impl Unit {
     const fn factor(self) -> f64 {
@@ -56,55 +102,7 @@ impl Unit {
     }
 }
 
-impl Level {
-    const fn threshold(self) -> u8 {
-        match self {
-            Self::Low => 10,
-            Self::High => 90,
-        }
-    }
-
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Low => "low",
-            Self::High => "high",
-        }
-    }
-}
-
-impl Pace {
-    const fn interval(self) -> Duration {
-        match self {
-            Self::Slow => Duration::from_millis(500),
-            Self::Fast => Duration::from_millis(50),
-        }
-    }
-
-    const fn timeout(self) -> Duration {
-        match self {
-            Self::Slow => Duration::from_secs(5),
-            Self::Fast => Duration::from_secs(1),
-        }
-    }
-}
-
-impl Tone {
-    const fn hue(self) -> u16 {
-        match self {
-            Self::Warm => 30,
-            Self::Cool => 210,
-        }
-    }
-
-    fn scaled(self, value: f64) -> f64 {
-        match self {
-            Self::Warm => value,
-            Self::Cool => value * f64::from(self.hue()),
-        }
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let counts = BTreeMap::from([(Unit::Meter, 0_u32), (Unit::Foot, 0)]);

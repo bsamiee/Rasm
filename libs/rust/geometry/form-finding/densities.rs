@@ -12,6 +12,8 @@ use nonempty_collections::NEVec;
 
 use crate::{Form, FormError, Input, Network};
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug)]
 enum Stencil {
     Interior { diagonal: [usize; 2], off_diagonal: [usize; 2] },
@@ -24,18 +26,6 @@ pub(super) struct Laplacian {
     pattern: SymbolicSparseColMat<usize>,
     analysis: SymbolicLu<usize>,
     stencils: Vec<Stencil>,
-}
-
-#[derive(derive_more::Debug)]
-pub struct Workspace<'network> {
-    network: &'network Network,
-    values: Vec<f64>,
-    numeric: NumericLu<usize, f64>,
-    #[debug(skip)]
-    scratch: MemBuffer,
-    rhs: Vec<[f64; 3]>,
-    positions: Vec<Point3<f64>>,
-    parallelism: Par,
 }
 
 impl Laplacian {
@@ -51,7 +41,9 @@ impl Laplacian {
             .collect::<Vec<_>>();
         let (pattern, _) = SymbolicSparseColMat::try_new_from_indices(free, free, &entries)?;
         drop(entries);
+
         let analysis = factorize_symbolic_lu(pattern.as_ref(), LuSymbolicParams::default()).map_err(LuError::from)?;
+
         let slot = |row, col| pattern.col_range(col).start + pattern.row_idx_of_col_raw(col).partition_point(|&entry| entry < row);
         let stencils = edges
             .iter()
@@ -64,6 +56,21 @@ impl Laplacian {
             .collect();
         Ok(Self { pattern, analysis, stencils })
     }
+}
+
+#[derive(derive_more::Debug)]
+pub struct Workspace<'network> {
+    network: &'network Network,
+
+    values: Vec<f64>,
+    numeric: NumericLu<usize, f64>,
+    #[debug(skip)]
+    scratch: MemBuffer,
+
+    rhs: Vec<[f64; 3]>,
+    positions: Vec<Point3<f64>>,
+
+    parallelism: Par,
 }
 
 impl<'network> Workspace<'network> {
@@ -100,10 +107,12 @@ impl<'network> Workspace<'network> {
             }
             Stencil::Supported => {}
         });
+
         let factor = analysis.factorize_numeric_lu(numeric, SparseColMatRef::new(pattern.as_ref(), values), *parallelism, MemStack::new(scratch), Spec::default()).map_err(|error| match error {
             LuError::SymbolicSingular { .. } => FormError::Singular,
             LuError::Generic(_) => FormError::Factorization(error),
         })?;
+
         let mut backsolve = move |columns: &mut [[f64; 3]]| {
             factor.solve_in_place_with_conj(Conj::No, MatMut::from_row_major_slice_mut(columns.as_flattened_mut(), analysis.nrows(), 3), *parallelism, MemStack::new(scratch));
             columns.iter().flatten().all(|value| value.is_finite()).ok_or(FormError::Singular)
@@ -122,6 +131,8 @@ impl<'network> Workspace<'network> {
         form
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn equilibrium(network: &Network, densities: DVectorView<'_, f64>) -> Result<Form, NEVec<FormError>> {
     let density = edge_densities(network, densities.as_slice())?;

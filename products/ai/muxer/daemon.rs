@@ -29,26 +29,7 @@ use tokio_util::task::TaskTracker;
 use crate::command::{Binary, Cli, Command, PORT, RequestError, Timeouts};
 use crate::proxy::{Proxy, Status};
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug, Serialize)]
-struct Snapshot<'command> {
-    pid: u32,
-    started: Timestamp,
-    memory: Option<u64>,
-    servers: Vec<Server<'command>>,
-}
-
-#[derive(Debug, Serialize)]
-struct Server<'command> {
-    memory: Option<u64>,
-    #[serde(flatten)]
-    command: &'command Command,
-    #[serde(flatten)]
-    status: Status,
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum DaemonError {
@@ -70,16 +51,16 @@ impl From<DaemonError> for sysexits::ExitCode {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 pub(crate) struct Daemon {
     bound: SocketAddr,
     home: Arc<Path>,
     timeouts: Timeouts,
+
     build: Binary,
     started: Timestamp,
     proxies: Cache<Arc<Command>, Arc<Proxy>>,
     memory: Option<Box<dyn Fn() -> BTreeMap<u32, u64> + Send + Sync>>,
+
     stopping: CancellationToken,
     tasks: TaskTracker,
 }
@@ -91,6 +72,7 @@ impl Daemon {
         let build = Binary::read(executable).await.map_err(|source| InvocationError::Io { operation: Operation::Executable, source })?;
         let home = dirs::home_dir().ok_or(DaemonError::Home)?.into();
         let listeners = rasm_mcp::http::bind(listen, PORT).await?;
+
         let proxies = Cache::<Arc<Command>, Arc<Proxy>>::builder().build();
         let pids = {
             let proxies = proxies.clone();
@@ -117,16 +99,11 @@ impl Daemon {
             stopping: CancellationToken::new(),
             tasks: TaskTracker::new(),
         });
+
         let _stop = daemon.stopping.drop_guard_ref();
         let router = Router::new().route("/", get(Self::snapshot)).fallback(Self::forward).with_state(daemon.clone());
         rasm_mcp::http::serve(listeners, |_| router, daemon.replaced(), daemon.drain(), signals, GRACE).await?;
         Ok(())
-    }
-
-    async fn drain(&self) {
-        self.stopping.cancel();
-        self.tasks.close();
-        self.tasks.wait().await;
     }
 
     async fn replaced(&self) {
@@ -141,6 +118,12 @@ impl Daemon {
             })
             .await;
         replaced.then(|| tracing::info!("executable replaced, exiting for the service manager to start the new build"));
+    }
+
+    async fn drain(&self) {
+        self.stopping.cancel();
+        self.tasks.close();
+        self.tasks.wait().await;
     }
 
     fn snapshot(State(daemon): State<Arc<Self>>) -> impl Future<Output = Response> {
@@ -178,4 +161,21 @@ impl Daemon {
             }
         }
     }
+}
+
+#[derive(Debug, Serialize)]
+struct Snapshot<'command> {
+    pid: u32,
+    started: Timestamp,
+    memory: Option<u64>,
+    servers: Vec<Server<'command>>,
+}
+
+#[derive(Debug, Serialize)]
+struct Server<'command> {
+    memory: Option<u64>,
+    #[serde(flatten)]
+    command: &'command Command,
+    #[serde(flatten)]
+    status: Status,
 }

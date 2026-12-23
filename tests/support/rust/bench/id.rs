@@ -2,15 +2,19 @@ use core::fmt::{self, Display};
 
 use criterion::Throughput;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const BYTE_UNITS: [(u32, &str); 5] = [(0, "B"), (10, "KiB"), (20, "MiB"), (30, "GiB"), (40, "TiB")];
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 pub trait Label {
     fn parts(self) -> (Id, Throughput);
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const BYTE_UNITS: [(u32, &str); 5] = [(0, "B"), (10, "KiB"), (20, "MiB"), (30, "GiB"), (40, "TiB")];
-
-// --- [MODELS] --------------------------------------------------------------------------
+impl Label for (Id, Throughput) {
+    fn parts(self) -> (Id, Throughput) { self }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Size {
@@ -65,8 +69,4 @@ impl Label for Id {
         };
         (self, throughput)
     }
-}
-
-impl Label for (Id, Throughput) {
-    fn parts(self) -> (Id, Throughput) { self }
 }

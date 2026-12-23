@@ -31,6 +31,20 @@ use crate::{DraftingError, Graphics, Style};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lettering {
+    pub family: FontFamily<'static>,
+    pub size: StrictlyPositiveFinite,
+    pub weight: FontWeight = FontWeight::NORMAL,
+    pub width: tf32::StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::NORMAL.ratio()),
+    pub style: FontStyle = FontStyle::Normal,
+    pub line_height: Option<PositiveFinite> = None,
+    pub features: Vec<FontFeature> = Vec::new(),
+
+    pub color: Color,
+    pub opacity: NormalizedF64 = NormalizedF64::ONE,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Frame {
     Rectangle,
@@ -41,19 +55,108 @@ pub enum Frame {
     Underline,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
+#[derive(Debug, Clone, PartialEq)]
+pub struct Label {
+    pub content: Arc<str>,
+    pub spans: Vec<Span> = Vec::new(),
+    pub lettering: Option<Lettering> = None,
+
+    pub max_advance: Option<PositiveFinite> = None,
+    pub fit: Option<PositiveFinite> = None,
+
+    pub frame: Option<Frame> = None,
+}
+
+impl Label {
+    pub(super) fn draw(
+        &self,
+        typesetter: &mut Typesetter,
+        style: &Style,
+        at: Point,
+        direction: Vec2,
+        anchor: Anchor,
+        baseline: Baseline,
+        max_advance: Option<PositiveFinite>,
+        frame: Option<Frame>,
+    ) -> Result<Graphics, NEVec<DraftingError>> {
+        let upright = readable(direction);
+        let (anchor, baseline) = match upright.dot(direction) {
+            signed if signed.is_sign_negative() => (
+                match anchor {
+                    Anchor::Start => Anchor::End,
+                    Anchor::End => Anchor::Start,
+                    Anchor::Middle => anchor,
+                },
+                match baseline {
+                    Baseline::Top => Baseline::Bottom,
+                    Baseline::Bottom => Baseline::Top,
+                    Baseline::Middle | Baseline::Alphabetic => baseline,
+                },
+            ),
+            _ => (anchor, baseline),
+        };
+        let placement = Placement::try_new(oriented(at, upright)).map_err(DraftingError::from)?;
+
+        let lettering = self.lettering.as_ref().unwrap_or(&style.lettering);
+        let (extent, runs) = typesetter.prepare(
+            (&self.content, &self.spans),
+            (&lettering.family, attributes(lettering.width, lettering.style, lettering.weight), lettering.size, &lettering.features),
+            (max_advance, lettering.line_height, self.fit),
+            (placement, anchor, baseline, Target::Drafting),
+        )?;
+        let mut elements = runs.map(|run| validated(run).map(|run| Element::Glyphs { run, color: lettering.color.clone(), opacity: lettering.opacity })).collect::<Validated<Vec<_>, _>>().ok()?;
+
+        let accuracy = style.tolerance.get();
+        let gap = style.gap.get();
+        let rect = extent.inflate(gap, gap);
+        let outline = match frame {
+            None | Some(Frame::Rectangle | Frame::Underline) => rect.to_path(accuracy),
+            Some(Frame::Capsule) => rect.to_rounded_rect(rect.height() * 0.5).to_path(accuracy),
+            Some(Frame::Circle) => Circle::new(rect.center(), rect.size().to_vec2().length() * 0.5).to_path(accuracy),
+            Some(Frame::Hexagon) => {
+                let reach = rect.height() * 0.5 * FRAC_PI_6.tan();
+                let middle = rect.center().y;
+                let mut outline = crate::paths::polyline([
+                    Point::new(rect.x0 - reach, middle),
+                    rect.origin(),
+                    Point::new(rect.x1, rect.y0),
+                    Point::new(rect.x1 + reach, middle),
+                    Point::new(rect.x1, rect.y1),
+                    Point::new(rect.x0, rect.y1),
+                ]);
+                outline.close_path();
+                outline
+            }
+            Some(Frame::Triangle) => {
+                let half = rect.height().mul_add(FRAC_PI_6.tan(), rect.width() * 0.5);
+                let middle = rect.center().x;
+                Triangle::new((middle - half, rect.y1), (middle, half.mul_add(-FRAC_PI_3.tan(), rect.y1)), (middle + half, rect.y1)).to_path(accuracy)
+            }
+        };
+        let boundary = *placement * outline;
+        let mask = style.mask(&boundary);
+        let rule = match frame {
+            None => None,
+            Some(Frame::Underline) => Some(*placement * Line::new((rect.x0, rect.y1), (rect.x1, rect.y1)).to_path(accuracy)),
+            Some(Frame::Rectangle | Frame::Capsule | Frame::Circle | Frame::Hexagon | Frame::Triangle) => Some(boundary),
+        };
+        Validated::from(rule.map(|rule_path| style.stroke(rule_path)).transpose())
+            .map2(Validated::from(mask), |stroke, mask| {
+                elements.extend(stroke);
+                Graphics { elements, masks: vec![mask] }
+            })
+            .ok()
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Lettering {
-    pub family: FontFamily<'static>,
-    pub size: StrictlyPositiveFinite,
-    pub weight: FontWeight = FontWeight::NORMAL,
-    pub width: tf32::StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::NORMAL.ratio()),
-    pub style: FontStyle = FontStyle::Normal,
-    pub line_height: Option<PositiveFinite> = None,
-    pub features: Vec<FontFeature> = Vec::new(),
-    pub color: Color,
-    pub opacity: NormalizedF64 = NormalizedF64::ONE,
+pub struct Note {
+    pub at: Point,
+    pub angle: Angle = ConstZero::ZERO,
+    pub anchor: Anchor = Anchor::Start,
+    pub baseline: Baseline = Baseline::Alphabetic,
+
+    pub label: Label,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,25 +169,6 @@ pub enum Output {
 pub struct Block {
     pub runs: Vec<GlyphRun>,
     pub extent: Rect,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Label {
-    pub content: Arc<str>,
-    pub spans: Vec<Span> = Vec::new(),
-    pub lettering: Option<Lettering> = None,
-    pub max_advance: Option<PositiveFinite> = None,
-    pub fit: Option<PositiveFinite> = None,
-    pub frame: Option<Frame> = None,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Note {
-    pub at: Point,
-    pub angle: Angle = ConstZero::ZERO,
-    pub anchor: Anchor = Anchor::Start,
-    pub baseline: Baseline = Baseline::Alphabetic,
-    pub label: Label,
 }
 
 struct Face {
@@ -109,8 +193,6 @@ impl PathSink for Outline<'_> {
     fn close(&mut self) { self.path.close_path(); }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 #[derive(derive_more::Debug)]
 pub struct Typesetter {
     #[debug(skip)]
@@ -119,9 +201,11 @@ pub struct Typesetter {
     context: LayoutContext<()>,
     #[debug(skip)]
     layout: Layout<()>,
+
     pub(crate) database: Arc<Database>,
     #[debug(skip)]
     faces: HashMap<(u64, u32), Face>,
+
     #[debug(skip)]
     glyph_memory: Vec<u8>,
 }
@@ -155,6 +239,7 @@ impl Typesetter {
                 registered
             })
             .collect::<Validated<(), _>>();
+
         let unknown = |name: &Arc<str>| DraftingError::Unknown { lookup: Lookup::Family, name: name.clone() };
         let mut named = |generic: GenericFamily, name: &str| match generic {
             GenericFamily::Serif => database.set_serif_family(name),
@@ -187,6 +272,7 @@ impl Typesetter {
                 Ok(())
             })
             .collect::<Validated<(), _>>();
+
         registered
             .map2(assigned, |(), ()| Self {
                 fonts: FontContext { collection, source_cache: SourceCache::default() },
@@ -199,27 +285,7 @@ impl Typesetter {
             .ok()
     }
 
-    pub(crate) fn cap_scale(&mut self, names: &[FontFamilyName<'_>], attributes: Attributes) -> Result<(u32, f64), DraftingError> {
-        let Self { fonts, faces, .. } = self;
-        let primary = {
-            let mut query = fonts.collection.query(&mut fonts.source_cache);
-            query.set_families(names.iter().map(|name| match name {
-                FontFamilyName::Named(family) => QueryFamily::Named(family),
-                FontFamilyName::Generic(generic) => QueryFamily::Generic(*generic),
-            }));
-            query.set_attributes(attributes);
-            query.first_available_font()
-        }
-        .ok_or_else(|| DraftingError::Unknown { lookup: Lookup::Family, name: names.iter().join(", ").into() })?;
-        let face = faces.get(&(primary.blob.id(), primary.index)).ok_or(DraftingError::Face { index: primary.index, defect: Defect::Unregistered })?;
-        let font = instance(&face.font, primary.synthesis.variation_settings());
-        font.metrics()
-            .cap_height
-            .map(|cap_height| f64::from(font.units_per_em()) / cap_height.to_f64())
-            .filter(|&ratio| ratio.is_finite() && ratio > 0.0)
-            .map(|ratio| (primary.index, ratio))
-            .ok_or(DraftingError::Face { index: primary.index, defect: Defect::CapHeight })
-    }
+    // --- [LAYOUT]
 
     pub fn typeset(&mut self, text: &Text) -> Result<Block, NEVec<DraftingError>> {
         let (extent, runs) = self.layout(text)?;
@@ -253,6 +319,7 @@ impl Typesetter {
             |(InvalidNumber::NaN | InvalidNumber::Infinite | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Zero)| DraftingError::Face { index, defect: Defect::CapHeight };
         let size = StrictlyPositiveFinite::new(cap_height.get() * em_per_cap_height).map_err(invalid)?;
         let em = tf32::StrictlyPositiveFinite::new(size.get().cast()).map_err(invalid)?;
+
         let Self { fonts, context, layout, faces, .. } = self;
         let mut builder = context.ranged_builder(fonts, content, 1.0, false);
         let defaults = [
@@ -280,6 +347,7 @@ impl Typesetter {
             })
             .for_each(|(property, bounds)| builder.push(property, bounds));
         builder.build_into(layout, content);
+
         let max_advance = max_advance.map(|advance| advance.get().cast::<f32>());
         layout.set_alignment(
             match anchor {
@@ -290,6 +358,7 @@ impl Typesetter {
             AlignmentOptions { align_when_overflowing: true, ..AlignmentOptions::default() },
         );
         layout.break_all_lines(max_advance);
+
         let rtl = layout.is_rtl();
         let line_length = f64::from(max_advance.unwrap_or_else(|| layout.width()));
         let along = match fraction(anchor) {
@@ -317,6 +386,7 @@ impl Typesetter {
         }?;
         let origin = squeeze.pre_translate(Vec2::new(-line_length * along, -down));
         let basis = *text_placement * origin;
+
         let runs = layout
             .lines()
             .flat_map(|line| {
@@ -363,6 +433,30 @@ impl Typesetter {
             });
         Ok((origin.transform_rect_bbox(extent), runs))
     }
+
+    pub(crate) fn cap_scale(&mut self, names: &[FontFamilyName<'_>], attributes: Attributes) -> Result<(u32, f64), DraftingError> {
+        let Self { fonts, faces, .. } = self;
+        let primary = {
+            let mut query = fonts.collection.query(&mut fonts.source_cache);
+            query.set_families(names.iter().map(|name| match name {
+                FontFamilyName::Named(family) => QueryFamily::Named(family),
+                FontFamilyName::Generic(generic) => QueryFamily::Generic(*generic),
+            }));
+            query.set_attributes(attributes);
+            query.first_available_font()
+        }
+        .ok_or_else(|| DraftingError::Unknown { lookup: Lookup::Family, name: names.iter().join(", ").into() })?;
+        let face = faces.get(&(primary.blob.id(), primary.index)).ok_or(DraftingError::Face { index: primary.index, defect: Defect::Unregistered })?;
+        let font = instance(&face.font, primary.synthesis.variation_settings());
+        font.metrics()
+            .cap_height
+            .map(|cap_height| f64::from(font.units_per_em()) / cap_height.to_f64())
+            .filter(|&ratio| ratio.is_finite() && ratio > 0.0)
+            .map(|ratio| (primary.index, ratio))
+            .ok_or(DraftingError::Face { index: primary.index, defect: Defect::CapHeight })
+    }
+
+    // --- [GLYPH_OUTPUT]
 
     #[stacksafe::stacksafe]
     pub fn shape(&mut self, elements: Vec<Element>, output: Output) -> Result<Vec<Element>, NEVec<DraftingError>> {
@@ -418,104 +512,16 @@ impl Typesetter {
     }
 }
 
-fn registered<'faces>(faces: &'faces HashMap<(u64, u32), Face>, font: &FontData) -> Result<&'faces Face, DraftingError> {
-    faces.get(&(font.data.id(), font.index)).ok_or(DraftingError::Face { index: font.index, defect: Defect::Unregistered })
-}
-
-fn instance(font: &Font, variations: impl IntoIterator<Item = (parlance::Tag, f32)>) -> Font {
-    font.instance_builder().variations(variations.into_iter().map(|(tag, value)| (skrifa::Tag::from_be_bytes(tag.to_bytes()), value))).build()
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-pub(crate) fn labelled(typesetter: &mut Typesetter, style: &Style, label: &Label, at: Point, direction: Vec2, anchor: Anchor, baseline: Baseline) -> Result<Graphics, NEVec<DraftingError>> {
-    label.draw(typesetter, style, at, direction, anchor, baseline, label.max_advance, label.frame)
-}
-
-impl Label {
-    pub(super) fn draw(
-        &self,
-        typesetter: &mut Typesetter,
-        style: &Style,
-        at: Point,
-        direction: Vec2,
-        anchor: Anchor,
-        baseline: Baseline,
-        max_advance: Option<PositiveFinite>,
-        frame: Option<Frame>,
-    ) -> Result<Graphics, NEVec<DraftingError>> {
-        let upright = readable(direction);
-        let (anchor, baseline) = match upright.dot(direction) {
-            signed if signed.is_sign_negative() => (
-                match anchor {
-                    Anchor::Start => Anchor::End,
-                    Anchor::End => Anchor::Start,
-                    Anchor::Middle => anchor,
-                },
-                match baseline {
-                    Baseline::Top => Baseline::Bottom,
-                    Baseline::Bottom => Baseline::Top,
-                    Baseline::Middle | Baseline::Alphabetic => baseline,
-                },
-            ),
-            _ => (anchor, baseline),
-        };
-        let placement = Placement::try_new(oriented(at, upright)).map_err(DraftingError::from)?;
-        let lettering = self.lettering.as_ref().unwrap_or(&style.lettering);
-        let (extent, runs) = typesetter.prepare(
-            (&self.content, &self.spans),
-            (&lettering.family, attributes(lettering.width, lettering.style, lettering.weight), lettering.size, &lettering.features),
-            (max_advance, lettering.line_height, self.fit),
-            (placement, anchor, baseline, Target::Drafting),
-        )?;
-        let mut elements = runs.map(|run| validated(run).map(|run| Element::Glyphs { run, color: lettering.color.clone(), opacity: lettering.opacity })).collect::<Validated<Vec<_>, _>>().ok()?;
-        let accuracy = style.tolerance.get();
-        let gap = style.gap.get();
-        let rect = extent.inflate(gap, gap);
-        let outline = match frame {
-            None | Some(Frame::Rectangle | Frame::Underline) => rect.to_path(accuracy),
-            Some(Frame::Capsule) => rect.to_rounded_rect(rect.height() * 0.5).to_path(accuracy),
-            Some(Frame::Circle) => Circle::new(rect.center(), rect.size().to_vec2().length() * 0.5).to_path(accuracy),
-            Some(Frame::Hexagon) => {
-                let reach = rect.height() * 0.5 * FRAC_PI_6.tan();
-                let middle = rect.center().y;
-                let mut outline = crate::paths::polyline([
-                    Point::new(rect.x0 - reach, middle),
-                    rect.origin(),
-                    Point::new(rect.x1, rect.y0),
-                    Point::new(rect.x1 + reach, middle),
-                    Point::new(rect.x1, rect.y1),
-                    Point::new(rect.x0, rect.y1),
-                ]);
-                outline.close_path();
-                outline
-            }
-            Some(Frame::Triangle) => {
-                let half = rect.height().mul_add(FRAC_PI_6.tan(), rect.width() * 0.5);
-                let middle = rect.center().x;
-                Triangle::new((middle - half, rect.y1), (middle, half.mul_add(-FRAC_PI_3.tan(), rect.y1)), (middle + half, rect.y1)).to_path(accuracy)
-            }
-        };
-        let boundary = *placement * outline;
-        let mask = style.mask(&boundary);
-        let rule = match frame {
-            None => None,
-            Some(Frame::Underline) => Some(*placement * Line::new((rect.x0, rect.y1), (rect.x1, rect.y1)).to_path(accuracy)),
-            Some(Frame::Rectangle | Frame::Capsule | Frame::Circle | Frame::Hexagon | Frame::Triangle) => Some(boundary),
-        };
-        Validated::from(rule.map(|rule_path| style.stroke(rule_path)).transpose())
-            .map2(Validated::from(mask), |stroke, mask| {
-                elements.extend(stroke);
-                Graphics { elements, masks: vec![mask] }
-            })
-            .ok()
-    }
-}
 
 pub(crate) fn draw(typesetter: &mut Typesetter, style: &Style, placement: Placement, note: &Note) -> Result<Graphics, NEVec<DraftingError>> {
     let Note { at, angle, anchor, baseline, label } = note;
     let (point, direction) = located(placement, *at, *angle);
     labelled(typesetter, style, label, point, direction, *anchor, *baseline)
+}
+
+pub(crate) fn labelled(typesetter: &mut Typesetter, style: &Style, label: &Label, at: Point, direction: Vec2, anchor: Anchor, baseline: Baseline) -> Result<Graphics, NEVec<DraftingError>> {
+    label.draw(typesetter, style, at, direction, anchor, baseline, label.max_advance, label.frame)
 }
 
 pub(crate) const fn fraction(anchor: Anchor) -> f64 {
@@ -528,4 +534,12 @@ pub(crate) const fn fraction(anchor: Anchor) -> f64 {
 
 pub(crate) fn attributes(width: tf32::StrictlyPositiveFinite, style: FontStyle, weight: FontWeight) -> Attributes {
     Attributes::new(parlance::FontWidth::from_ratio(width.get()), style.into(), weight.into())
+}
+
+fn instance(font: &Font, variations: impl IntoIterator<Item = (parlance::Tag, f32)>) -> Font {
+    font.instance_builder().variations(variations.into_iter().map(|(tag, value)| (skrifa::Tag::from_be_bytes(tag.to_bytes()), value))).build()
+}
+
+fn registered<'faces>(faces: &'faces HashMap<(u64, u32), Face>, font: &FontData) -> Result<&'faces Face, DraftingError> {
+    faces.get(&(font.data.id(), font.index)).ok_or(DraftingError::Face { index: font.index, defect: Defect::Unregistered })
 }

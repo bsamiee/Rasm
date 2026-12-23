@@ -21,12 +21,46 @@ use crate::origins::{entry, expanded_externally, exported, generated, in_test, w
 use crate::places::pattern_variant;
 use crate::report::emit;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod files;
+mod forwarding;
+mod inlining;
+mod visibility;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn dispatched(cx: &LateContext<'_>, read: HirId) -> bool {
+    let tcx = cx.tcx;
+    let conditional = |statement| match statement {
+        StmtKind::Let(&LetStmt { els: Some(_), pat, .. }) => Some(pat),
+        _ => None,
+    };
+    iter::once(read)
+        .chain(tcx.hir_parent_id_iter(read))
+        .tuple_windows()
+        .map(|(child, parent)| (child, parent, tcx.hir_node(parent)))
+        .take_while(|&(.., node)| !matches!(node, Node::Item(_) | Node::ImplItem(_) | Node::TraitItem(_)))
+        .flat_map(|(child, parent, node)| match node {
+            Node::Arm(arm) if matches!(tcx.parent_hir_node(parent), Node::Expr(Expr { kind: ExprKind::Match(_, _, MatchSource::Normal | MatchSource::Postfix), .. })) =>
+                Either::Left(Some(arm.pat).into_iter()),
+            Node::LetStmt(bound) => Either::Left(bound.els.filter(|otherwise| otherwise.hir_id == child).map(|_| bound.pat).into_iter()),
+            Node::Block(block) => Either::Right(block.stmts.iter().take_while(move |stmt| stmt.hir_id != child).filter_map(|stmt| conditional(stmt.kind))),
+            _ => Either::Left(None.into_iter()),
+        })
+        .any(|pattern| {
+            let typeck = tcx.typeck(tcx.hir_enclosing_body_owner(pattern.hir_id));
+            !pattern.walk_short(|part| pattern_variant(tcx, typeck, part).is_none_or(|variant| tcx.def_kind(variant) != DefKind::Variant || !workspace_def(cx, tcx.parent(variant))))
+        })
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|_, shared| Pass {
     orphan: bool = shared.active(ORPHAN_MODULE),
     readers: bool = shared.active(SINGLE_READER),
     forwarding: bool = shared.active(FORWARDING_FUNCTION),
+
     sites: FxIndexMap<LocalDefId, Option<(LocalDefId, HirId)>>,
     forwards: FxHashSet<HirId>,
 };
@@ -71,34 +105,6 @@ impl Pass {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn dispatched(cx: &LateContext<'_>, read: HirId) -> bool {
-    let tcx = cx.tcx;
-    let conditional = |statement| match statement {
-        StmtKind::Let(&LetStmt { els: Some(_), pat, .. }) => Some(pat),
-        _ => None,
-    };
-    iter::once(read)
-        .chain(tcx.hir_parent_id_iter(read))
-        .tuple_windows()
-        .map(|(child, parent)| (child, parent, tcx.hir_node(parent)))
-        .take_while(|&(.., node)| !matches!(node, Node::Item(_) | Node::ImplItem(_) | Node::TraitItem(_)))
-        .flat_map(|(child, parent, node)| match node {
-            Node::Arm(arm) if matches!(tcx.parent_hir_node(parent), Node::Expr(Expr { kind: ExprKind::Match(_, _, MatchSource::Normal | MatchSource::Postfix), .. })) =>
-                Either::Left(Some(arm.pat).into_iter()),
-            Node::LetStmt(bound) => Either::Left(bound.els.filter(|otherwise| otherwise.hir_id == child).map(|_| bound.pat).into_iter()),
-            Node::Block(block) => Either::Right(block.stmts.iter().take_while(move |stmt| stmt.hir_id != child).filter_map(|stmt| conditional(stmt.kind))),
-            _ => Either::Left(None.into_iter()),
-        })
-        .any(|pattern| {
-            let typeck = tcx.typeck(tcx.hir_enclosing_body_owner(pattern.hir_id));
-            !pattern.walk_short(|part| pattern_variant(tcx, typeck, part).is_none_or(|variant| tcx.def_kind(variant) != DefKind::Variant || !workspace_def(cx, tcx.parent(variant))))
-        })
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_fn(&mut self, cx: &LateContext<'tcx>, kind: FnKind<'tcx>, _: &'tcx FnDecl<'tcx>, body: &'tcx Body<'tcx>, span: Span, function: LocalDefId) {
         let tcx = cx.tcx;
@@ -137,18 +143,20 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         }
     }
 
-    fn check_pat(&mut self, cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) { _ = self.readers.then(|| self.reference(cx, pat.res(cx.typeck_results()).opt_def_id(), pat.hir_id)); }
+    fn check_pat(&mut self, cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) { _ = pat.opt_qpath().filter(|_| self.readers).map(|(path, id)| self.reference(cx, cx.qpath_res(path, id).opt_def_id(), pat.hir_id)); }
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
         let tcx = cx.tcx;
         let symbols = self.sites.iter().filter_map(|(&target, site)| site.map(|_| tcx.item_name(target))).collect::<FxHashSet<_>>();
         let names = symbols.iter().map(|name| (name.as_str(), *name)).collect();
         let sources = (self.orphan || !symbols.is_empty()).then(|| Sources::read(cx, &names)).flatten();
+
         sources.iter().filter(|_| self.orphan).flat_map(Sources::undeclared).for_each(|(span, found)| {
             let message =
                 found.map_or_else(|error| error.to_string(), |module| format!("`{}` sits in this module's folder with no module declaring it, declare it here or delete it", module.display()));
             emit(cx, ORPHAN_MODULE, CRATE_HIR_ID, span, message, |_| ());
         });
+
         sources
             .iter()
             .flat_map(|files| iter::repeat(files).zip(&self.sites))
@@ -176,8 +184,3 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             });
     }
 }
-
-mod files;
-mod forwarding;
-mod inlining;
-mod visibility;

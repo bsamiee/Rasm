@@ -38,6 +38,7 @@ lint!(|tcx, _| Pass {
             "std::sync::mpsc::Receiver::recv",
             "std::sync::mpsc::Receiver::recv_timeout",
             "std::sync::mpsc::SyncSender::send",
+
             "std::fs::File::sync_all",
             "std::fs::File::sync_data",
             "std::fs::File::set_len",
@@ -64,11 +65,13 @@ lint!(|tcx, _| Pass {
             "fs_err::PathExt::fs_err_canonicalize",
             "fs_err::PathExt::fs_err_read_link",
             "fs_err::PathExt::fs_err_read_dir",
+
             "std::io::Stdin::read_line",
             "std::io::Stdin::lines",
             "std::io::Stdin::lock",
             "std::io::Stdout::lock",
             "std::io::Stderr::lock",
+
             "std::net::TcpStream::connect",
             "std::net::TcpStream::connect_timeout",
             "std::net::TcpListener::accept",
@@ -76,10 +79,12 @@ lint!(|tcx, _| Pass {
             "std::net::UdpSocket::recv_from",
             "std::net::UdpSocket::send",
             "std::net::UdpSocket::send_to",
+
             "std::process::Command::output",
             "std::process::Command::status",
             "std::process::Child::wait",
             "std::process::Child::wait_with_output",
+
             "futures::executor::block_on",
             "tokio::runtime::Runtime::block_on",
             "tokio::runtime::Handle::block_on",
@@ -99,6 +104,7 @@ lint!(|tcx, _| Pass {
     owners: FxHashSet<DefId> = find_crates(tcx, Symbol::intern("fs_err")).iter().copied().chain(tcx.get_diagnostic_item(sym::File).map(|file| tcx.parent(file))).collect(),
     transfers: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["std::io::read_to_string", "std::io::copy"]),
     lookup: Option<DefId> = path(tcx, PathNS::Value, "std::net::ToSocketAddrs::to_socket_addrs"),
+
     streams: FxHashSet<DefId> = [sym::IoRead, sym::IoWrite, sym::IoBufRead, sym::IoSeek].into_iter().filter_map(|blocking| tcx.get_diagnostic_item(blocking)).collect(),
     consumers: FxHashSet<DefId> = paths(
         tcx,
@@ -137,6 +143,7 @@ lint!(|tcx, _| Pass {
         PathNS::Type,
         &["std::io::BufReader", "std::io::BufWriter", "std::io::LineWriter", "std::io::Take", "std::io::Chain", "std::io::Bytes", "std::io::Lines", "std::io::Split"],
     ),
+
     reported: FxHashSet<Span> = FxHashSet::default(),
 }; BLOCKING_CALL_IN_ASYNC: "blocking `std`, `fs_err`, `futures`, and `tokio` calls inside an async body");
 
@@ -157,6 +164,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             })
             .any(core::convert::identity)
         };
+
         let callee = fn_def_id(cx, expr).filter(|_| {
             matches!(
                 cx.enclosing_body.and_then(|body| cx.tcx.coroutine_kind(cx.tcx.hir_body_owner_def_id(body))),
@@ -170,8 +178,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             (_, Some(callee), _, Some((_, operand, _))) if self.lookup == Some(callee) => {
                 let address = typeck.expr_ty_adjusted(operand).peel_refs();
                 address.is_str()
-                    || address.is_lang_item(cx, LangItem::String)
-                    || matches!(address.kind(), ty::Tuple(items) if matches!(items.as_slice(), [host, _] if host.peel_refs().is_str() || host.is_lang_item(cx, LangItem::String)))
+                    || address.is_lang_item(cx.tcx, LangItem::String)
+                    || matches!(address.kind(), ty::Tuple(items) if matches!(items.as_slice(), [host, _] if host.peel_refs().is_str() || host.is_lang_item(cx.tcx, LangItem::String)))
             }
             (_, _, Some(parent), Some((_, operand, _))) if self.streams.contains(&parent) && result_parts(cx, typeck.expr_ty(expr)).is_some() => blocking_handle(operand),
             (_, Some(callee), Some(parent), Some((_, operand, _)))
@@ -184,6 +192,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 })),
             _ => false,
         };
+
         let span = expr.span.source_callsite();
         if let Some(callee) = callee
             && blocking

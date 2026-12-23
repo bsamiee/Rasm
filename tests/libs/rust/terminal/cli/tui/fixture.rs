@@ -18,6 +18,15 @@ use tokio::runtime::Builder;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+#[derive(Parser)]
+#[command(name = "tui-fixture")]
+struct Args {
+    #[arg(long)]
+    override_bindings: bool,
+    #[arg(long, default_value_t = 0)]
+    history_count: usize,
+}
+
 #[derive(Clone, Copy, Debug, derive_more::Display)]
 #[display(rename_all = "kebab-case")]
 enum Command {
@@ -26,17 +35,6 @@ enum Command {
     Stop,
     OverrideQuit,
     OverrideHelp,
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Parser)]
-#[command(name = "tui-fixture")]
-struct Args {
-    #[arg(long)]
-    override_bindings: bool,
-    #[arg(long, default_value_t = 0)]
-    history_count: usize,
 }
 
 struct Fixture {
@@ -106,7 +104,7 @@ impl Program for Fixture {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() -> ExitCode {
     let detached = cfg_select! {

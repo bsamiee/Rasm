@@ -11,6 +11,14 @@ use crate::markup::{Comment, DocumentReference, Topic, Viewpoint};
 use crate::xml::Simple;
 use crate::{Alphabet, BcfError, Constraint};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const IFC_GUID: Encoding = data_encoding_macro::new_encoding! {
+    symbols: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$",
+};
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::From, derive_more::Display)]
 pub enum Guid {
     #[display("topic {_0}")]
@@ -24,10 +32,6 @@ pub enum Guid {
     #[display("document reference {_0}")]
     DocumentReference(TypedUuid<DocumentReference>),
 }
-
-const IFC_GUID: Encoding = data_encoding_macro::new_encoding! {
-    symbols: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$",
-};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::From, derive_more::Into)]
 pub struct IfcGuid(Uuid);

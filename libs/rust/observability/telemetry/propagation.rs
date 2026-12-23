@@ -4,6 +4,8 @@ use std::process::Command;
 use opentelemetry::Context;
 use opentelemetry::propagation::{Injector, TextMapPropagator};
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug)]
 pub struct Environment<'command>(pub &'command mut Command);
 
@@ -19,6 +21,8 @@ impl Environment<'_> {
 impl Injector for Environment<'_> {
     fn set(&mut self, key: &str, value: String) { self.0.env(variable(key), value); }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn variable(key: &str) -> String {
     let letters = key.chars().map(|letter| match letter {

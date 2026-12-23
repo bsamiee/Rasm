@@ -14,8 +14,6 @@ impl Toggle for &mut bool {
     fn toggle(&mut self) { **self = false; }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 struct Observed {
     value: bool,
     reads: Cell<u8>,
@@ -64,7 +62,7 @@ fn shadowed(mut flag: &mut bool) {
     Toggle::toggle(&mut flag);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let (mut flag, mut bits) = (true, 1_u32);

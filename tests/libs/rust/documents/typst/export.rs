@@ -32,14 +32,6 @@ use crate::fixture::{project, project_at, tempdir};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn page_source(pages: &[impl AsRef<str>]) -> String { format!("#set page(width: 72pt, height: 48pt, margin: 4pt)\n{}", pages.iter().map(AsRef::as_ref).format("\n#pagebreak()\n")) }
-
-fn page_project(pages: &[impl AsRef<str>]) -> Result<(Project, PagedDocument), Failure> {
-    let project = project(page_source(pages))?;
-    let document = compile::<PagedDocument>(&project)?.output;
-    Ok((project, document))
-}
-
 #[track_caller]
 fn single_file(files: impl IndexedParallelIterator<Item = Result<File, TypstError>>) -> Result<File, Failure> {
     match files.len() {
@@ -47,6 +39,20 @@ fn single_file(files: impl IndexedParallelIterator<Item = Result<File, TypstErro
         count => Err(Failure::FileCount(count)),
     }
 }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn page_project(pages: &[impl AsRef<str>]) -> Result<(Project, PagedDocument), Failure> {
+    let project = project(page_source(pages))?;
+    let document = compile::<PagedDocument>(&project)?.output;
+    Ok((project, document))
+}
+
+fn page_source(pages: &[impl AsRef<str>]) -> String { format!("#set page(width: 72pt, height: 48pt, margin: 4pt)\n{}", pages.iter().map(AsRef::as_ref).format("\n#pagebreak()\n")) }
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [PAGED_FORMATS]
 
 #[test]
 fn pdf_exports_all_pages_with_exact_media_boxes_and_utc_timestamp() -> Result<(), Failure> {
@@ -82,22 +88,6 @@ fn selected_page_ranges_preserve_physical_page_number_in_file_path() -> Result<(
     Ok(())
 }
 
-#[test]
-fn no_selected_pages_removes_prior_pdf_artifact() -> Result<(), Failure> {
-    let (project, document) = page_project(&["One", "Two"])?;
-    let empty = IndexMap::new();
-    let raster = Raster::default();
-    let all = BundleOptions::default();
-    let first = paged(&project, &document, PagedFormat::Pdf, &all, &raster, &empty).ok()?;
-    assert_eq!(first.cache.keys().map(VirtualPath::get_without_slash).collect::<Vec<_>>(), ["main.pdf"]);
-    let options = BundleOptions { pdf: PdfOptions { page_ranges: Some(PageRanges::new(Vec::new())), ..PdfOptions::default() }, ..BundleOptions::default() };
-    let selected = paged(&project, &document, PagedFormat::Pdf, &options, &raster, &first.cache).ok()?;
-    assert_eq!(selected.files.collect::<Result<Vec<_>, _>>()?, Vec::new());
-    assert_eq!(selected.removed, [VirtualPath::new("main.pdf")?]);
-    assert_eq!(selected.cache, IndexMap::new());
-    Ok(())
-}
-
 #[rstest]
 #[case::default(None, (144, 96), 5669)]
 #[case::fit_both(Some(Axes::new(const { NonZero::new(36).unwrap() }, const { NonZero::new(24).unwrap() })), (36, 24), 1417)]
@@ -118,6 +108,8 @@ fn png_dimensions_density_and_rgba_follow_page_scale(#[case] fit: Option<Axes<No
     assert_eq!((frame.width, frame.height), wanted);
     Ok(())
 }
+
+// --- [RASTER_LIMITS]
 
 #[test]
 fn raster_budget_refuses_one_pixel_under_total_and_accepts_exact_total() -> Result<(), Failure> {
@@ -143,6 +135,8 @@ fn raster_stride_limit_rejects_oversized_width_before_allocation() -> Result<(),
     );
     Ok(())
 }
+
+// --- [BUNDLES]
 
 #[test]
 fn bundle_budget_counts_all_exported_png_files_but_not_pdf() -> Result<(), Failure> {
@@ -178,19 +172,7 @@ fn direct_bundle_budget_covers_all_pages_of_public_paged_document() -> Result<()
     Ok(())
 }
 
-#[test]
-fn write_creates_nested_folders_and_retains_other_outputs_on_failure() -> Result<(), Failure> {
-    let folder = tempdir()?;
-    let dir = Dir::open_ambient_dir(&folder, ambient_authority())?;
-    dir.write("blocked", "file")?;
-    let want = [0_u8, 127, 255];
-    let good = File { path: VirtualPath::new("nested/output.bin")?, bytes: Bytes::new(want) };
-    let bad = File { path: VirtualPath::new("blocked/out.bin")?, bytes: Bytes::new([3_u8]) };
-    let result = write(&dir, [Ok(good), Ok(bad)]);
-    assert_matches!(result, Validated::Fail(errors) if errors.len().get() == 1 && matches!(errors.first(), TypstError::Write { path, .. } if path.get_without_slash() == "blocked/out.bin"));
-    assert_eq!(dir.read("nested/output.bin")?, want);
-    Ok(())
-}
+// --- [INCREMENTAL_EXPORTS]
 
 #[test]
 fn unchanged_document_has_no_new_or_removed_svg_artifacts() -> Result<(), Failure> {
@@ -242,5 +224,37 @@ fn incremental_paged_svg_cache_matches_direct_cold_export_over_page_edits(
         .map(|(index, page)| Ok((VirtualPath::new(format!("main.{}.svg", index + 1))?, Bytes::from_string(typst_svg::svg(page, &options.svg)))))
         .collect::<Result<HashMap<_, _>, Failure>>()?;
     prop_assert_eq!(store, rendered);
+    Ok(())
+}
+
+#[test]
+fn no_selected_pages_removes_prior_pdf_artifact() -> Result<(), Failure> {
+    let (project, document) = page_project(&["One", "Two"])?;
+    let empty = IndexMap::new();
+    let raster = Raster::default();
+    let all = BundleOptions::default();
+    let first = paged(&project, &document, PagedFormat::Pdf, &all, &raster, &empty).ok()?;
+    assert_eq!(first.cache.keys().map(VirtualPath::get_without_slash).collect::<Vec<_>>(), ["main.pdf"]);
+    let options = BundleOptions { pdf: PdfOptions { page_ranges: Some(PageRanges::new(Vec::new())), ..PdfOptions::default() }, ..BundleOptions::default() };
+    let selected = paged(&project, &document, PagedFormat::Pdf, &options, &raster, &first.cache).ok()?;
+    assert_eq!(selected.files.collect::<Result<Vec<_>, _>>()?, Vec::new());
+    assert_eq!(selected.removed, [VirtualPath::new("main.pdf")?]);
+    assert_eq!(selected.cache, IndexMap::new());
+    Ok(())
+}
+
+// --- [FILESYSTEM]
+
+#[test]
+fn write_creates_nested_folders_and_retains_other_outputs_on_failure() -> Result<(), Failure> {
+    let folder = tempdir()?;
+    let dir = Dir::open_ambient_dir(&folder, ambient_authority())?;
+    dir.write("blocked", "file")?;
+    let want = [0_u8, 127, 255];
+    let good = File { path: VirtualPath::new("nested/output.bin")?, bytes: Bytes::new(want) };
+    let bad = File { path: VirtualPath::new("blocked/out.bin")?, bytes: Bytes::new([3_u8]) };
+    let result = write(&dir, [Ok(good), Ok(bad)]);
+    assert_matches!(result, Validated::Fail(errors) if errors.len().get() == 1 && matches!(errors.first(), TypstError::Write { path, .. } if path.get_without_slash() == "blocked/out.bin"));
+    assert_eq!(dir.read("nested/output.bin")?, want);
     Ok(())
 }

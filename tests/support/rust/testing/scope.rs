@@ -8,7 +8,15 @@ use futures::FutureExt as _;
 use tempfile::TempDir;
 use tokio::runtime::Handle;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, thiserror::Error)]
+pub enum BodyFailure {
+    #[error("test reported {0:?}")]
+    Exit(ExitCode),
+    #[error("test panicked")]
+    Panic(Box<dyn Any + Send>),
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum Scope {
@@ -24,14 +32,6 @@ pub enum Scope {
     },
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum BodyFailure {
-    #[error("test reported {0:?}")]
-    Exit(ExitCode),
-    #[error("test panicked")]
-    Panic(Box<dyn Any + Send>),
-}
-
 impl Scope {
     fn completed(folder: TempDir, outcome: thread::Result<ExitCode>) -> Result<TempDir, Self> {
         match outcome {
@@ -42,14 +42,6 @@ impl Scope {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-async fn folder_io<T>(operation: impl FnOnce() -> io::Result<T> + Send + 'static) -> io::Result<T>
-where T: Send + 'static {
-    match Handle::try_current() {
-        Ok(runtime) => runtime.spawn_blocking(operation).await.map_err(io::Error::other)?,
-        Err(_) => operation(),
-    }
-}
 
 pub async fn scoped<T>(within: &Path, test: impl AsyncFnOnce(&Path) -> T) -> Result<(), Scope>
 where T: Termination {
@@ -65,4 +57,12 @@ where T: Termination {
     let folder = TempDir::new_in(within)?;
     let outcome = panic::catch_unwind(AssertUnwindSafe(|| test(folder.path()).report()));
     Scope::completed(folder, outcome)?.close().map_err(Scope::Cleanup)
+}
+
+async fn folder_io<T>(operation: impl FnOnce() -> io::Result<T> + Send + 'static) -> io::Result<T>
+where T: Send + 'static {
+    match Handle::try_current() {
+        Ok(runtime) => runtime.spawn_blocking(operation).await.map_err(io::Error::other)?,
+        Err(_) => operation(),
+    }
 }

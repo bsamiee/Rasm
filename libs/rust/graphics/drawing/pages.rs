@@ -11,7 +11,7 @@ use crate::coordinates::Mapping;
 use crate::regions::Region;
 use crate::{Element, LineworkError, Placement, PositiveLength, Side, Visibility};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Scale {
@@ -51,17 +51,15 @@ pub struct Link {
 pub struct Page {
     pub size: Size,
     pub unit: PositiveLength,
+
     pub viewports: Vec<Viewport> = Vec::new(),
     pub layers: Vec<Layer> = Vec::new(),
     pub links: Vec<Link> = Vec::new(),
+
     pub fields: BTreeMap<Arc<str>, Arc<str>> = BTreeMap::new(),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-pub fn affine(viewport: &Viewport) -> Result<Placement, LineworkError> {
-    Placement::try_new(*viewport.placement * Affine::scale(f64::from(viewport.scale.paper.get()) / f64::from(viewport.scale.model.get())))
-}
 
 pub fn paper(viewport: Viewport) -> Result<Vec<Layer>, NEVec<LineworkError>> {
     let mapping = Mapping::new(affine(&viewport)?);
@@ -88,4 +86,8 @@ pub fn paper(viewport: Viewport) -> Result<Vec<Layer>, NEVec<LineworkError>> {
         })
         .collect::<Validated<Vec<_>, _>>()
         .ok()
+}
+
+pub fn affine(viewport: &Viewport) -> Result<Placement, LineworkError> {
+    Placement::try_new(*viewport.placement * Affine::scale(f64::from(viewport.scale.paper.get()) / f64::from(viewport.scale.model.get())))
 }

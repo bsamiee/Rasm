@@ -25,28 +25,9 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use crate::errors::Failure;
 use crate::fixture::{embedded, file_id, local_package, tempdir};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
-#[test]
-fn fonts_load_both_faces_in_a_ttc_collection() -> Result<(), Failure> {
-    let collection = Bytes::new(include_bytes!("fixtures/Cousine-test-collection.ttc"));
-    let loaded = fonts::load([collection]).ok()?;
-    assert_eq!(loaded.iter().map(|(_, info)| (info.family.as_str(), info.variant.style)).collect::<Vec<_>>(), [("Cousine", FontStyle::Normal), ("Cousine", FontStyle::Italic)]);
-    Ok(())
-}
-
-#[test]
-fn corrupt_font_buffers_accumulate_indexed_failures() -> Result<(), Failure> {
-    let font = embedded().font(0).ok_or(core::panic::Location::caller())?;
-    let mixed = [font.data().clone(), Bytes::new(b"not-a-font"), Bytes::new(b"also-bad")];
-    assert_matches!(
-        fonts::load(mixed),
-        Validated::Fail(errors) if errors.len().get() == 2
-            && errors.iter().any(|error| matches!(error, TypstError::Font { index: 1, face: 0, .. }))
-            && errors.iter().any(|error| matches!(error, TypstError::Font { index: 2, face: 0, .. }))
-    );
-    Ok(())
-}
+// --- [FILES]
 
 #[test]
 fn files_obeys_overlay_diagram_disk_precedence() -> Result<(), Failure> {
@@ -74,19 +55,6 @@ fn files_obeys_overlay_diagram_disk_precedence() -> Result<(), Failure> {
     Ok(())
 }
 
-#[test]
-fn files_refuses_existing_local_package_when_not_locked() -> Result<(), Failure> {
-    let folder = tempdir()?;
-    let blocked_spec: PackageSpec = "@local/unlisted:0.1.0".parse()?;
-    let packages = local_package(folder.path(), &blocked_spec, &[("lib.typ", b"Available")])?;
-    let pkg_id = RootedPath::new(VirtualRoot::Package(blocked_spec.clone()), VirtualPath::new("lib.typ")?).intern();
-    let files = Files { packages: Some(packages), locked: Some(HashSet::new()), ..Files::default() };
-    assert_matches!(files.load(pkg_id), Err(FileError::Package(PackageError::NotFound(spec))) if spec == blocked_spec);
-    let allowed = Files { locked: Some(HashSet::from([blocked_spec])), ..files };
-    assert_eq!(allowed.load(pkg_id)?.as_slice(), b"Available");
-    Ok(())
-}
-
 #[cfg(unix)]
 #[test]
 fn project_root_does_not_read_through_symlink_to_parent() -> Result<(), Failure> {
@@ -103,16 +71,18 @@ fn project_root_does_not_read_through_symlink_to_parent() -> Result<(), Failure>
     Ok(())
 }
 
-#[rstest]
-#[case::local_date(None, Datetime::from_ymd(2026, 6, 15))]
-#[case::utc_previous_day(Some(Duration::construct(0, 0, 0, 0, 0)), Datetime::from_ymd(2026, 6, 14))]
-#[case::rollover_next_day(Some(Duration::construct(0, 0, 28, 0, 0)), Datetime::from_ymd(2026, 6, 16))]
-#[case::rollover_prev_day(Some(Duration::construct(0, 0, -25, 0, 0)), Datetime::from_ymd(2026, 6, 13))]
-#[case::overflow_offset_refused(Some(Duration::construct(i64::MAX, 0, 0, 0, 0)), None)]
-fn project_today_handles_timezone_rollover_and_refuses_overflowing_offsets(#[case] offset: Option<Duration>, #[case] want: Option<Datetime>) -> Result<(), Failure> {
-    let now: ZonedDateTime = "2026-06-15T00:30:00+02:00[Europe/Berlin]".parse()?;
-    let project = Project::new(&BTreeMap::<String, String>::new(), Features::default(), Arc::default(), Files::default(), VirtualPath::new("main.typ")?, now)?;
-    assert_eq!(project.today(offset), want);
+// --- [PACKAGES]
+
+#[test]
+fn files_refuses_existing_local_package_when_not_locked() -> Result<(), Failure> {
+    let folder = tempdir()?;
+    let blocked_spec: PackageSpec = "@local/unlisted:0.1.0".parse()?;
+    let packages = local_package(folder.path(), &blocked_spec, &[("lib.typ", b"Available")])?;
+    let pkg_id = RootedPath::new(VirtualRoot::Package(blocked_spec.clone()), VirtualPath::new("lib.typ")?).intern();
+    let files = Files { packages: Some(packages), locked: Some(HashSet::new()), ..Files::default() };
+    assert_matches!(files.load(pkg_id), Err(FileError::Package(PackageError::NotFound(spec))) if spec == blocked_spec);
+    let allowed = Files { locked: Some(HashSet::from([blocked_spec])), ..files };
+    assert_eq!(allowed.load(pkg_id)?.as_slice(), b"Available");
     Ok(())
 }
 
@@ -142,4 +112,42 @@ async fn http_downloader_streams_body_and_maps_http_status_to_io_error_kind() ->
         Ok::<_, Failure>(())
     })
     .await?
+}
+
+// --- [FONTS]
+
+#[test]
+fn fonts_load_both_faces_in_a_ttc_collection() -> Result<(), Failure> {
+    let collection = Bytes::new(include_bytes!("fixtures/Cousine-test-collection.ttc"));
+    let loaded = fonts::load([collection]).ok()?;
+    assert_eq!(loaded.iter().map(|(_, info)| (info.family.as_str(), info.variant.style)).collect::<Vec<_>>(), [("Cousine", FontStyle::Normal), ("Cousine", FontStyle::Italic)]);
+    Ok(())
+}
+
+#[test]
+fn corrupt_font_buffers_accumulate_indexed_failures() -> Result<(), Failure> {
+    let font = embedded().font(0).ok_or(core::panic::Location::caller())?;
+    let mixed = [font.data().clone(), Bytes::new(b"not-a-font"), Bytes::new(b"also-bad")];
+    assert_matches!(
+        fonts::load(mixed),
+        Validated::Fail(errors) if errors.len().get() == 2
+            && errors.iter().any(|error| matches!(error, TypstError::Font { index: 1, face: 0, .. }))
+            && errors.iter().any(|error| matches!(error, TypstError::Font { index: 2, face: 0, .. }))
+    );
+    Ok(())
+}
+
+// --- [TIME]
+
+#[rstest]
+#[case::local_date(None, Datetime::from_ymd(2026, 6, 15))]
+#[case::utc_previous_day(Some(Duration::construct(0, 0, 0, 0, 0)), Datetime::from_ymd(2026, 6, 14))]
+#[case::rollover_next_day(Some(Duration::construct(0, 0, 28, 0, 0)), Datetime::from_ymd(2026, 6, 16))]
+#[case::rollover_prev_day(Some(Duration::construct(0, 0, -25, 0, 0)), Datetime::from_ymd(2026, 6, 13))]
+#[case::overflow_offset_refused(Some(Duration::construct(i64::MAX, 0, 0, 0, 0)), None)]
+fn project_today_handles_timezone_rollover_and_refuses_overflowing_offsets(#[case] offset: Option<Duration>, #[case] want: Option<Datetime>) -> Result<(), Failure> {
+    let now: ZonedDateTime = "2026-06-15T00:30:00+02:00[Europe/Berlin]".parse()?;
+    let project = Project::new(&BTreeMap::<String, String>::new(), Features::default(), Arc::default(), Files::default(), VirtualPath::new("main.typ")?, now)?;
+    assert_eq!(project.today(offset), want);
+    Ok(())
 }

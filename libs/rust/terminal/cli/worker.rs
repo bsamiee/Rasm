@@ -3,6 +3,8 @@ use std::panic;
 
 use tokio::task::{self, JoinError};
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 pub(crate) async fn blocking<T>(effect: impl FnOnce() -> T + Send + 'static) -> Result<T, JoinError>
 where T: Send + 'static {
     let task = task::spawn_blocking(effect);

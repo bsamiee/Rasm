@@ -19,15 +19,11 @@ use typed_floats::tf64::StrictlyPositiveFinite;
 use crate::errors::Failure;
 use crate::fixtures::{chain_network, span_network};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-const RELAXATION_TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0e-6);
-const COINCIDENT_SUPPORT: Node = Node::Support(Point3::new(0.0, 0.0, 0.0));
 const COINCIDENT_FREE: Node = Node::Free { position: Point3::new(0.0, 0.0, 0.0), load: Vector3::new(0.0, 0.0, 0.0) };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn loaded_span() -> Result<Network, NEVec<FormError>> { span_network(Point3::origin(), Vector3::new(0.0, 0.0, -2.0)) }
+const COINCIDENT_SUPPORT: Node = Node::Support(Point3::new(0.0, 0.0, 0.0));
+const RELAXATION_TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0e-6);
 
 fn bounded_span() -> Result<(Network, NEBTreeMap<&'static str, Bounds>, Settings<'static>), Failure> {
     let network = loaded_span()?;
@@ -35,6 +31,12 @@ fn bounded_span() -> Result<(Network, NEBTreeMap<&'static str, Bounds>, Settings
     let settings = Settings { optimizer: Optimizer { algorithm: Algorithm::Lbfgs, maxeval: BoundedU32::const_new::<100>(), .. }, seed: 0, .. };
     Ok((network, space, settings))
 }
+
+fn loaded_span() -> Result<Network, NEVec<FormError>> { span_network(Point3::origin(), Vector3::new(0.0, 0.0, -2.0)) }
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [NETWORKS]
 
 #[rstest]
 #[case::inf_free_position(Node::Free { position: Point3::new(0.0, f64::INFINITY, 0.0), load: Vector3::zeros() })]
@@ -70,6 +72,8 @@ fn network_refuses_every_ungrounded_node(#[case] nodes: Vec<Node>, #[case] edges
     let result = Network::new(nodes, edges);
     assert_matches!(&result, Err(found) if found.iter().eq_by(&expected, |error, expected| matches!(error, FormError::Floating { node } if node == expected)));
 }
+
+// --- [DENSITIES]
 
 #[rstest]
 #[case::short(&[1.0])]
@@ -110,6 +114,8 @@ fn densities_refuses_singular_laplacian() -> Result<(), NEVec<FormError>> {
     Ok(())
 }
 
+// --- [RELAXATION]
+
 #[rstest]
 #[case::zero_stiffness(0.0, 0.0)]
 #[case::negative_stiffness(-1.0, 0.0)]
@@ -148,6 +154,15 @@ fn relaxation_coincident_bar_or_strut_with_positive_rest_diverges(#[case] respon
     Ok(())
 }
 
+#[test]
+fn relaxation_coincident_cable_with_positive_rest_clamps_slack() -> Result<(), NEVec<FormError>> {
+    let network = chain_network([COINCIDENT_SUPPORT, COINCIDENT_FREE])?;
+    let members = [Member { stiffness: 5.0, rest: 1.0, response: Response::Cable }];
+    let form = relaxation::equilibrium(&network, &members, RELAXATION_TOLERANCE, const { NonZero::new(10).unwrap() })?;
+    assert_eq!(form.forces[0], 0.0, "slack cable produces zero force");
+    Ok(())
+}
+
 #[rstest]
 #[case::coincident_bar(0.0, Member { stiffness: 5.0, rest: 1.0, response: Response::Bar })]
 #[case::coincident_strut(0.0, Member { stiffness: 5.0, rest: 1.0, response: Response::Strut })]
@@ -156,15 +171,6 @@ fn relaxation_rejects_undefined_supported_member_force(#[case] end_x: f64, #[cas
     let network = chain_network([COINCIDENT_SUPPORT, Node::Support(Point3::new(end_x, 0.0, 0.0))])?;
     let result = relaxation::equilibrium(&network, &[member], RELAXATION_TOLERANCE, const { NonZero::new(10).unwrap() });
     assert_matches!(result.as_ref().map_err(|errors| errors.iter().as_slice()), Err([FormError::Diverged { step: 0 }]));
-    Ok(())
-}
-
-#[test]
-fn relaxation_coincident_cable_with_positive_rest_clamps_slack() -> Result<(), NEVec<FormError>> {
-    let network = chain_network([COINCIDENT_SUPPORT, COINCIDENT_FREE])?;
-    let members = [Member { stiffness: 5.0, rest: 1.0, response: Response::Cable }];
-    let form = relaxation::equilibrium(&network, &members, RELAXATION_TOLERANCE, const { NonZero::new(10).unwrap() })?;
-    assert_eq!(form.forces[0], 0.0, "slack cable produces zero force");
     Ok(())
 }
 
@@ -184,6 +190,25 @@ fn relaxation_reports_residual_at_step_limit(
         result.as_ref().map_err(|errors| errors.iter().as_slice()),
         Err([FormError::Unconverged { steps: actual, residual }]) if *actual == steps && (*residual - expected).abs() < 1e-12
     );
+    Ok(())
+}
+
+// --- [OPTIMIZATION]
+
+#[rstest]
+#[case::unknown_position(1.0, Measure::Position { node: 3, target: Point3::origin() })]
+#[case::nonfinite_position_target(1.0, Measure::Position { node: 1, target: Point3::new(f64::INFINITY, 0.0, 0.0) })]
+#[case::fixed_plane(1.0, Measure::Plane { node: 0, plane: Isometry3::identity() })]
+#[case::unknown_length_edge(1.0, Measure::Length { edge: 2, target: 1.0 })]
+#[case::nonfinite_length(1.0, Measure::Length { edge: 0, target: f64::INFINITY })]
+#[case::nonfinite_force(1.0, Measure::Force { edge: 0, target: f64::NAN })]
+#[case::negative_weight(-1.0, Measure::Force { edge: 0, target: -1.0 })]
+#[case::nonfinite_weight(f64::INFINITY, Measure::Length { edge: 0, target: 1.0 })]
+fn optima_refuses_invalid_goal_entry(#[case] weight: f64, #[case] measure: Measure) -> Result<(), Failure> {
+    let (network, space, settings) = bounded_span()?;
+    let goals = [Goal { weight: 1.0, measure: Measure::Force { edge: 0, target: -1.0 } }, Goal { weight, measure }];
+    let result = optima(&network, &goals, &space, &["group"; 2], matrix![1.0].as_view(), &settings);
+    assert_matches!(result.as_ref().map_err(|errors| errors.iter().as_slice()), Err([FormError::Entry { input: Input::Goals, index: 1 }]));
     Ok(())
 }
 
@@ -210,23 +235,6 @@ fn optima_refuses_bad_groups_and_invalid_goals_together() -> Result<(), Failure>
             FormError::Entry { input: Input::Goals, index: 4 },
         ])
     );
-    Ok(())
-}
-
-#[rstest]
-#[case::unknown_position(1.0, Measure::Position { node: 3, target: Point3::origin() })]
-#[case::nonfinite_position_target(1.0, Measure::Position { node: 1, target: Point3::new(f64::INFINITY, 0.0, 0.0) })]
-#[case::fixed_plane(1.0, Measure::Plane { node: 0, plane: Isometry3::identity() })]
-#[case::unknown_length_edge(1.0, Measure::Length { edge: 2, target: 1.0 })]
-#[case::nonfinite_length(1.0, Measure::Length { edge: 0, target: f64::INFINITY })]
-#[case::nonfinite_force(1.0, Measure::Force { edge: 0, target: f64::NAN })]
-#[case::negative_weight(-1.0, Measure::Force { edge: 0, target: -1.0 })]
-#[case::nonfinite_weight(f64::INFINITY, Measure::Length { edge: 0, target: 1.0 })]
-fn optima_refuses_invalid_goal_entry(#[case] weight: f64, #[case] measure: Measure) -> Result<(), Failure> {
-    let (network, space, settings) = bounded_span()?;
-    let goals = [Goal { weight: 1.0, measure: Measure::Force { edge: 0, target: -1.0 } }, Goal { weight, measure }];
-    let result = optima(&network, &goals, &space, &["group"; 2], matrix![1.0].as_view(), &settings);
-    assert_matches!(result.as_ref().map_err(|errors| errors.iter().as_slice()), Err([FormError::Entry { input: Input::Goals, index: 1 }]));
     Ok(())
 }
 

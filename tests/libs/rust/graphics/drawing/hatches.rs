@@ -19,7 +19,7 @@ use uom::si::ratio::ratio;
 
 use crate::{Failure, TOLERANCE};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::horizontal_2mm(Angle::new::<radian>(0.0), Point::ORIGIN, Vec2::new(0.0, 2.0), 60.0)]
@@ -35,6 +35,26 @@ fn hatch_expand_total_length_matches_analytical_chords(#[case] angle: Angle, #[c
         expanded.segments().fold((0.0, 0.0), |(length, transverse), segment| (length + segment.perimeter(TOLERANCE.get()), transverse + (segment.end() - segment.start()).cross(direction).abs()));
     assert_abs_diff_eq!(total_length, want_length, epsilon = 1.0e-2);
     assert_abs_diff_eq!(transverse, 0.0, epsilon = 1.0e-4);
+    Ok(())
+}
+
+#[test]
+fn hatch_expand_combines_both_families_in_a_crosshatch() -> Result<(), Failure> {
+    let tolerance = as_const!(StrictlyPositiveFinite, 1.0e-3);
+    let rect = Region::new(Rect::new(0.0, 0.0, 8.0, 7.0), FillRule::NonZero, tolerance)?;
+    let horizontal = Family::try_new(Descriptor { angle: Angle::new::<radian>(0.0), origin: Point::new(0.0, 2.0), delta: Vec2::new(0.0, 4.0), dashes: None })?;
+    let vertical = Family::try_new(Descriptor { angle: Angle::new::<radian>(FRAC_PI_2), origin: Point::new(1.0, 0.0), delta: Vec2::new(0.0, 3.0), dashes: None })?;
+    let pattern = Pattern { families: nev![horizontal, vertical], target: Target::Model };
+    let expanded = hatches::expand(&rect, &pattern, Placement::default(), tolerance)?;
+    let segments = expanded
+        .segments()
+        .map(|piece| {
+            let Rect { x0, y0, x1, y1 } = Rect::from_points(piece.start(), piece.end());
+            [x0, y0, x1, y1]
+        })
+        .sorted_by(|left, right| left[0].total_cmp(&right[0]).then_with(|| left[1].total_cmp(&right[1])))
+        .collect::<Vec<_>>();
+    assert_abs_diff_eq!(segments.as_slice(), &[[0.0, 2.0, 8.0, 2.0], [0.0, 6.0, 8.0, 6.0], [1.0, 0.0, 1.0, 7.0], [4.0, 0.0, 4.0, 7.0], [7.0, 0.0, 7.0, 7.0]][..], epsilon = 1.0e-3);
     Ok(())
 }
 
@@ -66,25 +86,5 @@ fn hatch_expand_accumulates_spacing_errors_below_tolerance() -> Result<(), Failu
         hatches::expand(&square, &pattern, Placement::default(), tolerance),
         Err(errors) if matches!(errors.as_ref(), deref!([LineworkError::Spacing { family: 0, .. }, LineworkError::Spacing { family: 2, .. }]))
     );
-    Ok(())
-}
-
-#[test]
-fn hatch_expand_combines_both_families_in_a_crosshatch() -> Result<(), Failure> {
-    let tolerance = as_const!(StrictlyPositiveFinite, 1.0e-3);
-    let rect = Region::new(Rect::new(0.0, 0.0, 8.0, 7.0), FillRule::NonZero, tolerance)?;
-    let horizontal = Family::try_new(Descriptor { angle: Angle::new::<radian>(0.0), origin: Point::new(0.0, 2.0), delta: Vec2::new(0.0, 4.0), dashes: None })?;
-    let vertical = Family::try_new(Descriptor { angle: Angle::new::<radian>(FRAC_PI_2), origin: Point::new(1.0, 0.0), delta: Vec2::new(0.0, 3.0), dashes: None })?;
-    let pattern = Pattern { families: nev![horizontal, vertical], target: Target::Model };
-    let expanded = hatches::expand(&rect, &pattern, Placement::default(), tolerance)?;
-    let segments = expanded
-        .segments()
-        .map(|piece| {
-            let Rect { x0, y0, x1, y1 } = Rect::from_points(piece.start(), piece.end());
-            [x0, y0, x1, y1]
-        })
-        .sorted_by(|left, right| left[0].total_cmp(&right[0]).then_with(|| left[1].total_cmp(&right[1])))
-        .collect::<Vec<_>>();
-    assert_abs_diff_eq!(segments.as_slice(), &[[0.0, 2.0, 8.0, 2.0], [0.0, 6.0, 8.0, 6.0], [1.0, 0.0, 1.0, 7.0], [4.0, 0.0, 4.0, 7.0], [7.0, 0.0, 7.0, 7.0]][..], epsilon = 1.0e-3);
     Ok(())
 }

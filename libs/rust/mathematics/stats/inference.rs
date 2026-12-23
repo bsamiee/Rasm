@@ -28,10 +28,7 @@ pub enum Interval {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn tails(confidence: OpenUnitInterval) -> [f64; 2] {
-    let level = confidence.into_inner();
-    [-level, level].map(|signed| f64::midpoint(1.0, signed))
-}
+// --- [PARAMETRIC_INTERVALS]
 
 pub fn interval(moments: &Variance, confidence: OpenUnitInterval) -> Result<RangeInclusive<f64>, StatsError> {
     let freedom = moments.len().saturating_sub(1) as f64;
@@ -48,6 +45,13 @@ pub fn interval(moments: &Variance, confidence: OpenUnitInterval) -> Result<Rang
     let [start, last] = [-critical, critical].map(|quantile| quantile.mul_add(error, mean));
     Ok(RangeInclusive { start, last })
 }
+
+fn tails(confidence: OpenUnitInterval) -> [f64; 2] {
+    let level = confidence.into_inner();
+    [-level, level].map(|signed| f64::midpoint(1.0, signed))
+}
+
+// --- [BOOTSTRAP]
 
 pub fn bootstrap<T, R, F>(
     sample: &NESlice<'_, T>,
@@ -67,6 +71,7 @@ where
         let found = estimates.into_iter().filter(|estimate| !estimate.is_finite()).count();
         (found == 0).ok_or(StatsError::Degenerate { found, sample: Sample::Resamples })
     }
+
     let count = sample.len().get();
     let mut estimates = iter::repeat_with(|| rng.fork())
         .take(resamples.get())
@@ -93,6 +98,7 @@ where
         )
         .collect::<Vec<f64>>();
     finite(&estimates)?;
+
     let levels = match method {
         Interval::Percentile => tails(confidence),
         Interval::Bca => {
@@ -117,6 +123,7 @@ where
                 .collect::<Vec<f64>>();
             let full = statistic(&mut sample.iter().cloned().collect::<Vec<_>>());
             finite(iter::once(&full).chain(&jackknife))?;
+
             let twice_below = estimates.iter().map(|&estimate| usize::from(estimate < full) + usize::from(estimate <= full)).sum::<usize>();
             let twice_above = 2 * resamples.get() - twice_below;
             let tail = twice_below.min(twice_above);
@@ -127,6 +134,7 @@ where
                 Ordering::Less | Ordering::Equal => narrow_tail,
                 Ordering::Greater => -narrow_tail,
             };
+
             let acceleration = match jackknife.iter().map(|estimate| estimate.abs()).reduce(f64::max) {
                 Some(scale) if scale > 0.0 => {
                     let moments = jackknife.into_iter().map(|estimate| estimate / scale).collect::<Skewness>();
@@ -134,6 +142,7 @@ where
                 }
                 _ => 0.0,
             };
+
             let critical = core::f64::consts::SQRT_2 * erf_inv(confidence.into_inner());
             let [start, last] = [-critical, critical].map(|quantile| {
                 let shifted = bias + quantile;
@@ -144,6 +153,12 @@ where
         }
     };
     Ok(empirical_interval(&mut estimates, levels))
+}
+
+fn copy_sample<'sample, T>(buffer: &mut Vec<T>, mut selected: impl Iterator<Item = &'sample T>)
+where T: Clone + 'sample {
+    iter::zip(buffer.iter_mut(), selected.by_ref()).for_each(|(slot, observation)| slot.clone_from(observation));
+    buffer.extend(selected.cloned());
 }
 
 fn empirical_interval(estimates: &mut [f64], levels: [f64; 2]) -> RangeInclusive<f64> {
@@ -174,10 +189,4 @@ fn empirical_interval(estimates: &mut [f64], levels: [f64; 2]) -> RangeInclusive
     let mut previous = None;
     let [start, last] = levels.map(|level| select(&mut previous, level));
     RangeInclusive { start, last }
-}
-
-fn copy_sample<'sample, T>(buffer: &mut Vec<T>, mut selected: impl Iterator<Item = &'sample T>)
-where T: Clone + 'sample {
-    iter::zip(buffer.iter_mut(), selected.by_ref()).for_each(|(slot, observation)| slot.clone_from(observation));
-    buffer.extend(selected.cloned());
 }

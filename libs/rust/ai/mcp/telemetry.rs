@@ -21,13 +21,13 @@ use tokio_util::sync::CancellationToken;
 use tracing::Span;
 use tracing::field::Empty;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-pub const TARGET: &str = env!("CARGO_CRATE_NAME");
+// --- [VALUES] --------------------------------------------------------------------------
 
 const BOUNDARIES: [f64; 14] = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0];
 
-// --- [MODELS] --------------------------------------------------------------------------
+pub const TARGET: &str = env!("CARGO_CRATE_NAME");
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 pub(crate) enum Target {
@@ -43,8 +43,6 @@ impl Extractor for Carrier<'_> {
 
     fn keys(&self) -> Vec<&str> { self.0.keys().map(String::as_str).collect() }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Debug)]
 pub(crate) struct Instrumentation {
@@ -62,6 +60,7 @@ impl Instrumentation {
             Some(Target::Resource(uri)) => (method.to_string(), Some(uri), None, None),
             None => (method.to_string(), None, None, None),
         };
+
         let span = tracing::info_span!(
             "request",
             otel.name = name,
@@ -83,6 +82,7 @@ impl Instrumentation {
                 span.record(attribute.key.as_str(), attribute.value.as_str().as_ref());
             })
             .collect::<Vec<_>>();
+
         let parent = global::get_text_map_propagator(|propagator| propagator.extract(&Carrier(&context.meta)));
         let call = Call::start(span, Some(parent), attributes);
         call.span.follows_from(context.meta.get_traceparent().and_then(|_| Span::current().id()));

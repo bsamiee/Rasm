@@ -17,14 +17,7 @@ use rustc_span::{FileName, Symbol};
 use crate::origins::{assertions, cargo_test_target, expanded_externally};
 use crate::report::emit;
 
-lint!(|tcx, _| Pass {
-    assertions: FxHashSet<DefId> = assertions(tcx),
-    test_target: Option<bool> = cargo_test_target(tcx).then_some(true),
-};
-    ASSERTIONS_OUTSIDE_TESTS:
-        "assertion macros outside test and benchmark targets, `const` contexts, `const fn` constructors over `'static` data, and libraries other packages read as a development dependency alone",
-    REFLEXIVE_ASSERTION: "test assertions comparing one ordered primitive binding with itself",
-);
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn development_target(cx: &LateContext<'_>) -> bool {
     let root = cx.tcx.sess.source_map().lookup_source_file(cx.tcx.def_span(CRATE_DEF_ID).lo());
@@ -70,6 +63,17 @@ fn reflexive<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, call: &MacroC
             && matches!(cx.typeck_results().expr_ty(left).peel_refs().kind(), ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) | ty::Str)
     })
 }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+lint!(|tcx, _| Pass {
+    assertions: FxHashSet<DefId> = assertions(tcx),
+    test_target: Option<bool> = cargo_test_target(tcx).then_some(true),
+};
+    ASSERTIONS_OUTSIDE_TESTS:
+        "assertion macros outside test and benchmark targets, `const` contexts, `const fn` constructors over `'static` data, and libraries other packages read as a development dependency alone",
+    REFLEXIVE_ASSERTION: "test assertions comparing one ordered primitive binding with itself",
+);
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {

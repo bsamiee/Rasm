@@ -31,7 +31,7 @@ use super::tagging::Leaves;
 use crate::proofs::per_point;
 use crate::{Document, PdfError, Refusal, Subject};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Asset<T>(HashMap<usize, (Arc<[u8]>, T)>);
 
@@ -47,10 +47,12 @@ impl<T> Asset<T> {
 
 pub(super) struct Drawing<'options> {
     options: &'options Options,
+
     trees: Asset<Tree>,
     rasters: Asset<(Raster, HashMap<(u32, u32), Image>)>,
     documents: Asset<(PdfDocument, usize)>,
     faces: HashMap<(u64, u32, SmallVec<[(Tag, u32); 4]>), Option<Font>>,
+
     positioned: Vec<KrillaGlyph>,
     resizer: Resizer,
 }
@@ -62,6 +64,8 @@ impl<'options> Drawing<'options> {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [ELEMENTS]
 
 #[stacksafe::stacksafe]
 pub(super) fn draw(
@@ -85,6 +89,7 @@ pub(super) fn draw(
         });
         builder.finish()
     }
+
     fn stroked<I>(surface: &mut Surface<'_>, elements: I, pen: &Pen, dash: Option<StrokeDash>)
     where I: IntoIterator<Item = PathEl> {
         iter::zip(path(elements), [dash]).for_each(|(outline, dash)| {
@@ -109,8 +114,10 @@ pub(super) fn draw(
             surface.draw_path(&outline);
         });
     }
+
     let tolerance = drawing.options.tolerance;
     let outlined = |region: &Region| path(region.path_elements(tolerance.get()));
+
     let drawn = elements
         .iter()
         .enumerate()
@@ -163,13 +170,9 @@ pub(super) fn draw(
             }
         })
         .collect();
+
     leaves.close(surface);
     drawn
-}
-
-fn transform(affine: Affine) -> Transform {
-    let [xx, xy, yx, yy, tx, ty] = affine.as_coeffs().map(f64::cast::<f32>);
-    Transform::from_row(xx, xy, yx, yy, tx, ty)
 }
 
 fn glyphs(surface: &mut Surface<'_>, run: &GlyphRun, color: &Color, opacity: NormalizedF64, drawing: &mut Drawing<'_>, leaves: &mut Leaves<'_>) -> Result<(), PdfError> {
@@ -184,12 +187,14 @@ fn glyphs(surface: &mut Surface<'_>, run: &GlyphRun, color: &Color, opacity: Nor
         })
         .clone()
         .ok_or_else(|| PdfError::Font { family: run.family.clone(), index })?;
+
     let size = run.size.get();
     let normalize = |measure: f64| (measure / size).cast::<f32>();
     drawing.positioned.clear();
     drawing.positioned.extend(run.glyphs.iter().map(|glyph| {
         KrillaGlyph::new(GlyphId::new(glyph.id), normalize(glyph.advance.x), normalize(glyph.offset.x), normalize(-glyph.offset.y), normalize(-glyph.advance.y), glyph.cluster.into(), None)
     }));
+
     surface.set_stroke(None);
     surface.set_fill(Some(fill(color, opacity, FillRule::NonZero)));
     leaves.run(surface, |marked| {
@@ -210,6 +215,7 @@ fn placed(surface: &mut Surface<'_>, content: &Content, placement: Placement, op
         surface.pop();
         surface.pop();
     }
+
     let unit = super::extent(Size::new(1.0, 1.0))?;
     match content {
         Content::Svg(bytes) => {
@@ -240,6 +246,13 @@ fn placed(surface: &mut Surface<'_>, content: &Content, placement: Placement, op
     }
     Ok(())
 }
+
+fn transform(affine: Affine) -> Transform {
+    let [xx, xy, yx, yy, tx, ty] = affine.as_coeffs().map(f64::cast::<f32>);
+    Transform::from_row(xx, xy, yx, yy, tx, ty)
+}
+
+// --- [PAINT]
 
 fn fill(color: &Color, opacity: NormalizedF64, rule: FillRule) -> Fill { Fill { paint: paint(color), opacity: normalized(opacity), rule } }
 

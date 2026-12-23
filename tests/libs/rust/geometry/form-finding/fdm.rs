@@ -12,24 +12,9 @@ use rstest::rstest;
 use crate::errors::Failure;
 use crate::fixtures::{GroundedNet, chain_network, grounded_network, nodal_residuals, span_network, star_network};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
-#[test]
-fn two_span_point_loaded_cable_matches_closed_form() -> Result<(), NEVec<FormError>> {
-    let (density, load) = (4.5, 6.0);
-    let network = span_network(Point3::origin(), Vector3::z() * -load)?;
-    let form = densities::equilibrium(&network, [density; 2].as_slice().into())?;
-    let expected_z = -load / (2.0 * density);
-    let expected_len = 1.0_f64.hypot(expected_z);
-    assert_abs_diff_eq!(form.positions[1].coords.as_slice(), [0.0, 0.0, expected_z].as_slice(), epsilon = 1.0e-12);
-    assert_abs_diff_eq!(form.lengths.as_slice(), [expected_len; 2].as_slice(), epsilon = 1.0e-12);
-    assert_abs_diff_eq!(form.forces.as_slice(), [density * expected_len; 2].as_slice(), epsilon = 1.0e-12);
-    let reactions = [Vector3::new(-density, 0.0, load * 0.5), Vector3::zeros(), Vector3::new(density, 0.0, load * 0.5)];
-    form.reactions.iter().zip_eq(reactions).for_each(|(actual, expected)| {
-        assert_abs_diff_eq!(actual.as_slice(), expected.as_slice(), epsilon = 1.0e-12);
-    });
-    Ok(())
-}
+// --- [ANALYTIC_EQUILIBRIUM]
 
 #[rstest]
 #[case::hanging_tension(2.0, 1.5)]
@@ -63,6 +48,25 @@ fn harmonic_saddle_with_asymmetric_densities_has_exact_center() -> Result<(), NE
 }
 
 #[test]
+fn two_span_point_loaded_cable_matches_closed_form() -> Result<(), NEVec<FormError>> {
+    let (density, load) = (4.5, 6.0);
+    let network = span_network(Point3::origin(), Vector3::z() * -load)?;
+    let form = densities::equilibrium(&network, [density; 2].as_slice().into())?;
+    let expected_z = -load / (2.0 * density);
+    let expected_len = 1.0_f64.hypot(expected_z);
+    assert_abs_diff_eq!(form.positions[1].coords.as_slice(), [0.0, 0.0, expected_z].as_slice(), epsilon = 1.0e-12);
+    assert_abs_diff_eq!(form.lengths.as_slice(), [expected_len; 2].as_slice(), epsilon = 1.0e-12);
+    assert_abs_diff_eq!(form.forces.as_slice(), [density * expected_len; 2].as_slice(), epsilon = 1.0e-12);
+    let reactions = [Vector3::new(-density, 0.0, load * 0.5), Vector3::zeros(), Vector3::new(density, 0.0, load * 0.5)];
+    form.reactions.iter().zip_eq(reactions).for_each(|(actual, expected)| {
+        assert_abs_diff_eq!(actual.as_slice(), expected.as_slice(), epsilon = 1.0e-12);
+    });
+    Ok(())
+}
+
+// --- [NETWORK_BOUNDARIES]
+
+#[test]
 fn all_support_network_preserves_positions_and_computes_exact_edge_reactions() -> Result<(), NEVec<FormError>> {
     let positions = [Point3::origin(), Point3::new(3.0, 4.0, 0.0)];
     let network = chain_network(positions.map(Node::Support))?;
@@ -76,6 +80,16 @@ fn all_support_network_preserves_positions_and_computes_exact_edge_reactions() -
     });
     Ok(())
 }
+
+#[test]
+fn empty_network_is_an_empty_equilibrium() -> Result<(), NEVec<FormError>> {
+    let network = Network::new(Vec::new(), Vec::new())?;
+    let form = densities::equilibrium(&network, [].as_slice().into())?;
+    assert_eq!(form, Form { positions: Vec::new(), forces: DVector::zeros(0), lengths: DVector::zeros(0), reactions: Vec::new() });
+    Ok(())
+}
+
+// --- [CONSERVATION_AND_SCALING]
 
 #[property_test]
 fn equilibrium_satisfies_nodal_balance_global_conservation_and_scaling(#[strategy = grounded_network()] net: GroundedNet, #[strategy = 0.4_f64..4.5] scale: f64) -> Result<(), TestCaseError> {
@@ -140,12 +154,4 @@ fn equilibrium_satisfies_nodal_balance_global_conservation_and_scaling(#[strateg
             Ok(())
         })
     })
-}
-
-#[test]
-fn empty_network_is_an_empty_equilibrium() -> Result<(), NEVec<FormError>> {
-    let network = Network::new(Vec::new(), Vec::new())?;
-    let form = densities::equilibrium(&network, [].as_slice().into())?;
-    assert_eq!(form, Form { positions: Vec::new(), forces: DVector::zeros(0), lengths: DVector::zeros(0), reactions: Vec::new() });
-    Ok(())
 }

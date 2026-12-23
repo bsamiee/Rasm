@@ -8,14 +8,15 @@ use uom::si::{power, thermodynamic_temperature};
 
 use crate::errors::Failure;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const KELVIN: BaseUnit = BaseUnit::of::<thermodynamic_temperature::Dimension>();
 const CELSIUS: BaseUnit = BaseUnit { offset: 273.15, ..KELVIN };
+
 const WATT: BaseUnit = BaseUnit::of::<power::Dimension>();
 const KILOWATT: BaseUnit = BaseUnit { factor: 1000.0, ..WATT };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::celsius_to_kelvin(Kind::Real(Some(CELSIUS)), Kind::Real(Some(KELVIN)), -40.0, 233.15)]
@@ -28,18 +29,6 @@ fn conversion_respects_dimensions(#[case] source: Kind, #[case] target: Kind, #[
     let (scale, shift) = source.conversion(target).ok_or(Location::caller())?;
     assert_abs_diff_eq!(scale.mul_add(input, shift), expected, epsilon = 1.0e-10);
     Ok(())
-}
-
-#[rstest]
-#[case::dimension(Kind::Real(Some(KELVIN)), Kind::Real(Some(WATT)))]
-#[case::source_zero(Kind::Real(Some(BaseUnit { factor: 0.0, ..WATT })), Kind::Real(Some(WATT)))]
-#[case::target_zero(Kind::Real(Some(WATT)), Kind::Real(Some(BaseUnit { factor: 0.0, ..WATT })))]
-#[case::nan(Kind::Real(Some(BaseUnit { factor: f64::NAN, ..WATT })), Kind::Real(Some(WATT)))]
-#[case::offset(Kind::Real(Some(BaseUnit { offset: f64::INFINITY, ..WATT })), Kind::Real(Some(WATT)))]
-#[case::integer_real(Kind::Integer, Kind::Real(None))]
-#[case::boolean_integer(Kind::Boolean, Kind::Integer)]
-fn conversion_rejects_incompatible_or_undefined_affine_maps(#[case] source: Kind, #[case] target: Kind) {
-    assert_eq!(source.conversion(target), None);
 }
 
 #[property_test]
@@ -58,4 +47,16 @@ fn affine_conversions_round_trip(
     prop_assert!((to_factor.mul_add(converted, to_offset) - from_factor.mul_add(value, from_offset)).abs() < 1.0e-8);
     prop_assert!((inverse.mul_add(converted, translation) - value).abs() < 1.0e-8);
     Ok(())
+}
+
+#[rstest]
+#[case::dimension(Kind::Real(Some(KELVIN)), Kind::Real(Some(WATT)))]
+#[case::source_zero(Kind::Real(Some(BaseUnit { factor: 0.0, ..WATT })), Kind::Real(Some(WATT)))]
+#[case::target_zero(Kind::Real(Some(WATT)), Kind::Real(Some(BaseUnit { factor: 0.0, ..WATT })))]
+#[case::nan(Kind::Real(Some(BaseUnit { factor: f64::NAN, ..WATT })), Kind::Real(Some(WATT)))]
+#[case::offset(Kind::Real(Some(BaseUnit { offset: f64::INFINITY, ..WATT })), Kind::Real(Some(WATT)))]
+#[case::integer_real(Kind::Integer, Kind::Real(None))]
+#[case::boolean_integer(Kind::Boolean, Kind::Integer)]
+fn conversion_rejects_incompatible_or_undefined_affine_maps(#[case] source: Kind, #[case] target: Kind) {
+    assert_eq!(source.conversion(target), None);
 }

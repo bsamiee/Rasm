@@ -11,12 +11,13 @@ use crate::origins::expanded_externally;
 use crate::report::emit;
 use crate::types::collects_vec;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
 struct Split<'tcx> {
     site: &'tcx Expr<'tcx>,
     source: &'tcx Expr<'tcx>,
+
     predicate: BodyId,
     value: &'tcx Expr<'tcx>,
     negated: bool,
@@ -39,6 +40,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             }?;
             let collected_ty = cx.typeck_results().expr_ty(collected);
             (fn_def_id(cx, collected).is_diag_item(cx, sym::iterator_collect_fn) && collected_ty.is_diag_item(cx, sym::Vec)).then_some(())?;
+
             let filtered = match fn_def_id(cx, iterator).opt_diag_name(cx) {
                 Some(sym::iter_copied) => receiver_and_arguments(iterator)?.1,
                 _ => iterator,
@@ -65,6 +67,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             .then_some(())?;
             let held = cx.typeck_results().expr_ty(source).peel_refs();
             ((held.is_slice() || held.is_array() || held.is_diag_item(cx, sym::Vec)) && held.is_freeze(cx.tcx, cx.typing_env())).then_some(())?;
+
             let body = cx.tcx.hir_body(closure.body);
             let value = peel_blocks(body.value);
             let (negated, value) = match value.kind {

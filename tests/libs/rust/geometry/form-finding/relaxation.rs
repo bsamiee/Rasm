@@ -13,7 +13,23 @@ use typed_floats::as_const;
 use crate::errors::Failure;
 use crate::fixtures::{GroundedNet, chain_network, grounded_network, span_network};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+#[test]
+fn nonlinear_two_bar_arch_matches_independent_newton_root() -> Result<(), NEVec<FormError>> {
+    let (stiffness, rest, load) = (15.0_f64, 1.4_f64, 1.2_f64);
+    let network = span_network(Point3::new(0.0, 0.0, 0.8), Vector3::z() * -load)?;
+    let members = [Member { stiffness, rest, response: Response::Bar }; 2];
+    let form = relaxation::equilibrium(&network, &members, as_const!(StrictlyPositiveFinite, 1.0e-11), const { NonZero::new(10_000).unwrap() })?;
+    let expected_z = (0..30).fold(0.8_f64, |height, _| {
+        let len = 1.0_f64.hypot(height);
+        let residual = (2.0 * stiffness * (1.0 - rest / len)).mul_add(height, load);
+        let slope = 2.0 * stiffness * (1.0 - rest / (len * len * len));
+        height - residual / slope
+    });
+    assert_abs_diff_eq!(form.positions[1].z, expected_z, epsilon = 1.0e-9);
+    Ok(())
+}
 
 #[rstest]
 #[case::hanging_tension(10.0, 2.0, -5.0, -2.5)]
@@ -60,22 +76,6 @@ fn unilateral_members_obey_their_tension_domain(#[case] response: Response, #[ca
     let form = relaxation::equilibrium(&network, &members, as_const!(StrictlyPositiveFinite, 1.0e-10), const { NonZero::new(5_000).unwrap() })?;
     assert_abs_diff_eq!(form.positions[1].x, 1.0, epsilon = 1.0e-8);
     assert_abs_diff_eq!(form.forces.as_slice(), [expected_force, 3.0].as_slice(), epsilon = 1.0e-8);
-    Ok(())
-}
-
-#[test]
-fn nonlinear_two_bar_arch_matches_independent_newton_root() -> Result<(), NEVec<FormError>> {
-    let (stiffness, rest, load) = (15.0_f64, 1.4_f64, 1.2_f64);
-    let network = span_network(Point3::new(0.0, 0.0, 0.8), Vector3::z() * -load)?;
-    let members = [Member { stiffness, rest, response: Response::Bar }; 2];
-    let form = relaxation::equilibrium(&network, &members, as_const!(StrictlyPositiveFinite, 1.0e-11), const { NonZero::new(10_000).unwrap() })?;
-    let expected_z = (0..30).fold(0.8_f64, |height, _| {
-        let len = 1.0_f64.hypot(height);
-        let residual = (2.0 * stiffness * (1.0 - rest / len)).mul_add(height, load);
-        let slope = 2.0 * stiffness * (1.0 - rest / (len * len * len));
-        height - residual / slope
-    });
-    assert_abs_diff_eq!(form.positions[1].z, expected_z, epsilon = 1.0e-9);
     Ok(())
 }
 

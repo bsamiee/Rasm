@@ -15,20 +15,20 @@ use rasm_graphs::dependencies::{DependencyError, Inputs, Refusal, connect, disco
 
 use crate::{Failure, from_parts};
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug, Clone)]
-enum Step {
-    Connect { edges: Vec<(usize, usize, usize)>, inputs: Inputs },
-    Disconnect(usize),
-    Remove(usize),
-}
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 struct GraphModel {
     nodes: BTreeSet<usize>,
     edges: BTreeMap<usize, (usize, usize)>,
     next_id: usize,
+}
+
+#[derive(Debug, Clone)]
+enum Step {
+    Connect { edges: Vec<(usize, usize, usize)>, inputs: Inputs },
+    Disconnect(usize),
+    Remove(usize),
 }
 
 struct ModelRef;
@@ -127,7 +127,7 @@ impl StateMachineTest for GraphHarness {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn connect_rolls_back_partial_batch_on_cycle_and_refuses_missing_nodes() -> Result<(), Failure> {

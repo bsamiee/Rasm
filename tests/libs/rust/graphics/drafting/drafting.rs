@@ -1,5 +1,7 @@
 #![feature(array_try_map, default_field_values, deref_patterns)]
 
+// --- [MODULES] -------------------------------------------------------------------------
+
 mod annotations;
 mod dimensions;
 mod errors;

@@ -3,7 +3,7 @@
 use std::error::Report;
 use std::{fs, io};
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 enum Failure {
@@ -11,7 +11,7 @@ enum Failure {
     Read(#[source] io::Error),
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() -> Result<(), Report<Failure>> {
     fs::read_to_string("settings.toml").map_err(Failure::Read)?;

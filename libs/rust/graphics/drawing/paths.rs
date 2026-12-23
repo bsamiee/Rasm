@@ -5,7 +5,7 @@ use uom::ConstZero as _;
 use uom::si::angle::radian;
 use uom::si::f64::Angle;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[nutype::nutype(validate(predicate = |angle: &Angle| (Angle::ZERO..=Angle::HALF_TURN).contains(angle)), derive(Debug, Clone, Copy, PartialEq, PartialOrd))]
 pub struct Deflection(Angle);

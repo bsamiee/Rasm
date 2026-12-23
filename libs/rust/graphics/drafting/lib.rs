@@ -1,5 +1,7 @@
 #![feature(cmp_minmax, default_field_values, float_conversions, integer_casts, mut_restriction)]
 
+// --- [MODULES] -------------------------------------------------------------------------
+
 mod annotations;
 pub mod dimensions;
 pub mod errors;
@@ -15,6 +17,8 @@ pub mod tables;
 pub mod terminators;
 pub mod text;
 pub mod tolerances;
+
+// --- [EXPORTS] -------------------------------------------------------------------------
 
 pub use annotations::{Annotation, Content, Drawing, Style, draw};
 pub use errors::DraftingError;

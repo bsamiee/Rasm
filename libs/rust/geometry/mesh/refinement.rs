@@ -11,7 +11,7 @@ use uom::si::f64::Angle;
 
 use crate::{MeshError, Operation, Solid};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Refinement {

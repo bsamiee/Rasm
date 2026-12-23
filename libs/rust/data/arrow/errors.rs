@@ -7,6 +7,8 @@ use jiff::Timestamp;
 use nonempty_collections::NEVec;
 use parquet::errors::ParquetError;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, thiserror::Error)]
 pub enum RecordError {
     #[error("columns refuse their record types{}", fmt::from_fn(|formatter| .columns.iter().try_for_each(|(column, source)| write!(formatter, "\n{}: {}", column.name(), Report::new(source)))))]
@@ -27,10 +29,12 @@ pub enum RecordError {
     Shape { expected: DataType, found: DataType },
     #[error("member {}", .field.name())]
     Member { field: FieldRef, source: Box<Self> },
+
     #[error("record holds no uuid key column {column}")]
     KeyColumn { column: String },
     #[error("instant {at} precedes the Unix epoch a version 7 key encodes")]
     Key { at: Timestamp, source: jiff::Error },
+
     #[error(transparent)]
     Arrow(#[from] ArrowError),
     #[error(transparent)]

@@ -19,7 +19,7 @@ use validated::Validated;
 
 use super::errors::TestError;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[derive(Debug)]
 pub(super) struct Agent {
@@ -84,6 +84,7 @@ impl Session {
         let request = CallToolRequest::new(CallToolRequestParams::new("slow").with_arguments(object!({ "millis": millis, "steps": steps })));
         let handle = self.client.send_cancellable_request(request.into(), PeerRequestOptions::with_timeout(Duration::from_secs(5))).await?;
         let token = handle.progress_token.clone();
+
         let read = stream::poll_fn(|context| self.progress.poll_recv(context)).take(steps as usize).collect::<Vec<_>>();
         let (response, observed) = future::join(handle.await_response(), time::timeout(Duration::from_secs(5), read)).await;
         let (result, mut reports) = Validated::from(response.map_err(TestError::from)).map2(observed.map_err(TestError::from).into(), |result, reports| (result, reports)).ok()?;
@@ -91,6 +92,7 @@ impl Session {
         let fields = reports.iter().map(|reported| (&reported.progress_token, reported.progress, reported.total));
         let expected = (1..=steps).map(|step| (&token, f64::from(step), Some(f64::from(steps))));
         assert!(fields.eq(expected), "expected progress for {token:?} over all {steps} steps, received {reports:?}");
+
         match result {
             ServerResult::CallToolResult(answer) => {
                 assert_eq!((answer.is_error, answer.content), (Some(false), vec![ContentBlock::text("done")]), "slow tool completes after reporting");

@@ -22,7 +22,7 @@ use crate::layers::{self, Group};
 use crate::proofs::{self, Raster};
 use crate::{Document, PageError, PdfError, Subject};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Paths {
@@ -32,6 +32,8 @@ pub struct Paths {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [TRAVERSAL]
 
 pub fn extract<T, E, P>(document: &Document, pages: P, mut read: impl FnMut(&PdfDocument, usize) -> Result<T, E>) -> Result<Vec<T>, PdfError>
 where
@@ -54,6 +56,8 @@ where
     Ok(pages.into_iter().map(move |index| document.page(index).and_then(|page| read(&engine, index, page)).map_err(|source| PageError { index, source })))
 }
 
+// --- [VECTOR_GRAPHICS]
+
 pub fn paths<P>(document: &Document, pages: P, area: Option<Rect>, tolerance: StrictlyPositiveFinite) -> Result<Vec<Paths>, PdfError>
 where P: IntoIterator<Item = usize> {
     let paint = |layout::Color { r, g, b }: layout::Color| Color::Srgb(OpaqueColor::new([r, g, b]));
@@ -69,6 +73,7 @@ where P: IntoIterator<Item = usize> {
             LineJoin::Round => Join::Round,
             LineJoin::Bevel => Join::Bevel,
         };
+
         let user = |x: f32, y: f32| Point::new(f64::from(x), f64::from(y));
         let outline = operations
             .iter()
@@ -86,6 +91,7 @@ where P: IntoIterator<Item = usize> {
             .map(|element| frame * element)
             .collect::<BezPath>();
         let outline = (!outline.elements().is_empty()).then_some(outline);
+
         let filled = outline
             .as_ref()
             .zip(fill_color.or_else(|| stroke_color.is_none().then(layout::Color::black)))
@@ -101,6 +107,7 @@ where P: IntoIterator<Item = usize> {
         });
         iter::chain(filled, stroked)
     };
+
     let groups = layers::groups(document)?;
     page_results(document, pages, move |engine, index, page| {
         let (frame, size) = frame(page);
@@ -111,6 +118,7 @@ where P: IntoIterator<Item = usize> {
             let [left, bottom, right, top] = [x0, y0, x1, y1].map(f64::cast::<f32>);
             geometry::Rect::from_points(left, bottom, right, top)
         });
+
         let drawn = |layer: &Arc<str>, members: &[&PathContent]| layered_elements(members, Subject::element(index, layer), |path| painted(path, frame, scale));
         let extracted = engine.extract_paths(index)?;
         let mut layered = extracted.iter().filter(|path| window.as_ref().is_none_or(|region| path.rendered_bbox().intersects(region))).into_group_map_by(|path| path.layer.as_deref());
@@ -141,6 +149,8 @@ where I: IntoIterator<Item = Validated<Element, PdfError>> {
         .map(|(position, outcome)| outcome.map_err(|errors| locate(position).located()(errors)))
         .collect()
 }
+
+// --- [TEXT_RECOGNITION]
 
 pub fn recognize(document: &Document, index: usize, engine: &OcrEngine, raster: &Raster, area: Option<Rect>) -> Result<OcrOutput, PdfError> {
     let (image, origin) = proofs::render_window(document, index, raster, area)?;

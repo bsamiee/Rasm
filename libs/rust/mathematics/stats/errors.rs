@@ -1,6 +1,7 @@
 use core::num::NonZero;
 
 use nonempty_collections::NEVec;
+use nuts_rs::LogpError;
 use statrs::distribution::StudentsTError;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -26,8 +27,6 @@ pub enum Sample {
     Draws,
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
 #[derive(Debug, thiserror::Error)]
 pub enum StatsError {
     #[error("log density or its gradient is not finite")]
@@ -38,6 +37,7 @@ pub enum StatsError {
     Start { chain: u64, dimension: usize },
     #[error("cannot apply sampler settings")]
     Settings(#[source] anyhow::Error),
+
     #[error("{found} entries along an axis of {expected}")]
     Shape { expected: usize, found: usize },
     #[error("draw {draw} of trace {trace} is not finite in dimension {dimension}")]
@@ -56,4 +56,8 @@ pub enum StatsError {
 
 impl From<StatsError> for NEVec<StatsError> {
     fn from(value: StatsError) -> Self { Self::new(value) }
+}
+
+impl LogpError for StatsError {
+    fn is_recoverable(&self) -> bool { matches!(self, Self::NotFinite) }
 }

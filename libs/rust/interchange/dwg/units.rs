@@ -6,6 +6,15 @@ use uom::si::ratio::ratio;
 
 use crate::CadError;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i16)]
+pub enum Measurement {
+    English,
+    Metric,
+}
+
 macro_rules! unit {
     (@scale) => { 1.0 };
     (@scale $scale:expr) => { $scale };
@@ -69,11 +78,4 @@ unit! {
     UsSurveyInches => English meter * 100.0 / 3937.0,
     UsSurveyYards => English meter * 3600.0 / 3937.0,
     UsSurveyMiles => English meter * 6_336_000.0 / 3937.0,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[repr(i16)]
-pub enum Measurement {
-    English,
-    Metric,
 }

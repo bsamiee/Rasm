@@ -22,7 +22,7 @@ use uom::si::f64::Angle;
 use crate::errors::Failure;
 use crate::fixtures::{cuboid, volume};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::sphere(0, (-12..=12, PI / 24.0, 0.0), 4.0 * PI, 2.0, false)]
@@ -44,10 +44,12 @@ fn gauss_bonnet_integrates_discrete_curvature_over_closed_surfaces(
         Point2::new(radial_offset + radius, height)
     });
     let solid = Solid::revolve([profile], BoundedU16::const_new::<48>(), Angle::FULL_TURN, None)?.ok_or(Location::caller())?;
+
     assert_eq!(measure(&solid).genus, genus);
     let (mesh, values) = curvature(&solid)?;
     assert_eq!(mesh.vertices().len(), values.len());
     assert!(values.iter().all(|value| value.gaussian.is_finite() && value.mean.is_finite()), "non-finite curvature");
+
     let mut weights = vec![0.0; values.len()];
     iter::zip(mesh.indices(), mesh.triangles()).for_each(|(indices, triangle)| {
         let third_area = triangle.area() / 3.0;

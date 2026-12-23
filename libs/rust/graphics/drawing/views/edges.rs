@@ -18,7 +18,7 @@ use super::{Class, Edge, EdgeKind, Frame, Prepared, Scene, ViewError};
 use crate::strokes::{Linetype, Pen};
 use crate::{Deflection, Element, cleanup};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Feature {
@@ -82,6 +82,7 @@ pub(super) fn outline(frame: &Frame, scene: &Scene, seams: &HashSet<(usize, Sour
             })
             .collect()
     };
+
     let reach = tolerance.get();
     let features = scene.bodies.par_iter().enumerate().flat_map_iter(|(index, prepared)| {
         let near = move |point: &Point3<f64>| frame.depth(point);

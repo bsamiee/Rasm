@@ -26,28 +26,50 @@ use crate::{Annotation, DraftingError, Drawing, Graphics, Style, draw};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, enum_map::Enum, derive_more::Display)]
-pub enum Usage {
-    Print,
-    View,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, enum_map::Enum)]
 pub enum Mention {
     Number,
     Sheet,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reference {
+    pub view: Arc<str>,
+    pub marker: Instance,
+    pub mentions: EnumMap<Mention, Option<Arc<str>>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Layer {
+    pub elements: Vec<Element> = Vec::new(),
+    pub annotations: Vec<Annotation> = Vec::new(),
+    pub references: Vec<Reference> = Vec::new(),
+}
+
+#[derive(Debug, Clone)]
+pub struct Viewport {
+    pub placement: Placement,
+    pub scale: pages::Scale,
+    pub boundary: Option<Region> = None,
+    pub layers: BTreeMap<Arc<str>, Layer> = BTreeMap::new(),
+}
 
 #[derive(Debug, Clone)]
 pub struct Sheet {
     pub size: Size,
     pub style: Arc<Style>,
+
     pub viewports: IndexMap<Arc<str>, Viewport>,
     pub layers: BTreeMap<Arc<str>, Layer> = BTreeMap::new(),
+
     pub links: Vec<Link> = Vec::new(),
     pub fields: BTreeMap<Arc<str>, Arc<str>> = BTreeMap::new(),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, enum_map::Enum, derive_more::Display)]
+pub enum Usage {
+    Print,
+    View,
 }
 
 #[derive(Debug, Clone)]
@@ -78,6 +100,7 @@ impl Set {
                 Entry::Occupied(entry) => Err(DraftingError::Duplicate { name: name.clone(), sheets: [entry.get().0[Mention::Sheet].clone(), sheet.clone()] }),
             })
             .collect::<Validated<(), _>>();
+
         let unresolved = |content: &BTreeMap<Arc<str>, Layer>| {
             content
                 .iter()
@@ -110,46 +133,11 @@ pub enum Fit {
     Density { origin: Point, density: Resolution },
 }
 
-#[derive(Debug, Clone)]
-pub struct Viewport {
-    pub placement: Placement,
-    pub scale: pages::Scale,
-    pub boundary: Option<Region> = None,
-    pub layers: BTreeMap<Arc<str>, Layer> = BTreeMap::new(),
-}
-
-#[derive(Debug, Clone)]
-pub struct Layer {
-    pub elements: Vec<Element> = Vec::new(),
-    pub annotations: Vec<Annotation> = Vec::new(),
-    pub references: Vec<Reference> = Vec::new(),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Reference {
-    pub view: Arc<str>,
-    pub marker: Instance,
-    pub mentions: EnumMap<Mention, Option<Arc<str>>>,
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-pub fn raster(bytes: Arc<[u8]>, fit: Fit, unit: PositiveLength, opacity: NormalizedF64) -> Result<Element, DraftingError> {
-    let size @ ImageSize { width, height } = blob_size(&bytes)?;
-    let count = |pixels: usize| u32::try_from(pixels).ok().and_then(NonZero::new).map(|counted| f64::from(counted.get()));
-    let (across, down) = count(width).zip(count(height)).ok_or(DraftingError::Raster(size))?;
-    let extent = match fit {
-        Fit::Contain(frame) => frame.abs().inscribed_rect_with_aspect_ratio(across / down),
-        Fit::Density { origin, density } => {
-            let per = (*unit * *density).get::<ratio>();
-            Rect::from_origin_size(origin, (across / per, down / per))
-        }
-    };
-    Ok(Element::Placed { content: Content::Raster(bytes), placement: Placement::try_new(Affine::map_unit_square(extent))?, opacity })
-}
 
 pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec<DraftingError>> {
     let Set { layers: table, sheets, targets } = set;
+
     let visible_for = |usage| {
         EnumMap::from_fn(|channel| match (channel, usage) {
             (Usage::Print, Usage::Print) | (Usage::View, Usage::View) => Visibility::Visible,
@@ -186,6 +174,7 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
         Some(view) if print != view => [layered(&usage_names[name][Usage::Print], &visible_for(Usage::Print), print), layered(&usage_names[name][Usage::View], &visible_for(Usage::View), view)],
         Some(_) | None => [layered(name, states, print), None],
     };
+
     let resolve = |Reference { view, mut marker, mentions }: Reference| {
         let (texts, destination) = &targets[&view];
         marker.slots.extend(mentions.into_iter().filter_map(|(mention, slot)| Some((slot?, texts[mention].clone()))));
@@ -198,10 +187,12 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
         let paper = graphics.into_iter().flat_map(|Graphics { elements, .. }| elements).collect::<Vec<_>>();
         Ok((model, paper, links, mask))
     };
+
     let mut drawn = |style: &Style, viewport: Option<&pages::Viewport>, layers: BTreeMap<Arc<str>, Layer>| -> Result<_, NEVec<DraftingError>> {
         let placement = viewport.map_or(Ok(Placement::default()), pages::affine).map_err(DraftingError::from)?;
         let boundary = viewport.and_then(|flat| flat.boundary.as_ref());
         let frame = boundary.map(Shape::bounding_box);
+
         let marked = layers
             .into_iter()
             .filter_map(|(key, layer)| table.get_full(&key).map(|(index, name, states)| (index, name, states, layer)))
@@ -212,6 +203,7 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
             })
             .collect::<Validated<Vec<_>, _>>()
             .ok()?;
+
         let masks = |usage| marked.iter().filter(move |(_, states, .., mask)| states[usage] == Visibility::Visible && !mask.contours.is_empty()).map(|(.., mask)| mask);
         let union = |usage| masks(usage).try_into_nonempty_iter().map(|masks| Region::union(masks, style.tolerance)).transpose().map_err(DraftingError::from);
         let on_paper = union(Usage::Print)?;
@@ -229,6 +221,7 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
         };
         let print_mask = on_paper.map(trim).transpose()?;
         let view_mask = distinct.then(|| on_screen.map(trim).transpose()).transpose()?;
+
         let clipped = |mask: Option<&(Region, StrictlyPositiveFinite)>, elements: Vec<Element>| match mask {
             Some((region, tolerance)) => cleanup::clip(elements, region, Side::Outside, *tolerance).map_err(DraftingError::linework),
             None => Ok(elements),
@@ -266,6 +259,7 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
             .map(|()| (linework, annotations, hyperlinks))
             .ok()
     };
+
     sheets
         .into_iter()
         .map(|(key, Sheet { size, style, viewports: placed, layers: content, links, fields })| {
@@ -299,4 +293,18 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
         })
         .collect::<Validated<Vec<_>, _>>()
         .ok()
+}
+
+pub fn raster(bytes: Arc<[u8]>, fit: Fit, unit: PositiveLength, opacity: NormalizedF64) -> Result<Element, DraftingError> {
+    let size @ ImageSize { width, height } = blob_size(&bytes)?;
+    let count = |pixels: usize| u32::try_from(pixels).ok().and_then(NonZero::new).map(|counted| f64::from(counted.get()));
+    let (across, down) = count(width).zip(count(height)).ok_or(DraftingError::Raster(size))?;
+    let extent = match fit {
+        Fit::Contain(frame) => frame.abs().inscribed_rect_with_aspect_ratio(across / down),
+        Fit::Density { origin, density } => {
+            let per = (*unit * *density).get::<ratio>();
+            Rect::from_origin_size(origin, (across / per, down / per))
+        }
+    };
+    Ok(Element::Placed { content: Content::Raster(bytes), placement: Placement::try_new(Affine::map_unit_square(extent))?, opacity })
 }

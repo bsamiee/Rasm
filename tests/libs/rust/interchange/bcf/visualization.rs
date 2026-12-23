@@ -19,15 +19,45 @@ use uuid::Uuid;
 use crate::errors::Failure;
 use crate::fixtures::{perspective_camera_xml, viewpoint_fixture};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn guid_ref(raw: u128) -> EitherOrBoth<IfcGuid, Text> { EitherOrBoth::Left(IfcGuid::from(Uuid::from_u128(raw))) }
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn component(raw: u128) -> Component { Component { originating_system: None, reference: guid_ref(raw) } }
+
+fn guid_ref(raw: u128) -> EitherOrBoth<IfcGuid, Text> { EitherOrBoth::Left(IfcGuid::from(Uuid::from_u128(raw))) }
 
 fn hints(size: RangeInclusive<usize>) -> impl Strategy<Value = Vec<Option<ViewSetupHint>>> {
     let values: &[_] = &[None, Some(ViewSetupHint::Spaces), Some(ViewSetupHint::SpaceBoundaries), Some(ViewSetupHint::Openings)];
     collection::vec(sample::select(values), size)
+}
+
+fn perspective_viewpoint(direction: [&str; 3], up: [&str; 3], aspect_ratio: f64) -> Result<Cursor<Vec<u8>>, Failure> {
+    let tid = TypedUuid::<Topic>::from_u128(0x8300);
+    let vid = TypedUuid::<Viewpoint>::from_u128(0x8301);
+    let camera = perspective_camera_xml(["0"; 3], direction, up, Some(aspect_ratio));
+    let bcfv = format!(r#"<VisualizationInfo Guid="{vid}">{camera}</VisualizationInfo>"#);
+    viewpoint_fixture(tid, vid, "Cam", &bcfv)
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [COMPONENTS]
+
+#[test]
+fn presentation_applies_selection_and_first_coloring_precedence() -> Result<(), Failure> {
+    let red = AlphaColor::<Srgb>::from_rgb8(255, 0, 0);
+    let blue = AlphaColor::<Srgb>::from_rgb8(0, 0, 255);
+    let id = IfcGuid::from(Uuid::from_u128(10));
+    let tool = Text::try_new("revit-10")?;
+    let both = EitherOrBoth::Both(id, tool.clone());
+    let components = Components {
+        selection: vec![Component { originating_system: None, reference: EitherOrBoth::Right(tool) }],
+        visibility: None,
+        coloring: [red, blue].map(|color| Coloring { color, components: nev![component(10)] }).into(),
+    };
+    let present = components.presentation();
+    assert_eq!(present(Some(&both), None), Some(Presentation { selected: true, color: Some(red) }));
+    assert_eq!(present(None, None), Some(Presentation { selected: false, color: None }));
+    Ok(())
 }
 
 #[rstest]
@@ -50,24 +80,6 @@ fn presentation_follows_visibility_and_hint_xor_truth_table(#[case] default: boo
     assert_eq!(present(Some(&target), hint).is_some(), want_visible, "default={default} exception={is_exception} hint={hint:?}");
 }
 
-#[test]
-fn presentation_applies_selection_and_first_coloring_precedence() -> Result<(), Failure> {
-    let red = AlphaColor::<Srgb>::from_rgb8(255, 0, 0);
-    let blue = AlphaColor::<Srgb>::from_rgb8(0, 0, 255);
-    let id = IfcGuid::from(Uuid::from_u128(10));
-    let tool = Text::try_new("revit-10")?;
-    let both = EitherOrBoth::Both(id, tool.clone());
-    let components = Components {
-        selection: vec![Component { originating_system: None, reference: EitherOrBoth::Right(tool) }],
-        visibility: None,
-        coloring: [red, blue].map(|color| Coloring { color, components: nev![component(10)] }).into(),
-    };
-    let present = components.presentation();
-    assert_eq!(present(Some(&both), None), Some(Presentation { selected: true, color: Some(red) }));
-    assert_eq!(present(None, None), Some(Presentation { selected: false, color: None }));
-    Ok(())
-}
-
 #[property_test]
 fn visibility_builder_roundtrips_through_presentation(default: bool, #[strategy = hints(1..=8)] visible: Vec<Option<ViewSetupHint>>, #[strategy = hints(0..=8)] hidden: Vec<Option<ViewSetupHint>>) {
     let visible = (1..).zip(visible.iter().copied());
@@ -82,13 +94,7 @@ fn visibility_builder_roundtrips_through_presentation(default: bool, #[strategy 
     })?;
 }
 
-fn perspective_viewpoint(direction: [&str; 3], up: [&str; 3], aspect_ratio: f64) -> Result<Cursor<Vec<u8>>, Failure> {
-    let tid = TypedUuid::<Topic>::from_u128(0x8300);
-    let vid = TypedUuid::<Viewpoint>::from_u128(0x8301);
-    let camera = perspective_camera_xml(["0"; 3], direction, up, Some(aspect_ratio));
-    let bcfv = format!(r#"<VisualizationInfo Guid="{vid}">{camera}</VisualizationInfo>"#);
-    viewpoint_fixture(tid, vid, "Cam", &bcfv)
-}
+// --- [CAMERA]
 
 #[rstest]
 #[case::parallel_up(["0", "0", "1"], ["0", "0", "1"])]

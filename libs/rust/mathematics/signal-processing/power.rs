@@ -48,51 +48,17 @@ pub enum Average {
     Median,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Welch {
     pub segment: NonZero<usize>,
     pub hop: Option<NonZero<usize>> = None,
     pub padding: usize = 0,
+
     pub taper: Taper = Taper::Hann,
     pub detrend: Option<Trend> = Some(Trend::Constant),
+
     pub scaling: Scaling = Scaling::Density,
     pub average: Average = Average::Mean,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Spectrum {
-    pub frequencies: Array1<Frequency>,
-    pub powers: Array1<f64>,
-    pub scaling: Scaling,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Spectrogram {
-    pub times: Array1<Time>,
-    pub frequencies: Array1<Frequency>,
-    pub powers: Array2<f64>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Transfer {
-    pub coherence: Array1<f64>,
-    pub response: Array1<Complex<f64>>,
-    pub frequencies: Array1<Frequency>,
-    pub cross: Array1<Complex<f64>>,
-}
-
-pub struct WelchPlan {
-    rate: Rate,
-    options: Welch,
-    hop: NonZero<usize>,
-    weights: Array1<f64>,
-    transform: Arc<dyn RealToComplex<f64>>,
-}
-
-impl fmt::Debug for WelchPlan {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.debug_tuple(stringify!(WelchPlan)).field(&self.rate).field(&self.options).field(&self.hop).finish_non_exhaustive() }
 }
 
 impl Welch {
@@ -104,6 +70,7 @@ impl Welch {
             padding,
             samples,
         })?;
+
         let periodic = length + 1;
         let [two, three, four] = const { [NonZero::new(2).unwrap(), NonZero::new(3).unwrap(), NonZero::new(4).unwrap()] };
         let (weights, overlap): (Array1<f64>, _) = match taper {
@@ -115,6 +82,7 @@ impl Welch {
             Taper::Nuttall => (nuttall_iter(periodic).take(length).collect(), three),
             Taper::FlatTop => (cosine_iter(0.217_06, 0.421_03, 0.282_94, 0.078_97, periodic).take(length).collect(), four),
         };
+
         let normalization = match scaling {
             Scaling::Density => weights.dot(&weights).sqrt() * rate.get::<hertz>().sqrt(),
             Scaling::Spectrum => weights.sum(),
@@ -123,14 +91,19 @@ impl Welch {
     }
 }
 
+pub struct WelchPlan {
+    rate: Rate,
+    options: Welch,
+    hop: NonZero<usize>,
+    weights: Array1<f64>,
+    transform: Arc<dyn RealToComplex<f64>>,
+}
+
 impl WelchPlan {
     #[must_use]
     pub fn frequencies(&self) -> Array1<Frequency> { frequencies(self.rate, self.options.segment.saturating_add(self.options.padding), Transform::Real) }
 
-    pub fn frames(&self, samples: &Samples, mut visit: impl FnMut(Time, &[Complex<f64>])) -> Result<(), SpectraError> {
-        self.visit([samples], 0..self.count(samples.len())?, |frame, [spectrum]| visit(self.centre(frame), spectrum))?;
-        Ok(())
-    }
+    // --- [SPECTRAL_ESTIMATES]
 
     pub fn estimate(&self, samples: &Samples) -> Result<Spectrum, SpectraError> {
         let powers = self.averaged([samples], |[bin]| [bin.norm_sqr()])?.into_flattened();
@@ -161,50 +134,6 @@ impl WelchPlan {
             })
             .collect::<Result<_, SpectraError>>()?;
         Ok(Transfer { coherence: coherence.into(), response: response.into(), frequencies, cross: cross.into() })
-    }
-
-    fn centre(&self, frame: usize) -> Time { ((frame * self.hop.get()) as f64 + self.weights.len() as f64 / 2.0) / *self.rate }
-
-    fn count(&self, samples: usize) -> Result<usize, SpectraError> {
-        let Welch { segment, padding, .. } = self.options;
-        samples.checked_sub(segment.get()).map(|span| span / self.hop + 1).ok_or(SpectraError::Segment { segment, padding, samples })
-    }
-
-    fn visit<const N: usize>(&self, channels: [&Samples; N], mut frames: core::ops::Range<usize>, mut visit: impl FnMut(usize, &[Vec<Complex<f64>>; N])) -> Result<(), FftError> {
-        let mut time = self.transform.make_input_vec();
-        let mut spectra = array::from_fn(|_| self.transform.make_output_vec());
-        let mut scratch = self.transform.make_scratch_vec();
-        let positive = positive_bins(self.transform.len());
-        frames.try_for_each(|index| {
-            iter::zip(channels, &mut spectra).try_for_each(|(channel, spectrum)| {
-                let start = index * self.hop.get();
-                self.window(channel.slice_axis(Axis(0), Slice::from(start..start + self.weights.len())), &mut time);
-                self.transform.process_with_scratch(&mut time, spectrum, &mut scratch)?;
-                spectrum[positive.clone()].iter_mut().for_each(|bin| *bin *= SQRT_2);
-                Ok::<_, FftError>(())
-            })?;
-            visit(index, &spectra);
-            Ok(())
-        })
-    }
-
-    fn window(&self, window: ArrayView1<'_, f64>, frame: &mut [f64]) {
-        let length = self.weights.len();
-        let width = length as f64;
-        let position = |index: usize| index as f64 - (width - 1.0) / 2.0;
-        let (offset, slope) = match self.options.detrend {
-            None => (0.0, 0.0),
-            Some(Trend::Constant) => (window.sum() / width, 0.0),
-            Some(Trend::Linear) => {
-                let moment = window.iter().zip(window.iter().rev()).take(length / 2).enumerate().map(|(index, (&first, &last))| (first - last) * position(index)).sum::<f64>();
-                (window.sum() / width, moment / (width * width.mul_add(width, -1.0) / 12.0))
-            }
-        };
-        let (signal, padding) = frame.split_at_mut(length);
-        padding.fill(0.0);
-        Zip::indexed(ArrayViewMut1::from(signal)).and(&window).and(&self.weights).for_each(|index, tapered, &sample, &weight| {
-            *tapered = slope.mul_add(-position(index), sample - offset) * weight;
-        });
     }
 
     fn periodograms<T, const N: usize>(&self, channels: [&Samples; N], count: usize, project: impl Fn([Complex<f64>; N]) -> T + Sync) -> Result<Array2<T>, SpectraError>
@@ -243,32 +172,69 @@ impl WelchPlan {
             }
         }
     }
-}
 
-fn projected<const N: usize, T>(spectra: &[Vec<Complex<f64>>; N], project: impl Fn([Complex<f64>; N]) -> T) -> impl ExactSizeIterator<Item = T> {
-    let channels = spectra.each_ref();
-    (0..spectra.first().map_or(0, Vec::len)).map(move |bin| project(channels.map(|spectrum| spectrum[bin])))
-}
+    // --- [FRAME_PROCESSING]
 
-fn medians<const P: usize>(ordered: &mut Vec<f64>, bin: ArrayView1<'_, [f64; P]>, bias: f64) -> [f64; P] {
-    array::from_fn(|term| {
-        ordered.clear();
-        ordered.extend(bin.iter().map(|sample| sample[term]));
-        let (lower, &mut upper, _) = ordered.select_nth_unstable_by(bin.len() / 2, f64::total_cmp);
-        let middle = match bin.len() % 2 {
-            0 => lower.iter().copied().max_by(f64::total_cmp).unwrap_or(upper).midpoint(upper),
-            _ => upper,
+    pub fn frames(&self, samples: &Samples, mut visit: impl FnMut(Time, &[Complex<f64>])) -> Result<(), SpectraError> {
+        self.visit([samples], 0..self.count(samples.len())?, |frame, [spectrum]| visit(self.centre(frame), spectrum))?;
+        Ok(())
+    }
+
+    fn count(&self, samples: usize) -> Result<usize, SpectraError> {
+        let Welch { segment, padding, .. } = self.options;
+        samples.checked_sub(segment.get()).map(|span| span / self.hop + 1).ok_or(SpectraError::Segment { segment, padding, samples })
+    }
+
+    fn centre(&self, frame: usize) -> Time { ((frame * self.hop.get()) as f64 + self.weights.len() as f64 / 2.0) / *self.rate }
+
+    fn visit<const N: usize>(&self, channels: [&Samples; N], mut frames: core::ops::Range<usize>, mut visit: impl FnMut(usize, &[Vec<Complex<f64>>; N])) -> Result<(), FftError> {
+        let mut time = self.transform.make_input_vec();
+        let mut spectra = array::from_fn(|_| self.transform.make_output_vec());
+        let mut scratch = self.transform.make_scratch_vec();
+        let positive = positive_bins(self.transform.len());
+        frames.try_for_each(|index| {
+            iter::zip(channels, &mut spectra).try_for_each(|(channel, spectrum)| {
+                let start = index * self.hop.get();
+                self.window(channel.slice_axis(Axis(0), Slice::from(start..start + self.weights.len())), &mut time);
+                self.transform.process_with_scratch(&mut time, spectrum, &mut scratch)?;
+                spectrum[positive.clone()].iter_mut().for_each(|bin| *bin *= SQRT_2);
+                Ok::<_, FftError>(())
+            })?;
+            visit(index, &spectra);
+            Ok(())
+        })
+    }
+
+    fn window(&self, window: ArrayView1<'_, f64>, frame: &mut [f64]) {
+        let length = self.weights.len();
+        let width = length as f64;
+        let position = |index: usize| index as f64 - (width - 1.0) / 2.0;
+        let (offset, slope) = match self.options.detrend {
+            None => (0.0, 0.0),
+            Some(Trend::Constant) => (window.sum() / width, 0.0),
+            Some(Trend::Linear) => {
+                let moment = window.iter().zip(window.iter().rev()).take(length / 2).enumerate().map(|(index, (&first, &last))| (first - last) * position(index)).sum::<f64>();
+                (window.sum() / width, moment / (width * width.mul_add(width, -1.0) / 12.0))
+            }
         };
-        middle / bias
-    })
+
+        let (signal, padding) = frame.split_at_mut(length);
+        padding.fill(0.0);
+        Zip::indexed(ArrayViewMut1::from(signal)).and(&window).and(&self.weights).for_each(|index, tapered, &sample, &weight| {
+            *tapered = slope.mul_add(-position(index), sample - offset) * weight;
+        });
+    }
 }
 
-pub fn estimate(series: &Series, welch: Welch) -> Result<Spectrum, SpectraError> { welch.prepare(series.rate, series.samples.len())?.estimate(&series.samples) }
+impl fmt::Debug for WelchPlan {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.debug_tuple(stringify!(WelchPlan)).field(&self.rate).field(&self.options).field(&self.hop).finish_non_exhaustive() }
+}
 
-pub fn spectrogram(series: &Series, welch: Welch) -> Result<Spectrogram, SpectraError> { welch.prepare(series.rate, series.samples.len())?.spectrogram(&series.samples) }
-
-pub fn transfer(input: &Series, output: &Series, welch: Welch) -> Result<Transfer, SpectraError> {
-    welch.prepare(input.rate.matched(output.rate)?, input.samples.len().min(output.samples.len()))?.transfer(&input.samples, &output.samples)
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spectrum {
+    pub frequencies: Array1<Frequency>,
+    pub powers: Array1<f64>,
+    pub scaling: Scaling,
 }
 
 impl Spectrum {
@@ -297,4 +263,47 @@ impl Spectrum {
             })
             .collect()
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spectrogram {
+    pub times: Array1<Time>,
+    pub frequencies: Array1<Frequency>,
+    pub powers: Array2<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Transfer {
+    pub coherence: Array1<f64>,
+    pub response: Array1<Complex<f64>>,
+    pub frequencies: Array1<Frequency>,
+    pub cross: Array1<Complex<f64>>,
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub fn estimate(series: &Series, welch: Welch) -> Result<Spectrum, SpectraError> { welch.prepare(series.rate, series.samples.len())?.estimate(&series.samples) }
+
+pub fn spectrogram(series: &Series, welch: Welch) -> Result<Spectrogram, SpectraError> { welch.prepare(series.rate, series.samples.len())?.spectrogram(&series.samples) }
+
+pub fn transfer(input: &Series, output: &Series, welch: Welch) -> Result<Transfer, SpectraError> {
+    welch.prepare(input.rate.matched(output.rate)?, input.samples.len().min(output.samples.len()))?.transfer(&input.samples, &output.samples)
+}
+
+fn projected<const N: usize, T>(spectra: &[Vec<Complex<f64>>; N], project: impl Fn([Complex<f64>; N]) -> T) -> impl ExactSizeIterator<Item = T> {
+    let channels = spectra.each_ref();
+    (0..spectra.first().map_or(0, Vec::len)).map(move |bin| project(channels.map(|spectrum| spectrum[bin])))
+}
+
+fn medians<const P: usize>(ordered: &mut Vec<f64>, bin: ArrayView1<'_, [f64; P]>, bias: f64) -> [f64; P] {
+    array::from_fn(|term| {
+        ordered.clear();
+        ordered.extend(bin.iter().map(|sample| sample[term]));
+        let (lower, &mut upper, _) = ordered.select_nth_unstable_by(bin.len() / 2, f64::total_cmp);
+        let middle = match bin.len() % 2 {
+            0 => lower.iter().copied().max_by(f64::total_cmp).unwrap_or(upper).midpoint(upper),
+            _ => upper,
+        };
+        middle / bias
+    })
 }

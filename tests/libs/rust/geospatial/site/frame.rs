@@ -17,7 +17,46 @@ use uom::si::ratio::ratio;
 
 use crate::errors::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+#[rstest]
+#[case::zero(0.0, 0.0)]
+#[case::negative(0.0, -1.0)]
+#[case::nan_rotation(f64::NAN, 1.0)]
+#[case::infinite_scale(0.0, f64::INFINITY)]
+fn refuses_invalid_anchor_rotation_or_scale(#[case] rotation: f64, #[case] scale: f64) -> Result<(), SiteError> {
+    assert_matches!(
+        Frame::from_anchor(
+            Crs::try_from(Cow::Borrowed("EPSG:32631"))?,
+            Anchor::Grid(Point3::new(500_000.0, 1_000_000.0, 0.0)),
+            North::Grid,
+            Angle::new::<degree>(rotation),
+            Scale::Stated(Ratio::new::<ratio>(scale)),
+            Context::default(),
+        ),
+        Err(SiteError::Anchor { .. })
+    );
+    Ok(())
+}
+
+#[test]
+fn grid_frame_rotation_and_stated_scale_apply_to_horizontal_not_height() -> Result<(), SiteError> {
+    let frame = Frame::from_anchor(
+        Crs::try_from(Cow::Borrowed("EPSG:32631"))?,
+        Anchor::Grid(Point3::new(500_000.0, 1_000_000.0, 90.0)),
+        North::Grid,
+        Angle::new::<degree>(90.0),
+        Scale::Stated(Ratio::new::<ratio>(2.0)),
+        Context::default(),
+    )?;
+    let local = Point3::new(3.0, 8.0, 7.0);
+    let endpoint = frame.matrix(Direction::Grid).transform_point(&local);
+    assert_abs_diff_eq!((endpoint - Point3::new(499_984.0, 1_000_006.0, 97.0)).norm(), 0.0, epsilon = 1.0e-8);
+    let planar = frame.affine(Direction::Grid).apply(Coord { x: local.x, y: local.y });
+    assert_abs_diff_eq!(planar.x, endpoint.x, epsilon = 1.0e-8);
+    assert_abs_diff_eq!(planar.y, endpoint.y, epsilon = 1.0e-8);
+    Ok(())
+}
 
 #[property_test]
 fn grid_and_site_frame_matrices_are_inverses(
@@ -53,44 +92,5 @@ fn local_true_north_ground_metres_match_geodesic_azimuth_and_distance(#[case] la
     let (length, azimuth, ..): (f64, f64, f64, f64) = Geodesic::wgs84().inverse(latitude, longitude, destination.y(), destination.x());
     assert_abs_diff_eq!(azimuth, 0.0, epsilon = 0.01);
     assert_abs_diff_eq!(length, 100.0, epsilon = 0.001);
-    Ok(())
-}
-
-#[test]
-fn grid_frame_rotation_and_stated_scale_apply_to_horizontal_not_height() -> Result<(), SiteError> {
-    let frame = Frame::from_anchor(
-        Crs::try_from(Cow::Borrowed("EPSG:32631"))?,
-        Anchor::Grid(Point3::new(500_000.0, 1_000_000.0, 90.0)),
-        North::Grid,
-        Angle::new::<degree>(90.0),
-        Scale::Stated(Ratio::new::<ratio>(2.0)),
-        Context::default(),
-    )?;
-    let local = Point3::new(3.0, 8.0, 7.0);
-    let endpoint = frame.matrix(Direction::Grid).transform_point(&local);
-    assert_abs_diff_eq!((endpoint - Point3::new(499_984.0, 1_000_006.0, 97.0)).norm(), 0.0, epsilon = 1.0e-8);
-    let planar = frame.affine(Direction::Grid).apply(Coord { x: local.x, y: local.y });
-    assert_abs_diff_eq!(planar.x, endpoint.x, epsilon = 1.0e-8);
-    assert_abs_diff_eq!(planar.y, endpoint.y, epsilon = 1.0e-8);
-    Ok(())
-}
-
-#[rstest]
-#[case::zero(0.0, 0.0)]
-#[case::negative(0.0, -1.0)]
-#[case::nan_rotation(f64::NAN, 1.0)]
-#[case::infinite_scale(0.0, f64::INFINITY)]
-fn refuses_invalid_anchor_rotation_or_scale(#[case] rotation: f64, #[case] scale: f64) -> Result<(), SiteError> {
-    assert_matches!(
-        Frame::from_anchor(
-            Crs::try_from(Cow::Borrowed("EPSG:32631"))?,
-            Anchor::Grid(Point3::new(500_000.0, 1_000_000.0, 0.0)),
-            North::Grid,
-            Angle::new::<degree>(rotation),
-            Scale::Stated(Ratio::new::<ratio>(scale)),
-            Context::default(),
-        ),
-        Err(SiteError::Anchor { .. })
-    );
     Ok(())
 }

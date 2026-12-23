@@ -19,7 +19,7 @@ use validated::Validated;
 use crate::TypstError;
 use crate::diagnostics::typst_error;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const TYPST_WARNINGS: &str = "typst.warnings";
 

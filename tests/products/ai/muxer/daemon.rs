@@ -28,13 +28,28 @@ use validated::Validated;
 use super::errors::TestError;
 use super::session::Session;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 struct Event {
     body: Option<String>,
     #[serde(default)]
     attributes: BTreeMap<String, Value>,
+}
+
+impl Event {
+    fn port(line: &str) -> Result<Option<u16>, TestError> {
+        let mut input = serde_json::Deserializer::from_str(line);
+        let event: Self = serde_path_to_error::deserialize(&mut input)?;
+        input.end().map_err(io::Error::from)?;
+        match &event.body {
+            Some(deref!("listening")) => {
+                let port = event.attributes.get(SERVER_PORT).ok_or_else(|| io::Error::other("listening event has no bound port"))?;
+                Ok(Some(serde_path_to_error::deserialize(port)?))
+            }
+            _ => Ok(None),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -57,21 +72,6 @@ pub(super) struct Daemon {
     pub(super) root: Utf8PathBuf,
 }
 
-impl Event {
-    fn port(line: &str) -> Result<Option<u16>, TestError> {
-        let mut input = serde_json::Deserializer::from_str(line);
-        let event: Self = serde_path_to_error::deserialize(&mut input)?;
-        input.end().map_err(io::Error::from)?;
-        match &event.body {
-            Some(deref!("listening")) => {
-                let port = event.attributes.get(SERVER_PORT).ok_or_else(|| io::Error::other("listening event has no bound port"))?;
-                Ok(Some(serde_path_to_error::deserialize(port)?))
-            }
-            _ => Ok(None),
-        }
-    }
-}
-
 impl Daemon {
     pub(super) async fn run(options: &[&str], variables: &[(&str, &str)], test: impl AsyncFnOnce(&Self) -> Result<(), TestError>) -> Result<(), Scope> {
         const GRACE: Duration = Duration::from_secs(15);
@@ -89,6 +89,7 @@ impl Daemon {
             let mut child = Group::spawn(command, GRACE)?;
             let stderr = child.stderr().take().ok_or_else(|| io::Error::other("daemon started without a diagnostics stream"))?;
             let (mut stderr, mut discarded) = (BufReader::new(stderr), sink());
+
             let body = AssertUnwindSafe(async {
                 let mut records = LinesStream::new((&mut stderr).lines()).map_err(TestError::from).try_filter_map(|line| ready(Event::port(&line)));
                 let port = time::timeout(Duration::from_secs(10), records.try_next()).await??.ok_or_else(|| io::Error::other("daemon stopped reporting before binding"))?;
@@ -108,6 +109,7 @@ impl Daemon {
                 exited = child.wait() => Ok(Err(exited.map_or_else(TestError::from, TestError::Exited))),
                 result = body => result,
             };
+
             let shutdown = child.reap(GRACE, ready(Duration::ZERO), copy_buf(&mut stderr, &mut discarded)).await.and_then(|(status, drained)| {
                 drained.transpose()?;
                 Ok(status)
@@ -138,10 +140,6 @@ impl Daemon {
         Ok(async move |answer, lifecycle| Session::open(&self.client, transport.clone(), answer, lifecycle).await)
     }
 
-    pub(super) async fn state(&self) -> Result<Vec<Server>, TestError> {
-        Ok(self.client.get(self.origin.clone()).timeout(Duration::from_secs(2)).send().await?.error_for_status()?.json::<Snapshot>().await?.servers)
-    }
-
     pub(super) async fn calls(&self, expected: usize) -> Result<(), TestError> {
         (async || {
             let active = self.state().await?.into_iter().map(|server| server.calls).collect::<Vec<_>>();
@@ -152,5 +150,9 @@ impl Daemon {
         })
         .retry(ConstantBuilder::new().with_delay(Duration::from_millis(50)).with_max_times(200))
         .await
+    }
+
+    pub(super) async fn state(&self) -> Result<Vec<Server>, TestError> {
+        Ok(self.client.get(self.origin.clone()).timeout(Duration::from_secs(2)).send().await?.error_for_status()?.json::<Snapshot>().await?.servers)
     }
 }

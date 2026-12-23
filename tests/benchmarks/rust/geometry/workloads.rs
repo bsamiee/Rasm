@@ -5,11 +5,15 @@ use parry3d_f64::math::Vector;
 use parry3d_f64::shape::TriMesh;
 use rasm_bench::{Case, Refused};
 
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod form_finding;
+mod implicit_modeling;
+mod mesh;
+mod planar_geometry;
+mod proximity;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn volume_and_centroid(mesh: &TriMesh) -> (f64, Vector) { trimesh_signed_volume_and_center_of_mass(mesh.vertices(), mesh.indices()) }
-
-fn surface_area(mesh: &TriMesh) -> f64 { mesh.triangles().map(|triangle| triangle.area()).sum() }
 
 fn closed_euler(mesh: &TriMesh, pinched: &[[u32; 2]]) -> Result<isize, Refused> {
     let faces = mesh.indices();
@@ -26,12 +30,10 @@ fn closed_euler(mesh: &TriMesh, pinched: &[[u32; 2]]) -> Result<isize, Refused> 
     .map(|()| mesh.vertices().len().cast_signed() + faces.len().cast_signed() - (3 * faces.len() / 2).cast_signed())
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+fn surface_area(mesh: &TriMesh) -> f64 { mesh.triangles().map(|triangle| triangle.area()).sum() }
 
-mod form_finding;
-mod implicit_modeling;
-mod mesh;
-mod planar_geometry;
-mod proximity;
+fn volume_and_centroid(mesh: &TriMesh) -> (f64, Vector) { trimesh_signed_volume_and_center_of_mass(mesh.vertices(), mesh.indices()) }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> { mesh::cases().chain(proximity::cases()).chain(planar_geometry::cases()).chain(implicit_modeling::cases()).chain(form_finding::cases()) }

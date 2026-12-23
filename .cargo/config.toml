@@ -1,22 +1,18 @@
 # --- [BUILD] ----------------------------------------------------------------------------
 
 [build]
-# --- [DIRECTORIES]
-
 target-dir = ".artifacts/cargo"
 build-dir  = "{workspace-root}/.cache/.build/cargo"
 
-# --- [COMPILATION]
-
-fingerprint = "content" # Read under `[unstable] checksum-freshness`, where Cargo passes rustc BLAKE3 source checksums; build script inputs keep mtimes
+fingerprint = "content" # Read under `checksum-freshness`, where Cargo passes rustc BLAKE3 source checksums; build script inputs keep mtimes
 incremental = false     # Cargo never deletes superseded incremental sets, and each lock, feature, or toolchain change adds one per workspace crate
-warnings    = "deny"    # Fails the command on any warn-level lint once every unit finishes, replaying cached warnings of fresh units
+warnings    = "deny"    # Any warn-level lint, replayed ones included, stops the build at its crate, or fails it after every crate under `--keep-going`
 
 # --- [TARGET] ---------------------------------------------------------------------------
 
 # Every matching target table adds its rustflags, and `build.rustflags` applies only where no target table sets any
 
-[target."cfg(all())"]
+[target."cfg(true)"]
 rustflags = ["-Zunstable-options", "--jobs-frontend=0"] # Parallel frontend drawing Cargo jobserver tokens
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))']
@@ -41,29 +37,18 @@ incompatible-rust-versions = "allow"     # The pinned nightly builds every membe
 
 # --- [UNSTABLE] -------------------------------------------------------------------------
 
+# `fine-grain-locking` stays unset until cargo#17508 closes, as concurrent Nx checks of one workspace deadlock on it
+
 [unstable]
-# --- [DEPENDENCIES]
-
-bindeps             = true           # `artifact = "bin"` catalog rows
-feature-unification = true           # Cargo ignores `resolver.feature-unification` without it
-git                 = "shallow-deps"
-gitoxide            = true
-# Libraries mark `public = true` on dependencies their API exposes, and rustc reports the rest through `exported_private_dependencies`;
-# the gate sits here as `cargo-features` for it is deprecated and `cargo metadata` callers (nextest, cargo-mutants) pass no `-Z`
-public-dependency   = true
-
-# --- [BUILD]
-
-# `fine-grain-locking` stays unset: concurrent Nx checks of one workspace deadlock on it (cargo#17508, whose design upstream calls unsound), until that issue closes
-
-checksum-freshness         = true
-hint-min-opt-level         = true # Applies `[hints] min-opt-level` dependency hints
-profile-hint-mostly-unused = true # Cargo applies a dependency's `[hints] mostly-unused` (rustix, windows) only under this gate
+bindeps                    = true           # `artifact = "bin"` catalog rows
+checksum-freshness         = true           # Cargo reads `build.fingerprint` only under this gate
+feature-unification        = true           # Cargo ignores `resolver.feature-unification` without it
+git                        = "shallow-deps"
+gitoxide                   = true
+hint-min-opt-level         = true           # Applies `[hints] min-opt-level` dependency hints
+profile-hint-mostly-unused = true           # Cargo applies a dependency's `[hints] mostly-unused` (rustix, windows) only under this gate
+public-dependency          = true           # Passes `public = true` rows to `exported_private_dependencies`, set here as `cargo metadata` callers (nextest, cargo-mutants) pass no `-Z`
 rustc-unicode              = true
 rustdoc-depinfo            = true
-rustdoc-mergeable-info     = true # `cargo doc` runs rustdoc per crate in parallel and merges the shared search and source indexes
-
-# --- [TIMINGS]
-
-mem-stats       = true # `--timings` adds peak memory per unit
-section-timings = true # `--timings` adds rustc compilation sections per unit
+rustdoc-mergeable-info     = true           # `cargo doc` runs rustdoc per crate in parallel and merges the shared search and source indexes
+section-timings            = true           # `--timings` adds rustc compilation sections per unit

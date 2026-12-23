@@ -11,7 +11,7 @@ use parry3d_f64::bounding_volume::Aabb;
 
 use crate::ImplicitError;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub struct Field {
@@ -31,12 +31,14 @@ pub struct Shape {
     pub(super) jit: JitShape,
     #[derive_where(skip)]
     tree: Tree,
+
     #[derive_where(skip)]
     pub(super) float: OnceLock<JitBulkFn<f32>>,
     #[derive_where(skip)]
     pub(super) grad: OnceLock<JitBulkFn<Grad>>,
     #[derive_where(skip)]
     interval: OnceLock<ShapeTape<JitTracingFn<Interval>>>,
+
     #[derive_where(skip)]
     framed: OnceLock<(Box<Self>, [Var; 6])>,
 }

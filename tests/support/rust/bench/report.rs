@@ -11,11 +11,14 @@ use validated::Validated;
 use crate::errors::Fault;
 use crate::{BenchError, Case, Held, Id, Threads};
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, Parser)]
 struct Options {
     #[arg(long)]
     output: PathBuf,
     filter: Option<String>,
+
     #[arg(long = "bench", hide = true)]
     _bench: bool,
 }
@@ -25,6 +28,7 @@ struct Row {
     name: String,
     digest: String,
     threads: Threads,
+
     #[serde(flatten)]
     series: BTreeMap<&'static str, Vec<u64>>,
 }
@@ -47,6 +51,8 @@ impl Row {
         Ok(Self { name, digest: format!("{:016x}", held.digest), threads, series: columns.into_iter().collect() })
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn counters(cases: impl IntoIterator<Item = Case>) -> Result<(), BenchError> {
     cfg_select! {
@@ -74,7 +80,9 @@ fn sampled<const N: usize>(
         (None, Some(filter)) => Err(BenchError::from(Fault::Unmatched { filter: filter.clone() })),
         _ => Ok(()),
     }?;
+
     let rows = selected.map(|(name, case)| Row::sampled(name, case, metrics, samples, &mut measure)).collect::<Validated<Vec<_>, _>>().ok()?;
+
     let mut file = io::BufWriter::new(fs_err::File::create(output)?);
     serde_json::to_writer(&mut file, &rows).map_err(io::Error::from)?;
     io::Write::flush(&mut file).map_err(BenchError::from)

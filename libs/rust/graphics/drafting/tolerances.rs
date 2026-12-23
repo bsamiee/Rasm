@@ -25,22 +25,26 @@ pub enum Characteristic {
     Circularity,
     #[display("⌭")]
     Cylindricity,
+
     #[display("⌒")]
     LineProfile,
     #[display("⌓")]
     SurfaceProfile,
+
     #[display("∠")]
     Angularity,
     #[display("⟂")]
     Perpendicularity,
     #[display("∥")]
     Parallelism,
+
     #[display("⌖")]
     Position,
     #[display("◎")]
     Concentricity,
     #[display("⌯")]
     Symmetry,
+
     #[display("↗")]
     CircularRunout,
     #[display("⌰")]
@@ -73,8 +77,6 @@ pub enum Zone {
     Spherical,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Datum {
     pub letter: Arc<str>,
@@ -84,10 +86,12 @@ pub struct Datum {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FeatureControl {
     pub at: Point,
+
     pub characteristic: Characteristic,
     pub zone: Zone = Zone::Width,
     pub tolerance: Length,
     pub modifiers: Vec<Modifier> = Vec::new(),
+
     pub datums: Vec<Datum> = Vec::new(),
 }
 

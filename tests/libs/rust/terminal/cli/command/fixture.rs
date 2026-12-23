@@ -16,7 +16,7 @@ use tokio::io::AsyncWriteExt as _;
 use tokio::runtime::Builder;
 use tracing_subscriber::layer::Identity;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Parser)]
 #[command(name = "cli-fixture", about = "Report effective CLI invocation.", long_about = "Report effective CLI invocation and observe shutdown signals.")]
@@ -47,10 +47,12 @@ async fn report(Invocation { args, mut folders, settings, export, .. }: Invocati
         runtime: folders[Folder::Runtime].take(),
     })
     .map_err(|error| InvocationError::from(io::Error::other(error)))?;
+
     encoded.push(b'\n');
     let mut stdout = tokio::io::stdout();
     stdout.write_all(&encoded).await.map_err(InvocationError::from)?;
     stdout.flush().await.map_err(InvocationError::from)?;
+
     OptionFuture::from(args.wait.then(async || {
         signals.next().await.ok_or_else(|| InvocationError::Io { operation: Operation::Signal, source: io::ErrorKind::UnexpectedEof.into() })?;
         stdout.write_all(b"shutdown\n").await?;
@@ -61,6 +63,6 @@ async fn report(Invocation { args, mut folders, settings, export, .. }: Invocati
     Ok(())
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() -> ExitCode { rasm_cli::command::run(Program { scopes: vec![], .. }, io::stderr, Identity::new(), |_| Builder::new_current_thread(), report) }

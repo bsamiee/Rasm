@@ -31,18 +31,20 @@ use uom::si::velocity::meter_per_second;
 
 use super::solar::{Block, Exposure, place};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
+const HOUR: SignedDuration = SignedDuration::from_hours(1);
 const HOURS_PER_YEAR: u32 = 365 * 24;
 const JANUARY_HOURS: u32 = 31 * 24;
 const RECORDS: [u32; 2] = [JANUARY_HOURS, 10 * HOURS_PER_YEAR];
-const HOUR: SignedDuration = SignedDuration::from_hours(1);
-const WIND: f64 = 20.0;
-const FORECAST: civil::Date = civil::date(2024, 1, 1);
-const LEADS: u16 = 24;
-const LATTICE: u8 = 64;
 
-// --- [MODELS] --------------------------------------------------------------------------
+const WIND: f64 = 20.0;
+
+const FORECAST: civil::Date = civil::date(2024, 1, 1);
+const LATTICE: u8 = 64;
+const LEADS: u16 = 24;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Dome {
     hours: Hours<Sun>,
@@ -57,6 +59,122 @@ struct Exposed {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn summary(hours: &Hours) -> u64 {
+    let records: &[Hour] = hours.as_ref();
+    digest(records.iter().flat_map(|hour| [hour.interval.start.as_second().to_le_bytes(), (hour.dry_bulb.map_or(f64::NAN, |air| air.get::<kelvin>()) * 1.0e6).round().to_le_bytes()]))
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [HOURLY_SERIES]
+
+fn climate() -> Hours<Sun> {
+    let site = place();
+    let latitude = site.position.latitude().get::<radian>().sin_cos();
+    let year = must(Offset::UTC.to_timestamp(civil::date(2025, 1, 1).at(0, 0, 0, 0)));
+    let flux = HeatFluxDensity::new::<watt_per_square_meter>;
+    let records = (0..JANUARY_HOURS)
+        .map(|index| {
+            let [dry_bulb, beam, diffuse, global, _] = reading(latitude, index);
+            let start = year + SignedDuration::from_hours(i64::from(index));
+            Hour {
+                interval: Range { start, end: start + HOUR },
+                dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(dry_bulb)),
+                global_irradiance: Some(flux(global)),
+                direct_irradiance: Some(flux(beam)),
+                diffuse_irradiance: Some(flux(diffuse)),
+                ..
+            }
+        })
+        .collect();
+    must(must(Hours::try_new(site, records)).lit(Some(Refraction::Standard), Some(SignedDuration::from_secs(69))))
+}
+
+fn weather_file(records: u32) -> String {
+    let latitude = place().position.latitude().get::<radian>().sin_cos();
+    let first = civil::date(2001, 1, 1);
+    let mut annual = String::new();
+    first.series(1.day()).take_while(|date| date.year() == first.year()).cartesian_product(1..=24_u8).zip(0..records).for_each(|((date, hour), index)| {
+        let [air, beam, diffuse, global, humidity] = reading(latitude, index);
+        must(writeln!(
+            annual,
+            ",{month},{day},{hour},60,\"A7,B8\",{air},{dew},{humidity},84900,101,902,311,\
+                 {global},{beam},{diffuse},32000,41000,23000,4567,270,3.7,8,5,12.5,1450,0,012345678,21,0.125,7,3,0.23,4.5,2",
+            month = date.month(),
+            day = date.day(),
+            dew = air - 5.0,
+        ));
+    });
+    let mut text = String::from(concat!(
+        "LOCATION,Front Range,Colorado,USA,Synthetic annual climate,012345,40,3,0,100\n",
+        "DESIGN CONDITIONS,0\n",
+        "TYPICAL/EXTREME PERIODS,0\n",
+        "GROUND TEMPERATURES,0\n",
+        "HOLIDAYS/DAYLIGHT SAVINGS,No,0,0,0\n",
+        "COMMENTS 1,Deterministic seasonal climate\n",
+        "COMMENTS 2,Hourly observations with every field stated\n",
+        "DATA PERIODS,1,1,Data,Tuesday,1/1,12/31"
+    ));
+    (first.year()..).cartesian_product(annual.lines()).take(must(usize::try_from(records))).for_each(|(year, row)| must(write!(text, "\n{year}{row}")));
+    text
+}
+
+fn reading((sin, cos): (f64, f64), index: u32) -> [f64; 5] {
+    let (day, hour) = (index / 24, index % 24 + 1);
+    let season = (TAU * (f64::from(index) / f64::from(HOURS_PER_YEAR) - 0.55)).cos();
+    let diurnal = (TAU * (f64::from(hour) / 24.0 - 0.625)).cos();
+    let declination = (-23.44_f64).to_radians() * (TAU * (f64::from(day) + 10.0) / 365.0).cos();
+    let height = sin.mul_add(declination.sin(), cos * declination.cos() * (TAU * (f64::from(hour) - 12.5) / 24.0).cos()).max(0.0);
+    let lit = f64::from(height > 0.0);
+    let (beam, diffuse) = (250.0_f64.mul_add(season, 550.0).round() * lit, 40.0_f64.mul_add(-season, 100.0).round() * lit);
+    [4.0_f64.mul_add(diurnal, 11.0_f64.mul_add(season, 15.0)).round(), beam, diffuse, height.mul_add(beam, diffuse).round(), 20.0_f64.mul_add(-diurnal, 55.0).round()]
+}
+
+// --- [GRIB_MESSAGES]
+
+fn affine_forecast() -> Vec<u8> {
+    let section = |message: &mut Vec<u8>, number, parts: &[&[u8]]| {
+        let length = size_of::<u32>() + size_of::<u8>() + parts.iter().map(|part| part.len()).sum::<usize>();
+        message.extend(must(u32::try_from(length)).to_be_bytes());
+        message.push(number);
+        parts.iter().for_each(|part| message.extend_from_slice(part));
+    };
+    let side = u32::from(LATTICE);
+    let points = side.pow(2).to_be_bytes();
+    let bounds = ((side - 1) * 1_000_000).to_be_bytes();
+    let step = 1_000_000_u32.to_be_bytes();
+    let dimension = side.to_be_bytes();
+    let date = [FORECAST.month().cast_unsigned(), FORECAST.day().cast_unsigned(), 0, 0, 0, 0, 1];
+    let mut message = b"GRIB\0\0\0\x02".to_vec();
+    let length = message.len()..message.len() + size_of::<u64>();
+    message.extend([0; size_of::<u64>()]);
+    section(&mut message, 1, &[&[0, 7, 0, 0, 35, 0, 1], &FORECAST.year().cast_unsigned().to_be_bytes(), &date]);
+    section(&mut message, 3, &[&[0], &points, &[0; 4], &[6], &[255; 15], &dimension, &dimension, &[0; 4], &[255; 4], &[0; 8], &[0b0011_0000], &bounds, &bounds, &step, &step, &[0b0100_0000]]);
+
+    let surface = [103, 0, 0, 0, 0, 2, 255, 255, 255, 255, 255, 255];
+    section(&mut message, 4, &[&[0; 4], &[0, 0, 2, 0, 1, 0, 0, 0, 1], &0_u32.to_be_bytes(), &surface]);
+    let lead_end = message.len() - surface.len();
+    let lead = lead_end - size_of::<u32>()..lead_end;
+    let packing = [0x80, 3, 0, 0, 8, 0];
+    section(&mut message, 5, &[&points, &[0, 0], &[0; size_of::<f32>()], &packing]);
+    let reference_end = message.len() - packing.len();
+    let reference = reference_end - size_of::<f32>()..reference_end;
+    section(&mut message, 6, &[&[255]]);
+    let increments = iproduct!(0..LATTICE, 0..LATTICE).map(|(row, column)| row + 2 * column).collect_vec();
+    section(&mut message, 7, &[&increments]);
+    message.extend_from_slice(b"7777");
+    let width = message.len();
+    message[length].copy_from_slice(&must(u64::try_from(width)).to_be_bytes());
+    let mut bytes = message.repeat(usize::from(LEADS));
+    iter::zip(bytes.chunks_exact_mut(width), 1..=LEADS).for_each(|(forecast, hour)| {
+        forecast[lead.clone()].copy_from_slice(&u32::from(hour).to_be_bytes());
+        forecast[reference.clone()].copy_from_slice(&(270.0_f32 + f32::from(hour) / 8.0).to_be_bytes());
+    });
+    bytes
+}
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::new(
@@ -247,112 +365,4 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 .process_results(|temperatures| digest(temperatures.map(|temperature| (temperature * 1.0e6).round().to_le_bytes())))
         },
     ))
-}
-
-fn reading((sin, cos): (f64, f64), index: u32) -> [f64; 5] {
-    let (day, hour) = (index / 24, index % 24 + 1);
-    let season = (TAU * (f64::from(index) / f64::from(HOURS_PER_YEAR) - 0.55)).cos();
-    let diurnal = (TAU * (f64::from(hour) / 24.0 - 0.625)).cos();
-    let declination = (-23.44_f64).to_radians() * (TAU * (f64::from(day) + 10.0) / 365.0).cos();
-    let height = sin.mul_add(declination.sin(), cos * declination.cos() * (TAU * (f64::from(hour) - 12.5) / 24.0).cos()).max(0.0);
-    let lit = f64::from(height > 0.0);
-    let (beam, diffuse) = (250.0_f64.mul_add(season, 550.0).round() * lit, 40.0_f64.mul_add(-season, 100.0).round() * lit);
-    [4.0_f64.mul_add(diurnal, 11.0_f64.mul_add(season, 15.0)).round(), beam, diffuse, height.mul_add(beam, diffuse).round(), 20.0_f64.mul_add(-diurnal, 55.0).round()]
-}
-
-fn climate() -> Hours<Sun> {
-    let site = place();
-    let latitude = site.position.latitude().get::<radian>().sin_cos();
-    let year = must(Offset::UTC.to_timestamp(civil::date(2025, 1, 1).at(0, 0, 0, 0)));
-    let flux = HeatFluxDensity::new::<watt_per_square_meter>;
-    let records = (0..JANUARY_HOURS)
-        .map(|index| {
-            let [dry_bulb, beam, diffuse, global, _] = reading(latitude, index);
-            let start = year + SignedDuration::from_hours(i64::from(index));
-            Hour {
-                interval: Range { start, end: start + HOUR },
-                dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(dry_bulb)),
-                global_irradiance: Some(flux(global)),
-                direct_irradiance: Some(flux(beam)),
-                diffuse_irradiance: Some(flux(diffuse)),
-                ..
-            }
-        })
-        .collect();
-    must(must(Hours::try_new(site, records)).lit(Some(Refraction::Standard), Some(SignedDuration::from_secs(69))))
-}
-
-fn weather_file(records: u32) -> String {
-    let latitude = place().position.latitude().get::<radian>().sin_cos();
-    let first = civil::date(2001, 1, 1);
-    let mut annual = String::new();
-    first.series(1.day()).take_while(|date| date.year() == first.year()).cartesian_product(1..=24_u8).zip(0..records).for_each(|((date, hour), index)| {
-        let [air, beam, diffuse, global, humidity] = reading(latitude, index);
-        must(writeln!(
-            annual,
-            ",{month},{day},{hour},60,\"A7,B8\",{air},{dew},{humidity},84900,101,902,311,\
-                 {global},{beam},{diffuse},32000,41000,23000,4567,270,3.7,8,5,12.5,1450,0,012345678,21,0.125,7,3,0.23,4.5,2",
-            month = date.month(),
-            day = date.day(),
-            dew = air - 5.0,
-        ));
-    });
-    let mut text = String::from(concat!(
-        "LOCATION,Front Range,Colorado,USA,Synthetic annual climate,012345,40,3,0,100\n",
-        "DESIGN CONDITIONS,0\n",
-        "TYPICAL/EXTREME PERIODS,0\n",
-        "GROUND TEMPERATURES,0\n",
-        "HOLIDAYS/DAYLIGHT SAVINGS,No,0,0,0\n",
-        "COMMENTS 1,Deterministic seasonal climate\n",
-        "COMMENTS 2,Hourly observations with every field stated\n",
-        "DATA PERIODS,1,1,Data,Tuesday,1/1,12/31"
-    ));
-    (first.year()..).cartesian_product(annual.lines()).take(must(usize::try_from(records))).for_each(|(year, row)| must(write!(text, "\n{year}{row}")));
-    text
-}
-
-fn affine_forecast() -> Vec<u8> {
-    let section = |message: &mut Vec<u8>, number, parts: &[&[u8]]| {
-        let length = size_of::<u32>() + size_of::<u8>() + parts.iter().map(|part| part.len()).sum::<usize>();
-        message.extend(must(u32::try_from(length)).to_be_bytes());
-        message.push(number);
-        parts.iter().for_each(|part| message.extend_from_slice(part));
-    };
-    let side = u32::from(LATTICE);
-    let points = side.pow(2).to_be_bytes();
-    let bounds = ((side - 1) * 1_000_000).to_be_bytes();
-    let step = 1_000_000_u32.to_be_bytes();
-    let dimension = side.to_be_bytes();
-    let date = [FORECAST.month().cast_unsigned(), FORECAST.day().cast_unsigned(), 0, 0, 0, 0, 1];
-    let mut message = b"GRIB\0\0\0\x02".to_vec();
-    let length = message.len()..message.len() + size_of::<u64>();
-    message.extend([0; size_of::<u64>()]);
-    section(&mut message, 1, &[&[0, 7, 0, 0, 35, 0, 1], &FORECAST.year().cast_unsigned().to_be_bytes(), &date]);
-    section(&mut message, 3, &[&[0], &points, &[0; 4], &[6], &[255; 15], &dimension, &dimension, &[0; 4], &[255; 4], &[0; 8], &[0b0011_0000], &bounds, &bounds, &step, &step, &[0b0100_0000]]);
-
-    let surface = [103, 0, 0, 0, 0, 2, 255, 255, 255, 255, 255, 255];
-    section(&mut message, 4, &[&[0; 4], &[0, 0, 2, 0, 1, 0, 0, 0, 1], &0_u32.to_be_bytes(), &surface]);
-    let lead_end = message.len() - surface.len();
-    let lead = lead_end - size_of::<u32>()..lead_end;
-    let packing = [0x80, 3, 0, 0, 8, 0];
-    section(&mut message, 5, &[&points, &[0, 0], &[0; size_of::<f32>()], &packing]);
-    let reference_end = message.len() - packing.len();
-    let reference = reference_end - size_of::<f32>()..reference_end;
-    section(&mut message, 6, &[&[255]]);
-    let increments = iproduct!(0..LATTICE, 0..LATTICE).map(|(row, column)| row + 2 * column).collect_vec();
-    section(&mut message, 7, &[&increments]);
-    message.extend_from_slice(b"7777");
-    let width = message.len();
-    message[length].copy_from_slice(&must(u64::try_from(width)).to_be_bytes());
-    let mut bytes = message.repeat(usize::from(LEADS));
-    iter::zip(bytes.chunks_exact_mut(width), 1..=LEADS).for_each(|(forecast, hour)| {
-        forecast[lead.clone()].copy_from_slice(&u32::from(hour).to_be_bytes());
-        forecast[reference.clone()].copy_from_slice(&(270.0_f32 + f32::from(hour) / 8.0).to_be_bytes());
-    });
-    bytes
-}
-
-fn summary(hours: &Hours) -> u64 {
-    let records: &[Hour] = hours.as_ref();
-    digest(records.iter().flat_map(|hour| [hour.interval.start.as_second().to_le_bytes(), (hour.dry_bulb.map_or(f64::NAN, |air| air.get::<kelvin>()) * 1.0e6).round().to_le_bytes()]))
 }

@@ -13,7 +13,24 @@ use rasm_optimization::linear::{Coverage, Integrality, Resource, allocation};
 use rasm_optimization::pareto::rank;
 use strum::{IntoStaticStr, VariantArray};
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const COUPLED_ROWS: usize = 4;
+const FRONTS: usize = 20;
+const SITES: usize = 10;
+const TOLERANCE: f64 = 1.0e-6;
+const VARIABLES: [usize; 2] = [100, 10_000];
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn fronts(points: usize) -> impl Fn(usize) -> (usize, usize) {
+    move |point| {
+        let slot = point * 37 % points;
+        (slot % FRONTS, slot / FRONTS)
+    }
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -30,24 +47,6 @@ impl Coupling {
         })
     }
 }
-
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Start {
-    Cold,
-    #[strum(serialize = "warm-start")]
-    Warm,
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const VARIABLES: [usize; 2] = [100, 10_000];
-const SITES: usize = 10;
-const COUPLED_ROWS: usize = 4;
-const FRONTS: usize = 20;
-const TOLERANCE: f64 = 1.0e-6;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 struct Assignment {
     capacities: DVector<f64>,
@@ -72,6 +71,14 @@ impl Assignment {
     }
 }
 
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Start {
+    Cold,
+    #[strum(serialize = "warm-start")]
+    Warm,
+}
+
 struct Planted {
     objective: f64,
     point: DVector<f64>,
@@ -87,16 +94,7 @@ struct Quadratic {
     planted: Vec<Planted>,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn fronts(points: usize) -> impl Fn(usize) -> (usize, usize) {
-    move |point| {
-        let slot = point * 37 % points;
-        (slot % FRONTS, slot / FRONTS)
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::new(
@@ -152,6 +150,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             let starts = (0..=panel).map(|column| column * (column + 1) / 2).collect();
             let block = CscMatrix::new(panel, panel, starts, rows, entries);
             let curvature = must(CscMatrix::blockdiag(&vec![&block; variables / panel]).or_refuse("quadratic panels assemble"));
+
             let weights = Coupling::Sparse.coefficients(variables);
             let constraints = weights.nrows();
             let coefficients = &weights;
@@ -159,6 +158,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             let mut negative_identity = CscMatrix::identity(variables);
             negative_identity.negate();
             let nonnegative = must(Block::new(NonnegativeConeT(variables), negative_identity, vec![0.0; variables]));
+
             let solves: usize = match start {
                 Start::Cold => 1,
                 Start::Warm => 2,

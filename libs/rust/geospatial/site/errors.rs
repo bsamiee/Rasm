@@ -16,6 +16,8 @@ use crate::frame::Scale;
 #[cfg(feature = "solar")]
 use crate::solar;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, derive_more::Display)]
 pub enum GeometryDefect {
     #[display("longitude {} or latitude {} lies outside ±180° or ±90°", _0.x(), _0.y())]
@@ -35,10 +37,12 @@ pub enum GeometryDefect {
 pub enum SiteError {
     #[error("invalid geometry{}", fmt::from_fn(|formatter| .defects.iter().try_for_each(|defect| write!(formatter, "\n{defect}"))))]
     Geometry { defects: NEVec<GeometryDefect> },
+
     #[error("no time zone covers longitude {} and latitude {}", position.0.x(), position.0.y())]
     Uncovered { position: Position },
     #[error("jiff's time zone database lacks {name}, update it")]
     Zone { name: String, source: jiff::Error },
+
     #[error("PROJ refused {operation}")]
     Create { operation: Operation, source: ProjCreateError },
     #[error("PROJ failed on {operation}")]
@@ -47,8 +51,10 @@ pub enum SiteError {
     Unprojected { crs: Crs },
     #[error("grid point {grid} lies outside the domain of {crs}")]
     Domain { crs: Crs, grid: Point3<f64>, source: Option<ProjError> },
+
     #[error("anchor {anchor} turned {}° at {scale} scale is not finite, or the scale is not positive", rotation.get::<degree>())]
     Anchor { anchor: Point3<f64>, rotation: Angle, scale: Scale },
+
     #[cfg(feature = "solar")]
     #[error("solar-positioning refused the {operation}")]
     Positioning { operation: solar::Operation, source: solar_positioning::Error },

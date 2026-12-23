@@ -20,34 +20,7 @@ impl Small for Parsed {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fn passed(result: &Parsed) -> bool { result.is_ok() }
-
-const fn large(value: &u8) -> bool { *value > 9 }
-
-fn small(result: &Parsed) -> bool { result.is_small() }
-
-fn named(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) { results.into_iter().partition(passed) } //~ partition_by_result
-
-fn pathed(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) { results.into_iter().partition(Result::is_err) } //~ partition_by_result
-
-fn closed(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) { results.into_iter().partition(|result| result.is_ok()) } //~ partition_by_result
-
-fn negated(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) { results.into_iter().partition(|result| !result.as_ref().is_err()) } //~ partition_by_result
-
-fn called(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) { results.into_iter().partition(|result| Result::is_ok(result)) } //~ partition_by_result
-
-fn qualified(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) { Iterator::partition(results.into_iter(), Result::is_ok) } //~ partition_by_result
-
-fn borrowed(results: &[Parsed]) -> (Vec<&Parsed>, Vec<&Parsed>) { results.iter().partition(|result| result.is_ok()) } //~ partition_by_result
-
-fn borrowed_values(results: &[Parsed]) -> (Vec<&u8>, Vec<&ParseIntError>) { results.iter().map(Result::as_ref).partition_result() }
-
-fn matched(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) { results.into_iter().partition(|result| matches!(result, Ok(_))) } //~ partition_by_result
-
-fn dereferenced(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) { results.into_iter().partition(|result| (*result).is_err()) } //~ partition_by_result
-
-//~v partition_by_result
-fn copied(results: Vec<Result<u8, TryFromIntError>>) -> (Vec<Result<u8, TryFromIntError>>, Vec<Result<u8, TryFromIntError>>) { results.into_iter().partition(|&result| result.is_ok()) }
+// --- [OWNED_RESULTS]
 
 fn armed(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) {
     //~v partition_by_result
@@ -57,7 +30,39 @@ fn armed(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) {
     })
 }
 
-fn ranked(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) { results.into_iter().partition(small) }
+fn called(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) { results.into_iter().partition(|result| Result::is_ok(result)) } //~ partition_by_result
+
+fn closed(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) { results.into_iter().partition(|result| result.is_ok()) } //~ partition_by_result
+
+//~v partition_by_result
+fn copied(results: Vec<Result<u8, TryFromIntError>>) -> (Vec<Result<u8, TryFromIntError>>, Vec<Result<u8, TryFromIntError>>) { results.into_iter().partition(|&result| result.is_ok()) }
+
+fn dereferenced(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) { results.into_iter().partition(|result| (*result).is_err()) } //~ partition_by_result
+
+fn matched(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) { results.into_iter().partition(|result| matches!(result, Ok(_))) } //~ partition_by_result
+
+fn named(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) { results.into_iter().partition(passed) } //~ partition_by_result
+
+const fn passed(result: &Parsed) -> bool { result.is_ok() }
+
+fn negated(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) { results.into_iter().partition(|result| !result.as_ref().is_err()) } //~ partition_by_result
+
+fn pathed(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) { results.into_iter().partition(Result::is_err) } //~ partition_by_result
+
+fn qualified(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) { Iterator::partition(results.into_iter(), Result::is_ok) } //~ partition_by_result
+
+// --- [BORROWED_RESULTS]
+
+fn borrowed(results: &[Parsed]) -> (Vec<&Parsed>, Vec<&Parsed>) { results.iter().partition(|result| result.is_ok()) } //~ partition_by_result
+
+fn borrowed_values(results: &[Parsed]) -> (Vec<&u8>, Vec<&ParseIntError>) { results.iter().map(Result::as_ref).partition_result() }
+
+fn shared(results: Vec<Rc<Parsed>>) -> (Vec<Rc<Parsed>>, Vec<Rc<Parsed>>) { results.into_iter().partition(|result| result.is_ok()) }
+
+// --- [VALUE_PREDICATES]
+
+//~v undestructured_closure_parameter
+fn compared(values: Vec<u8>) -> (Vec<u8>, Vec<u8>) { values.into_iter().partition(|value| *value > 1) }
 
 fn flagged(results: Vec<Parsed>, ready: bool) -> (Vec<Parsed>, Vec<Parsed>) {
     results.into_iter().partition(|result| match result {
@@ -68,12 +73,9 @@ fn flagged(results: Vec<Parsed>, ready: bool) -> (Vec<Parsed>, Vec<Parsed>) {
 
 fn guarded(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) { results.into_iter().partition(|result| matches!(result, Ok(value) if *value > 1)) }
 
-fn sized(values: Vec<u8>) -> (Vec<u8>, Vec<u8>) { values.into_iter().partition(large) }
+fn ranked(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) { results.into_iter().partition(small) }
 
-//~v undestructured_closure_parameter
-fn compared(values: Vec<u8>) -> (Vec<u8>, Vec<u8>) { values.into_iter().partition(|value| *value > 1) }
-
-fn shared(results: Vec<Rc<Parsed>>) -> (Vec<Rc<Parsed>>, Vec<Rc<Parsed>>) { results.into_iter().partition(|result| result.is_ok()) }
+fn small(result: &Parsed) -> bool { result.is_small() }
 
 fn same_answer(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) {
     results.into_iter().partition(|result| match result {
@@ -82,7 +84,11 @@ fn same_answer(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) {
     })
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+fn sized(values: Vec<u8>) -> (Vec<u8>, Vec<u8>) { values.into_iter().partition(large) }
+
+const fn large(value: &u8) -> bool { *value > 9 }
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let parsed = || vec!["1".parse()];

@@ -21,11 +21,18 @@ use uom::si::thermodynamic_temperature::{degree_celsius, kelvin};
 use super::{nrel_sun, nrel_time};
 use crate::errors::Failure;
 
-const SPA_TIME: Time = time(12, 30, 30, 0);
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const SHARE_INTERVAL: Range<Timestamp> = {
     const START: i64 = 1_700_000_000;
     Range { start: Timestamp::constant(START, 0), end: Timestamp::constant(START + 100, 0) }
 };
+
+const SPA_TIME: Time = time(12, 30, 30, 0);
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [SOLAR_POSITION]
 
 #[test]
 fn position_matches_nrel_spa_reference() -> Result<(), Failure> {
@@ -34,18 +41,6 @@ fn position_matches_nrel_spa_reference() -> Result<(), Failure> {
     let (_, found) = sun.position(nrel_time(SPA_TIME)?)?;
     assert_abs_diff_eq!(found.azimuth(), 194.340_241, epsilon = 1.0e-6);
     assert_abs_diff_eq!(found.zenith_angle(), 50.111_622, epsilon = 1.0e-6);
-    Ok(())
-}
-
-#[test]
-fn refraction_and_auto_delta_t_preserve_physical_ordering() -> Result<(), Failure> {
-    let standard = nrel_sun(Some(Refraction::Standard), None)?;
-    let unrefracted = nrel_sun(None, Some(SignedDuration::from_secs(67)))?;
-    let instant = nrel_time(SPA_TIME)?;
-    let (_, with_refraction) = standard.position(instant)?;
-    let (_, without_refraction) = unrefracted.position(instant)?;
-    assert_abs_diff_eq!(with_refraction.azimuth(), 194.340_241, epsilon = 1.0e-2);
-    assert!(with_refraction.zenith_angle() < without_refraction.zenith_angle(), "atmospheric refraction raises apparent sun altitude");
     Ok(())
 }
 
@@ -74,6 +69,18 @@ fn lapsed_matches_standard_atmosphere(#[case] rise: f64, #[case] expected_kelvin
 }
 
 #[test]
+fn refraction_and_auto_delta_t_preserve_physical_ordering() -> Result<(), Failure> {
+    let standard = nrel_sun(Some(Refraction::Standard), None)?;
+    let unrefracted = nrel_sun(None, Some(SignedDuration::from_secs(67)))?;
+    let instant = nrel_time(SPA_TIME)?;
+    let (_, with_refraction) = standard.position(instant)?;
+    let (_, without_refraction) = unrefracted.position(instant)?;
+    assert_abs_diff_eq!(with_refraction.azimuth(), 194.340_241, epsilon = 1.0e-2);
+    assert!(with_refraction.zenith_angle() < without_refraction.zenith_angle(), "atmospheric refraction raises apparent sun altitude");
+    Ok(())
+}
+
+#[test]
 fn standard_refraction_refuses_extreme_altitude_below_absolute_zero() -> Result<(), Failure> {
     let place = Place { position: Position::try_new(Angle::new::<degree>(0.0), Angle::new::<degree>(0.0))?, elevation: Elevation::try_new(Length::new::<meter>(50_000.0))?, zone: TimeZone::UTC };
     let outcome = Sun::new(place, Some(Refraction::Standard), None);
@@ -81,17 +88,7 @@ fn standard_refraction_refuses_extreme_altitude_below_absolute_zero() -> Result<
     Ok(())
 }
 
-#[rstest]
-#[case::north(0.0, 0.0, Vector3::y())]
-#[case::east(90.0, 0.0, Vector3::x())]
-#[case::south(180.0, 0.0, -Vector3::y())]
-#[case::west(270.0, 0.0, -Vector3::x())]
-#[case::zenith(0.0, 90.0, Vector3::z())]
-#[case::nadir(0.0, -90.0, -Vector3::z())]
-fn direction_turns_clockwise_from_north(#[case] azimuth: f64, #[case] altitude: f64, #[case] expected: Vector3<f64>) {
-    let found = direction(Angle::new::<degree>(azimuth), Angle::new::<degree>(altitude), UnitQuaternion::identity());
-    assert_abs_diff_eq!((found.into_inner() - expected).norm(), 0.0, epsilon = 1.0e-12);
-}
+// --- [DIRECTION_VECTORS]
 
 #[property_test]
 fn direction_respects_arbitrary_north_orientation_and_spherical_geometry(
@@ -107,6 +104,20 @@ fn direction_respects_arbitrary_north_orientation_and_spherical_geometry(
     proptest::prop_assert!((found.into_inner().norm() - 1.0).abs() < 1.0e-12, "unit length");
     proptest::prop_assert!((found.into_inner() - expected).norm() < 1.0e-12, "rotated direction matches spherical projection");
 }
+
+#[rstest]
+#[case::north(0.0, 0.0, Vector3::y())]
+#[case::east(90.0, 0.0, Vector3::x())]
+#[case::south(180.0, 0.0, -Vector3::y())]
+#[case::west(270.0, 0.0, -Vector3::x())]
+#[case::zenith(0.0, 90.0, Vector3::z())]
+#[case::nadir(0.0, -90.0, -Vector3::z())]
+fn direction_turns_clockwise_from_north(#[case] azimuth: f64, #[case] altitude: f64, #[case] expected: Vector3<f64>) {
+    let found = direction(Angle::new::<degree>(azimuth), Angle::new::<degree>(altitude), UnitQuaternion::identity());
+    assert_abs_diff_eq!((found.into_inner() - expected).norm(), 0.0, epsilon = 1.0e-12);
+}
+
+// --- [INTERVAL_INTERPOLATION]
 
 #[rstest]
 #[case::start(0.0, 0)]

@@ -23,6 +23,7 @@ enum Cell<'source> {
 pub fn block<D>(worksheet: &mut Worksheet, origin: (RowNum, ColNum), block: &Range<D>) -> Result<(), WorkbooksError>
 where D: CellType + DataType {
     const MAX_STRING_LEN: usize = 32_767;
+
     let refused = |(row, column), source| WorkbooksError::Write { cell: (row, u32::from(column)), source };
     let cells = values(block, origin).collect::<Result<Vec<_>, _>>()?;
     let datetime = LazyCell::new(|| Format::new().set_num_format("yyyy-mm-dd hh:mm:ss"));

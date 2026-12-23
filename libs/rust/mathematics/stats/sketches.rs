@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_core::de::Error as _;
 use serde_with::{Bytes, DeserializeAs as _};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, derive_more::AsRef)]
 pub struct Summary {
@@ -26,10 +26,6 @@ impl Summary {
 
     #[must_use]
     pub const fn non_finite(&self) -> u64 { self.non_finite }
-}
-
-impl From<Summary> for TDigest {
-    fn from(value: Summary) -> Self { value.digest.freeze() }
 }
 
 impl Extend<f64> for Summary {
@@ -51,6 +47,19 @@ impl FromIterator<f64> for Summary {
         let mut summary = Self::default();
         summary.extend(iter);
         summary
+    }
+}
+
+impl FromParallelIterator<f64> for Summary {
+    fn from_par_iter<I>(par_iter: I) -> Self
+    where I: IntoParallelIterator<Item = f64> {
+        par_iter
+            .into_par_iter()
+            .fold(Self::default, |mut summary, value| {
+                summary.extend([value]);
+                summary
+            })
+            .collect()
     }
 }
 
@@ -86,17 +95,8 @@ impl FromParallelIterator<Self> for Summary {
     }
 }
 
-impl FromParallelIterator<f64> for Summary {
-    fn from_par_iter<I>(par_iter: I) -> Self
-    where I: IntoParallelIterator<Item = f64> {
-        par_iter
-            .into_par_iter()
-            .fold(Self::default, |mut summary, value| {
-                summary.extend([value]);
-                summary
-            })
-            .collect()
-    }
+impl From<Summary> for TDigest {
+    fn from(value: Summary) -> Self { value.digest.freeze() }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

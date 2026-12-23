@@ -6,7 +6,7 @@ use fidget_core::eval::BulkEvalError;
 use nalgebra::Point3;
 use parry3d_f64::shape::TriMeshBuilderError;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 pub enum ImplicitError {
@@ -22,6 +22,7 @@ pub enum ImplicitError {
     Resolution { size: f64, extent: f32 },
     #[error("evaluation cancelled")]
     Cancelled,
+
     #[error("{vertices} vertices exceed u32 triangle mesh indices")]
     Capacity { vertices: usize, source: TryFromIntError },
     #[error(transparent)]

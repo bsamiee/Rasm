@@ -3,6 +3,18 @@ use core::borrow::Borrow;
 use itertools::{EitherOrBoth, Itertools as _};
 use rasm_bench::{Case, Refused};
 
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod dependencies;
+mod dynamic_simulation;
+mod layout;
+mod networks;
+mod numerical_analysis;
+mod optimization;
+mod regression;
+mod signal_processing;
+mod stats;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn near_each(actual: impl IntoIterator<Item: Borrow<f64>>, expected: impl IntoIterator<Item: Borrow<f64>>, tolerance: impl Fn(f64) -> f64, fact: &'static str) -> Result<(), Refused> {
@@ -11,6 +23,8 @@ fn near_each(actual: impl IntoIterator<Item: Borrow<f64>>, expected: impl IntoIt
         EitherOrBoth::Left(_) | EitherOrBoth::Right(_) => Err(Refused::from(fact)),
     })
 }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     dependencies::cases()
@@ -23,15 +37,3 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         .chain(signal_processing::cases())
         .chain(stats::cases())
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-mod dependencies;
-mod dynamic_simulation;
-mod layout;
-mod networks;
-mod numerical_analysis;
-mod optimization;
-mod regression;
-mod signal_processing;
-mod stats;

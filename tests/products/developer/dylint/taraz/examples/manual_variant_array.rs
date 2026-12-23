@@ -1,6 +1,16 @@
 use core::hint::black_box;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const ALL: [Mode; 2] = [Mode::Fast, Mode::Slow];
+
+const BOTH: &[Mode] = &[Mode::Fast, Mode::Slow]; //~ manual_variant_array
+
+const HOT: [Mode; 1] = [Mode::Fast];
+
+const PRIORITY: [Mode; 2] = [Mode::Slow, Mode::Fast];
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, strum::VariantArray)]
 enum Mode {
@@ -13,15 +23,26 @@ impl Mode {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Published {
+    Public,
+    Private,
+}
+
+impl strum::VariantArray for Published {
+    const VARIANTS: &'static [Self] = &[Self::Public];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::VariantArray)]
+enum Visible {
+    Shown,
+    #[strum(disabled)]
+    Hidden,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Measure<const DIM: usize> {
     Low,
     High,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum State {
-    Open,
-    Closed,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -34,31 +55,13 @@ impl Drop for Resource {
     fn drop(&mut self) { black_box(self); }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::VariantArray)]
-enum Visible {
-    Shown,
-    #[strum(disabled)]
-    Hidden,
+#[derive(Debug, PartialEq, Eq)]
+enum State {
+    Open,
+    Closed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Published {
-    Public,
-    Private,
-}
-
-impl strum::VariantArray for Published {
-    const VARIANTS: &'static [Self] = &[Self::Public];
-}
-
-// --- [TABLES] --------------------------------------------------------------------------
-
-const ALL: [Mode; 2] = [Mode::Fast, Mode::Slow];
-const BOTH: &[Mode] = &[Mode::Fast, Mode::Slow]; //~ manual_variant_array
-const HOT: [Mode; 1] = [Mode::Fast];
-const PRIORITY: [Mode; 2] = [Mode::Slow, Mode::Fast];
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     black_box(&([ALL.len(), HOT.len(), PRIORITY.len(), Mode::VARIANTS.len()], [Mode::Fast, Mode::Slow].contains(&Mode::Slow))); //~ manual_variant_array

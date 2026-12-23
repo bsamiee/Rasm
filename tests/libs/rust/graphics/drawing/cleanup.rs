@@ -19,8 +19,6 @@ use crate::{Failure, TOLERANCE, horizontal_pattern, line_path, pen, sample_glyph
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn stroke_line(start: (f64, f64), end: (f64, f64), red: f32) -> Result<Element, Failure> { Ok(Element::Stroke { path: line_path(start, end)?, pen: pen([red, 0.0, 0.0]), linetype: None }) }
-
 #[stacksafe::stacksafe]
 fn total_stroke_length(elements: &[Element]) -> f64 {
     elements
@@ -32,6 +30,14 @@ fn total_stroke_length(elements: &[Element]) -> f64 {
         })
         .sum()
 }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn stroke_line(start: (f64, f64), end: (f64, f64), red: f32) -> Result<Element, Failure> { Ok(Element::Stroke { path: line_path(start, end)?, pen: pen([red, 0.0, 0.0]), linetype: None }) }
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [CLIPPING]
 
 #[rstest]
 #[case::inside(Side::Inside, 4.0, 16.0, 4.0)]
@@ -86,6 +92,8 @@ fn clip_against_empty_region_short_circuits_by_side() -> Result<(), Failure> {
     Ok(())
 }
 
+// --- [COINCIDENT_STROKES]
+
 #[test]
 fn coincident_keeps_higher_priority_stroke_and_trims_overlap_only() -> Result<(), Failure> {
     let tolerance = as_const!(StrictlyPositiveFinite, 1.0e-3);
@@ -129,16 +137,6 @@ fn coincident_handles_subnormal_segment_without_whisker_nan_panic() -> Result<()
     Ok(())
 }
 
-#[test]
-fn chain_prefers_straight_continuation_at_t_junction() -> Result<(), Failure> {
-    let tolerance = as_const!(StrictlyPositiveFinite, 1.0e-3);
-    let t_junction = [PathSeg::Line(Line::new((0.0, 0.0), (5.0, 0.0))), PathSeg::Line(Line::new((5.0, 0.0), (5.0, 5.0))), PathSeg::Line(Line::new((5.0, 0.0), (10.0, 0.0)))];
-    let chained = cleanup::chain(t_junction, tolerance);
-    let [first, second] = chained.iter().map(|path| path.perimeter(TOLERANCE.get())).collect_array().ok_or(Location::caller())?;
-    assert_abs_diff_eq!(cmp::minmax_by(first, second, f64::total_cmp), [5.0, 10.0], epsilon = 1.0e-3);
-    Ok(())
-}
-
 #[property_test]
 fn coincident_preserves_single_coverage_under_repeated_cleanup(#[strategy = proptest::collection::vec((0_u32..10, 1_u32..6), 1..8)] spans: Vec<(u32, u32)>) {
     let tolerance = as_const!(StrictlyPositiveFinite, 1.0e-3);
@@ -171,6 +169,18 @@ fn coincident_preserves_single_coverage_under_repeated_cleanup(#[strategy = prop
         assert_eq!(coverage, expected, "each covered unit interval must have exactly one stroke");
         assert_abs_diff_eq!(total_stroke_length(cleaned), length, epsilon = 1.0e-2);
     });
+}
+
+// --- [PATH_CHAINING]
+
+#[test]
+fn chain_prefers_straight_continuation_at_t_junction() -> Result<(), Failure> {
+    let tolerance = as_const!(StrictlyPositiveFinite, 1.0e-3);
+    let t_junction = [PathSeg::Line(Line::new((0.0, 0.0), (5.0, 0.0))), PathSeg::Line(Line::new((5.0, 0.0), (5.0, 5.0))), PathSeg::Line(Line::new((5.0, 0.0), (10.0, 0.0)))];
+    let chained = cleanup::chain(t_junction, tolerance);
+    let [first, second] = chained.iter().map(|path| path.perimeter(TOLERANCE.get())).collect_array().ok_or(Location::caller())?;
+    assert_abs_diff_eq!(cmp::minmax_by(first, second, f64::total_cmp), [5.0, 10.0], epsilon = 1.0e-3);
+    Ok(())
 }
 
 #[property_test]

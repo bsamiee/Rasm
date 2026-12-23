@@ -1,6 +1,6 @@
 use core::hint::black_box;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Reading(Option<u8>);
 
@@ -24,6 +24,6 @@ fn named(member: Option<u8>) -> Vec<u8> { member.map_or_else(|| vec![8], |index|
 
 fn custom(reading: &Reading) -> Vec<u8> { reading.map_or_else(Vec::new, |value| vec![value]) }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() { black_box((flags(Some(1)), doubled(None), letters(Some("load")), owned(Some([1, 2])), named(None), custom(&Reading(Some(1))))); }

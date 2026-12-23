@@ -15,7 +15,7 @@ use rstest::rstest;
 
 use super::{Failure, canvas_encloses, encloses, endpoints, extent, graph, node};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[property_test(config = proptest::test_runner::Config::with_cases(32))]
 fn dag_ranks_follow_every_arc_in_each_direction(
@@ -44,6 +44,28 @@ fn dag_ranks_follow_every_arc_in_each_direction(
         );
         Ok(())
     })?;
+    canvas_encloses(&drawing);
+    Ok(())
+}
+
+#[test]
+fn empty_layout_has_no_geometry() -> Result<(), Failure> {
+    let drawing: Drawing<Node, ()> = layered::layout(&layered::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| layered::Edge { .. }, graph(0, [])?)?;
+    assert_eq!((drawing.graph.node_count(), drawing.graph.edge_count(), drawing.canvas.size()), (0, 0, Size::ZERO));
+    Ok(())
+}
+
+#[test]
+fn zero_size_leaf_keeps_its_center_and_route_endpoint() -> Result<(), Failure> {
+    let mut graph = graph(2, [(0, 1)])?;
+    let (source, target) = (NodeIndex::new(0), NodeIndex::new(1));
+    graph[source] = node(0.0, 0.0)?;
+    let edge = graph.edge_indices().next().ok_or(Location::caller())?;
+    let drawing = layered::layout(&layered::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| layered::Edge { interpolation: Interpolation::Linear, .. }, graph)?;
+    let (start, end) = endpoints(&drawing.graph[edge].path)?;
+    assert_eq!(drawing.graph[source].frame.size(), Size::ZERO);
+    assert_eq!(start, drawing.graph[source].frame.center(), "a point leaf has a point clip boundary");
+    assert_abs_diff_eq!(end.y, drawing.graph[target].frame.y0, epsilon = 1.0e-7);
     canvas_encloses(&drawing);
     Ok(())
 }
@@ -93,27 +115,5 @@ fn one_dimensional_title_still_reserves_its_extent(#[case] width: f64, #[case] h
     assert_eq!(title.size(), Size::new(width, height), "title reserves every supplied dimension");
     encloses(drawing.graph[cluster].frame, [title]);
     assert!(title.y1 <= drawing.graph[child].frame.y0, "title is above child");
-    Ok(())
-}
-
-#[test]
-fn zero_size_leaf_keeps_its_center_and_route_endpoint() -> Result<(), Failure> {
-    let mut graph = graph(2, [(0, 1)])?;
-    let (source, target) = (NodeIndex::new(0), NodeIndex::new(1));
-    graph[source] = node(0.0, 0.0)?;
-    let edge = graph.edge_indices().next().ok_or(Location::caller())?;
-    let drawing = layered::layout(&layered::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| layered::Edge { interpolation: Interpolation::Linear, .. }, graph)?;
-    let (start, end) = endpoints(&drawing.graph[edge].path)?;
-    assert_eq!(drawing.graph[source].frame.size(), Size::ZERO);
-    assert_eq!(start, drawing.graph[source].frame.center(), "a point leaf has a point clip boundary");
-    assert_abs_diff_eq!(end.y, drawing.graph[target].frame.y0, epsilon = 1.0e-7);
-    canvas_encloses(&drawing);
-    Ok(())
-}
-
-#[test]
-fn empty_layout_has_no_geometry() -> Result<(), Failure> {
-    let drawing: Drawing<Node, ()> = layered::layout(&layered::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| layered::Edge { .. }, graph(0, [])?)?;
-    assert_eq!((drawing.graph.node_count(), drawing.graph.edge_count(), drawing.canvas.size()), (0, 0, Size::ZERO));
     Ok(())
 }

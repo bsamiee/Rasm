@@ -17,17 +17,17 @@ use tokio::runtime::Builder;
 use tracing_subscriber::layer::Identity;
 use xxhash_rust::xxh3::Xxh3Default;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 const REPORT: u16 = UNBOUND + 1;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Parser)]
 struct Arguments {
     #[arg(long)]
     keys: String,
 }
-
-// --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 enum Refusal {
@@ -45,8 +45,6 @@ impl From<Refusal> for sysexits::ExitCode {
         }
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 struct Session {
     keys: Vec<Binding<u16>>,
@@ -96,6 +94,8 @@ fn session() -> ExitCode {
         },
     )
 }
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() -> ExitCode {
     cfg_select! {

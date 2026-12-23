@@ -27,14 +27,44 @@ use validated::Validated;
 
 use super::{discovery, fixture, runtime, spoken, tool};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const EDITS: u64 = 8;
-const SOURCE: &str = "<bench-asset>";
 const LENGTH: &str = "Content-Length:";
 const SEPARATOR: &str = "\r\n\r\n";
 
-// --- [SERVICES] ------------------------------------------------------------------------
+const EDITS: u64 = 8;
+const SOURCE: &str = "<bench-asset>";
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy)]
+enum Edit {
+    Add,
+    Remove,
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn bound(text: &str, delivered: &[u64], held: u64, line: u64, edit: Edit) -> Result<(), Refused> {
+    let added = matches!(edit, Edit::Add);
+    let expected = (1..=held).chain(added.then_some(line));
+    let lines = delivered.iter().copied();
+    Refused::unless(lines.clone().eq(expected.clone()) || lines.sorted_unstable().eq(expected), "adapter receives the held breakpoints and the active edit")?;
+    let omitted = text.lines().next_back().and_then(|row| row.strip_prefix("more: ")).and_then(|tail| tail.split_whitespace().next());
+    let hidden = omitted.map(str::parse::<usize>).transpose().or_refuse("answer budget reports the hidden row count")?.unwrap_or_default();
+    let visible = text.lines().filter(|row| row.starts_with("breakpoint ") && row.ends_with(": bound")).count();
+    Refused::equal(visible + hidden, delivered.len(), "answer accounts for all bound breakpoints")?;
+    let shown = text
+        .lines()
+        .filter_map(|row| row.strip_prefix("breakpoint ")?.strip_prefix(SOURCE)?.strip_prefix(':')?.split_once(':'))
+        .map(|(position, _)| position.parse::<u64>().or_refuse("answer reports a breakpoint line"))
+        .process_results(|mut positions| positions.any(|position| position == line))?;
+    Refused::unless(shown == added || (added && hidden > 0), "answer displays the edit while in budget")
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [ADAPTER]
 
 #[derive(Default)]
 struct Dap {
@@ -121,11 +151,7 @@ fn respond(request: Request, notices: &mpsc::UnboundedSender<Vec<u64>>) -> io::R
     Ok(stream::iter(iter::once(response).chain(initialized).map(Ok)))
 }
 
-#[derive(Clone, Copy)]
-enum Edit {
-    Add,
-    Remove,
-}
+// --- [BREAKPOINT_SESSIONS]
 
 struct Debugging {
     client: RunningService<RoleClient, ()>,
@@ -185,26 +211,7 @@ impl Debugging {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn bound(text: &str, delivered: &[u64], held: u64, line: u64, edit: Edit) -> Result<(), Refused> {
-    let added = matches!(edit, Edit::Add);
-    let expected = (1..=held).chain(added.then_some(line));
-    let lines = delivered.iter().copied();
-    Refused::unless(lines.clone().eq(expected.clone()) || lines.sorted_unstable().eq(expected), "adapter receives the held breakpoints and the active edit")?;
-    let omitted = text.lines().next_back().and_then(|row| row.strip_prefix("more: ")).and_then(|tail| tail.split_whitespace().next());
-    let hidden = omitted.map(str::parse::<usize>).transpose().or_refuse("answer budget reports the hidden row count")?.unwrap_or_default();
-    let visible = text.lines().filter(|row| row.starts_with("breakpoint ") && row.ends_with(": bound")).count();
-    Refused::equal(visible + hidden, delivered.len(), "answer accounts for all bound breakpoints")?;
-    let shown = text
-        .lines()
-        .filter_map(|row| row.strip_prefix("breakpoint ")?.strip_prefix(SOURCE)?.strip_prefix(':')?.split_once(':'))
-        .map(|(position, _)| position.parse::<u64>().or_refuse("answer reports a breakpoint line"))
-        .process_results(|mut positions| positions.any(|position| position == line))?;
-    Refused::unless(shown == added || (added && hidden > 0), "answer displays the edit while in budget")
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::awaited_per_call(

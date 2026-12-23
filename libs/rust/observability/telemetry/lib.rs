@@ -7,6 +7,8 @@
 #![cfg_attr(all(feature = "metrics", unix), feature(array_try_map))]
 #![cfg_attr(feature = "process", feature(lock_value_accessors, panic_update_hook, trait_alias, try_blocks_heterogeneous))]
 
+// --- [MODULES] -------------------------------------------------------------------------
+
 #[cfg(feature = "export")]
 mod errors;
 pub mod events;
@@ -22,6 +24,8 @@ pub mod propagation;
 #[cfg(feature = "rotation")]
 pub mod rotation;
 pub mod spans;
+
+// --- [EXPORTS] -------------------------------------------------------------------------
 
 #[cfg(feature = "export")]
 pub use errors::ObservabilityError;

@@ -11,15 +11,7 @@ use std::io;
 
 use crate::BenchError;
 
-#[cfg(target_os = "macos")]
-#[expect(unsafe_code, reason = "The SDK's pthread override handle is opaque and its lifetime is limited to the calling benchmark")]
-unsafe extern "C" {
-    fn pthread_override_qos_class_start_np(thread: libc::pthread_t, class: libc::qos_class_t, priority: libc::c_int) -> *mut c_void;
-    fn pthread_override_qos_class_end_np(handle: *mut c_void) -> libc::c_int;
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn raised<T>(run: impl FnOnce() -> Result<T, BenchError>) -> Result<T, BenchError> { run() }
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[cfg(target_os = "macos")]
 enum Scheduling {
@@ -37,6 +29,8 @@ impl Scheduling {
         })
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[cfg(target_os = "macos")]
 #[expect(unsafe_code, reason = "The calling thread supplies valid out-parameters to its QoS query and owns any returned override handle")]
@@ -58,6 +52,7 @@ pub(crate) fn raised<T>(run: impl FnOnce() -> Result<T, BenchError>) -> Result<T
             Scheduling::Requested(requested, priority)
         }
     };
+
     let restored = Cell::new(None);
     let scope = DropGuard::new(saved, |context| restored.set(context.restore().err()));
     let result = run();
@@ -65,10 +60,20 @@ pub(crate) fn raised<T>(run: impl FnOnce() -> Result<T, BenchError>) -> Result<T
     result.and_then(|value| restored.into_inner().map_or(Ok(value), |error| Err(error.into())))
 }
 
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn raised<T>(run: impl FnOnce() -> Result<T, BenchError>) -> Result<T, BenchError> { run() }
+
 #[cfg(target_os = "macos")]
 fn status(errno: libc::c_int) -> io::Result<()> {
     match errno {
         0 => Ok(()),
         errno => Err(io::Error::from_raw_os_error(errno)),
     }
+}
+
+#[cfg(target_os = "macos")]
+#[expect(unsafe_code, reason = "The SDK's pthread override handle is opaque and its lifetime is limited to the calling benchmark")]
+unsafe extern "C" {
+    fn pthread_override_qos_class_start_np(thread: libc::pthread_t, class: libc::qos_class_t, priority: libc::c_int) -> *mut c_void;
+    fn pthread_override_qos_class_end_np(handle: *mut c_void) -> libc::c_int;
 }

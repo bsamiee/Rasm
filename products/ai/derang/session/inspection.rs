@@ -25,16 +25,7 @@ use crate::tools::Derang;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Context {
-    #[default]
-    Watch,
-    #[schemars(description = "Run a debugger console command: an lldb command for C, C++, Rust, and Swift (process handle, memory read, image lookup), a console line for the other adapters")]
-    Repl,
-    #[schemars(description = "Evaluate an expression to its whole value, which watch answers as the adapter's shortened preview")]
-    Clipboard,
-}
+// --- [REQUESTS]
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -103,6 +94,17 @@ pub(crate) struct Read {
     pub(crate) program: Option<usize> = None,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Context {
+    #[default]
+    Watch,
+    #[schemars(description = "Run a debugger console command: an lldb command for C, C++, Rust, and Swift (process handle, memory read, image lookup), a console line for the other adapters")]
+    Repl,
+    #[schemars(description = "Evaluate an expression to its whole value, which watch answers as the adapter's shortened preview")]
+    Clipboard,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub(crate) enum Form {
@@ -137,13 +139,28 @@ impl Evaluate {
     fn call(&self, expression: &str) -> Call { Call::new(Derang::evaluate_tool_attr, &Evaluate { expression, ..self.clone() }) }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ExceptionInfo {
+    exception_id: String,
+    description: Option<String>,
+    details: Option<ExceptionDetails>,
+}
+
+impl requests::Request for ExceptionInfo {
+    type Arguments = ExceptionInfoArguments;
+    type Response = Self;
+
+    const COMMAND: &'static str = requests::ExceptionInfo::COMMAND;
+}
+
+// --- [STOP_CONTEXT]
+
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Demand {
     Live,
     Recorded,
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug)]
 pub(super) struct Selection {
@@ -156,9 +173,16 @@ pub(super) struct Selection {
 }
 
 impl Selection {
+    pub(super) fn holds(&self, thread: i64) -> bool { self.stops().any(|stop| stop.holds(thread)) }
+
     fn stops(&self) -> impl Iterator<Item = &Stop> { self.phase.stops().filter(|stop| stop.program == self.index) }
 
-    pub(super) fn holds(&self, thread: i64) -> bool { self.stops().any(|stop| stop.holds(thread)) }
+    pub(super) fn container(&self, session: &Core, reference: u64) -> Result<Container, DerangError> {
+        session.read(|held| {
+            held.matches_revision(self.index, self.debuggee.revision).ok_or(DerangError::StaleStop { program: self.index })?;
+            held.containers.get(&self.index).and_then(|refs| refs.containers.get(&reference)).copied().ok_or(DerangError::Reference { program: self.index, reference })
+        })
+    }
 
     pub(super) async fn frame_id(&self, session: &Core, thread: Option<i64>, frame: usize) -> Result<u64, DerangError> {
         session.read(|held| held.matches_revision(self.index, self.debuggee.revision).ok_or(DerangError::StaleStop { program: self.index }))?;
@@ -169,13 +193,6 @@ impl Selection {
         session.read(|held| held.matches_revision(self.index, self.debuggee.revision).ok_or(DerangError::StaleStop { program: self.index }))?;
         Ok(id)
     }
-
-    pub(super) fn container(&self, session: &Core, reference: u64) -> Result<Container, DerangError> {
-        session.read(|held| {
-            held.matches_revision(self.index, self.debuggee.revision).ok_or(DerangError::StaleStop { program: self.index })?;
-            held.containers.get(&self.index).and_then(|refs| refs.containers.get(&reference)).copied().ok_or(DerangError::Reference { program: self.index, reference })
-        })
-    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -183,6 +200,14 @@ pub(super) struct Container {
     pub(super) reference: u64,
     indexed: Option<u64> = None,
     named: Option<u64> = None,
+}
+
+impl From<&Scope> for Container {
+    fn from(value: &Scope) -> Self { Self { reference: value.variables_reference, indexed: value.indexed_variables, named: value.named_variables } }
+}
+
+impl From<&Variable> for Container {
+    fn from(value: &Variable) -> Self { Self { reference: value.variables_reference, indexed: value.indexed_variables, named: value.named_variables } }
 }
 
 #[derive(Debug, Default)]
@@ -204,32 +229,9 @@ impl References {
     }
 }
 
-impl From<&Variable> for Container {
-    fn from(value: &Variable) -> Self { Self { reference: value.variables_reference, indexed: value.indexed_variables, named: value.named_variables } }
-}
-
-impl From<&Scope> for Container {
-    fn from(value: &Scope) -> Self { Self { reference: value.variables_reference, indexed: value.indexed_variables, named: value.named_variables } }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct ExceptionInfo {
-    exception_id: String,
-    description: Option<String>,
-    details: Option<ExceptionDetails>,
-}
-
-impl requests::Request for ExceptionInfo {
-    type Arguments = ExceptionInfoArguments;
-    type Response = Self;
-
-    const COMMAND: &'static str = requests::ExceptionInfo::COMMAND;
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [READS]
+// --- [REQUESTS]
 
 pub(crate) async fn read(session: &Core, Read { of, program: target, .. }: Read) -> Result<Vec<Row>, DerangError> {
     async fn values(
@@ -259,6 +261,7 @@ pub(crate) async fn read(session: &Core, Read { of, program: target, .. }: Read)
         rows.extend(more);
         Ok(rows)
     }
+
     let demand = match of {
         Subject::Modules { .. } | Subject::Output { .. } => Demand::Recorded,
         Subject::Frames { .. } | Subject::Scopes { .. } | Subject::Value { .. } | Subject::Threads | Subject::Sources | Subject::Source { .. } | Subject::Exception { .. } => Demand::Live,
@@ -268,6 +271,7 @@ pub(crate) async fn read(session: &Core, Read { of, program: target, .. }: Read)
     let next = |subject: Subject| Call::new(Derang::read_tool_attr, &Read { session: session.id, of: subject, program: Some(selection.index) });
     let evaluation = |frame, thread, context| Evaluate { session: session.id, expression: String::new(), frame, thread, program: Some(selection.index), form: Form::Evaluated { context } };
     let label: &'static str = (&of).into();
+
     let rows: Vec<Row> = match of {
         Subject::Output { since } => vec![super::output::read(session, since, target)],
         Subject::Frames { thread, start, count } => {
@@ -390,6 +394,7 @@ pub(crate) async fn evaluate(session: &Core, Evaluate { expression, frame, threa
     let framed = (thread.is_some() || frame.is_some()).then(|| selection.frame_id(session, thread, frame.unwrap_or_default()));
     let frame_id = OptionFuture::from(framed).await.transpose()?;
     let debuggee = &selection.debuggee;
+
     let asked = async |text: String, context: EvaluateArgumentsContext| {
         let arguments = EvaluateArguments { expression: text, frame_id, line: None, column: None, source: None, context: Some(context), format: None };
         let answer = debuggee.connection.request::<requests::Evaluate>(arguments).await?;
@@ -429,6 +434,7 @@ pub(crate) async fn evaluate(session: &Core, Evaluate { expression, frame, threa
             (set.value, set.type_, Container { reference: set.variables_reference.unwrap_or_default(), indexed: set.indexed_variables, named: set.named_variables })
         }
     };
+
     let handle = session.state.send_modify(|held| {
         let current = held.matches_revision(selection.index, debuggee.revision);
         (current && mutation).then(|| held.invalidate(selection.index));
@@ -440,8 +446,6 @@ pub(crate) async fn evaluate(session: &Core, Evaluate { expression, frame, threa
     let result = Row::new(["result"]).value(if value.is_empty() { "none" } else { value.as_str() }).facts(facts(kind.as_deref(), handle));
     Ok(iter::once(result).chain(super::output::take_output(session, "output")).collect())
 }
-
-// --- [PROGRAMS]
 
 pub(super) fn current(session: &Core, target: Option<usize>, demand: Demand) -> Result<Selection, DerangError> {
     session.read(|held| {
@@ -462,6 +466,14 @@ pub(super) fn current(session: &Core, target: Option<usize>, demand: Demand) -> 
             held.seen.previous.as_ref().filter(|visited| visited.thread == thread && visited.revision == debuggee.revision && stop.is_some_and(|stop| stop.sequence == visited.sequence)).cloned();
         Ok(Selection { debuggee, index, thread, observed: held.stops, previous, phase: held.phase.clone() })
     })
+}
+
+// --- [VARIABLES]
+
+pub(super) fn locals(scopes: &[Scope]) -> impl Fn(usize, &Scope) -> bool + use<> {
+    let local = |scope: &Scope| scope.variables_reference > 0 && matches!(scope.presentation_hint, Some(ScopePresentationHint::Locals | ScopePresentationHint::Arguments));
+    let fallback = scopes.iter().position(|scope| scope.variables_reference > 0 && scope.presentation_hint.is_none()).filter(|_| !scopes.iter().any(local));
+    move |index, scope| local(scope) || fallback == Some(index)
 }
 
 pub(super) async fn variables(debuggee: &Debuggee, container: Container, start: u64, count: Option<u64>) -> Result<(Vec<Variable>, u64, u64), DerangError> {
@@ -500,23 +512,7 @@ pub(super) fn keep_containers(session: &Core, program: usize, revision: u64, sho
     })
 }
 
-pub(super) fn locals(scopes: &[Scope]) -> impl Fn(usize, &Scope) -> bool + use<> {
-    let local = |scope: &Scope| scope.variables_reference > 0 && matches!(scope.presentation_hint, Some(ScopePresentationHint::Locals | ScopePresentationHint::Arguments));
-    let fallback = scopes.iter().position(|scope| scope.variables_reference > 0 && scope.presentation_hint.is_none()).filter(|_| !scopes.iter().any(local));
-    move |index, scope| local(scope) || fallback == Some(index)
-}
-
-// --- [ROWS]
-
-pub(super) fn variable(label: &str, position: usize, value: &Variable, reference: u64, whole: Option<&Evaluate>) -> Row {
-    const WIDTH: usize = 400;
-    let name = if value.name.is_empty() { Either::Left(format!("<{position}>")) } else { Either::Right(value.name.as_str()) };
-    let length = value.value.chars().count();
-    let cut = (length > WIDTH).then(|| format!("cut at {WIDTH} of {length} characters"));
-    let call = cut.as_ref().and(whole).zip(value.evaluate_name.as_deref()).map(|(whole, expression)| whole.call(expression));
-    let shown = value.value.chars().take(WIDTH).format("");
-    Row { call, ..Row::new([Either::Right(label), name]).value(shown).facts(facts(value.type_.as_deref(), reference).chain(cut)) }
-}
+// --- [REPORTING]
 
 pub(super) fn exception_rows(thrown: &ExceptionInfo, watched: &Evaluate, traced: bool) -> Vec<Row> {
     let trace = |held: &ExceptionDetails| {
@@ -530,6 +526,16 @@ pub(super) fn exception_rows(thrown: &ExceptionInfo, watched: &Evaluate, traced:
     let levels = iter::successors(details.map(|held| vec![held]), |level| Some(level.iter().flat_map(|held| held.inner_exception.iter().flatten()).collect_vec()).filter(|inner| !inner.is_empty()));
     let causes = levels.skip(1).flatten().map(|cause| Row { value: cause.type_name.clone(), ..Row::new(["inner"]).facts(&cause.message).rows(trace(cause)) });
     iter::once(head.rows(details.map_or_default(trace))).chain(causes).collect()
+}
+
+pub(super) fn variable(label: &str, position: usize, value: &Variable, reference: u64, whole: Option<&Evaluate>) -> Row {
+    const WIDTH: usize = 400;
+    let name = if value.name.is_empty() { Either::Left(format!("<{position}>")) } else { Either::Right(value.name.as_str()) };
+    let length = value.value.chars().count();
+    let cut = (length > WIDTH).then(|| format!("cut at {WIDTH} of {length} characters"));
+    let call = cut.as_ref().and(whole).zip(value.evaluate_name.as_deref()).map(|(whole, expression)| whole.call(expression));
+    let shown = value.value.chars().take(WIDTH).format("");
+    Row { call, ..Row::new([Either::Right(label), name]).value(shown).facts(facts(value.type_.as_deref(), reference).chain(cut)) }
 }
 
 fn facts(kind: Option<&str>, reference: u64) -> impl Iterator<Item = String> {

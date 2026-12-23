@@ -7,12 +7,13 @@ use core::hint::black_box;
 
 type Endpoints = [u32; 2]; //~ type_alias
 
+type Reading = Option<impl Debug>;
+
 trait Comparable = Ord; //~ type_alias
+
 trait Lasting = 'static; //~ type_alias
 
 trait Snapshot = Copy + Debug;
-
-type Reading = Option<impl Debug>;
 
 struct Word;
 
@@ -24,14 +25,14 @@ impl core::ops::Add<u8> for Word {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn compared(pair: Endpoints) -> impl Comparable { pair }
-
 fn captured(value: impl Snapshot + Lasting) -> impl Snapshot { value }
+
+fn compared(pair: Endpoints) -> impl Comparable { pair }
 
 #[define_opaque(Reading)]
 fn reading(sample: u32) -> Reading { Some(sample) }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let sample = 5_u32;

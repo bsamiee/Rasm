@@ -3,6 +3,8 @@ use std::io;
 use clap::ValueEnum;
 use tokio::process::Command;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Clone, Copy, Debug, ValueEnum)]
 pub enum Mode {
     Echo,

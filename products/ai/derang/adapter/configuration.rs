@@ -36,6 +36,12 @@ use super::{Adapter, Debugpy, Environment, Invocation, Language, Prepared, Trans
 use crate::errors::{DerangError, Fault};
 use crate::session::{HANDSHAKE, SourcePath};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+pub(crate) const CODE: [&str; 2] = ["com.microsoft.VSCodeInsiders", "com.microsoft.VSCode"];
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Copy, derive_more::Display)]
 pub(crate) enum Signing {
@@ -45,9 +51,7 @@ pub(crate) enum Signing {
     Platform,
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-pub(crate) const CODE: [&str; 2] = ["com.microsoft.VSCodeInsiders", "com.microsoft.VSCode"];
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) async fn adapter<'places>(
     start: &Start<Target>,
@@ -59,6 +63,7 @@ pub(super) async fn adapter<'places>(
     document: Value,
 ) -> Result<Prepared, DerangError> {
     let profile = start.language.profile();
+
     #[cfg(target_os = "macos")]
     #[expect(unsafe_code, reason = "Security.framework returns retained signing information as raw pointers and CF dictionaries")]
     OptionFuture::from(binary.filter(|_| profile.native && !matches!(start.target, Target::Attach(AttachTarget::Core { .. }))).map(Utf8Path::to_owned).map(|program| {
@@ -86,9 +91,11 @@ pub(super) async fn adapter<'places>(
     .unwrap_or_else(|joined| panic::resume_unwind(joined.into_panic()))
     .flatten()
     .map_or(Ok(()), Err)?;
+
     let folders = iter::chain(binary.and_then(Utf8Path::parent), [environment.folder.as_path()]);
     let marked = pin!(stream::iter(folders).then(|base| find_ancestor(base, ".git")).try_filter_map(|found| ready(Ok(found)))).try_next().await?;
     let root = marked.unwrap_or_else(|| environment.folder.parent().map_or(&environment.root, |_| &environment.folder).clone());
+
     let handled = "process handle SIGUSR1 -p true -s false -n false".to_owned();
     let listed = places.into_iter().filter_map(|place| match place {
         SourcePath::File(file) => Some(format!("source list --file {file:?} --count 1")),
@@ -146,6 +153,7 @@ pub(super) async fn adapter<'places>(
         }
         Language::Extendscript => (json!({}), None),
     };
+
     #[cfg(target_os = "macos")]
     let extendscript = || {
         let workspace = NSWorkspace::sharedWorkspace();
@@ -211,6 +219,7 @@ pub(super) async fn adapter<'places>(
         };
         (Transport::Process { invocation, server }, report)
     };
+
     let configuration = merge(base, &[json!({ "type": profile.kind, profile.entry: start.stop_on_entry }), document, Value::Object(start.settings.clone())]);
     let adapter = Adapter { environment, root, release: None };
     Ok(Prepared { adapter, transport, configuration, notice: missing.or(python) })

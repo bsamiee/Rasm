@@ -16,12 +16,15 @@ use crate::errors::{DerangError, Fault};
 use crate::session::SourcePath;
 use crate::session::breakpoints::{BreakpointSpec, ExceptionFilter};
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct Start<T, L = Language> {
     #[schemars(description = "Language debugged, read from the target when absent; give it with address, or for one of several runtimes a process holds")]
     pub(crate) language: L,
     #[serde(flatten)]
     pub(crate) target: T,
+
     #[schemars(with = "Option<String>", description = "Working folder whose project gives the environment; launch defaults to the folder of the program or test, attach to the target's")]
     pub(crate) cwd: Option<Utf8PathBuf>,
     #[serde(default)]
@@ -33,13 +36,22 @@ pub(crate) struct Start<T, L = Language> {
     #[serde(default)]
     #[schemars(description = "Adapter launch or attach keys laid over the generated configuration (initCommands, postRunCommands), a null removing a generated key")]
     pub(crate) settings: Map<String, Value>,
+
     #[serde(default)]
     #[schemars(description = "Source or function breakpoints to bind before execution; add data breakpoints after the first stop")]
     pub(crate) breakpoints: Vec<BreakpointSpec>,
     #[schemars(description = "Exception filters to arm; the adapter's defaults when absent")]
     pub(crate) exceptions: Option<Vec<ExceptionFilter>>,
+
     #[schemars(range(max = 300), description = "Seconds to wait for a stop or the exit; 10 for launch and 0 for attach when absent")]
     pub(crate) wait_seconds: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, derive_more::Display, derive_more::From)]
+pub(crate) enum Target {
+    #[display("{}", _0.program)]
+    Launch(Launch),
+    Attach(AttachTarget),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, strum::IntoStaticStr, derive_more::Display)]
@@ -69,6 +81,64 @@ pub(crate) struct Launch {
     pub(crate) python: Option<Utf8PathBuf>,
 }
 
+impl Launch {
+    pub(crate) async fn prepare<'places>(&self, start: &Start<Target>, caller: &Utf8Path, places: impl IntoIterator<Item = &'places SourcePath>) -> Result<Prepared, DerangError> {
+        let Self { program: target, args, env, python } = self;
+        let (program, module, arguments, folder) = match target {
+            LaunchTarget::Program(program) => (Some(program.as_path()), None, Cow::Borrowed(args.as_slice()), program.parent().map(Utf8Path::to_owned)),
+            LaunchTarget::Module(module) => (None, Some(module.as_str()), Cow::Borrowed(args.as_slice()), None),
+            LaunchTarget::Test(test) => {
+                let base = start.cwd.as_ref().map_or_else(|| caller.to_owned(), |folder| caller.join(folder));
+                let file = base.join(test.split_once("::").map_or(test.as_str(), |(file, _)| file));
+                let folder = file.parent().unwrap_or(&base);
+                let arguments = iter::chain([base.join(test).into_string(), "-x".to_owned()], args.iter().cloned()).collect();
+                (None, Some("pytest"), Cow::Owned(arguments), Some(find_ancestor(folder, "pyproject.toml").await?.unwrap_or_else(|| folder.to_owned())))
+            }
+            LaunchTarget::Url(_) => (None, None, Cow::Borrowed(args.as_slice()), None),
+        };
+        let environment = Environment::of(start.cwd.clone().or(folder), caller).await?;
+
+        let specific = match target {
+            LaunchTarget::Url(url) if start.language == Language::Javascript => Ok(json!({ "type": "pwa-chrome", "url": url, "webRoot": environment.folder })),
+            LaunchTarget::Program(_) if start.language == Language::Javascript => Ok(json!({ "outputCapture": "std", "autoAttachChildProcesses": start.children })),
+            LaunchTarget::Program(_) | LaunchTarget::Module(_) | LaunchTarget::Test(_) if start.language == Language::Python =>
+                Ok(json!({ "console": "internalConsole", "subProcess": start.children })),
+            LaunchTarget::Program(assembly) if start.language == Language::Dotnet => {
+                fs_err::tokio::metadata(assembly).await?;
+                (assembly.extension() != Some("dll") || environment.has_program("dotnet").await?).ok_or_else(|| Fault::Host { program: assembly.clone(), folder: environment.folder.clone() })?;
+                Ok(json!({ "console": "internalConsole" }))
+            }
+            LaunchTarget::Program(_) => Ok(json!({})),
+            unlaunched @ (LaunchTarget::Module(_) | LaunchTarget::Test(_) | LaunchTarget::Url(_)) => Err(Fault::Unsupported { language: start.language, target: unlaunched.into() }),
+        }?;
+
+        let selected = python.as_deref().filter(|_| start.language == Language::Python);
+        let finding = start.language == Language::Python && selected.is_none();
+        let text = OptionFuture::from(program.filter(|_| finding).map(fs_err::tokio::read_to_string)).await.transpose()?;
+        let inline = program.zip(text).filter(|(_, text)| text.lines().any(|line| line.trim_end() == "# /// script")).map(|(path, _)| path);
+        let finder = match (finding, inline, environment.variables.get(OsStr::new("UV_PROJECT_ENVIRONMENT"))) {
+            (false, ..) => None,
+            (true, Some(inline), _) => {
+                let locked = fs_err::tokio::try_exists(inline.with_added_extension("lock")).await?.then_some("--locked");
+                Invocation::new("uv", iter::chain(["sync", "--script", inline.as_str()], locked)).run(&environment).await?;
+                Some(Invocation::new("uv", ["python", "find", "--script", inline.as_str()]))
+            }
+            (true, None, Some(directory)) => {
+                let directory = Utf8PathBuf::try_from(Path::new(directory).to_owned()).map_err(FromPathBufError::into_io_error)?;
+                let installation = if directory.is_relative() { Utf8PathBuf::from(Invocation::new("uv", ["workspace", "dir"]).run(&environment).await?).join(directory) } else { directory };
+                Some(Invocation::new("uv", ["python", "find", installation.as_str()]))
+            }
+            (true, None, None) => Some(Invocation::new("uv", ["python", "find"])),
+        };
+        let discovered = OptionFuture::from(finder.as_ref().map(|finder| finder.run(&environment))).await.transpose()?;
+        let interpreter = selected.map(Utf8Path::to_owned).or_else(|| discovered.map(Utf8PathBuf::from));
+
+        let interpreters = interpreter.as_ref().map(|found| [found]);
+        let launched = json!({ "request": "launch", "program": program, "module": module, "args": arguments, "cwd": environment.folder, "env": env, "python": interpreters });
+        configuration::adapter(start, environment, places, interpreter.as_deref(), program, None, merge(specific, &[launched])).await
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, strum::IntoStaticStr, derive_more::Display)]
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
@@ -94,66 +164,4 @@ pub(crate) enum AttachTarget {
         #[schemars(with = "String", description = "Executable that wrote core")]
         program: Utf8PathBuf,
     },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, derive_more::Display, derive_more::From)]
-pub(crate) enum Target {
-    #[display("{}", _0.program)]
-    Launch(Launch),
-    Attach(AttachTarget),
-}
-
-impl Launch {
-    pub(crate) async fn prepare<'places>(&self, start: &Start<Target>, caller: &Utf8Path, places: impl IntoIterator<Item = &'places SourcePath>) -> Result<Prepared, DerangError> {
-        let Self { program: target, args, env, python } = self;
-        let (program, module, arguments, folder) = match target {
-            LaunchTarget::Program(program) => (Some(program.as_path()), None, Cow::Borrowed(args.as_slice()), program.parent().map(Utf8Path::to_owned)),
-            LaunchTarget::Module(module) => (None, Some(module.as_str()), Cow::Borrowed(args.as_slice()), None),
-            LaunchTarget::Test(test) => {
-                let base = start.cwd.as_ref().map_or_else(|| caller.to_owned(), |folder| caller.join(folder));
-                let file = base.join(test.split_once("::").map_or(test.as_str(), |(file, _)| file));
-                let folder = file.parent().unwrap_or(&base);
-                let arguments = iter::chain([base.join(test).into_string(), "-x".to_owned()], args.iter().cloned()).collect();
-                (None, Some("pytest"), Cow::Owned(arguments), Some(find_ancestor(folder, "pyproject.toml").await?.unwrap_or_else(|| folder.to_owned())))
-            }
-            LaunchTarget::Url(_) => (None, None, Cow::Borrowed(args.as_slice()), None),
-        };
-        let environment = Environment::of(start.cwd.clone().or(folder), caller).await?;
-        let specific = match target {
-            LaunchTarget::Url(url) if start.language == Language::Javascript => Ok(json!({ "type": "pwa-chrome", "url": url, "webRoot": environment.folder })),
-            LaunchTarget::Program(_) if start.language == Language::Javascript => Ok(json!({ "outputCapture": "std", "autoAttachChildProcesses": start.children })),
-            LaunchTarget::Program(_) | LaunchTarget::Module(_) | LaunchTarget::Test(_) if start.language == Language::Python =>
-                Ok(json!({ "console": "internalConsole", "subProcess": start.children })),
-            LaunchTarget::Program(assembly) if start.language == Language::Dotnet => {
-                fs_err::tokio::metadata(assembly).await?;
-                (assembly.extension() != Some("dll") || environment.has_program("dotnet").await?).ok_or_else(|| Fault::Host { program: assembly.clone(), folder: environment.folder.clone() })?;
-                Ok(json!({ "console": "internalConsole" }))
-            }
-            LaunchTarget::Program(_) => Ok(json!({})),
-            unlaunched @ (LaunchTarget::Module(_) | LaunchTarget::Test(_) | LaunchTarget::Url(_)) => Err(Fault::Unsupported { language: start.language, target: unlaunched.into() }),
-        }?;
-        let selected = python.as_deref().filter(|_| start.language == Language::Python);
-        let finding = start.language == Language::Python && selected.is_none();
-        let text = OptionFuture::from(program.filter(|_| finding).map(fs_err::tokio::read_to_string)).await.transpose()?;
-        let inline = program.zip(text).filter(|(_, text)| text.lines().any(|line| line.trim_end() == "# /// script")).map(|(path, _)| path);
-        let finder = match (finding, inline, environment.variables.get(OsStr::new("UV_PROJECT_ENVIRONMENT"))) {
-            (false, ..) => None,
-            (true, Some(inline), _) => {
-                let locked = fs_err::tokio::try_exists(inline.with_added_extension("lock")).await?.then_some("--locked");
-                Invocation::new("uv", iter::chain(["sync", "--script", inline.as_str()], locked)).run(&environment).await?;
-                Some(Invocation::new("uv", ["python", "find", "--script", inline.as_str()]))
-            }
-            (true, None, Some(directory)) => {
-                let directory = Utf8PathBuf::try_from(Path::new(directory).to_owned()).map_err(FromPathBufError::into_io_error)?;
-                let installation = if directory.is_relative() { Utf8PathBuf::from(Invocation::new("uv", ["workspace", "dir"]).run(&environment).await?).join(directory) } else { directory };
-                Some(Invocation::new("uv", ["python", "find", installation.as_str()]))
-            }
-            (true, None, None) => Some(Invocation::new("uv", ["python", "find"])),
-        };
-        let discovered = OptionFuture::from(finder.as_ref().map(|finder| finder.run(&environment))).await.transpose()?;
-        let interpreter = selected.map(Utf8Path::to_owned).or_else(|| discovered.map(Utf8PathBuf::from));
-        let interpreters = interpreter.as_ref().map(|found| [found]);
-        let launched = json!({ "request": "launch", "program": program, "module": module, "args": arguments, "cwd": environment.folder, "env": env, "python": interpreters });
-        configuration::adapter(start, environment, places, interpreter.as_deref(), program, None, merge(specific, &[launched])).await
-    }
 }

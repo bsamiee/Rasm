@@ -16,23 +16,37 @@ use rstest::rstest;
 use crate::errors::Failure;
 use crate::{at_origin, cancelled, centered_domain, sphere_tree};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const EVALUATION: Evaluation<'static> = Evaluation { batch: NonZero::new(64).unwrap(), threads: None, .. };
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#[track_caller]
+fn assert_closed_oriented(surface: &TriMesh) {
+    let uses = directed_edges(surface).counts();
+    assert!(uses.iter().all(|(&[first, second], &count)| first != second && count == 1 && uses.get(&[second, first]) == Some(&1)), "every directed triangle edge must have exactly one opposite");
+}
+
 fn directed_edges(surface: &TriMesh) -> impl Iterator<Item = [u32; 2]> { surface.indices().iter().flat_map(|&[first, middle, last]| [[first, middle], [middle, last], [last, first]]) }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const EVALUATION: Evaluation<'static> = Evaluation { batch: NonZero::new(64).unwrap(), threads: None, .. };
 
 #[track_caller]
 fn mesh_in_cube(tree: Tree, evaluation: &Evaluation<'_>, size: f64, boundary: Boundary) -> Result<Option<Surface>, Failure> {
     mesh(&at_origin(tree), evaluation, size, boundary, centered_domain(Point3::origin(), Vector3::repeat(1.0))?).map_err(Failure::from)
 }
 
-#[track_caller]
-fn assert_closed_oriented(surface: &TriMesh) {
-    let uses = directed_edges(surface).counts();
-    assert!(uses.iter().all(|(&[first, second], &count)| first != second && count == 1 && uses.get(&[second, first]) == Some(&1)), "every directed triangle edge must have exactly one opposite");
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [SURFACES]
+
+#[test]
+fn capped_half_space_closes_box_with_analytic_volume() -> Result<(), Failure> {
+    let surface = mesh_in_cube(Tree::z(), &EVALUATION, 0.25, Boundary::Capped)?.ok_or(Location::caller())?;
+    let (volume, center) = trimesh_signed_volume_and_center_of_mass(surface.mesh.vertices(), surface.mesh.indices());
+    assert_abs_diff_eq!(volume, 4.0, epsilon = 0.05);
+    assert_abs_diff_eq!(center.as_ref().as_slice(), [0.0, 0.0, -0.5].as_slice(), epsilon = 0.02);
+    assert_closed_oriented(&surface.mesh);
+    Ok(())
 }
 
 #[test]
@@ -51,16 +65,6 @@ fn meshed_sphere_matches_analytic_volume_and_outward_gradients() -> Result<(), F
         assert_abs_diff_eq!(pos.norm(), 1.0, epsilon = 0.03);
         assert_abs_diff_eq!(gradient.as_slice(), pos.normalize().as_slice(), epsilon = 1.0e-4);
     });
-    Ok(())
-}
-
-#[test]
-fn capped_half_space_closes_box_with_analytic_volume() -> Result<(), Failure> {
-    let surface = mesh_in_cube(Tree::z(), &EVALUATION, 0.25, Boundary::Capped)?.ok_or(Location::caller())?;
-    let (volume, center) = trimesh_signed_volume_and_center_of_mass(surface.mesh.vertices(), surface.mesh.indices());
-    assert_abs_diff_eq!(volume, 4.0, epsilon = 0.05);
-    assert_abs_diff_eq!(center.as_ref().as_slice(), [0.0, 0.0, -0.5].as_slice(), epsilon = 0.02);
-    assert_closed_oriented(&surface.mesh);
     Ok(())
 }
 
@@ -87,12 +91,12 @@ fn open_mesh_returns_no_surface_for_constant_sign_field(#[case] value: f32) -> R
     Ok(())
 }
 
-#[rstest]
-#[case::uncapped(Boundary::Open)]
-#[case::capped(Boundary::Capped)]
-fn mesh_refuses_singular_field_even_when_clipped(#[case] boundary: Boundary) {
-    let result = mesh_in_cube(Tree::constant(1.0_f32) / Tree::x(), &EVALUATION, 0.5, boundary);
-    assert_matches!(result, Err(Failure::Implicit(ImplicitError::Singular { cell })) if cell.start.x <= 0.0 && cell.last.x >= 0.0);
+// --- [FAILURES]
+
+#[test]
+fn cancelled_meshing_returns_cancelled() {
+    let result = mesh_in_cube(Tree::z(), &cancelled(EVALUATION), 0.5, Boundary::Open);
+    assert_matches!(result, Err(Failure::Implicit(ImplicitError::Cancelled)));
 }
 
 #[test]
@@ -101,8 +105,10 @@ fn capped_mesh_does_not_mask_nan_field() {
     assert_matches!(result, Err(Failure::Implicit(ImplicitError::Singular { cell })) if cell.start.x < 0.0);
 }
 
-#[test]
-fn cancelled_meshing_returns_cancelled() {
-    let result = mesh_in_cube(Tree::z(), &cancelled(EVALUATION), 0.5, Boundary::Open);
-    assert_matches!(result, Err(Failure::Implicit(ImplicitError::Cancelled)));
+#[rstest]
+#[case::uncapped(Boundary::Open)]
+#[case::capped(Boundary::Capped)]
+fn mesh_refuses_singular_field_even_when_clipped(#[case] boundary: Boundary) {
+    let result = mesh_in_cube(Tree::constant(1.0_f32) / Tree::x(), &EVALUATION, 0.5, boundary);
+    assert_matches!(result, Err(Failure::Implicit(ImplicitError::Singular { cell })) if cell.start.x <= 0.0 && cell.last.x >= 0.0);
 }

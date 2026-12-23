@@ -16,7 +16,18 @@ use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::{Failure, assert_matrix_close, observations};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [MODELS]
+
+struct Affine;
+
+impl Model for Affine {
+    fn evaluate<D>(&self, site: DVectorView<'_, D>, parameters: DVectorView<'_, D>) -> D
+    where D: DualNum<Primitive = f64> {
+        parameters[0].clone() + parameters[1].clone() * site[0].clone()
+    }
+}
 
 struct Coupled;
 
@@ -31,6 +42,13 @@ impl Separable for Coupled {
 
 struct Exponential;
 
+impl Model for Exponential {
+    fn evaluate<D>(&self, site: DVectorView<'_, D>, parameters: DVectorView<'_, D>) -> D
+    where D: DualNum<Primitive = f64> {
+        parameters[1].clone() + parameters[2].clone() * (-(parameters[0].clone() * site[0].clone())).exp()
+    }
+}
+
 impl Separable for Exponential {
     fn terms(&self) -> usize { 2 }
 
@@ -43,23 +61,7 @@ impl Separable for Exponential {
     }
 }
 
-impl Model for Exponential {
-    fn evaluate<D>(&self, site: DVectorView<'_, D>, parameters: DVectorView<'_, D>) -> D
-    where D: DualNum<Primitive = f64> {
-        parameters[1].clone() + parameters[2].clone() * (-(parameters[0].clone() * site[0].clone())).exp()
-    }
-}
-
-struct Affine;
-
-impl Model for Affine {
-    fn evaluate<D>(&self, site: DVectorView<'_, D>, parameters: DVectorView<'_, D>) -> D
-    where D: DualNum<Primitive = f64> {
-        parameters[0].clone() + parameters[1].clone() * site[0].clone()
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [OBSERVATIONS]
 
 fn coupled_observations() -> Result<Observations, Failure> {
     let x = [1.0, 1.1, 1.2, 1.3, 1.4, 1.5];
@@ -71,39 +73,9 @@ fn exponential_observations() -> Result<Observations, Failure> {
     observations(&x, &x.map(|site| 4.0_f64.mul_add((-0.8_f64 * site).exp(), 2.5)), None)
 }
 
-#[test]
-fn varpro_coupled_basis_profiles_coefficient_motion_instead_of_fixed_coefficients() -> Result<(), Failure> {
-    let space = NEBTreeMap::new("shape", Bounds::try_new(RangeInclusive { start: 0.0, last: 4.0 })?);
-    let starts = DMatrix::from_element(1, 1, 1.0);
-    let solution = separable(&Coupled, &coupled_observations()?, &space, starts.as_view(), Options { steps: const { NonZero::new(25).unwrap() }, .. }, SearchControl::default())?;
-    assert_matrix_close(&solution.estimate.parameters, &DMatrix::from_column_slice(2, 1, &[2.0, 3.0]), 1.0e-5);
-    assert_abs_diff_eq!(solution.minima.first().cost, 0.0, epsilon = 1.0e-10);
-    Ok(())
-}
+// --- [TESTS] ---------------------------------------------------------------------------
 
-#[test]
-fn separable_exponential_offset_and_amplitude_recovered() -> Result<(), Failure> {
-    let space = NEBTreeMap::new("decay", Bounds::try_new(RangeInclusive { start: 0.05, last: 2.0 })?);
-    let solution = separable(&Exponential, &exponential_observations()?, &space, DMatrix::from_row_slice(1, 2, &[0.4, 1.4]).as_view(), Options { .. }, SearchControl::default())?;
-    assert_matrix_close(&solution.estimate.parameters, &DMatrix::from_column_slice(3, 1, &[0.8, 2.5, 4.0]), 1.0e-5);
-    assert_abs_diff_eq!(solution.estimate.residuals.norm(), 0.0, epsilon = 1.0e-5);
-    Ok(())
-}
-
-#[test]
-fn joint_exponential_multistart_search_recovers_independent_parameters() -> Result<(), Failure> {
-    let space = nebtm![
-        0 => Bounds::try_new(RangeInclusive { start: 0.05, last: 2.0 })?,
-        1 => Bounds::try_new(RangeInclusive { start: 0.0, last: 5.0 })?,
-        2 => Bounds::try_new(RangeInclusive { start: 0.0, last: 8.0 })?,
-    ];
-    let starts = DMatrix::from_column_slice(3, 2, &[0.4, 2.0, 3.0, 1.4, 3.5, 6.0]);
-    let solution = least_squares(&Exponential, &exponential_observations()?, &space, starts.as_view(), Options { .. }, SearchControl::default())?;
-    assert_matrix_close(&solution.estimate.parameters, &DMatrix::from_column_slice(3, 1, &[0.8, 2.5, 4.0]), 1.0e-5);
-    assert_abs_diff_eq!(solution.estimate.residuals.norm(), 0.0, epsilon = 1.0e-5);
-    assert_eq!(solution.active, Vec::<usize>::new());
-    Ok(())
-}
+// --- [JOINT_FIT]
 
 #[test]
 fn constrained_fit_reports_active_bound_when_optimum_is_outside() -> Result<(), Failure> {
@@ -125,30 +97,21 @@ fn constrained_fit_reports_active_bound_when_optimum_is_outside() -> Result<(), 
 }
 
 #[test]
-fn gaussian_log_density_matches_weighted_quadratic_and_gradient() -> Result<(), Failure> {
-    let x = [-1.0, 0.0, 2.0];
-    let y = [1.0, 4.0, 6.0];
-    let weights = [2.0, 1.0, 3.0];
-    let obs = observations(&x, &y, Some(&weights))?;
-    let density = log_density(&Affine, &obs, as_const!(StrictlyPositiveFinite, 2.0))?;
-    let mut gradient = [0.0; 2];
-    let actual = density(&[3.0, 1.0], &mut gradient);
-    assert_abs_diff_eq!(actual, -0.75, epsilon = 1.0e-12);
-    assert_abs_diff_eq!(gradient, [0.5, 2.0], epsilon = 1.0e-12);
+fn joint_exponential_multistart_search_recovers_independent_parameters() -> Result<(), Failure> {
+    let space = nebtm![
+        0 => Bounds::try_new(RangeInclusive { start: 0.05, last: 2.0 })?,
+        1 => Bounds::try_new(RangeInclusive { start: 0.0, last: 5.0 })?,
+        2 => Bounds::try_new(RangeInclusive { start: 0.0, last: 8.0 })?,
+    ];
+    let starts = DMatrix::from_column_slice(3, 2, &[0.4, 2.0, 3.0, 1.4, 3.5, 6.0]);
+    let solution = least_squares(&Exponential, &exponential_observations()?, &space, starts.as_view(), Options { .. }, SearchControl::default())?;
+    assert_matrix_close(&solution.estimate.parameters, &DMatrix::from_column_slice(3, 1, &[0.8, 2.5, 4.0]), 1.0e-5);
+    assert_abs_diff_eq!(solution.estimate.residuals.norm(), 0.0, epsilon = 1.0e-5);
+    assert_eq!(solution.active, Vec::<usize>::new());
     Ok(())
 }
 
-#[test]
-fn delta_method_combines_parameter_and_site_uncertainty() -> Result<(), Failure> {
-    let uncertainty = Uncertainty { parameters: DVector::from_column_slice(&[2.0, 3.0]), covariance: DMatrix::from_row_slice(2, 2, &[1.0, -0.2, -0.2, 0.25]), noise: 2.0, freedom: 7.0 };
-    let sites = DMatrix::from_row_slice(1, 2, &[2.0, 4.0]);
-    let site_covariance = DMatrix::from_element(1, 1, 0.1);
-    let prediction = propagate(&Affine, &uncertainty, sites.as_view(), Some(&site_covariance), Some(&[as_const!(StrictlyPositiveFinite, 2.0), as_const!(StrictlyPositiveFinite, 4.0)]))?;
-    assert_matrix_close(&prediction.mean, &DVector::from_column_slice(&[8.0, 14.0]), 1.0e-12);
-    assert_matrix_close(&prediction.variance, &DVector::from_column_slice(&[2.1, 4.3]), 1.0e-12);
-    assert_matrix_close(&prediction.noise, &DVector::from_column_slice(&[1.0, 0.5]), 1.0e-12);
-    Ok(())
-}
+// --- [SEPARABLE_FIT]
 
 #[test]
 fn ridge_profile_moves_shape_and_coefficient_to_penalized_optimum() -> Result<(), Failure> {
@@ -175,5 +138,52 @@ fn robust_profile_recovers_huber_slope_and_intercept_with_center_outlier() -> Re
     let options = Options { loss: Loss::Huber(as_const!(StrictlyPositiveFinite, 1.0)), iterations: const { NonZero::new(200).unwrap() }, .. };
     let solution = separable(&Coupled, &observations(&x, &y, None)?, &space, DMatrix::from_element(1, 1, 1.0).as_view(), options, SearchControl::default())?;
     assert_matrix_close(&solution.estimate.parameters, &DMatrix::from_column_slice(2, 1, &[6.25 / 3.0, 3.0]), 1.0e-5);
+    Ok(())
+}
+
+#[test]
+fn separable_exponential_offset_and_amplitude_recovered() -> Result<(), Failure> {
+    let space = NEBTreeMap::new("decay", Bounds::try_new(RangeInclusive { start: 0.05, last: 2.0 })?);
+    let solution = separable(&Exponential, &exponential_observations()?, &space, DMatrix::from_row_slice(1, 2, &[0.4, 1.4]).as_view(), Options { .. }, SearchControl::default())?;
+    assert_matrix_close(&solution.estimate.parameters, &DMatrix::from_column_slice(3, 1, &[0.8, 2.5, 4.0]), 1.0e-5);
+    assert_abs_diff_eq!(solution.estimate.residuals.norm(), 0.0, epsilon = 1.0e-5);
+    Ok(())
+}
+
+#[test]
+fn varpro_coupled_basis_profiles_coefficient_motion_instead_of_fixed_coefficients() -> Result<(), Failure> {
+    let space = NEBTreeMap::new("shape", Bounds::try_new(RangeInclusive { start: 0.0, last: 4.0 })?);
+    let starts = DMatrix::from_element(1, 1, 1.0);
+    let solution = separable(&Coupled, &coupled_observations()?, &space, starts.as_view(), Options { steps: const { NonZero::new(25).unwrap() }, .. }, SearchControl::default())?;
+    assert_matrix_close(&solution.estimate.parameters, &DMatrix::from_column_slice(2, 1, &[2.0, 3.0]), 1.0e-5);
+    assert_abs_diff_eq!(solution.minima.first().cost, 0.0, epsilon = 1.0e-10);
+    Ok(())
+}
+
+// --- [INFERENCE]
+
+#[test]
+fn gaussian_log_density_matches_weighted_quadratic_and_gradient() -> Result<(), Failure> {
+    let x = [-1.0, 0.0, 2.0];
+    let y = [1.0, 4.0, 6.0];
+    let weights = [2.0, 1.0, 3.0];
+    let obs = observations(&x, &y, Some(&weights))?;
+    let density = log_density(&Affine, &obs, as_const!(StrictlyPositiveFinite, 2.0))?;
+    let mut gradient = [0.0; 2];
+    let actual = density(&[3.0, 1.0], &mut gradient);
+    assert_abs_diff_eq!(actual, -0.75, epsilon = 1.0e-12);
+    assert_abs_diff_eq!(gradient, [0.5, 2.0], epsilon = 1.0e-12);
+    Ok(())
+}
+
+#[test]
+fn delta_method_combines_parameter_and_site_uncertainty() -> Result<(), Failure> {
+    let uncertainty = Uncertainty { parameters: DVector::from_column_slice(&[2.0, 3.0]), covariance: DMatrix::from_row_slice(2, 2, &[1.0, -0.2, -0.2, 0.25]), noise: 2.0, freedom: 7.0 };
+    let sites = DMatrix::from_row_slice(1, 2, &[2.0, 4.0]);
+    let site_covariance = DMatrix::from_element(1, 1, 0.1);
+    let prediction = propagate(&Affine, &uncertainty, sites.as_view(), Some(&site_covariance), Some(&[as_const!(StrictlyPositiveFinite, 2.0), as_const!(StrictlyPositiveFinite, 4.0)]))?;
+    assert_matrix_close(&prediction.mean, &DVector::from_column_slice(&[8.0, 14.0]), 1.0e-12);
+    assert_matrix_close(&prediction.variance, &DVector::from_column_slice(&[2.1, 4.3]), 1.0e-12);
+    assert_matrix_close(&prediction.noise, &DVector::from_column_slice(&[1.0, 0.5]), 1.0e-12);
     Ok(())
 }

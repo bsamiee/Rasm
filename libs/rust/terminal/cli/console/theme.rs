@@ -6,14 +6,6 @@ use inquire::ui::{self, Attributes, ErrorMessageRenderConfig, RenderConfig, Styl
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn painted<C>(color: Color, indexed: impl FnOnce(u8) -> C, rgb: impl FnOnce(u8, u8, u8) -> C) -> C {
-    match color {
-        Color::Ansi(color) => indexed(Ansi256Color::from(color).index()),
-        Color::Ansi256(color) => indexed(color.index()),
-        Color::Rgb(color) => rgb(color.r(), color.g(), color.b()),
-    }
-}
-
 pub(super) fn prompts(styles: &Styles, choice: ColorChoice) -> RenderConfig<'static> {
     let sheet = |style: &Style| {
         let colored = |color| painted(color, ui::Color::AnsiValue, ui::Color::rgb);
@@ -79,4 +71,12 @@ pub(super) fn styled(cell: Cell, style: &Style) -> Cell {
     );
     let cell = style.get_fg_color().map(colored).into_iter().fold(cell, Cell::fg);
     style.get_bg_color().map(colored).into_iter().fold(cell, Cell::bg)
+}
+
+fn painted<C>(color: Color, indexed: impl FnOnce(u8) -> C, rgb: impl FnOnce(u8, u8, u8) -> C) -> C {
+    match color {
+        Color::Ansi(color) => indexed(Ansi256Color::from(color).index()),
+        Color::Ansi256(color) => indexed(color.index()),
+        Color::Rgb(color) => rgb(color.r(), color.g(), color.b()),
+    }
 }

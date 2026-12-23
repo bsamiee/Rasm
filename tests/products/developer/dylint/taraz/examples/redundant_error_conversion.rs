@@ -10,15 +10,31 @@ use std::path::Path;
 
 use thiserror::Error;
 
-// --- [MACROS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-macro_rules! text {
-    ($bytes:expr) => {
-        str::from_utf8($bytes)
-    };
+#[derive(Debug, Error)]
+enum AttributedError {
+    #[error("attributed bytes are not text")]
+    Text(#[source] Utf8Error),
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
+#[automatically_derived]
+//~v redundant_error_conversion
+impl From<Utf8Error> for AttributedError {
+    fn from(value: Utf8Error) -> Self { Self::Text(value) }
+}
+
+#[derive(Debug, Error)]
+#[error("located bytes are not text")]
+struct LocatedError(#[from] Utf8Error);
+
+#[derive(Debug, Error)]
+enum OuterError {
+    #[error(transparent)]
+    Located(#[from] LocatedError),
+    #[error("outer bytes are not text")]
+    Text(#[from] Utf8Error),
+}
 
 #[derive(Debug, Error)]
 enum PortError {
@@ -33,15 +49,14 @@ enum PortError {
 }
 
 #[derive(Debug, Error)]
-#[error("located bytes are not text")]
-struct LocatedError(#[from] Utf8Error);
+enum ReadError {
+    #[error("cannot read the port file")]
+    Io(#[source] io::Error),
+}
 
-#[derive(Debug, Error)]
-enum OuterError {
-    #[error(transparent)]
-    Located(#[from] LocatedError),
-    #[error("outer bytes are not text")]
-    Text(#[from] Utf8Error),
+//~v redundant_error_conversion
+impl From<io::Error> for ReadError {
+    fn from(value: io::Error) -> Self { Self::Io(value) }
 }
 
 #[derive(Debug, Error)]
@@ -80,29 +95,6 @@ impl From<LocatedError> for ScaleError {
     fn from(value: LocatedError) -> Self { Self::Archive(Box::new(value)) }
 }
 
-#[derive(Debug, Error)]
-enum ReadError {
-    #[error("cannot read the port file")]
-    Io(#[source] io::Error),
-}
-
-//~v redundant_error_conversion
-impl From<io::Error> for ReadError {
-    fn from(value: io::Error) -> Self { Self::Io(value) }
-}
-
-#[derive(Debug, Error)]
-enum AttributedError {
-    #[error("attributed bytes are not text")]
-    Text(#[source] Utf8Error),
-}
-
-#[automatically_derived]
-//~v redundant_error_conversion
-impl From<Utf8Error> for AttributedError {
-    fn from(value: Utf8Error) -> Self { Self::Text(value) }
-}
-
 #[derive(Debug)]
 struct ManualError(ParseIntError);
 
@@ -120,30 +112,18 @@ impl From<ParseIntError> for ManualError {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn port(bytes: &[u8]) -> Result<u16, PortError> {
-    let text = str::from_utf8(bytes).map_err(Into::<PortError>::into)?; //~ redundant_error_conversion
-    let port = text.trim().parse().map_err(PortError::from)?;
-    Ok(port)
-}
+// --- [IMPLICIT_CONVERSION]
 
-fn variant(bytes: &[u8]) -> Result<u16, PortError> {
-    let text = str::from_utf8(bytes).map_err(PortError::Text)?; //~ redundant_error_conversion
-    text.trim().parse().map_err(Into::into)
-}
+fn attributed(bytes: &[u8]) -> Result<&str, AttributedError> { Ok(str::from_utf8(bytes)?) }
 
-fn retried(bytes: &[u8]) -> Result<&str, PortError> {
-    let text = str::from_utf8(bytes).map_err(PortError::Retry)?;
-    Ok(text)
-}
+fn read(path: &Path) -> Result<String, ReadError> { Ok(fs_err::read_to_string(path)?) }
 
-fn wrapped(bytes: &[u8]) -> Result<&str, LocatedError> {
-    let text = str::from_utf8(bytes).map_err(LocatedError)?; //~ redundant_error_conversion
-    Ok(text)
-}
+// --- [TEXT_DECODING]
 
-fn located(bytes: &[u8]) -> Result<&str, OuterError> {
-    let text = str::from_utf8(bytes).map_err(LocatedError::from)?;
-    Ok(text)
+macro_rules! text {
+    ($bytes:expr) => {
+        str::from_utf8($bytes)
+    };
 }
 
 fn expanded(bytes: &[u8]) -> Result<&str, PortError> {
@@ -161,6 +141,37 @@ fn selected(bytes: &[u8]) -> Result<&str, PortError> { Ok(generic(bytes).map_err
 
 fn selected_block(bytes: &[u8]) -> Result<&str, PortError> { try { generic(bytes).map_err(<PortError as From<Utf8Error>>::from)? } }
 
+fn located(bytes: &[u8]) -> Result<&str, OuterError> {
+    let text = str::from_utf8(bytes).map_err(LocatedError::from)?;
+    Ok(text)
+}
+
+fn retried(bytes: &[u8]) -> Result<&str, PortError> {
+    let text = str::from_utf8(bytes).map_err(PortError::Retry)?;
+    Ok(text)
+}
+
+fn variant_closure(bytes: &[u8]) -> Result<&str, PortError> {
+    let text = str::from_utf8(bytes).map_err(|error| PortError::Text(error))?; //~ redundant_error_conversion
+    Ok(text)
+}
+
+fn wrapped(bytes: &[u8]) -> Result<&str, LocatedError> {
+    let text = str::from_utf8(bytes).map_err(LocatedError)?; //~ redundant_error_conversion
+    Ok(text)
+}
+
+// --- [NUMBER_PARSING]
+
+fn bikeshed(text: &str) -> Result<u16, PortError> { try bikeshed Result<u16, PortError> { text.trim().parse::<u16>().map_err(PortError::from)? } }
+
+fn blocked(text: &str) -> Result<u16, PortError> { try { text.trim().parse::<u16>().map_err(PortError::from)? } }
+
+fn closured(text: &str) -> Result<u16, PortError> {
+    let port = text.trim().parse().map_err(|error| PortError::from(error))?;
+    Ok(port)
+}
+
 fn collected(lines: &[&str]) -> Result<Vec<u16>, PortError> {
     let ports = lines.iter().map(|line| line.parse()).collect::<Result<Vec<_>, _>>().map_err(PortError::Parse)?;
     Ok(ports)
@@ -171,30 +182,23 @@ fn manual(text: &str) -> Result<u16, ManualError> {
     Ok(port)
 }
 
-fn blocked(text: &str) -> Result<u16, PortError> { try { text.trim().parse::<u16>().map_err(PortError::from)? } }
-
-fn bikeshed(text: &str) -> Result<u16, PortError> { try bikeshed Result<u16, PortError> { text.trim().parse::<u16>().map_err(PortError::from)? } }
-
-fn read(path: &Path) -> Result<String, ReadError> { Ok(fs_err::read_to_string(path)?) }
-
-fn closured(text: &str) -> Result<u16, PortError> {
-    let port = text.trim().parse().map_err(|error| PortError::from(error))?;
+fn port(bytes: &[u8]) -> Result<u16, PortError> {
+    let text = str::from_utf8(bytes).map_err(Into::<PortError>::into)?; //~ redundant_error_conversion
+    let port = text.trim().parse().map_err(PortError::from)?;
     Ok(port)
 }
 
-fn variant_closure(bytes: &[u8]) -> Result<&str, PortError> {
-    let text = str::from_utf8(bytes).map_err(|error| PortError::Text(error))?; //~ redundant_error_conversion
-    Ok(text)
+fn variant(bytes: &[u8]) -> Result<u16, PortError> {
+    let text = str::from_utf8(bytes).map_err(PortError::Text)?; //~ redundant_error_conversion
+    text.trim().parse().map_err(Into::into)
 }
-
-fn attributed(bytes: &[u8]) -> Result<&str, AttributedError> { Ok(str::from_utf8(bytes)?) }
 
 fn scale(text: &str) -> Result<f64, ScaleError> {
     let scale = text.trim().parse().map_err(ScaleError::Parse)?;
     Ok(scale)
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let run = || -> Result<(), PortError> {
@@ -206,6 +210,7 @@ fn main() {
             let port: u16 = text.trim().parse().map_err(PortError::Parse)?;
             Ok::<_, PortError>(port)
         };
+
         port(b"8080")?;
         variant(b"8081")?;
         retried(b"8082")?;
@@ -225,5 +230,6 @@ fn main() {
         attributed(b"8093").map_or(Ok(0), parse)?;
         Ok(())
     };
+
     black_box((run(), read(Path::new("port")).map(|text| text.len()))).0.unwrap_or_default();
 }

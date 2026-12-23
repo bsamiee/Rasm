@@ -15,7 +15,36 @@ use uom::si::time::second;
 
 use crate::fixtures::{close, series};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [CONVOLUTION_AND_CORRELATION]
+
+#[property_test]
+fn full_convolution_is_commutative_and_matches_independent_polynomial_product(#[strategy = uniform(vec(-5.0_f64..5.0, 1..20))] [left, right]: [Vec<f64>; 2]) {
+    let [left_series, right_series] = [&left, &right].try_map(|samples| series(20.0, samples.iter().copied()))?;
+    let border = iter::repeat_n(0.0, right.len() - 1);
+    let padded = Array1::from_iter(border.clone().chain(left).chain(border));
+    let mut coefficients = ArrayView1::from(right.as_slice());
+    coefficients.invert_axis(Axis(0));
+    let expected = padded.windows(right.len()).into_iter().map(|window| window.dot(&coefficients)).collect::<Vec<_>>();
+    let [actual, reversed] = [(&left_series, &right_series), (&right_series, &left_series)].try_map(|(data, kernel)| convolve(data, kernel, Product::Convolution, Boundary { .. }))?;
+    close(actual.series.samples.iter().copied(), expected.iter().copied(), 1.0e-10);
+    close(reversed.series.samples.iter().copied(), expected, 1.0e-10);
+    assert_eq!([actual.series.rate, reversed.series.rate], [left_series.rate; 2]);
+    assert_eq!([actual.lag, reversed.lag], [Time::default(); 2]);
+}
+
+#[rstest]
+#[case::reflect(PaddingMode::Reflect, &[9.0, 12.0, 6.0])]
+#[case::replicate(PaddingMode::Replicate, &[7.0, 12.0, 12.0])]
+#[case::circular(PaddingMode::Circular, &[13.0, 12.0, 3.0])]
+#[case::constant(PaddingMode::Const(7.0), &[19.0, 12.0, 21.0])]
+fn padded_correlation_reads_the_actual_extended_border(#[case] padding: PaddingMode<1, f64>, #[case] expected: &[f64]) -> Result<(), SpectraError> {
+    let output = convolve(&series(20.0, [1.0, 2.0, 4.0])?, &series(20.0, [2.0, -1.0, 3.0])?, Product::Correlation, Boundary { mode: ConvMode::Same, padding })?;
+    close(output.series.samples.iter().copied(), expected.iter().copied(), 1.0e-11);
+    assert_abs_diff_eq!(output.lag.get::<second>(), -0.05);
+    Ok(())
+}
 
 #[rstest]
 #[case::full_correlation(ConvMode::Full, Product::Correlation, -0.02, 100.0, &[3.0, -8.5, 2.5, 22.0, -4.5, -10.5, 2.0])]
@@ -35,31 +64,16 @@ fn product_preserves_support_and_sample_spacing(#[case] mode: ConvMode<1>, #[cas
 }
 
 #[rstest]
-#[case::reflect(PaddingMode::Reflect, &[9.0, 12.0, 6.0])]
-#[case::replicate(PaddingMode::Replicate, &[7.0, 12.0, 12.0])]
-#[case::circular(PaddingMode::Circular, &[13.0, 12.0, 3.0])]
-#[case::constant(PaddingMode::Const(7.0), &[19.0, 12.0, 21.0])]
-fn padded_correlation_reads_the_actual_extended_border(#[case] padding: PaddingMode<1, f64>, #[case] expected: &[f64]) -> Result<(), SpectraError> {
-    let output = convolve(&series(20.0, [1.0, 2.0, 4.0])?, &series(20.0, [2.0, -1.0, 3.0])?, Product::Correlation, Boundary { mode: ConvMode::Same, padding })?;
-    close(output.series.samples.iter().copied(), expected.iter().copied(), 1.0e-11);
-    assert_abs_diff_eq!(output.lag.get::<second>(), -0.05);
+#[case::convolution(Product::Convolution, &[2.0, 3.0, 6.0, 12.0], 0.0)]
+#[case::correlation(Product::Correlation, &[-1.0, 0.0, 0.0, 0.0], -0.05)]
+fn same_mode_centres_even_kernel_with_defined_asymmetric_padding(#[case] product: Product, #[case] expected: &[f64], #[case] lag: f64) -> Result<(), SpectraError> {
+    let actual = convolve(&series(20.0, [1.0, 2.0, 4.0, 8.0])?, &series(20.0, [2.0, -1.0])?, product, Boundary { mode: ConvMode::Same, .. })?;
+    close(actual.series.samples.iter().copied(), expected.iter().copied(), 1.0e-11);
+    assert_abs_diff_eq!(actual.lag.get::<second>(), lag);
     Ok(())
 }
 
-#[property_test]
-fn full_convolution_is_commutative_and_matches_independent_polynomial_product(#[strategy = uniform(vec(-5.0_f64..5.0, 1..20))] [left, right]: [Vec<f64>; 2]) {
-    let [left_series, right_series] = [&left, &right].try_map(|samples| series(20.0, samples.iter().copied()))?;
-    let border = iter::repeat_n(0.0, right.len() - 1);
-    let padded = Array1::from_iter(border.clone().chain(left).chain(border));
-    let mut coefficients = ArrayView1::from(right.as_slice());
-    coefficients.invert_axis(Axis(0));
-    let expected = padded.windows(right.len()).into_iter().map(|window| window.dot(&coefficients)).collect::<Vec<_>>();
-    let [actual, reversed] = [(&left_series, &right_series), (&right_series, &left_series)].try_map(|(data, kernel)| convolve(data, kernel, Product::Convolution, Boundary { .. }))?;
-    close(actual.series.samples.iter().copied(), expected.iter().copied(), 1.0e-10);
-    close(reversed.series.samples.iter().copied(), expected, 1.0e-10);
-    assert_eq!([actual.series.rate, reversed.series.rate], [left_series.rate; 2]);
-    assert_eq!([actual.lag, reversed.lag], [Time::default(); 2]);
-}
+// --- [DECONVOLUTION]
 
 #[rstest]
 #[case::impulse_response(&[2.0, -0.6, 2.8, 0.6], &[1.0, 0.2], 0.0, &[0.0, 2.0, -1.0, 3.0, 0.0], -0.01)]
@@ -91,6 +105,18 @@ fn zero_power_excitation_and_unexcited_bins_are_distinguished() -> Result<(), Sp
     Ok(())
 }
 
+// --- [INPUT_REQUIREMENTS]
+
+#[test]
+fn invalid_boundary_or_stride_is_refused() -> Result<(), SpectraError> {
+    let data = series(100.0, [1.0, 2.0])?;
+    let kernel = series(100.0, iter::repeat_n(1.0, 4))?;
+    assert_matches!(convolve(&data, &kernel, Product::Convolution, Boundary { mode: ConvMode::Valid, .. }), Err(SpectraError::Boundary { sides: [0, 0], samples: 2, taps: 4 }));
+    assert_matches!(convolve(&data, &kernel, Product::Convolution, Boundary { padding: PaddingMode::Reflect, .. }), Err(SpectraError::Boundary { sides: [3, 3], samples: 2, taps: 4 }));
+    assert_matches!(convolve(&data, &kernel, Product::Convolution, Boundary { mode: ConvMode::Custom { padding: [1], strides: [0] }, .. }), Err(SpectraError::Stride));
+    Ok(())
+}
+
 #[rstest]
 fn invalid_regularization_is_refused(#[values(-0.01, f64::NAN, f64::INFINITY)] regularization: f64) -> Result<(), SpectraError> {
     let input = series(100.0, [1.0, 2.0])?;
@@ -105,25 +131,5 @@ fn rates_must_agree_for_both_products() -> Result<(), SpectraError> {
     let expected = [first.rate, right.rate];
     assert_matches!(convolve(&first, &right, Product::Convolution, Boundary { .. }), Err(SpectraError::Rates { rates }) if rates == expected);
     assert_matches!(deconvolve(&first, &right, 0.0), Err(SpectraError::Rates { rates }) if rates == expected);
-    Ok(())
-}
-
-#[test]
-fn invalid_boundary_or_stride_is_refused() -> Result<(), SpectraError> {
-    let data = series(100.0, [1.0, 2.0])?;
-    let kernel = series(100.0, iter::repeat_n(1.0, 4))?;
-    assert_matches!(convolve(&data, &kernel, Product::Convolution, Boundary { mode: ConvMode::Valid, .. }), Err(SpectraError::Boundary { sides: [0, 0], samples: 2, taps: 4 }));
-    assert_matches!(convolve(&data, &kernel, Product::Convolution, Boundary { padding: PaddingMode::Reflect, .. }), Err(SpectraError::Boundary { sides: [3, 3], samples: 2, taps: 4 }));
-    assert_matches!(convolve(&data, &kernel, Product::Convolution, Boundary { mode: ConvMode::Custom { padding: [1], strides: [0] }, .. }), Err(SpectraError::Stride));
-    Ok(())
-}
-
-#[rstest]
-#[case::convolution(Product::Convolution, &[2.0, 3.0, 6.0, 12.0], 0.0)]
-#[case::correlation(Product::Correlation, &[-1.0, 0.0, 0.0, 0.0], -0.05)]
-fn same_mode_centres_even_kernel_with_defined_asymmetric_padding(#[case] product: Product, #[case] expected: &[f64], #[case] lag: f64) -> Result<(), SpectraError> {
-    let actual = convolve(&series(20.0, [1.0, 2.0, 4.0, 8.0])?, &series(20.0, [2.0, -1.0])?, product, Boundary { mode: ConvMode::Same, .. })?;
-    close(actual.series.samples.iter().copied(), expected.iter().copied(), 1.0e-11);
-    assert_abs_diff_eq!(actual.lag.get::<second>(), lag);
     Ok(())
 }

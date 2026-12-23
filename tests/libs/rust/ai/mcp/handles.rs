@@ -15,7 +15,13 @@ use uuid::Uuid;
 
 use crate::errors::Failure;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn uuid_of(key: u8) -> Uuid { Uuid::from_u128(u128::from(key) + 1) }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [REFERENCE_MODEL]
 
 #[derive(Debug, Clone)]
 enum Step {
@@ -76,12 +82,12 @@ impl ReferenceStateMachine for HandleModel {
     }
 }
 
+// --- [SYSTEM_UNDER_TEST]
+
 struct LiveHandles {
     runtime: Runtime,
     handles: Arc<Handles<Uuid, u32>>,
 }
-
-fn uuid_of(key: u8) -> Uuid { Uuid::from_u128(u128::from(key) + 1) }
 
 impl StateMachineTest for LiveHandles {
     type SystemUnderTest = Self;
@@ -122,7 +128,7 @@ impl StateMachineTest for LiveHandles {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[tokio::test(start_paused = true)]
 async fn handle_get_resets_idle_ttl_and_expires_after_exact_retention() -> Result<(), Failure> {

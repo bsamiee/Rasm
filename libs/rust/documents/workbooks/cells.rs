@@ -7,7 +7,11 @@ use rust_xlsxwriter::{ExcelDateTime, XlsxError};
 
 use crate::WorkbooksError;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 pub(super) const DAY: SignedDuration = SignedDuration::from_hours(24);
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Value<'cell> {
@@ -15,8 +19,10 @@ pub enum Value<'cell> {
     Number(f64),
     Text(&'cell str),
     Boolean(bool),
+
     DateTime(civil::DateTime),
     Duration(SignedDuration),
+
     Error(&'cell CellErrorType),
     Empty,
 }
@@ -44,28 +50,9 @@ impl<'cell> Value<'cell> {
     }
 }
 
-fn serial_date(serial: calamine::ExcelDateTime) -> Result<civil::DateTime, jiff::Error> {
-    let days = serial.as_f64();
-    let kind = calamine::ExcelDateTimeType::DateTime;
-    let date1904 = serial == calamine::ExcelDateTime::new(days, kind, true);
-    let end = if date1904 { 2_957_004.0 } else { 2_958_466.0 };
-    (0.0..end).contains(&days).ok_or_else(|| jiff::Error::from_args(format_args!("Excel date serial {days} is out of range")))?;
-    let (year, month, day, ..) = calamine::ExcelDateTime::new(days.floor(), kind, date1904).to_ymd_hms_milli();
-    civil::Date::new(year.cast_signed(), month.cast_signed(), day.cast_signed())?.at(0, 0, 0, 0).checked_add(SignedDuration::try_from_secs_f64(days.fract() * DAY.as_secs_f64())?)
-}
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn excel_date(datetime: civil::DateTime) -> Result<ExcelDateTime, XlsxError> {
-    ExcelDateTime::from_ymd(datetime.year().cast_unsigned(), datetime.month().cast_unsigned(), datetime.day().cast_unsigned())?.and_hms(
-        u16::from(datetime.hour().cast_unsigned()),
-        datetime.minute().cast_unsigned(),
-        f64::from(datetime.second()) + SignedDuration::from_nanos(i64::from(datetime.subsec_nanosecond())).as_secs_f64(),
-    )
-}
-
-pub(super) fn excel_integer(value: i64) -> Result<f64, XlsxError> {
-    let number = value as f64;
-    (number.to_int_checked::<i64>() == Some(value)).then_some(number).ok_or_else(|| XlsxError::ParameterError(format!("integer {value} cannot be represented in an Excel number")))
-}
+// --- [DECODING]
 
 pub(super) fn values<C, D>(block: &Range<D>, (row, column): (u32, C)) -> impl Iterator<Item = Result<((u32, C), Value<'_>), WorkbooksError>>
 where
@@ -80,4 +67,29 @@ where
         let placed = u32::try_from(target.0).and_then(|placed_row| C::try_from(target.1).map(|placed_column| (placed_row, placed_column)));
         Ok((placed.map_err(|source| WorkbooksError::Coordinate { cell: target, source })?, Value::from_cell((source_row + down, source_column + across), cell)?))
     })
+}
+
+fn serial_date(serial: calamine::ExcelDateTime) -> Result<civil::DateTime, jiff::Error> {
+    let days = serial.as_f64();
+    let kind = calamine::ExcelDateTimeType::DateTime;
+    let date1904 = serial == calamine::ExcelDateTime::new(days, kind, true);
+    let end = if date1904 { 2_957_004.0 } else { 2_958_466.0 };
+    (0.0..end).contains(&days).ok_or_else(|| jiff::Error::from_args(format_args!("Excel date serial {days} is out of range")))?;
+    let (year, month, day, ..) = calamine::ExcelDateTime::new(days.floor(), kind, date1904).to_ymd_hms_milli();
+    civil::Date::new(year.cast_signed(), month.cast_signed(), day.cast_signed())?.at(0, 0, 0, 0).checked_add(SignedDuration::try_from_secs_f64(days.fract() * DAY.as_secs_f64())?)
+}
+
+// --- [ENCODING]
+
+pub(super) fn excel_date(datetime: civil::DateTime) -> Result<ExcelDateTime, XlsxError> {
+    ExcelDateTime::from_ymd(datetime.year().cast_unsigned(), datetime.month().cast_unsigned(), datetime.day().cast_unsigned())?.and_hms(
+        u16::from(datetime.hour().cast_unsigned()),
+        datetime.minute().cast_unsigned(),
+        f64::from(datetime.second()) + SignedDuration::from_nanos(i64::from(datetime.subsec_nanosecond())).as_secs_f64(),
+    )
+}
+
+pub(super) fn excel_integer(value: i64) -> Result<f64, XlsxError> {
+    let number = value as f64;
+    (number.to_int_checked::<i64>() == Some(value)).then_some(number).ok_or_else(|| XlsxError::ParameterError(format!("integer {value} cannot be represented in an Excel number")))
 }

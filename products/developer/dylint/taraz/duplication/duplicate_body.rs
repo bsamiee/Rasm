@@ -29,26 +29,7 @@ use crate::origins::{derived_impl, expanded_externally};
 use crate::report::emit;
 use crate::types::is_error;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-lint!(|_, shared| Pass<'tcx> {
-    bodies: Rc<Bodies<'tcx>> = shared.bodies.clone(),
-};
-    DUPLICATE_BODY: "functions and methods that repeat the body and signature of another function",
-    PARAMETERIZABLE_BODY: "functions that repeat another function's body with other literals or constants, or with one other type",
-);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn value(tcx: TyCtxt<'_>, function: LocalDefId) -> &Expr<'_> {
-    let value = peel_blocks(tcx.hir_body_owned_by(function).value);
-    match value.kind {
-        ExprKind::Closure(&Closure { kind: ClosureKind::Coroutine(CoroutineKind::Desugared(_, CoroutineSource::Fn)), body, .. })
-            if let ExprKind::Block(Block { expr: Some(tail), .. }, _) = tcx.hir_body(body).value.kind =>
-            peel_blocks(tail.peel_drop_temps()),
-        _ => value,
-    }
-}
 
 fn substantive(tcx: TyCtxt<'_>, function: LocalDefId) -> bool {
     let mut operated = false;
@@ -58,6 +39,16 @@ fn substantive(tcx: TyCtxt<'_>, function: LocalDefId) -> bool {
         _ => ControlFlow::Continue(()),
     })
     .is_some()
+}
+
+fn value(tcx: TyCtxt<'_>, function: LocalDefId) -> &Expr<'_> {
+    let value = peel_blocks(tcx.hir_body_owned_by(function).value);
+    match value.kind {
+        ExprKind::Closure(&Closure { kind: ClosureKind::Coroutine(CoroutineKind::Desugared(_, CoroutineSource::Fn)), body, .. })
+            if let ExprKind::Block(Block { expr: Some(tail), .. }, _) = tcx.hir_body(body).value.kind =>
+            peel_blocks(tail.peel_drop_temps()),
+        _ => value,
+    }
 }
 
 fn bound_to_trait<'tcx>(tcx: TyCtxt<'tcx>, function: LocalDefId) -> Option<()> {
@@ -133,6 +124,13 @@ fn bound_to_trait<'tcx>(tcx: TyCtxt<'tcx>, function: LocalDefId) -> Option<()> {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+lint!(|_, shared| Pass<'tcx> {
+    bodies: Rc<Bodies<'tcx>> = shared.bodies.clone(),
+};
+    DUPLICATE_BODY: "functions and methods that repeat the body and signature of another function",
+    PARAMETERIZABLE_BODY: "functions that repeat another function's body with other literals or constants, or with one other type",
+);
+
 impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
         fn clustered<T>(
@@ -179,7 +177,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 .cartesian_product(&to_types - &from_types)
                 .find(|&(from, to)| from.ty_adt_def() != to.ty_adt_def() && substitute_types(tcx, later_contract.declaration, swapped(from, to)) == earlier_contract.declaration)?;
             let symbolic = Ty::new_param(tcx, 0, Symbol::intern("S"));
-            let ctor_of = |held: Ty<'tcx>, adt: Ty<'tcx>| matches!(*held.kind(), ty::FnDef(ctor, _) if adt.ty_adt_def().is_some_and(|built| built.did() == tcx.parent(ctor)));
+            let ctor_of = |held: Ty<'tcx>, adt: Ty<'tcx>| matches!(held.kind(), ty::FnDef(ctor, _) if adt.ty_adt_def().is_some_and(|built| built.did() == tcx.parent(ctor)));
             bodies.equal(
                 cx,
                 earlier,
@@ -274,6 +272,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 && literal_or_const(right_typeck, right_expr)
                 && tcx.erase_and_anonymize_regions(left_typeck.expr_ty(left_expr)) == tcx.erase_and_anonymize_regions(right_typeck.expr_ty(right_expr))
         };
+
         let mut compared = FxHashMap::default();
         let groups = clustered(tcx, ordered_groups(functions.iter().map(|(function, contract)| (contract, *function))).map(|(_, bucket)| bucket), |kept, function| {
             let differences = bodies.equal(cx, kept, function, literal_difference, |first, second| first == second)?;
@@ -295,6 +294,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
         });
         let names = |listed: &[LocalDefId]| listify(listed, |&function| format!("`{}`", item_path(cx, function.to_def_id())));
         let representatives = groups.iter().filter_map(|(group, _)| group.first()).filter_map(|&root| Some((bodies.callable(tcx, root)?, root)));
+
         let valued = clustered(tcx, ordered_groups(representatives).map(|(_, bucket)| bucket), |earlier, later| {
             let differences = compared.get(&(earlier, later))?;
             let [earlier_owner, later_owner] = [earlier, later].map(|function| owner(tcx, function));
@@ -347,6 +347,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             });
             Some((family, varied, help))
         });
+
         let typed = clustered(tcx, ordered_groups(shaped).map(|(_, bucket)| bucket), |earlier, later| varied_type(bodies, cx, earlier, later)).filter_map(|(family, shared)| {
             let (from, traits) = shared?;
             let every = names(&family)?;
@@ -356,6 +357,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 format!("replace {every} with one function generic over `S: {}`", traits.iter().map(|bound| bound.print_only_trait_path()).format(" + "))
             )))
         });
+
         valued
             .chain(typed)
             .filter_map(|(family, varied, help)| {

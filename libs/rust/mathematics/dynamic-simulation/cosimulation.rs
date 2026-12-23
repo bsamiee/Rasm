@@ -28,6 +28,50 @@ use crate::{DynamicsError, Grid};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [SCALAR_BATCHES]
+
+trait Scalar: Copy + Enum {
+    type Batch;
+
+    fn batch(self, references: Vec<u32>, positions: Vec<usize>) -> Self::Batch;
+}
+
+struct Batch<T> {
+    references: Vec<u32>,
+    positions: Vec<usize>,
+    values: Vec<T>,
+}
+
+impl<T: Copy + Default + Into<f64>> Batch<T> {
+    fn new(references: Vec<u32>, positions: Vec<usize>) -> Self {
+        let values = vec![T::default(); references.len()];
+        Self { references, positions, values }
+    }
+
+    fn gather(&mut self, input: &[f64], narrow: impl Fn(f64) -> Option<T>) -> Result<(), DynamicsError> {
+        let refused = izip!(&self.references, &self.positions, &mut self.values)
+            .filter_map(|(&reference, &position, target)| {
+                let value = input[position];
+                match narrow(value) {
+                    Some(converted) => {
+                        *target = converted;
+                        None
+                    }
+                    None => Some((reference, value)),
+                }
+            })
+            .collect();
+        NEVec::try_from_vec(refused).map_or(Ok(()), |values| Err(DynamicsError::Narrowed { values }))
+    }
+
+    fn fetch<I, R, E>(&mut self, instance: &mut I, output: &mut [f64], getter: impl FnOnce(&mut I, &[u32], &mut [T]) -> Result<R, E>) -> Result<(), DynamicsError>
+    where E: Into<fmi::Error> {
+        getter(instance, &self.references, &mut self.values)
+            .map_err(failure(Operation::Get))
+            .map(|_| iter::zip(&self.positions, &self.values).for_each(|(&position, &value)| output[position] = value.into()))
+    }
+}
+
 macro_rules! typed {
     ($name:ident($instance:ty, $access:ident) $($kind:ident $variant:ident($member:ident: $native:ty)),+ $(,)?) => {
         #[derive(Clone, Copy, enum_map::Enum)]
@@ -102,6 +146,19 @@ macro_rules! fmi3 {
     };
 }
 
+typed! {
+    Fmi2Type(fmi2::instance::InstanceCS, Common)
+    float Real(real: f64), integer Integer(integer: i32), boolean Boolean(boolean: i32),
+}
+
+fmi3! {
+    float { Float32(float32: f32), Float64(float64: f64) }
+    integer { Int8(int8: i8), UInt8(uint8: u8), Int16(int16: i16), UInt16(uint16: u16), Int32(int32: i32), UInt32(uint32: u32) }
+    boolean { Boolean(boolean: bool) }
+}
+
+// --- [INSTANCES]
+
 macro_rules! versioned {
     ($held:expr, $($field:ident),+ => $body:expr) => {
         match $held {
@@ -131,17 +188,6 @@ macro_rules! units {
     }};
 }
 
-typed! {
-    Fmi2Type(fmi2::instance::InstanceCS, Common)
-    float Real(real: f64), integer Integer(integer: i32), boolean Boolean(boolean: i32),
-}
-
-fmi3! {
-    float { Float32(float32: f32), Float64(float64: f64) }
-    integer { Int8(int8: i8), UInt8(uint8: u8), Int16(int16: i16), UInt16(uint16: u16), Int32(int32: i32), UInt32(uint32: u32) }
-    boolean { Boolean(boolean: bool) }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, derive_more::Display)]
 #[display(rename_all = "lowercase")]
 pub enum Operation {
@@ -155,8 +201,6 @@ pub enum Operation {
     Step,
     Terminate,
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 enum Instance {
     Fmi2 { instance: Box<fmi2::instance::InstanceCS>, import: Fmi2Import, variables: Vec<(Fmi2Type, u32)>, batches: [Vec<Fmi2TypeBatch>; 2] },
@@ -228,58 +272,6 @@ pub struct Fmu {
 }
 
 impl Fmu {
-    #[must_use]
-    pub fn default_experiment(&self) -> &dyn DefaultExperiment { versioned!(&self.instance, import => import.model_description()) }
-
-    pub(crate) fn set(&mut self, references: &[usize], values: &[f64]) -> Result<(), DynamicsError> { self.transact(|native| native.write(values, Some(references))) }
-
-    pub(crate) fn initialize(&mut self, grid: &Grid, (references, values): (&[usize], &[f64]), (outgoing, outputs): (&[usize], &mut [f64])) -> Result<(), DynamicsError> {
-        let variable = versioned!(&self.instance, import => import.model_description().co_simulation.as_ref().and_then(|co_simulation| co_simulation.can_handle_variable_communication_step_size));
-        let (start, stop) = (grid.first().get::<second>(), grid.last().get::<second>());
-        let magnitude = start.abs().max(stop.abs());
-        let resolution = Time::new::<second>(2.0 * (magnitude - magnitude.next_down()));
-        grid.as_ref()
-            .array_windows()
-            .map(|&[time, next]| next - time)
-            .minmax()
-            .into_option()
-            .filter(|&(shortest, longest)| !longest.is_finite() || (variable != Some(true) && longest - shortest > resolution))
-            .map_or(Ok(()), |(shortest, longest)| Err(DynamicsError::StepSizes { shortest, longest }))?;
-        let (stop, tolerance) = ((start < stop).then_some(stop), self.tolerance.or_else(|| self.default_experiment().tolerance()));
-        versioned!(&mut self.instance, variables, batches => {
-            *batches = [references, outgoing].try_map(|ports| grouped(variables, ports))?;
-        });
-        versioned!(&mut self.instance, instance => FmiInstance::enter_initialization_mode(&mut **instance, tolerance, start, stop).map(drop).map_err(failure(Operation::Initialize)))?;
-        self.transact(|native| native.write(values, None))?;
-        versioned!(&mut self.instance, instance => FmiInstance::exit_initialization_mode(&mut **instance).map(drop).map_err(failure(Operation::Initialize)))?;
-        self.stepping = true;
-        self.transact(|native| native.read(outputs))
-    }
-
-    pub(crate) fn step(&mut self, time: Time, next: Time, cancel: &AtomicBool, written: &[f64], output: &mut [f64]) -> Result<ControlFlow<Option<Time>>, DynamicsError> {
-        self.transact(|native| {
-            native.write(written, None)?;
-            match native.step(time, next, cancel)? {
-                ControlFlow::Continue(()) => native.read(output).map(ControlFlow::Continue),
-                ControlFlow::Break(reached) => Ok(ControlFlow::Break(reached)),
-            }
-        })
-    }
-
-    fn transact<T>(&mut self, transfer: impl FnOnce(&mut Instance) -> Result<T, DynamicsError>) -> Result<T, DynamicsError> {
-        let result = transfer(&mut self.instance);
-        self.stepping &=
-            !matches!(result, Err(DynamicsError::Fmi { source: fmi::Error::Fmi2Error(Fmi2Error::Error | Fmi2Error::Fatal) | fmi::Error::Fmi3Error(Fmi3Error::Error | Fmi3Error::Fatal), .. }));
-        result
-    }
-
-    pub(crate) fn terminate(&mut self) -> Result<(), DynamicsError> {
-        core::mem::take(&mut self.stepping)
-            .then(|| versioned!(&mut self.instance, instance => FmiInstance::terminate(&mut **instance).map(drop).map_err(failure(Operation::Terminate))))
-            .transpose()
-            .map(drop)
-    }
-
     pub fn open(path: impl AsRef<Path>, tolerance: Option<f64>) -> Result<Self, DynamicsError> {
         fn numbered<S>(members: impl Iterator<Item = ((S, u32), String, Causality, Kind, Option<f64>)>) -> (Vec<(S, u32)>, Vec<Port>) {
             members.enumerate().map(|(reference, (variable, name, causality, kind, start))| (variable, Port { name, causality, reference, kind, start })).unzip()
@@ -354,6 +346,58 @@ impl Fmu {
             major => Err(DynamicsError::Version { path: path.to_path_buf(), major }),
         }
     }
+
+    #[must_use]
+    pub fn default_experiment(&self) -> &dyn DefaultExperiment { versioned!(&self.instance, import => import.model_description()) }
+
+    pub(crate) fn set(&mut self, references: &[usize], values: &[f64]) -> Result<(), DynamicsError> { self.transact(|native| native.write(values, Some(references))) }
+
+    pub(crate) fn initialize(&mut self, grid: &Grid, (references, values): (&[usize], &[f64]), (outgoing, outputs): (&[usize], &mut [f64])) -> Result<(), DynamicsError> {
+        let variable = versioned!(&self.instance, import => import.model_description().co_simulation.as_ref().and_then(|co_simulation| co_simulation.can_handle_variable_communication_step_size));
+        let (start, stop) = (grid.first().get::<second>(), grid.last().get::<second>());
+        let magnitude = start.abs().max(stop.abs());
+        let resolution = Time::new::<second>(2.0 * (magnitude - magnitude.next_down()));
+        grid.as_ref()
+            .array_windows()
+            .map(|&[time, next]| next - time)
+            .minmax()
+            .into_option()
+            .filter(|&(shortest, longest)| !longest.is_finite() || (variable != Some(true) && longest - shortest > resolution))
+            .map_or(Ok(()), |(shortest, longest)| Err(DynamicsError::StepSizes { shortest, longest }))?;
+        let (stop, tolerance) = ((start < stop).then_some(stop), self.tolerance.or_else(|| self.default_experiment().tolerance()));
+        versioned!(&mut self.instance, variables, batches => {
+            *batches = [references, outgoing].try_map(|ports| grouped(variables, ports))?;
+        });
+        versioned!(&mut self.instance, instance => FmiInstance::enter_initialization_mode(&mut **instance, tolerance, start, stop).map(drop).map_err(failure(Operation::Initialize)))?;
+        self.transact(|native| native.write(values, None))?;
+        versioned!(&mut self.instance, instance => FmiInstance::exit_initialization_mode(&mut **instance).map(drop).map_err(failure(Operation::Initialize)))?;
+        self.stepping = true;
+        self.transact(|native| native.read(outputs))
+    }
+
+    pub(crate) fn step(&mut self, time: Time, next: Time, cancel: &AtomicBool, written: &[f64], output: &mut [f64]) -> Result<ControlFlow<Option<Time>>, DynamicsError> {
+        self.transact(|native| {
+            native.write(written, None)?;
+            match native.step(time, next, cancel)? {
+                ControlFlow::Continue(()) => native.read(output).map(ControlFlow::Continue),
+                ControlFlow::Break(reached) => Ok(ControlFlow::Break(reached)),
+            }
+        })
+    }
+
+    fn transact<T>(&mut self, transfer: impl FnOnce(&mut Instance) -> Result<T, DynamicsError>) -> Result<T, DynamicsError> {
+        let result = transfer(&mut self.instance);
+        self.stepping &=
+            !matches!(result, Err(DynamicsError::Fmi { source: fmi::Error::Fmi2Error(Fmi2Error::Error | Fmi2Error::Fatal) | fmi::Error::Fmi3Error(Fmi3Error::Error | Fmi3Error::Fatal), .. }));
+        result
+    }
+
+    pub(crate) fn terminate(&mut self) -> Result<(), DynamicsError> {
+        core::mem::take(&mut self.stepping)
+            .then(|| versioned!(&mut self.instance, instance => FmiInstance::terminate(&mut **instance).map(drop).map_err(failure(Operation::Terminate))))
+            .transpose()
+            .map(drop)
+    }
 }
 
 impl Drop for Fmu {
@@ -365,48 +409,6 @@ impl Drop for Fmu {
 fn first<T>(start: Option<&[T]>) -> Option<f64>
 where T: Copy + Into<f64> {
     start?.first().copied().map(Into::into)
-}
-
-struct Batch<T> {
-    references: Vec<u32>,
-    positions: Vec<usize>,
-    values: Vec<T>,
-}
-
-impl<T: Copy + Default + Into<f64>> Batch<T> {
-    fn new(references: Vec<u32>, positions: Vec<usize>) -> Self {
-        let values = vec![T::default(); references.len()];
-        Self { references, positions, values }
-    }
-
-    fn gather(&mut self, input: &[f64], narrow: impl Fn(f64) -> Option<T>) -> Result<(), DynamicsError> {
-        let refused = izip!(&self.references, &self.positions, &mut self.values)
-            .filter_map(|(&reference, &position, target)| {
-                let value = input[position];
-                match narrow(value) {
-                    Some(converted) => {
-                        *target = converted;
-                        None
-                    }
-                    None => Some((reference, value)),
-                }
-            })
-            .collect();
-        NEVec::try_from_vec(refused).map_or(Ok(()), |values| Err(DynamicsError::Narrowed { values }))
-    }
-
-    fn fetch<I, R, E>(&mut self, instance: &mut I, output: &mut [f64], getter: impl FnOnce(&mut I, &[u32], &mut [T]) -> Result<R, E>) -> Result<(), DynamicsError>
-    where E: Into<fmi::Error> {
-        getter(instance, &self.references, &mut self.values)
-            .map_err(failure(Operation::Get))
-            .map(|_| iter::zip(&self.positions, &self.values).for_each(|(&position, &value)| output[position] = value.into()))
-    }
-}
-
-trait Scalar: Copy + Enum {
-    type Batch;
-
-    fn batch(self, references: Vec<u32>, positions: Vec<usize>) -> Self::Batch;
 }
 
 fn grouped<S>(variables: &[(S, u32)], ports: &[usize]) -> Result<Vec<S::Batch>, DynamicsError>

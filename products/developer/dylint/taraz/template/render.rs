@@ -17,11 +17,14 @@ use super::Form;
 use crate::definitions::impl_owner;
 use crate::report::{emit, suggest};
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Site<'site, 'tcx> {
     cx: &'site LateContext<'tcx>,
     form: &'site Form,
     expr: &'tcx Expr<'tcx>,
     holes: &'site [&'tcx Expr<'tcx>],
+
     ctxt: SyntaxContext,
     applicability: Applicability,
 }
@@ -36,6 +39,29 @@ impl Site<'_, '_> {
         let ctxt = walk_span_to_context(expr.span, self.ctxt).map_or_else(|| expr.span.ctxt(), |_| self.ctxt);
         Sugg::hir_with_context(self.cx, expr, ctxt, "..", &mut self.applicability)
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(super) fn report<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, span: Span, form: &Form, suffix: &str, holes: &[&'tcx Expr<'tcx>]) {
+    let mut site = Site { cx, form, expr, holes, ctxt: span.ctxt(), applicability: form.gate.applicability() };
+    let message =
+        form.rewrite.message.split(['{', '}']).enumerate().map(|(index, text)| (index % 2 == 1).then(|| site.hole(text)).flatten().map_or_else(|| text.to_owned(), |hole| hole.to_string())).join("");
+
+    let operand = get_parent_expr(cx, expr).is_some_and(|parent| match parent.kind {
+        ExprKind::MethodCall(_, receiver, ..) | ExprKind::Field(receiver, _) | ExprKind::Index(receiver, ..) => receiver.hir_id == expr.hir_id,
+        ExprKind::Unary(..) | ExprKind::AddrOf(..) | ExprKind::Cast(..) | ExprKind::Binary(..) => true,
+        _ => false,
+    });
+    let replacement = render(&mut site, &form.after, false).map(|after| if operand { after.maybe_paren() } else { after });
+    let help = format!("write `{}`{}", form.rewrite.after, form.gate);
+
+    emit(cx, form.rewrite.lint, expr.hir_id, span, message, |diag| match replacement {
+        Some(after) => suggest(cx, expr.hir_id, diag, span, help, format!("{after}{suffix}"), site.applicability),
+        None => {
+            diag.help(help);
+        }
+    });
 }
 
 fn render(site: &mut Site<'_, '_>, form: &rustc_ast::Expr, operand: bool) -> Option<Sugg<'static>> {
@@ -92,23 +118,4 @@ fn render(site: &mut Site<'_, '_>, form: &rustc_ast::Expr, operand: bool) -> Opt
         }
         _ => None,
     }
-}
-
-pub(super) fn report<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, span: Span, form: &Form, suffix: &str, holes: &[&'tcx Expr<'tcx>]) {
-    let mut site = Site { cx, form, expr, holes, ctxt: span.ctxt(), applicability: form.gate.applicability() };
-    let message =
-        form.rewrite.message.split(['{', '}']).enumerate().map(|(index, text)| (index % 2 == 1).then(|| site.hole(text)).flatten().map_or_else(|| text.to_owned(), |hole| hole.to_string())).join("");
-    let operand = get_parent_expr(cx, expr).is_some_and(|parent| match parent.kind {
-        ExprKind::MethodCall(_, receiver, ..) | ExprKind::Field(receiver, _) | ExprKind::Index(receiver, ..) => receiver.hir_id == expr.hir_id,
-        ExprKind::Unary(..) | ExprKind::AddrOf(..) | ExprKind::Cast(..) | ExprKind::Binary(..) => true,
-        _ => false,
-    });
-    let replacement = render(&mut site, &form.after, false).map(|after| if operand { after.maybe_paren() } else { after });
-    let help = format!("write `{}`{}", form.rewrite.after, form.gate);
-    emit(cx, form.rewrite.lint, expr.hir_id, span, message, |diag| match replacement {
-        Some(after) => suggest(cx, expr.hir_id, diag, span, help, format!("{after}{suffix}"), site.applicability),
-        None => {
-            diag.help(help);
-        }
-    });
 }

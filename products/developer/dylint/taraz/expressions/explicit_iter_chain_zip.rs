@@ -39,6 +39,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         let (tcx, typeck) = (cx.tcx, cx.typeck_results());
         let called = fn_def_id(cx, expr);
         let standard = |item: DefId| matches!(tcx.crate_name(item.krate), sym::core | sym::alloc | sym::std) && tcx.lookup_stability(item.krate.as_def_id()).is_some();
+
         let recollected = called.filter(|method| self.chains.contains(method)).and_then(|_| {
             let collected = get_parent_expr(cx, expr)?;
             let (_, receiver, chained) = receiver_and_arguments(expr)?;
@@ -49,7 +50,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 .filter(|(_, _, args)| args.is_empty() && fn_def_id(cx, receiver).and_then(|method| associated_trait(tcx, method)).is_diag_item(cx, sym::IntoIterator))
                 .map_or(receiver, |(_, converted, _)| converted);
             let held = typeck.expr_ty(source);
-            let (vector, arguments) = match *held.kind() {
+            let (vector, arguments) = match held.kind() {
                 ty::Adt(vector, arguments) => Some((vector, arguments)),
                 _ => None,
             }?;
@@ -60,7 +61,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 && typeck.expr_adjustments(source).is_empty()
                 && tcx.erase_and_anonymize_regions(held) == tcx.erase_and_anonymize_regions(typeck.expr_ty(collected))
                 && !matches!(fn_def_id(cx, source).opt_diag_name(cx), Some(sym::vec_new | sym::default_fn))
-                && match *typeck.expr_ty(suffix).kind() {
+                && match typeck.expr_ty(suffix).kind() {
                     ty::Array(..) => true,
                     ty::Adt(owner, args) => owner.is_diag_item(cx, sym::Option) || self.once == Some(owner.did()) || (owner.is_diag_item(cx, sym::Vec) && uses_global_allocator(cx, owner, args)),
                     _ => false,
@@ -80,6 +81,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 && !is_lint_allowed(cx, CHAINED_VEC_ALLOCATION, collected.hir_id))
             .then_some(collected)
         });
+
         if let Some(collection) = recollected {
             emit(cx, CHAINED_VEC_ALLOCATION, collection.hir_id, collection.span, "collecting this chain discards the original `Vec` buffer", |diag| {
                 _ = diag.help("extend the original `Vec` with the suffix, preserving operand evaluation order");

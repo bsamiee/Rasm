@@ -20,13 +20,12 @@ pub enum Event {
     Finish,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, enum_map::Enum)]
-pub enum Float {
-    Total,
-    Free,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive_where::derive_where(Default)]
+pub struct Constraint<T> {
+    pub earliest: Option<T>,
+    pub latest: Option<T>,
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Precedence<T> {
@@ -35,11 +34,10 @@ pub struct Precedence<T> {
     pub lag: T,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[derive_where::derive_where(Default)]
-pub struct Constraint<T> {
-    pub earliest: Option<T>,
-    pub latest: Option<T>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, enum_map::Enum)]
+pub enum Float {
+    Total,
+    Free,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +73,7 @@ where
         .map_or(Ok(()), |nodes| Err(DependencyError::Refused { reason: Refusal::Duration, nodes }))?;
     let bounds = evaluation.node_references().map(|(node, weight)| (node, constraint(weight))).collect::<HashMap<_, _>>();
     let precedences = evaluation.edge_references().map(|edge| (edge.id(), precedence(edge.weight()))).collect::<HashMap<_, _>>();
+
     let refused = |nodes: NEVec<NodeIndex>| DependencyError::Refused { reason: Refusal::Date, nodes: nodes.into_nonempty_iter().collect() };
     let step = |direction: Direction, origin: (Event, T), node: NodeIndex, dates: &[Option<Result<EnumMap<Event, T>, NodeIndex>>]| {
         let (length, bounds) = (lengths[&node], bounds[&node]);
@@ -116,6 +115,7 @@ where
     let close = deadline.unwrap_or_else(|| completion.map_or(start, |(_, date)| date));
     let makespan = completion.map_or_else(|| Ok(T::zero()), |(node, date)| date.checked_sub(&start).ok_or(node));
     let (late, makespan) = dated(Direction::Incoming, (Event::Finish, close)).map2(Validated::from(makespan), |late, makespan| (late, makespan)).ok().map_err(refused)?;
+
     let mut free = vec![None::<T>; order.nodes.len()];
     let relationships = evaluation
         .edge_references()
@@ -141,6 +141,7 @@ where
         .collect::<Validated<BTreeMap<_, _>, _>>()
         .ok()
         .map_err(refused)?;
+
     let activities = evaluation
         .node_indices()
         .filter_map(|node| {

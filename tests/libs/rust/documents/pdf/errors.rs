@@ -7,6 +7,8 @@ use rasm_drawing::{LineworkError, PositiveLengthError, ResolutionError};
 use rasm_pdf::PdfError;
 use typed_floats::InvalidNumber;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
 pub(crate) enum Failure {
     Pdf(PdfError),

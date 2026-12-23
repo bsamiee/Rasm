@@ -14,7 +14,7 @@ use tokio::time::timeout;
 use super::{BOUND, GRACE, peer, pids};
 use crate::errors::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn immediately_exiting_children_can_join_owned_groups() -> Result<(), Failure> {

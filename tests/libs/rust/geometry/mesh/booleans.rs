@@ -13,23 +13,7 @@ use rstest::rstest;
 use crate::errors::Failure;
 use crate::fixtures::{cuboid, volume};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#[rstest]
-#[case::sum_unit_and_half(1.0, 0.5, Minkowski::Sum)]
-#[case::diff_shrinks(3.0, 1.0, Minkowski::Difference)]
-#[case::diff_vanishes_at_equal(2.0, 2.0, Minkowski::Difference)]
-#[case::diff_vanishes_when_larger(1.0, 2.0, Minkowski::Difference)]
-fn minkowski_box_sum_and_difference_match_closed_form(#[case] outer: f64, #[case] tool: f64, #[case] kind: Minkowski) -> Result<(), Failure> {
-    let [first, second] = [outer, tool].try_map(|side| cuboid([0.0; 3], [side; 3]))?;
-    let side = match kind {
-        Minkowski::Sum => outer + tool,
-        Minkowski::Difference => outer - tool,
-    };
-    let outcome = minkowski(&first, &second, kind, None, None)?;
-    assert_abs_diff_eq!(outcome.as_ref().map(volume), (side > 0.0).then_some(side.powi(3)), epsilon = 1.0e-9);
-    Ok(())
-}
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::disjoint(3.0)]
@@ -85,5 +69,21 @@ fn boolean_satisfies_inclusion_exclusion_commutativity_and_rigid_equivariance(
     prop_assert!(m_tree.mass_properties.local_com.distance(Vector::from(center.coords)) < 1.0e-8, "rigid union centroid");
     prop_assert!((m_tree.mass_properties.mass() - m_post.mass_properties.mass()).abs() < 1.0e-8, "rigid equivariance volume");
     prop_assert!(m_tree.mass_properties.local_com.distance(m_post.mass_properties.local_com) < 1.0e-8, "rigid equivariance centroid");
+    Ok(())
+}
+
+#[rstest]
+#[case::sum_unit_and_half(1.0, 0.5, Minkowski::Sum)]
+#[case::diff_shrinks(3.0, 1.0, Minkowski::Difference)]
+#[case::diff_vanishes_at_equal(2.0, 2.0, Minkowski::Difference)]
+#[case::diff_vanishes_when_larger(1.0, 2.0, Minkowski::Difference)]
+fn minkowski_box_sum_and_difference_match_closed_form(#[case] outer: f64, #[case] tool: f64, #[case] kind: Minkowski) -> Result<(), Failure> {
+    let [first, second] = [outer, tool].try_map(|side| cuboid([0.0; 3], [side; 3]))?;
+    let side = match kind {
+        Minkowski::Sum => outer + tool,
+        Minkowski::Difference => outer - tool,
+    };
+    let outcome = minkowski(&first, &second, kind, None, None)?;
+    assert_abs_diff_eq!(outcome.as_ref().map(volume), (side > 0.0).then_some(side.powi(3)), epsilon = 1.0e-9);
     Ok(())
 }

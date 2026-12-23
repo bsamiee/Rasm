@@ -18,19 +18,22 @@ use tokio_util::sync::CancellationToken;
 use super::{DRAIN, GRACE, LOOPBACK, assert_abandoned};
 use crate::errors::Failure;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+async fn exchange(client: &Client, address: SocketAddr, path: &str) -> Result<(Version, StatusCode, Bytes), Failure> {
+    let response = client.get(format!("http://{address}{path}")).send().await?;
+    Ok((response.version(), response.status(), response.bytes().await?))
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const TIMER_RESOLUTION: Duration = Duration::from_millis(1);
 
 #[derive(Debug, Clone, Copy)]
 enum Trigger {
     Request,
     Ended,
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const TIMER_RESOLUTION: Duration = Duration::from_millis(1);
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Default)]
 struct Gate {
@@ -64,8 +67,6 @@ impl Gate {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 fn client(version: Version) -> reqwest::Result<Client> {
     let builder = Client::builder().no_proxy();
     match version {
@@ -75,10 +76,7 @@ fn client(version: Version) -> reqwest::Result<Client> {
     .build()
 }
 
-async fn exchange(client: &Client, address: SocketAddr, path: &str) -> Result<(Version, StatusCode, Bytes), Failure> {
-    let response = client.get(format!("http://{address}{path}")).send().await?;
-    Ok((response.version(), response.status(), response.bytes().await?))
-}
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn every_bound_address_serves_the_router() -> Result<(), Failure> {
@@ -104,12 +102,14 @@ async fn drain_precedes_closing_and_in_flight_request_completes(#[case] version:
     let listeners = bind(LOOPBACK, 0).await?;
     let address = listeners.first().0;
     let gate = Gate::default();
+
     let ended = CancellationToken::new();
     let drain_entered = CancellationToken::new();
     let drain_completed = CancellationToken::new();
     let finished = CancellationToken::new();
     let (requests, receive) = mpsc::unbounded_channel();
     let (send_closing, receive_closing) = oneshot::channel();
+
     let client = client(version)?;
     let server = serve(
         listeners,
@@ -126,6 +126,7 @@ async fn drain_precedes_closing_and_in_flight_request_completes(#[case] version:
         GRACE,
     )
     .inspect(|_| finished.cancel());
+
     let exercise = async {
         let _ended = ended.drop_guard_ref();
         let _drain = drain_completed.drop_guard_ref();
@@ -135,6 +136,7 @@ async fn drain_precedes_closing_and_in_flight_request_completes(#[case] version:
         gate.entered(request.as_mut()).await?;
         assert!(!closing.is_cancelled(), "closing is not signaled while normal requests are being served");
         assert_eq!(exchange(&client, address, "/probe").await?, (version, StatusCode::OK, Bytes::from_static(b"still serving")));
+
         match trigger {
             Trigger::Request => requests.send(())?,
             Trigger::Ended => ended.cancel(),
@@ -144,9 +146,11 @@ async fn drain_precedes_closing_and_in_flight_request_completes(#[case] version:
         drain_completed.cancel();
         closing.cancelled().await;
         assert!(!finished.is_cancelled(), "serve must wait for in-flight requests after closing");
+
         gate.release.cancel();
         request.await
     };
+
     let (served, response) = time::timeout(GRACE, future::join(server, exercise)).await?;
     assert_eq!(response?, (version, StatusCode::ACCEPTED, Bytes::from_static(b"held request completed")));
     Ok(served?)

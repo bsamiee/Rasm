@@ -23,18 +23,49 @@ use crate::archive::{EntryContents, ReadEntry, WriteEntry, archive_error, resolv
 use crate::markup::IS_EXTERNAL;
 use crate::{BcfError, Collision, Constraint, Guid};
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
 
 mod legacy;
-pub(crate) use legacy::Upgrade;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 pub(crate) const GUID: &str = "Guid";
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [VALUES]
+// --- [CONTRACTS]
+
+pub(crate) trait AndThen<T, E> {
+    fn and_then<U>(self, next: impl FnOnce(T) -> Validated<U, E>) -> Validated<U, E>;
+}
+
+impl<T, E> AndThen<T, E> for Validated<T, E> {
+    fn and_then<U>(self, next: impl FnOnce(T) -> Validated<U, E>) -> Validated<U, E> { self.ok().map_or_else(Validated::Fail, next) }
+}
+
+pub(crate) trait Codec: Sized {
+    fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError>;
+    fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError>;
+    fn occurrence(reader: &Reader<'_>, node: Node) -> Option<Validated<Self, BcfError>> { Some(Self::read(reader, node)) }
+}
+
+pub(crate) trait Keyed: Sized + TypedUuidKind {
+    fn read_keyed(reader: &Reader<'_>, node: Node, key: TypedUuid<Self>) -> Validated<Self, BcfError>;
+    fn write_keyed(&self, key: TypedUuid<Self>, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError>;
+}
+
+pub(crate) trait Occurs: Sized {
+    type Item;
+    fn collect(items: impl Iterator<Item = Option<Validated<Self::Item, BcfError>>>, refuse: impl Fn(Option<&str>) -> BcfError) -> Validated<Self, BcfError>;
+    fn items(&self) -> impl Iterator<Item = &Self::Item>;
+}
+
+pub(crate) trait Simple: Sized {
+    fn decode(text: &str) -> Result<Self, BcfError>;
+    fn encode(&self) -> Cow<'_, str>;
+}
+
+// --- [SCALARS]
 
 #[nutype::nutype(
     sanitize(trim),
@@ -49,9 +80,16 @@ impl Simple for Text {
     fn encode(&self) -> Cow<'_, str> { Cow::Borrowed(self.as_str()) }
 }
 
-pub(crate) trait Simple: Sized {
-    fn decode(text: &str) -> Result<Self, BcfError>;
-    fn encode(&self) -> Cow<'_, str>;
+impl Simple for bool {
+    fn decode(text: &str) -> Result<Self, BcfError> {
+        match text {
+            "true" | "1" => Ok(true),
+            "false" | "0" => Ok(false),
+            _ => Err(BcfError::Constrained(Constraint::Boolean(text.into()))),
+        }
+    }
+
+    fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.to_string()) }
 }
 
 impl Simple for f64 {
@@ -66,18 +104,6 @@ impl Simple for f64 {
 
 impl Simple for i32 {
     fn decode(text: &str) -> Result<Self, BcfError> { text.parse().map_err(|source| BcfError::Integer { text: text.into(), source }) }
-
-    fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.to_string()) }
-}
-
-impl Simple for bool {
-    fn decode(text: &str) -> Result<Self, BcfError> {
-        match text {
-            "true" | "1" => Ok(true),
-            "false" | "0" => Ok(false),
-            _ => Err(BcfError::Constrained(Constraint::Boolean(text.into()))),
-        }
-    }
 
     fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.to_string()) }
 }
@@ -103,14 +129,6 @@ where K: TypedUuidKind
     fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.to_string()) }
 }
 
-// --- [OCCURRENCE]
-
-pub(crate) trait Codec: Sized {
-    fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError>;
-    fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError>;
-    fn occurrence(reader: &Reader<'_>, node: Node) -> Option<Validated<Self, BcfError>> { Some(Self::read(reader, node)) }
-}
-
 impl<T> Codec for T
 where T: Simple
 {
@@ -125,19 +143,7 @@ where T: Simple
     }
 }
 
-pub(crate) trait Occurs: Sized {
-    type Item;
-    fn collect(items: impl Iterator<Item = Option<Validated<Self::Item, BcfError>>>, refuse: impl Fn(Option<&str>) -> BcfError) -> Validated<Self, BcfError>;
-    fn items(&self) -> impl Iterator<Item = &Self::Item>;
-}
-
-pub(crate) trait AndThen<T, E> {
-    fn and_then<U>(self, next: impl FnOnce(T) -> Validated<U, E>) -> Validated<U, E>;
-}
-
-impl<T, E> AndThen<T, E> for Validated<T, E> {
-    fn and_then<U>(self, next: impl FnOnce(T) -> Validated<U, E>) -> Validated<U, E> { self.ok().map_or_else(Validated::Fail, next) }
-}
+// --- [OCCURRENCES]
 
 impl<T> Occurs for T
 where T: Codec
@@ -200,22 +206,17 @@ where T: Codec + Hash + Eq
 
 // --- [RECORDS]
 
-pub(crate) trait Keyed: Sized + TypedUuidKind {
-    fn read_keyed(reader: &Reader<'_>, node: Node, key: TypedUuid<Self>) -> Validated<Self, BcfError>;
-    fn write_keyed(&self, key: TypedUuid<Self>, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError>;
+#[derive(Clone, Copy)]
+pub(crate) enum Keys {
+    Guid,
+    LegacyGuid,
+    Indexed(&'static str),
 }
 
 impl<T: Codec + TypedUuidKind> Keyed for T {
     fn read_keyed(reader: &Reader<'_>, node: Node, _: TypedUuid<Self>) -> Validated<Self, BcfError> { Self::read(reader, node) }
 
     fn write_keyed(&self, _: TypedUuid<Self>, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> { self.write(writer, node) }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum Keys {
-    Guid,
-    LegacyGuid,
-    Indexed(&'static str),
 }
 
 macro_rules! codec {
@@ -249,218 +250,7 @@ macro_rules! codec {
     )+};
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-pub(crate) struct Reader<'xml> {
-    pub(crate) xot: &'xml Xot,
-    entry: &'xml Utf8UnixPath,
-    archive: &'xml dyn ReadEntry,
-    pub(crate) upgrade: Option<&'xml Upgrade>,
-}
-
-impl Reader<'_> {
-    pub(crate) fn text(&self, node: Node) -> Cow<'_, str> { self.xot.text_content_str(node).map_or_else(|| Cow::Owned(self.xot.string_value(node)), Cow::Borrowed) }
-
-    pub(crate) fn local_name(&self, node: Node) -> Result<&str, BcfError> {
-        self.xot.node_name(node).map(|name| self.xot.local_name_str(name)).ok_or_else(|| BcfError::Xml { entry: self.entry.as_str().into(), source: xot::Error::NotElement(node) })
-    }
-
-    pub(crate) fn refused(&self, element: &str, text: Option<&str>) -> BcfError { BcfError::Element { entry: self.entry.as_str().into(), element: element.into(), text: text.map(Into::into) } }
-
-    fn malformed(&self, element: &str) -> impl FnOnce(BcfError) -> BcfError { move |source| BcfError::Content { entry: self.entry.as_str().into(), element: element.into(), source: Box::new(source) } }
-
-    fn scalar<T>(&self, node: Node, text: &str) -> Validated<T, BcfError>
-    where T: Simple {
-        Validated::from(T::decode(text).map_err(|source| self.local_name(node).map_or_else(|invalid| invalid, |element| self.malformed(element)(source))))
-    }
-
-    pub(crate) fn element<T>(&self, node: Node, ancestors: &[&'static str], element: &'static str) -> Validated<T, BcfError>
-    where T: Occurs<Item: Codec> {
-        T::collect(self.children(node, ancestors, element).map(|child| T::Item::occurrence(self, child)), |text| self.refused(element, text))
-    }
-
-    fn children(&self, node: Node, ancestors: &[&str], name: &str) -> impl Iterator<Item = Node> { elements(self.xot, node, ancestors).flat_map(move |parent| named(self.xot, parent, name)) }
-
-    pub(crate) fn attribute<T>(&self, node: Node, ancestors: &[&'static str], attribute: &'static str) -> Validated<T, BcfError>
-    where T: Occurs<Item: Simple> {
-        let xot = self.xot;
-        T::collect(
-            xot.name(attribute)
-                .into_iter()
-                .flat_map(|name| elements(xot, node, ancestors).filter_map(move |ancestor| xot.get_attribute(ancestor, name)))
-                .map(str::trim)
-                .map(|text| (!text.is_empty()).then(|| Validated::from(T::Item::decode(text).map_err(self.malformed(attribute))))),
-            |text| self.refused(attribute, text),
-        )
-    }
-
-    pub(crate) fn keyed<T>(&self, node: Node, ancestors: &[&'static str], element: &'static str, keys: Keys) -> Validated<IndexMap<TypedUuid<T>, T>, BcfError>
-    where
-        T: Keyed,
-        TypedUuid<T>: Into<Guid>,
-    {
-        let entries = self.children(node, ancestors, element).enumerate().map(|(position, child)| {
-            match keys {
-                Keys::LegacyGuid => self.legacy_key(child, position),
-                Keys::Guid | Keys::Indexed(_) => self.attribute(child, &[], GUID),
-            }
-            .map(|key| (child, key))
-        });
-        let entry = self.entry.as_str();
-        let read = |(child, key)| T::read_keyed(self, child, key).map(|value| (key, value));
-        let ranked = |index, (child, key)| self.element::<Option<i32>>(child, &[], index).map2(T::read_keyed(self, child, key), |rank, value| (key, (rank, value)));
-        match keys {
-            Keys::Guid | Keys::LegacyGuid => unique(entry, entries.map(|record| record.and_then(read))),
-            Keys::Indexed(index) => unique(entry, entries.map(|record| record.and_then(|fields| ranked(index, fields))))
-                .map(|values| values.sorted_by(|_, (left, _), _, (right, _)| left.cmp(right)).map(|(key, (_, value))| (key, value)).collect()),
-        }
-    }
-
-    pub(crate) fn set<K>(&self, node: Node, ancestors: &[&'static str], element: &'static str) -> Validated<IndexSet<TypedUuid<K>>, BcfError>
-    where
-        K: TypedUuidKind,
-        TypedUuid<K>: Into<Guid>,
-    {
-        distinct(self.entry.as_str(), self.children(node, ancestors, element).map(|child| self.attribute(child, &[], GUID).map(|key| (key, ()))), IndexSet::new(), |set, key, ()| set.insert(key))
-    }
-
-    pub(crate) fn identifies<K>(&self, found: TypedUuid<K>, expected: Option<TypedUuid<K>>) -> Validated<TypedUuid<K>, BcfError>
-    where
-        K: TypedUuidKind,
-        TypedUuid<K>: Into<Guid>,
-    {
-        match expected {
-            Some(expected) if found != expected => Validated::fail(BcfError::MismatchedGuid { entry: self.entry.as_str().into(), expected: expected.into(), found: found.into() }),
-            _ => Validated::Good(found),
-        }
-    }
-
-    fn legacy_key<K>(&self, node: Node, position: usize) -> Validated<TypedUuid<K>, BcfError>
-    where K: TypedUuidKind {
-        let declared = self.xot.name(GUID).and_then(|name| self.xot.get_attribute(node, name));
-        match (self.upgrade, declared) {
-            (Some(_), None) => Validated::Good(TypedUuid::from_untyped_uuid(legacy::derive_guid(&[self.entry.as_str().as_bytes(), &(position as u64).to_le_bytes()]))),
-            _ => self.attribute(node, &[], GUID),
-        }
-    }
-
-    pub(crate) fn file(&self, name: &str) -> Result<Box<[u8]>, BcfError> {
-        let entry = resolve(self.entry, name)?;
-        self.archive.read(&entry).map_err(archive_error(entry.as_str()))
-    }
-
-    pub(crate) fn external(&self, node: Node) -> Validated<Option<bool>, BcfError> {
-        let stated = self.attribute(node, &[], IS_EXTERNAL);
-        self.upgrade.map_or(Validated::Good(None), |_| self.attribute(node, &[], "isExternal")).map2(stated, Option::or)
-    }
-
-    pub(crate) fn document<T>(&self, name: &str, root: &'static str, read: impl FnOnce(&Reader<'_>, Node) -> Validated<T, BcfError>) -> Validated<T, BcfError> {
-        resolve(self.entry, name).map_or_else(Validated::fail, |entry| XmlFile::new(entry.as_str(), root).required(self.archive, self.upgrade, read))
-    }
-}
-
-pub(crate) struct Writer<'xml> {
-    pub(crate) xot: &'xml mut Xot,
-    entry: &'xml Utf8UnixPath,
-    archive: &'xml mut dyn WriteEntry,
-}
-
-impl<'xml> Writer<'xml> {
-    pub(crate) fn xml(&self) -> impl Fn(xot::Error) -> BcfError + use<'xml> {
-        let entry = self.entry.as_str();
-        move |source| BcfError::Xml { entry: entry.into(), source }
-    }
-
-    pub(crate) fn append(&mut self, parent: Node, name: &str) -> Result<Node, BcfError> { appended(self.xot, parent, name).map_err(self.xml()) }
-
-    pub(crate) fn text(&mut self, node: Node, element: &'static str, text: &str) -> Result<(), BcfError> {
-        let child = self.append(node, element)?;
-        self.xot.append_text(child, text).map_err(self.xml())
-    }
-
-    fn children<T>(
-        &mut self,
-        node: Node,
-        ancestors: &[&str],
-        element: &str,
-        mut items: impl Iterator<Item = T>,
-        mut write: impl FnMut(&mut Self, Node, T) -> Result<(), BcfError>,
-    ) -> Result<(), BcfError> {
-        items.next().map_or(Ok(()), |first| {
-            let parent = ancestor(self.xot, node, ancestors).map_err(self.xml())?;
-            let name = self.xot.add_name(element);
-            iter::chain([first], items).try_for_each(|item| {
-                let child = self.xot.new_element(name);
-                self.xot.append(parent, child).map_err(self.xml())?;
-                write(self, child, item)
-            })
-        })
-    }
-
-    pub(crate) fn element<T>(&mut self, node: Node, ancestors: &[&'static str], element: &'static str, value: &T) -> Result<(), BcfError>
-    where T: Occurs<Item: Codec> {
-        self.children(node, ancestors, element, value.items(), |writer, child, item| item.write(writer, child))
-    }
-
-    pub(crate) fn attribute<T>(&mut self, node: Node, ancestors: &[&'static str], attribute: &'static str, value: &T) -> Result<(), BcfError>
-    where T: Occurs<Item: Simple> {
-        value.items().last().map_or(Ok(()), |item| {
-            let target = ancestor(self.xot, node, ancestors).map_err(self.xml())?;
-            let name = self.xot.add_name(attribute);
-            self.xot.set_attribute(target, name, item.encode());
-            Ok(())
-        })
-    }
-
-    pub(crate) fn keyed<'entries, T>(
-        &mut self,
-        node: Node,
-        ancestors: &[&'static str],
-        element: &'static str,
-        keys: Keys,
-        entries: impl IntoIterator<Item = (&'entries TypedUuid<T>, &'entries T)>,
-    ) -> Result<(), BcfError>
-    where
-        T: Keyed + 'entries,
-    {
-        self.children(node, ancestors, element, iter::zip(0_i32.., entries), |writer, child, (position, (&key, value))| {
-            writer.attribute(child, &[], GUID, &key)?;
-            value.write_keyed(key, writer, child)?;
-            match keys {
-                Keys::Indexed(rank) => writer.element(child, &[], rank, &position),
-                Keys::Guid | Keys::LegacyGuid => Ok(()),
-            }
-        })
-    }
-
-    pub(crate) fn set<K>(&mut self, node: Node, ancestors: &[&'static str], element: &'static str, keys: &IndexSet<TypedUuid<K>>) -> Result<(), BcfError>
-    where K: TypedUuidKind {
-        self.children(node, ancestors, element, keys.iter(), |writer, child, key| writer.attribute(child, &[], GUID, key))
-    }
-
-    pub(crate) fn file(&mut self, name: &str, bytes: &[u8], digest: Option<Output<Sha256>>, method: CompressionMethod) -> Result<(), BcfError> {
-        self.archive.store(&resolve(self.entry, name)?, EntryContents::Bytes { bytes, digest, method })
-    }
-
-    pub(crate) fn document(&mut self, name: &str, root: &'static str, write: impl FnOnce(&mut Writer<'_>, Node) -> Result<(), BcfError>) -> Result<(), BcfError> {
-        let entry = resolve(self.entry, name)?;
-        XmlFile::new(entry.as_str(), root).write(self.archive, write)
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [ENTRIES]
-
-pub(crate) fn sides<L, R>(reader: &Reader<'_>, left_found: Validated<Option<L>, BcfError>, right_found: Validated<Option<R>, BcfError>, element: &str) -> Validated<EitherOrBoth<L, R>, BcfError> {
-    match left_found.map2(right_found, |left, right| (left, right)) {
-        Validated::Good((Some(left), Some(right))) => Validated::Good(EitherOrBoth::Both(left, right)),
-        Validated::Good((Some(left), None)) => Validated::Good(EitherOrBoth::Left(left)),
-        Validated::Good((None, Some(right))) => Validated::Good(EitherOrBoth::Right(right)),
-        Validated::Good((None, None)) => Validated::fail(reader.refused(element, None)),
-        Validated::Fail(failures) => Validated::Fail(failures),
-    }
-}
+// --- [DOCUMENTS]
 
 #[derive(Clone, Copy)]
 pub(crate) struct XmlFile<'path> {
@@ -521,6 +311,217 @@ impl<'path> XmlFile<'path> {
                 writer.xot.serialize_xml_write(parameters, document, bytes).map_err(&xml)
             }),
         )
+    }
+}
+
+pub(crate) struct Reader<'xml> {
+    pub(crate) xot: &'xml Xot,
+    entry: &'xml Utf8UnixPath,
+    archive: &'xml dyn ReadEntry,
+    pub(crate) upgrade: Option<&'xml Upgrade>,
+}
+
+impl Reader<'_> {
+    pub(crate) fn local_name(&self, node: Node) -> Result<&str, BcfError> {
+        self.xot.node_name(node).map(|name| self.xot.local_name_str(name)).ok_or_else(|| BcfError::Xml { entry: self.entry.as_str().into(), source: xot::Error::NotElement(node) })
+    }
+
+    pub(crate) fn text(&self, node: Node) -> Cow<'_, str> { self.xot.text_content_str(node).map_or_else(|| Cow::Owned(self.xot.string_value(node)), Cow::Borrowed) }
+
+    pub(crate) fn refused(&self, element: &str, text: Option<&str>) -> BcfError { BcfError::Element { entry: self.entry.as_str().into(), element: element.into(), text: text.map(Into::into) } }
+
+    fn malformed(&self, element: &str) -> impl FnOnce(BcfError) -> BcfError { move |source| BcfError::Content { entry: self.entry.as_str().into(), element: element.into(), source: Box::new(source) } }
+
+    pub(crate) fn attribute<T>(&self, node: Node, ancestors: &[&'static str], attribute: &'static str) -> Validated<T, BcfError>
+    where T: Occurs<Item: Simple> {
+        let xot = self.xot;
+        T::collect(
+            xot.name(attribute)
+                .into_iter()
+                .flat_map(|name| elements(xot, node, ancestors).filter_map(move |ancestor| xot.get_attribute(ancestor, name)))
+                .map(str::trim)
+                .map(|text| (!text.is_empty()).then(|| Validated::from(T::Item::decode(text).map_err(self.malformed(attribute))))),
+            |text| self.refused(attribute, text),
+        )
+    }
+
+    pub(crate) fn element<T>(&self, node: Node, ancestors: &[&'static str], element: &'static str) -> Validated<T, BcfError>
+    where T: Occurs<Item: Codec> {
+        T::collect(self.children(node, ancestors, element).map(|child| T::Item::occurrence(self, child)), |text| self.refused(element, text))
+    }
+
+    pub(crate) fn external(&self, node: Node) -> Validated<Option<bool>, BcfError> {
+        let stated = self.attribute(node, &[], IS_EXTERNAL);
+        self.upgrade.map_or(Validated::Good(None), |_| self.attribute(node, &[], "isExternal")).map2(stated, Option::or)
+    }
+
+    fn scalar<T>(&self, node: Node, text: &str) -> Validated<T, BcfError>
+    where T: Simple {
+        Validated::from(T::decode(text).map_err(|source| self.local_name(node).map_or_else(|invalid| invalid, |element| self.malformed(element)(source))))
+    }
+
+    fn children(&self, node: Node, ancestors: &[&str], name: &str) -> impl Iterator<Item = Node> { elements(self.xot, node, ancestors).flat_map(move |parent| named(self.xot, parent, name)) }
+
+    pub(crate) fn keyed<T>(&self, node: Node, ancestors: &[&'static str], element: &'static str, keys: Keys) -> Validated<IndexMap<TypedUuid<T>, T>, BcfError>
+    where
+        T: Keyed,
+        TypedUuid<T>: Into<Guid>,
+    {
+        let entries = self.children(node, ancestors, element).enumerate().map(|(position, child)| {
+            match keys {
+                Keys::LegacyGuid => self.legacy_key(child, position),
+                Keys::Guid | Keys::Indexed(_) => self.attribute(child, &[], GUID),
+            }
+            .map(|key| (child, key))
+        });
+        let entry = self.entry.as_str();
+        let read = |(child, key)| T::read_keyed(self, child, key).map(|value| (key, value));
+        let ranked = |index, (child, key)| self.element::<Option<i32>>(child, &[], index).map2(T::read_keyed(self, child, key), |rank, value| (key, (rank, value)));
+        match keys {
+            Keys::Guid | Keys::LegacyGuid => unique(entry, entries.map(|record| record.and_then(read))),
+            Keys::Indexed(index) => unique(entry, entries.map(|record| record.and_then(|fields| ranked(index, fields))))
+                .map(|values| values.sorted_by(|_, (left, _), _, (right, _)| left.cmp(right)).map(|(key, (_, value))| (key, value)).collect()),
+        }
+    }
+
+    pub(crate) fn set<K>(&self, node: Node, ancestors: &[&'static str], element: &'static str) -> Validated<IndexSet<TypedUuid<K>>, BcfError>
+    where
+        K: TypedUuidKind,
+        TypedUuid<K>: Into<Guid>,
+    {
+        distinct(self.entry.as_str(), self.children(node, ancestors, element).map(|child| self.attribute(child, &[], GUID).map(|key| (key, ()))), IndexSet::new(), |set, key, ()| set.insert(key))
+    }
+
+    pub(crate) fn identifies<K>(&self, found: TypedUuid<K>, expected: Option<TypedUuid<K>>) -> Validated<TypedUuid<K>, BcfError>
+    where
+        K: TypedUuidKind,
+        TypedUuid<K>: Into<Guid>,
+    {
+        match expected {
+            Some(expected) if found != expected => Validated::fail(BcfError::MismatchedGuid { entry: self.entry.as_str().into(), expected: expected.into(), found: found.into() }),
+            _ => Validated::Good(found),
+        }
+    }
+
+    fn legacy_key<K>(&self, node: Node, position: usize) -> Validated<TypedUuid<K>, BcfError>
+    where K: TypedUuidKind {
+        let declared = self.xot.name(GUID).and_then(|name| self.xot.get_attribute(node, name));
+        match (self.upgrade, declared) {
+            (Some(_), None) => Validated::Good(TypedUuid::from_untyped_uuid(legacy::derive_guid(&[self.entry.as_str().as_bytes(), &(position as u64).to_le_bytes()]))),
+            _ => self.attribute(node, &[], GUID),
+        }
+    }
+
+    pub(crate) fn document<T>(&self, name: &str, root: &'static str, read: impl FnOnce(&Reader<'_>, Node) -> Validated<T, BcfError>) -> Validated<T, BcfError> {
+        resolve(self.entry, name).map_or_else(Validated::fail, |entry| XmlFile::new(entry.as_str(), root).required(self.archive, self.upgrade, read))
+    }
+
+    pub(crate) fn file(&self, name: &str) -> Result<Box<[u8]>, BcfError> {
+        let entry = resolve(self.entry, name)?;
+        self.archive.read(&entry).map_err(archive_error(entry.as_str()))
+    }
+}
+
+pub(crate) struct Writer<'xml> {
+    pub(crate) xot: &'xml mut Xot,
+    entry: &'xml Utf8UnixPath,
+    archive: &'xml mut dyn WriteEntry,
+}
+
+impl<'xml> Writer<'xml> {
+    pub(crate) fn append(&mut self, parent: Node, name: &str) -> Result<Node, BcfError> { appended(self.xot, parent, name).map_err(self.xml()) }
+
+    pub(crate) fn xml(&self) -> impl Fn(xot::Error) -> BcfError + use<'xml> {
+        let entry = self.entry.as_str();
+        move |source| BcfError::Xml { entry: entry.into(), source }
+    }
+
+    pub(crate) fn attribute<T>(&mut self, node: Node, ancestors: &[&'static str], attribute: &'static str, value: &T) -> Result<(), BcfError>
+    where T: Occurs<Item: Simple> {
+        value.items().last().map_or(Ok(()), |item| {
+            let target = ancestor(self.xot, node, ancestors).map_err(self.xml())?;
+            let name = self.xot.add_name(attribute);
+            self.xot.set_attribute(target, name, item.encode());
+            Ok(())
+        })
+    }
+
+    pub(crate) fn element<T>(&mut self, node: Node, ancestors: &[&'static str], element: &'static str, value: &T) -> Result<(), BcfError>
+    where T: Occurs<Item: Codec> {
+        self.children(node, ancestors, element, value.items(), |writer, child, item| item.write(writer, child))
+    }
+
+    pub(crate) fn text(&mut self, node: Node, element: &'static str, text: &str) -> Result<(), BcfError> {
+        let child = self.append(node, element)?;
+        self.xot.append_text(child, text).map_err(self.xml())
+    }
+
+    pub(crate) fn keyed<'entries, T>(
+        &mut self,
+        node: Node,
+        ancestors: &[&'static str],
+        element: &'static str,
+        keys: Keys,
+        entries: impl IntoIterator<Item = (&'entries TypedUuid<T>, &'entries T)>,
+    ) -> Result<(), BcfError>
+    where
+        T: Keyed + 'entries,
+    {
+        self.children(node, ancestors, element, iter::zip(0_i32.., entries), |writer, child, (position, (&key, value))| {
+            writer.attribute(child, &[], GUID, &key)?;
+            value.write_keyed(key, writer, child)?;
+            match keys {
+                Keys::Indexed(rank) => writer.element(child, &[], rank, &position),
+                Keys::Guid | Keys::LegacyGuid => Ok(()),
+            }
+        })
+    }
+
+    pub(crate) fn set<K>(&mut self, node: Node, ancestors: &[&'static str], element: &'static str, keys: &IndexSet<TypedUuid<K>>) -> Result<(), BcfError>
+    where K: TypedUuidKind {
+        self.children(node, ancestors, element, keys.iter(), |writer, child, key| writer.attribute(child, &[], GUID, key))
+    }
+
+    fn children<T>(
+        &mut self,
+        node: Node,
+        ancestors: &[&str],
+        element: &str,
+        mut items: impl Iterator<Item = T>,
+        mut write: impl FnMut(&mut Self, Node, T) -> Result<(), BcfError>,
+    ) -> Result<(), BcfError> {
+        items.next().map_or(Ok(()), |first| {
+            let parent = ancestor(self.xot, node, ancestors).map_err(self.xml())?;
+            let name = self.xot.add_name(element);
+            iter::chain([first], items).try_for_each(|item| {
+                let child = self.xot.new_element(name);
+                self.xot.append(parent, child).map_err(self.xml())?;
+                write(self, child, item)
+            })
+        })
+    }
+
+    pub(crate) fn document(&mut self, name: &str, root: &'static str, write: impl FnOnce(&mut Writer<'_>, Node) -> Result<(), BcfError>) -> Result<(), BcfError> {
+        let entry = resolve(self.entry, name)?;
+        XmlFile::new(entry.as_str(), root).write(self.archive, write)
+    }
+
+    pub(crate) fn file(&mut self, name: &str, bytes: &[u8], digest: Option<Output<Sha256>>, method: CompressionMethod) -> Result<(), BcfError> {
+        self.archive.store(&resolve(self.entry, name)?, EntryContents::Bytes { bytes, digest, method })
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [RECORDS]
+
+pub(crate) fn sides<L, R>(reader: &Reader<'_>, left_found: Validated<Option<L>, BcfError>, right_found: Validated<Option<R>, BcfError>, element: &str) -> Validated<EitherOrBoth<L, R>, BcfError> {
+    match left_found.map2(right_found, |left, right| (left, right)) {
+        Validated::Good((Some(left), Some(right))) => Validated::Good(EitherOrBoth::Both(left, right)),
+        Validated::Good((Some(left), None)) => Validated::Good(EitherOrBoth::Left(left)),
+        Validated::Good((None, Some(right))) => Validated::Good(EitherOrBoth::Right(right)),
+        Validated::Good((None, None)) => Validated::fail(reader.refused(element, None)),
+        Validated::Fail(failures) => Validated::Fail(failures),
     }
 }
 
@@ -586,6 +587,13 @@ fn next_element(xot: &Xot, root: Node, ancestors: &[&str], previous: Option<Node
     }
 }
 
+fn ancestor(xot: &mut Xot, node: Node, names: &[&str]) -> Result<Node, xot::Error> {
+    names.iter().try_fold(node, |parent, &name| {
+        let found = named(xot, parent, name).next();
+        found.map_or_else(|| appended(xot, parent, name), Ok)
+    })
+}
+
 fn appended(xot: &mut Xot, parent: Node, name: &str) -> Result<Node, xot::Error> {
     let id = xot.add_name_ns(name, namespace(xot, parent));
     let child = xot.new_element(id);
@@ -594,13 +602,7 @@ fn appended(xot: &mut Xot, parent: Node, name: &str) -> Result<Node, xot::Error>
 
 fn namespace(xot: &Xot, node: Node) -> xot::NamespaceId { xot.node_name(node).map_or_else(|| xot.no_namespace(), |name| xot.namespace_for_name(name)) }
 
-fn ancestor(xot: &mut Xot, node: Node, names: &[&str]) -> Result<Node, xot::Error> {
-    names.iter().try_fold(node, |parent, &name| {
-        let found = named(xot, parent, name).next();
-        found.map_or_else(|| appended(xot, parent, name), Ok)
-    })
-}
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
 pub(crate) use codec;
+pub(crate) use legacy::Upgrade;

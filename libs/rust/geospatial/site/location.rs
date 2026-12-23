@@ -8,12 +8,19 @@ use uom::si::f64::{Angle, Length};
 use crate::SiteError;
 use crate::errors::GeometryDefect;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "Degrees", into = "Degrees")]
 pub struct Position(pub(super) Point<f64>);
 
 impl Position {
     pub fn try_new(latitude: Angle, longitude: Angle) -> Result<Self, SiteError> { Self::try_from(Point::new(longitude.get::<degree>(), latitude.get::<degree>())) }
+
+    pub(super) fn from_point(point: Point<f64>) -> Option<Self> {
+        let half = half_turn();
+        (point.x().abs() <= half && point.y().abs() <= half * 0.5).then_some(Self(point))
+    }
 
     #[must_use]
     pub fn latitude(&self) -> Angle { Angle::new::<degree>(self.0.y()) }
@@ -28,11 +35,6 @@ impl Position {
             "" => Err(SiteError::Uncovered { position: self }),
             _ => tz::db().get(name).map_err(|source| SiteError::Zone { name: name.to_owned(), source }),
         }
-    }
-
-    pub(super) fn from_point(point: Point<f64>) -> Option<Self> {
-        let half = half_turn();
-        (point.x().abs() <= half && point.y().abs() <= half * 0.5).then_some(Self(point))
     }
 }
 
@@ -76,5 +78,7 @@ pub struct Place {
 impl AsRef<Self> for Place {
     fn as_ref(&self) -> &Self { self }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) fn half_turn() -> f64 { Angle::HALF_TURN.get::<degree>() }

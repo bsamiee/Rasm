@@ -1,8 +1,20 @@
 # --- [MUTANTS] --------------------------------------------------------------------------
 
+# --- [SOURCES]
+
+exclude_globs = ["tests/**"] # Suites, benchmarks, harnesses, and fixture bins take no mutants
+gitignore     = true         # Each copy leaves out `.artifacts`, `.cache`, `node_modules`, and other ignored trees
+
+# --- [BUILDS]
+
+additional_cargo_args = ["--config", "build.warnings='allow'", "--config", "profile.test.debug='none'"] # `warn` findings pass in mutant builds, and rustc still rejects `deny` defaults, runaway const evaluation among them
+
+# --- [TESTS]
+
 test_tool                  = "nextest"
-output                     = ".artifacts/cargo-mutants"                                                      # Nx runs append `/<project>`
-exclude_globs              = ["tests/**"]                                                                    # Suites, benchmarks, harnesses, and fixture bins take no mutants
-cap_lints                  = true
-additional_cargo_args      = ["--config", "build.warnings='allow'", "--config", "profile.test.debug='none'"] # Mutant builds pass the workspace lint policy and drop debuginfo
 additional_cargo_test_args = ["--profile", "mutants", "--no-tests=warn"]
+minimum_test_timeout       = 300                                         # Baselines time the mutated package alone (cargo-mutants#662), so a suite in its own package would get the 20 s floor
+
+# --- [OUTPUTS]
+
+output = ".artifacts/cargo-mutants" # Nx runs append `/<project>`

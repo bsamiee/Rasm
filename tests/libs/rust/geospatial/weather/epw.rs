@@ -29,34 +29,19 @@ use uom::si::thermodynamic_temperature::degree_celsius;
 use uom::si::time::{day, hour};
 use uom::si::velocity::meter_per_second;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn encoded(epw: &Epw) -> Result<Vec<u8>, WeatherError> {
+    let mut bytes = Vec::new();
+    epw::write(epw, &mut bytes)?;
+    Ok(bytes)
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [DOCUMENTS]
 
 const PRESENT: &str = "2019,1,1,1,60,A7,24.5,13.2,51,84900,101,902,311,482,610,127,32000,41000,23000,4567,270,3.7,8,5,12.5,1450,0,012345678,21,0.125,7,3,0.23,4.5,2";
-const CHICAGO_ASHRAE_2009: &str = concat!(
-    "1,Climate Design Data 2009 ASHRAE Handbook,,Heating,1,-20,-16.6,-25.7,0.4,-19.2,-22.1,0.5,-15.7,12.4,-3.5,11.4,-3.2,4.9,270,",
-    "Cooling,7,10.5,33.3,23.7,31.6,23,30.1,22.1,25.5,31.2,24.5,29.6,23.5,28.1,5.2,230,23.8,19.2,28.9,22.9,18,27.7,21.9,17,26.5,79.2,31.4,75.1,29.6,70.9,28.2,617,",
-    "Extremes,11.1,9.4,8.6,28.5,-23.7,35.9,4.5,1.9,-27,37.3,-29.6,38.4,-32.2,39.5,-35.5,40.9",
-);
-const MANNHEIM_ASHRAE_2017: &str = concat!(
-    "1,2017 ASHRAE Handbook -- Fundamentals - Chapter 14 Climatic Design Information,,Heating,1,-8.8,-6.5,-13,1.2,-6.1,-10.5,1.6,-4.6,12.8,10.3,11.4,9.1,2.3,40,",
-    "Cooling,7,10.5,31.4,19.1,29.3,18.7,27.6,18.1,20.8,27.8,20,26.3,19.2,25.2,3.6,210,18.9,13.9,22.3,17.9,13,22,17,12.3,21.3,60.5,27.8,57.7,26.2,54.8,25.1,23.5,",
-    "Extremes,10.1,8.8,7.6,-12,34.3,3,1.8,-14.2,35.6,-15.9,36.7,-17.6,37.7,-19.8,39.1,-12.4",
-);
-const LONG_BEACH_ASHRAE_2021: &str = concat!(
-    "1,2021 ASHRAE Handbook -- Fundamentals - Chapter 14 Climatic Design Information,,Heating,12,5.4,6.6,-11.1,1.5,20.7,-7.7,2.0,18.9,9.0,13.8,7.9,15.3,0.8,300,",
-    "0.356,",
-    "Cooling,8,9.4,33.2,18.9,31.2,18.9,29.5,18.6,22.3,28.3,21.5,27.3,20.8,26.3,3.7,290,20.4,15.1,24.4,19.6,14.3,24.0,18.8,13.6,23.5,65.2,28.3,62.5,27.2,60.1,26.5,",
-    "26.4,",
-    "Extremes,7.4,6.1,5.4,2.9,38.1,1.1,2.2,2.1,39.7,1.4,40.9,0.8,42.1,-0.1,43.7",
-);
-const GULKANA_ASHRAE_2025: &str = concat!(
-    "1,2025 ASHRAE Handbook -- Fundamentals - Chapter 14 Climatic Design Information,Heating,1,-38.7,-35.9,-36.7,0.1,-33.4,-35.1,0.1,-31.9,11.5,0.0,10.5,-0.8,0.6,0,",
-    "0.760,",
-    "Cooling,7,11.6,25.6,14.5,23.6,13.8,21.6,12.9,15.7,23.6,14.6,21.8,13.6,20.0,3.0,160,12.4,9.5,17.1,11.4,8.9,16.2,10.5,8.3,15.4,45.3,23.9,42.2,21.8,39.5,20.0,19.5,",
-    "Extremes,10.8,9.3,8.0,-40.2,27.9,2.4,2.1,-42.0,29.4,-43.4,30.6,-44.7,31.8,-46.4,33.3,-36.3,16.8,1.6,1.3,-37.4,17.7,-38.3,18.4,-39.2,19.1,-40.3,20.1",
-);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn document(design: &str, per_hour: u8, rows: &[&str]) -> String {
     format!(
@@ -77,11 +62,38 @@ fn document(design: &str, per_hour: u8, rows: &[&str]) -> String {
     )
 }
 
-fn encoded(epw: &Epw) -> Result<Vec<u8>, WeatherError> {
-    let mut bytes = Vec::new();
-    epw::write(epw, &mut bytes)?;
-    Ok(bytes)
-}
+// --- [DESIGN_HEADERS]
+
+const CHICAGO_ASHRAE_2009: &str = concat!(
+    "1,Climate Design Data 2009 ASHRAE Handbook,,Heating,1,-20,-16.6,-25.7,0.4,-19.2,-22.1,0.5,-15.7,12.4,-3.5,11.4,-3.2,4.9,270,",
+    "Cooling,7,10.5,33.3,23.7,31.6,23,30.1,22.1,25.5,31.2,24.5,29.6,23.5,28.1,5.2,230,23.8,19.2,28.9,22.9,18,27.7,21.9,17,26.5,79.2,31.4,75.1,29.6,70.9,28.2,617,",
+    "Extremes,11.1,9.4,8.6,28.5,-23.7,35.9,4.5,1.9,-27,37.3,-29.6,38.4,-32.2,39.5,-35.5,40.9",
+);
+
+const MANNHEIM_ASHRAE_2017: &str = concat!(
+    "1,2017 ASHRAE Handbook -- Fundamentals - Chapter 14 Climatic Design Information,,Heating,1,-8.8,-6.5,-13,1.2,-6.1,-10.5,1.6,-4.6,12.8,10.3,11.4,9.1,2.3,40,",
+    "Cooling,7,10.5,31.4,19.1,29.3,18.7,27.6,18.1,20.8,27.8,20,26.3,19.2,25.2,3.6,210,18.9,13.9,22.3,17.9,13,22,17,12.3,21.3,60.5,27.8,57.7,26.2,54.8,25.1,23.5,",
+    "Extremes,10.1,8.8,7.6,-12,34.3,3,1.8,-14.2,35.6,-15.9,36.7,-17.6,37.7,-19.8,39.1,-12.4",
+);
+
+const LONG_BEACH_ASHRAE_2021: &str = concat!(
+    "1,2021 ASHRAE Handbook -- Fundamentals - Chapter 14 Climatic Design Information,,Heating,12,5.4,6.6,-11.1,1.5,20.7,-7.7,2.0,18.9,9.0,13.8,7.9,15.3,0.8,300,",
+    "0.356,",
+    "Cooling,8,9.4,33.2,18.9,31.2,18.9,29.5,18.6,22.3,28.3,21.5,27.3,20.8,26.3,3.7,290,20.4,15.1,24.4,19.6,14.3,24.0,18.8,13.6,23.5,65.2,28.3,62.5,27.2,60.1,26.5,",
+    "26.4,",
+    "Extremes,7.4,6.1,5.4,2.9,38.1,1.1,2.2,2.1,39.7,1.4,40.9,0.8,42.1,-0.1,43.7",
+);
+
+const GULKANA_ASHRAE_2025: &str = concat!(
+    "1,2025 ASHRAE Handbook -- Fundamentals - Chapter 14 Climatic Design Information,Heating,1,-38.7,-35.9,-36.7,0.1,-33.4,-35.1,0.1,-31.9,11.5,0.0,10.5,-0.8,0.6,0,",
+    "0.760,",
+    "Cooling,7,11.6,25.6,14.5,23.6,13.8,21.6,12.9,15.7,23.6,14.6,21.8,13.6,20.0,3.0,160,12.4,9.5,17.1,11.4,8.9,16.2,10.5,8.3,15.4,45.3,23.9,42.2,21.8,39.5,20.0,19.5,",
+    "Extremes,10.8,9.3,8.0,-40.2,27.9,2.4,2.1,-42.0,29.4,-43.4,30.6,-44.7,31.8,-46.4,33.3,-36.3,16.8,1.6,1.3,-37.4,17.7,-38.3,18.4,-39.2,19.1,-40.3,20.1",
+);
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [HEADER_DATES]
 
 #[rstest]
 #[case::ordinal("60", Day::Ordinal(60), "2023-03-01")]
@@ -100,14 +112,6 @@ fn energyplus_header_date_grammar(#[case] text: &str, #[case] expected_day: Day,
 }
 
 #[rstest]
-#[case::zero_rank("0 Sunday in March", Term::Rank)]
-#[case::sixth_rank("6 Sunday in March", Term::Rank)]
-#[case::missing_month("Last Sunday in", Term::Day)]
-fn invalid_date_grammar_names_the_refused_term(#[case] text: &str, #[case] term: Term) {
-    assert_matches!(text.parse::<Day>(), Err(Malformed::Day { term: got, .. }) if got == term);
-}
-
-#[rstest]
 #[case::zero_ordinal("0")]
 #[case::out_of_range_ordinal("367")]
 #[case::impossible_month("13/1")]
@@ -117,26 +121,19 @@ fn impossible_calendar_date_is_rejected(#[case] text: &str) {
 }
 
 #[rstest]
-#[case::location("LOCATION", Keyword::Location)]
-#[case::design("DESIGN CONDITIONS", Keyword::DesignConditions)]
-#[case::periods("TYPICAL/EXTREME PERIODS", Keyword::Periods)]
-#[case::ground("GROUND TEMPERATURES", Keyword::GroundTemperatures)]
-#[case::holiday("HOLIDAYS/DAYLIGHT SAVINGS", Keyword::Holidays)]
-#[case::first_comment("COMMENTS 1", Keyword::FirstComment)]
-#[case::second_comment("COMMENTS 2", Keyword::SecondComment)]
-#[case::data_periods("DATA PERIODS", Keyword::DataPeriods)]
-fn every_required_header_reports_its_own_absence(#[case] prefix: &str, #[case] missing: Keyword) {
-    let source = document("0", 1, &[PRESENT]);
-    let without = source.lines().filter(|line| !line.starts_with(prefix)).join("\n");
-    assert_matches!(
-        epw::read(without.as_bytes()),
-        Err(WeatherError::Records { records }) if records.len().get() == 1 && matches!(records.first(), (Record::Header(keyword), Malformed::Absent) if *keyword == missing)
-    );
+#[case::zero_rank("0 Sunday in March", Term::Rank)]
+#[case::sixth_rank("6 Sunday in March", Term::Rank)]
+#[case::missing_month("Last Sunday in", Term::Day)]
+fn invalid_date_grammar_names_the_refused_term(#[case] text: &str, #[case] term: Term) {
+    assert_matches!(text.parse::<Day>(), Err(Malformed::Day { term: got, .. }) if got == term);
 }
+
+// --- [DOCUMENT_DECODING]
 
 #[test]
 fn all_headers_and_populated_columns_follow_epw_data_dictionary() -> Result<(), WeatherError> {
     let parsed = epw::read(document("0", 1, &[PRESENT]).as_bytes())?;
+
     let place: &Place = parsed.hours.as_ref();
     assert_eq!(parsed.station, Station { city: "Test City".into(), region: "Region".into(), country: "USA".into(), source: "Test Station".into(), wmo: "012345".into() });
     approx::assert_abs_diff_eq!(place.position.latitude().get::<degree>(), 40.0, epsilon = 1.0e-12);
@@ -172,6 +169,7 @@ fn all_headers_and_populated_columns_follow_epw_data_dictionary() -> Result<(), 
     assert_eq!(parsed.holidays, [("New Year".into(), Day::Date { month: 1, day: 1 }), ("Thanksgiving".into(), Day::Weekday { nth: 4, weekday: civil::Weekday::Thursday, month: 11 }),]);
     assert_eq!(parsed.comments, ["First, second", "Soil model"]);
     assert_eq!((parsed.weekday, parsed.years), (civil::Weekday::Tuesday, None));
+
     let hours: &[Hour] = parsed.hours.as_ref();
     assert_eq!(hours, [Hour {
         interval: Range { start: "2019-01-01T07:00:00Z".parse()?, end: "2019-01-01T08:00:00Z".parse()? },
@@ -208,15 +206,57 @@ fn all_headers_and_populated_columns_follow_epw_data_dictionary() -> Result<(), 
     Ok(())
 }
 
-#[test]
-fn missing_codes_clear_every_optional_observation() -> Result<(), WeatherError> {
-    const MISSING: &str = "2019,1,1,1,60,,99.9,99.9,999,999999,9999,9999,9999,9999,9999,9999,999900,999900,999900,9999,999,999,99,99,9999,99999,9,999999999,999,0.999,999,99,999,999,99";
-    let parsed = epw::read(document("0", 1, &[MISSING]).as_bytes())?;
-    let hours: &[Hour] = parsed.hours.as_ref();
-    assert_eq!(hours, [Hour { interval: Range { start: "2019-01-01T07:00:00Z".parse()?, end: "2019-01-01T08:00:00Z".parse()? }, .. }]);
+#[rstest]
+#[case::location("LOCATION", Keyword::Location)]
+#[case::design("DESIGN CONDITIONS", Keyword::DesignConditions)]
+#[case::periods("TYPICAL/EXTREME PERIODS", Keyword::Periods)]
+#[case::ground("GROUND TEMPERATURES", Keyword::GroundTemperatures)]
+#[case::holiday("HOLIDAYS/DAYLIGHT SAVINGS", Keyword::Holidays)]
+#[case::first_comment("COMMENTS 1", Keyword::FirstComment)]
+#[case::second_comment("COMMENTS 2", Keyword::SecondComment)]
+#[case::data_periods("DATA PERIODS", Keyword::DataPeriods)]
+fn every_required_header_reports_its_own_absence(#[case] prefix: &str, #[case] missing: Keyword) {
+    let source = document("0", 1, &[PRESENT]);
+    let without = source.lines().filter(|line| !line.starts_with(prefix)).join("\n");
+    assert_matches!(
+        epw::read(without.as_bytes()),
+        Err(WeatherError::Records { records }) if records.len().get() == 1 && matches!(records.first(), (Record::Header(keyword), Malformed::Absent) if *keyword == missing)
+    );
+}
+
+#[rstest]
+#[case::ashrae_2009(CHICAGO_ASHRAE_2009, Edition::Ashrae2009 { hours: Some(Time::new::<hour>(617.0)) }, -20.0, 33.3, 28.5, -35.5)]
+#[case::ashrae_2017(MANNHEIM_ASHRAE_2017, Edition::Ashrae2017 { minimum_wet_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(-12.4)) }, -8.8, 31.4, 23.5, -19.8)]
+#[case::ashrae_2021(LONG_BEACH_ASHRAE_2021, Edition::Ashrae2021 { shielding: Some(Frequency::new::<cycle_per_hour>(0.356)) }, 5.4, 33.2, 26.4, -0.1)]
+#[case::ashrae_2025(GULKANA_ASHRAE_2025, Edition::Ashrae2025 {
+    shielding: Some(Frequency::new::<cycle_per_hour>(0.760)),
+    wet_bulb: Annual {
+        mean: [-36.3, 16.8].map(|value| Some(ThermodynamicTemperature::new::<degree_celsius>(value))),
+        deviation: [1.6, 1.3].map(|value| Some(TemperatureInterval::new::<temperature_interval::degree_celsius>(value))),
+        returns: [[-37.4,17.7],[-38.3,18.4],[-39.2,19.1],[-40.3,20.1]].map(|pair| pair.map(|value| Some(ThermodynamicTemperature::new::<degree_celsius>(value)))),
+    }
+}, -38.7, 25.6, 19.5, -46.4)]
+fn published_ashrae_design_headers_select_edition_and_conditions(
+    #[case] header: &str,
+    #[case] edition: Edition,
+    #[case] heating: f64,
+    #[case] cooling: f64,
+    #[case] wet_bulb: f64,
+    #[case] extreme: f64,
+) -> Result<(), WeatherError> {
+    let parsed = epw::read(document(header, 1, &[PRESENT]).as_bytes())?;
+    assert_matches!(&parsed.design, Some(design)
+        if design.edition == edition
+        && design.heating.dry_bulb[0] == Some(ThermodynamicTemperature::new::<degree_celsius>(heating))
+        && design.cooling.dry_bulb[0].0 == Some(ThermodynamicTemperature::new::<degree_celsius>(cooling))
+        && design.extremes.wet_bulb == Some(ThermodynamicTemperature::new::<degree_celsius>(wet_bulb))
+        && design.extremes.dry_bulb.returns[3][0] == Some(ThermodynamicTemperature::new::<degree_celsius>(extreme))
+    );
     assert_eq!(epw::read(encoded(&parsed)?.as_slice())?, parsed);
     Ok(())
 }
+
+// --- [OBSERVATIONS]
 
 #[rstest]
 #[case::unlimited("77777", Some(Ceiling::Unlimited))]
@@ -226,6 +266,16 @@ fn ceiling_codes_are_distinct(#[case] code: &str, #[case] expected: Option<Ceili
     let parsed = epw::read(document("0", 1, &[&row]).as_bytes())?;
     let hours: &[Hour] = parsed.hours.as_ref();
     assert_eq!(hours.iter().map(|record| record.ceiling).collect::<Vec<_>>(), [expected]);
+    assert_eq!(epw::read(encoded(&parsed)?.as_slice())?, parsed);
+    Ok(())
+}
+
+#[test]
+fn missing_codes_clear_every_optional_observation() -> Result<(), WeatherError> {
+    const MISSING: &str = "2019,1,1,1,60,,99.9,99.9,999,999999,9999,9999,9999,9999,9999,9999,999900,999900,999900,9999,999,999,99,99,9999,99999,9,999999999,999,0.999,999,99,999,999,99";
+    let parsed = epw::read(document("0", 1, &[MISSING]).as_bytes())?;
+    let hours: &[Hour] = parsed.hours.as_ref();
+    assert_eq!(hours, [Hour { interval: Range { start: "2019-01-01T07:00:00Z".parse()?, end: "2019-01-01T08:00:00Z".parse()? }, .. }]);
     assert_eq!(epw::read(encoded(&parsed)?.as_slice())?, parsed);
     Ok(())
 }
@@ -267,6 +317,8 @@ fn mixed_source_years_keep_february_twenty_ninth() -> Result<(), WeatherError> {
     Ok(())
 }
 
+// --- [ROUND_TRIPS]
+
 #[test]
 fn quoted_commas_round_trip_in_station_comments_and_flags() -> Result<(), WeatherError> {
     let parsed = epw::read(document("0", 1, &[PRESENT]).as_bytes())?;
@@ -287,38 +339,6 @@ fn quoted_commas_round_trip_in_station_comments_and_flags() -> Result<(), Weathe
     assert_eq!(wire[6], ["COMMENTS 2", "Soil, rock"][..]);
     assert_eq!((wire[8].len(), wire[8].get(5)), (35, Some("A7,B8")));
     assert_eq!(epw::read(bytes.as_slice())?, expected);
-    Ok(())
-}
-
-#[rstest]
-#[case::ashrae_2009(CHICAGO_ASHRAE_2009, Edition::Ashrae2009 { hours: Some(Time::new::<hour>(617.0)) }, -20.0, 33.3, 28.5, -35.5)]
-#[case::ashrae_2017(MANNHEIM_ASHRAE_2017, Edition::Ashrae2017 { minimum_wet_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(-12.4)) }, -8.8, 31.4, 23.5, -19.8)]
-#[case::ashrae_2021(LONG_BEACH_ASHRAE_2021, Edition::Ashrae2021 { shielding: Some(Frequency::new::<cycle_per_hour>(0.356)) }, 5.4, 33.2, 26.4, -0.1)]
-#[case::ashrae_2025(GULKANA_ASHRAE_2025, Edition::Ashrae2025 {
-    shielding: Some(Frequency::new::<cycle_per_hour>(0.760)),
-    wet_bulb: Annual {
-        mean: [-36.3, 16.8].map(|value| Some(ThermodynamicTemperature::new::<degree_celsius>(value))),
-        deviation: [1.6, 1.3].map(|value| Some(TemperatureInterval::new::<temperature_interval::degree_celsius>(value))),
-        returns: [[-37.4,17.7],[-38.3,18.4],[-39.2,19.1],[-40.3,20.1]].map(|pair| pair.map(|value| Some(ThermodynamicTemperature::new::<degree_celsius>(value)))),
-    }
-}, -38.7, 25.6, 19.5, -46.4)]
-fn published_ashrae_design_headers_select_edition_and_conditions(
-    #[case] header: &str,
-    #[case] edition: Edition,
-    #[case] heating: f64,
-    #[case] cooling: f64,
-    #[case] wet_bulb: f64,
-    #[case] extreme: f64,
-) -> Result<(), WeatherError> {
-    let parsed = epw::read(document(header, 1, &[PRESENT]).as_bytes())?;
-    assert_matches!(&parsed.design, Some(design)
-        if design.edition == edition
-        && design.heating.dry_bulb[0] == Some(ThermodynamicTemperature::new::<degree_celsius>(heating))
-        && design.cooling.dry_bulb[0].0 == Some(ThermodynamicTemperature::new::<degree_celsius>(cooling))
-        && design.extremes.wet_bulb == Some(ThermodynamicTemperature::new::<degree_celsius>(wet_bulb))
-        && design.extremes.dry_bulb.returns[3][0] == Some(ThermodynamicTemperature::new::<degree_celsius>(extreme))
-    );
-    assert_eq!(epw::read(encoded(&parsed)?.as_slice())?, parsed);
     Ok(())
 }
 

@@ -12,6 +12,8 @@ use super::errors::{ProxyError, RouteRefusal};
 use super::generation::Generation;
 use super::relay::Callback;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug)]
 pub(super) struct Upstream {
     pub(super) directory: Arc<Path>,
@@ -21,6 +23,8 @@ pub(super) struct Upstream {
 
 #[expect(deprecated, reason = "rmcp deprecates roots and sampling under SEP-2577, and servers opened with initialize still ask for both")]
 impl Service<RoleClient> for Upstream {
+    fn get_info(&self) -> ClientConfig { ClientConfig::new(ClientCapabilities::builder().enable_roots().enable_sampling().enable_elicitation().build(), rasm_mcp::implementation!()) }
+
     async fn handle_request(&self, request: ServerRequest, context: RequestContext<RoleClient>) -> Result<ClientResult, ErrorData> {
         let generation = self.generation.upgrade().ok_or_else(|| refuse(ServiceError::TransportClosed))?;
         generation.hear();
@@ -71,6 +75,4 @@ impl Service<RoleClient> for Upstream {
         }
         Ok(())
     }
-
-    fn get_info(&self) -> ClientConfig { ClientConfig::new(ClientCapabilities::builder().enable_roots().enable_sampling().enable_elicitation().build(), rasm_mcp::implementation!()) }
 }

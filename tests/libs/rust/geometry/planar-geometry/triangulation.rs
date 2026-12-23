@@ -10,7 +10,7 @@ use typed_floats::as_const;
 
 use crate::fixtures::{EPSILON, circle, island_in_moat, rect};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn triangulation_of_island_in_hole_conserves_area_is_ccw_and_maps_sites() -> Result<(), PlanarError> {

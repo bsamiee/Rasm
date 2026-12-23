@@ -16,7 +16,16 @@ use tracing_subscriber::layer::Identity;
 
 use crate::tools::Derang;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod adapter;
+mod dap;
+mod errors;
+mod session;
+mod tools;
+mod uxp;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Parser)]
 #[command(about)]
@@ -26,7 +35,7 @@ struct Arguments {
     folder: Utf8PathBuf,
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() -> ExitCode {
     rasm_cli::command::run(
@@ -42,10 +51,3 @@ fn main() -> ExitCode {
         },
     )
 }
-
-mod adapter;
-mod dap;
-mod errors;
-mod session;
-mod tools;
-mod uxp;

@@ -10,7 +10,7 @@ use tokio::time::Instant;
 use tokio::{task, time};
 use tokio_util::task::{AbortOnDropHandle, TaskTracker};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
 pub enum Ending {
@@ -20,31 +20,6 @@ pub enum Ending {
     Idle(SignedDuration),
 }
 
-#[derive(Debug)]
-struct Store<K, V> {
-    live: BTreeMap<K, (V, Instant, AbortOnDropHandle<()>)>,
-    ended: VecDeque<(K, Ending, Timestamp)>,
-}
-
-impl<K: Ord, V> Store<K, V> {
-    fn end(&mut self, handle: &K, by: Ending) -> Option<(V, Instant, AbortOnDropHandle<()>)> {
-        const ENDED: usize = 64;
-        let (registered, held) = self.live.remove_entry(handle)?;
-        self.ended.push_front((registered, by, Timestamp::now()));
-        self.ended.truncate(ENDED);
-        Some(held)
-    }
-
-    fn missing(&self, handle: K, started: Timestamp) -> HandleError<K> {
-        match self.ended.iter().find(|(ended, ..)| ended == &handle) {
-            Some((_, by, at)) => HandleError::Ended { handle, by: *by, at: *at },
-            None => HandleError::Unknown { handle, started },
-        }
-    }
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
 #[derive(Debug, thiserror::Error)]
 pub enum HandleError<K> {
     #[error("{handle} ended at {at}, {by}")]
@@ -53,12 +28,11 @@ pub enum HandleError<K> {
     Unknown { handle: K, started: Timestamp },
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 #[derive(Debug)]
 pub struct Handles<K, V> {
     store: Mutex<Store<K, V>>,
     started: Timestamp,
+
     retention: SignedDuration,
     tracker: TaskTracker,
 }
@@ -100,19 +74,42 @@ where
         })
     }
 
-    pub fn take(&self, handle: K) -> Result<V, HandleError<K>> {
-        let taken = self.store.with_mut(|store| store.end(&handle, Ending::Closed).ok_or_else(|| store.missing(handle, self.started)));
-        taken.map(|(value, ..)| value)
-    }
-
     pub fn list(&self) -> Vec<(K, V)>
     where V: Clone {
         self.store.lock().live.iter().map(|(&handle, (value, ..))| (handle, value.clone())).collect()
+    }
+
+    pub fn take(&self, handle: K) -> Result<V, HandleError<K>> {
+        let taken = self.store.with_mut(|store| store.end(&handle, Ending::Closed).ok_or_else(|| store.missing(handle, self.started)));
+        taken.map(|(value, ..)| value)
     }
 
     pub fn drain(&self) -> impl Iterator<Item = (K, V)> + use<K, V> {
         let live = self.store.with_mut(|store| mem::take(&mut store.live));
         live.values().for_each(|(.., expiry)| expiry.abort());
         live.into_iter().map(|(handle, (value, ..))| (handle, value))
+    }
+}
+
+#[derive(Debug)]
+struct Store<K, V> {
+    live: BTreeMap<K, (V, Instant, AbortOnDropHandle<()>)>,
+    ended: VecDeque<(K, Ending, Timestamp)>,
+}
+
+impl<K: Ord, V> Store<K, V> {
+    fn end(&mut self, handle: &K, by: Ending) -> Option<(V, Instant, AbortOnDropHandle<()>)> {
+        const ENDED: usize = 64;
+        let (registered, held) = self.live.remove_entry(handle)?;
+        self.ended.push_front((registered, by, Timestamp::now()));
+        self.ended.truncate(ENDED);
+        Some(held)
+    }
+
+    fn missing(&self, handle: K, started: Timestamp) -> HandleError<K> {
+        match self.ended.iter().find(|(ended, ..)| ended == &handle) {
+            Some((_, by, at)) => HandleError::Ended { handle, by: *by, at: *at },
+            None => HandleError::Unknown { handle, started },
+        }
     }
 }

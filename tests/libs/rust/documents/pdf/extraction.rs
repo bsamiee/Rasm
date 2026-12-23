@@ -12,7 +12,9 @@ use rstest::rstest;
 use crate::errors::Failure;
 use crate::fixtures::{RAW_SIZE, TOLERANCE, optional_content, raw_pages, raw_pdf};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [PAGE_SELECTION]
 
 #[test]
 fn extract_reads_requested_text_in_request_order_with_duplicates() -> Result<(), Failure> {
@@ -40,6 +42,26 @@ fn extract_accumulates_page_refusals_without_calling_reader_on_invalid_indices()
     );
     Ok(())
 }
+
+#[test]
+fn extract_attributes_reader_errors_to_original_page_indices() -> Result<(), Failure> {
+    let doc = raw_pdf([b"", b""])?;
+    let requested = [1, 0, 1];
+    let refused = extract(&doc, requested, |_, index| Err::<(), _>(PdfError::Numbering(index)));
+    assert_matches!(
+        refused,
+        Err(PdfError::Refused(errors)) if matches!(errors.as_ref(), [
+            (Subject::Page(1), PdfError::Numbering(1)),
+            (Subject::Page(0), PdfError::Numbering(0)),
+            (Subject::Page(1), PdfError::Numbering(1))
+        ])
+    );
+    let individual = page_results(&doc, requested, |_, index, _| Err::<(), _>(PdfError::Numbering(index)))?.map(|result| result.map_err(|error| (error.index, error.source))).collect::<Vec<_>>();
+    assert_matches!(individual.as_slice(), [Err((1, PdfError::Numbering(1))), Err((0, PdfError::Numbering(0))), Err((1, PdfError::Numbering(1)))]);
+    Ok(())
+}
+
+// --- [GEOMETRY]
 
 #[test]
 fn paths_decodes_geometry_color_width_cap_and_join_from_pdf_operators() -> Result<(), Failure> {
@@ -117,23 +139,5 @@ fn paths_resolves_layer_names_and_visibility_from_pdf_optional_content() -> Resu
         ("Red Geometry", Visibility::Visible, Visibility::Visible, Rect::new(10.0, 10.0, 40.0, 40.0), [1.0, 0.0, 0.0]),
         ("Blue Geometry", Visibility::Hidden, Visibility::Hidden, Rect::new(120.0, 20.0, 180.0, 80.0), [0.0, 0.0, 1.0]),
     ]);
-    Ok(())
-}
-
-#[test]
-fn extract_attributes_reader_errors_to_original_page_indices() -> Result<(), Failure> {
-    let doc = raw_pdf([b"", b""])?;
-    let requested = [1, 0, 1];
-    let refused = extract(&doc, requested, |_, index| Err::<(), _>(PdfError::Numbering(index)));
-    assert_matches!(
-        refused,
-        Err(PdfError::Refused(errors)) if matches!(errors.as_ref(), [
-            (Subject::Page(1), PdfError::Numbering(1)),
-            (Subject::Page(0), PdfError::Numbering(0)),
-            (Subject::Page(1), PdfError::Numbering(1))
-        ])
-    );
-    let individual = page_results(&doc, requested, |_, index, _| Err::<(), _>(PdfError::Numbering(index)))?.map(|result| result.map_err(|error| (error.index, error.source))).collect::<Vec<_>>();
-    assert_matches!(individual.as_slice(), [Err((1, PdfError::Numbering(1))), Err((0, PdfError::Numbering(0))), Err((1, PdfError::Numbering(1)))]);
     Ok(())
 }

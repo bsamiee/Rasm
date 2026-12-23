@@ -20,7 +20,7 @@ use typed_floats::as_const;
 
 use crate::Failure;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 enum Placement {
@@ -101,6 +101,7 @@ impl StateMachineTest for AssemblyRef {
         .collect();
         let tol = as_const!(PositiveFinite, 0.25);
         let assemblies = [state, &fresh];
+
         let compare_projections = |got: &[Projection], want: &[Projection]| {
             got.iter().zip_eq(want).for_each(|(got, want)| {
                 assert_eq!(got.element, slots[want.element], "projection elements for slots {slots:?}: {got:?} vs {want:?}");
@@ -117,6 +118,7 @@ impl StateMachineTest for AssemblyRef {
         let [live_containment, fresh_containment] = assemblies.map(|assembly| containing(assembly, &probes, tol).expect("containing succeeds"));
         assert_eq!(live_containment.len(), probes.len());
         live_containment.iter().zip_eq(&fresh_containment).for_each(|(got, want)| compare_projections(got, want));
+
         let [live_clashes, fresh_clashes] = assemblies.map(|assembly| clashes(assembly, None, tol, |_, _| true).expect("clashes succeeds"));
         let fresh_clashes = fresh_clashes.into_iter().map(|clash| Clash { left: slots[clash.left], right: slots[clash.right], ..clash });
         let pair = |clash: &Clash| (clash.left, clash.right);
@@ -131,6 +133,7 @@ impl StateMachineTest for AssemblyRef {
             assert_eq!(got.left, slots[want.left]);
             assert_abs_diff_eq!(distance(got), distance(want), epsilon = 1.0e-8);
         });
+
         let ray_inputs = || probes.par_iter().map(|probe| (Point3::new(-10.0, probe.y, probe.z), Vector3::x_axis(), ..));
         let restore = |hit: Hit| Hit { element: slots[hit.element], ..hit };
         let [live_crossings, fresh_crossings] = assemblies.map(|assembly| rays::crossings(assembly, ray_inputs()).expect("crossings succeeds"));
@@ -142,6 +145,7 @@ impl StateMachineTest for AssemblyRef {
         assert!(live_hits.iter().copied().eq(fresh_hits.iter().map(|hit| hit.map(restore))), "hits differ for slots {slots:?}: {live_hits:?} vs {fresh_hits:?}");
         let [live_occlusion, fresh_occlusion] = assemblies.map(|assembly| rays::occluded(assembly, ray_inputs()).expect("occluded succeeds"));
         assert_eq!(live_occlusion, fresh_occlusion);
+
         let body = SharedShape::ball(0.15);
         let [live_sweeps, fresh_sweeps] = assemblies.map(|assembly| {
             rays::sweeps(assembly, tol, ray_inputs().map(|(probe, dir, bound)| (Isometry3::translation(probe.x, probe.y, probe.z), body.clone(), dir, bound))).expect("sweeps succeeds")
@@ -158,7 +162,7 @@ impl StateMachineTest for AssemblyRef {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn assembly_refuses_non_finite_and_overflowing_bounds() {

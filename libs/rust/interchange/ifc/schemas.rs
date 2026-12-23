@@ -20,7 +20,54 @@ use crate::model::reached;
 use crate::value::stored;
 use crate::{Composed, Fault, IfcError, Path, QuantityKind, Value};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+macro_rules! properties {
+    ($namespace:literal { $($name:ident($wire:literal, $value:ty)),+ $(,)? }) => {$(
+        pub const $name: Property<$value> = Property::new(concat!($namespace, "::", $wire));
+    )+};
+}
+
+properties! {
+    "bsi::ifc::prop" {
+        NAME("Name", Box<str>),
+        DESCRIPTION("Description", Box<str>),
+        USAGE_TYPE("UsageType", Box<str>),
+        TYPE_NAME("TypeName", Box<str>),
+
+        IS_EXTERNAL("IsExternal", bool),
+        NUMBER_OF_STOREYS("NumberOfStoreys", i64),
+
+        STATION("Station", si::f64::Length),
+        REF_ELEVATION("RefElevation", si::f64::Length),
+        ELEVATION_OF_REF_HEIGHT("ElevationOfRefHeight", si::f64::Length),
+        ELEVATION_OF_TERRAIN("ElevationOfTerrain", si::f64::Length),
+
+        HEIGHT("Height", si::f64::Length),
+        WIDTH("Width", si::f64::Length),
+        LENGTH("Length", si::f64::Length),
+        DEPTH("Depth", si::f64::Length),
+
+        NET_AREA("NetArea", si::f64::Area),
+        NET_SIDE_AREA("NetSideArea", si::f64::Area),
+        CROSS_SECTION_AREA("CrossSectionArea", si::f64::Area),
+        VOLUME("Volume", si::f64::Volume),
+        NET_VOLUME("NetVolume", si::f64::Volume),
+    }
+}
+
+properties! {
+    "bsi::ifc-mat::prop" {
+        STRENGTH_CLASS("StrengthClass", Box<str>),
+        MOISTURE_CONTENT("MoistureContent", f64),
+        MASS_DENSITY("MassDensity", f64),
+        GLOBAL_WARMING_POTENTIAL("GWP", IndexMap<Box<str>, f64>),
+    }
+}
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [ATTRIBUTES]
 
 pub trait Attribute: DeserializeOwned {
     const ID: &'static str;
@@ -43,10 +90,6 @@ macro_rules! id {
     };
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-// --- [PROPERTIES]
-
 #[derive(Debug)]
 pub struct Property<T> {
     pub mut(self) id: &'static str,
@@ -68,52 +111,13 @@ impl<T> Property<T> {
     }
 }
 
-macro_rules! properties {
-    ($namespace:literal { $($name:ident($wire:literal, $value:ty)),+ $(,)? }) => {$(
-        pub const $name: Property<$value> = Property::new(concat!($namespace, "::", $wire));
-    )+};
-}
-
-properties! {
-    "bsi::ifc::prop" {
-        NAME("Name", Box<str>),
-        DESCRIPTION("Description", Box<str>),
-        USAGE_TYPE("UsageType", Box<str>),
-        TYPE_NAME("TypeName", Box<str>),
-        IS_EXTERNAL("IsExternal", bool),
-        NUMBER_OF_STOREYS("NumberOfStoreys", i64),
-        STATION("Station", si::f64::Length),
-        REF_ELEVATION("RefElevation", si::f64::Length),
-        ELEVATION_OF_REF_HEIGHT("ElevationOfRefHeight", si::f64::Length),
-        ELEVATION_OF_TERRAIN("ElevationOfTerrain", si::f64::Length),
-        HEIGHT("Height", si::f64::Length),
-        WIDTH("Width", si::f64::Length),
-        LENGTH("Length", si::f64::Length),
-        DEPTH("Depth", si::f64::Length),
-        NET_AREA("NetArea", si::f64::Area),
-        NET_SIDE_AREA("NetSideArea", si::f64::Area),
-        CROSS_SECTION_AREA("CrossSectionArea", si::f64::Area),
-        VOLUME("Volume", si::f64::Volume),
-        NET_VOLUME("NetVolume", si::f64::Volume),
-    }
-}
-
-properties! {
-    "bsi::ifc-mat::prop" {
-        STRENGTH_CLASS("StrengthClass", Box<str>),
-        MOISTURE_CONTENT("MoistureContent", f64),
-        MASS_DENSITY("MassDensity", f64),
-        GLOBAL_WARMING_POTENTIAL("GWP", IndexMap<Box<str>, f64>),
-    }
-}
-
-// --- [TARGETS]
-
 #[derive(Debug, Deserialize)]
 pub(crate) struct Target {
     #[serde(rename = "ref")]
     pub(crate) reference: Path,
 }
+
+// --- [SCHEMAS]
 
 #[serde_with::skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -185,13 +189,25 @@ pub struct ObjectRestrictions {
     pub values: IndexMap<Box<str>, ValueDescription>,
 }
 
-// --- [DESCRIPTIONS]
+// --- [DECODING]
 
-struct Descriptions<'schema> {
-    described: Vec<&'schema ValueDescription>,
-    undefined: Option<&'schema str>,
+pub(crate) struct Decoder<'schema> {
     scope: Rc<IndexMap<&'schema str, &'schema Schema>>,
-    structure: OnceCell<Structure<'schema>> = OnceCell::new(),
+    seeds: Box<[OnceCell<Descriptions<'schema>>]>,
+}
+
+impl<'schema> Decoder<'schema> {
+    pub(crate) fn new(described: impl IntoIterator<Item = (&'schema str, &'schema Schema)>) -> Self {
+        let scope = Rc::new(described.into_iter().collect::<IndexMap<_, _>>());
+        let seeds = iter::repeat_with(OnceCell::new).take(scope.len()).collect();
+        Self { scope, seeds }
+    }
+
+    pub(crate) fn decode<'de>(&self, node: &Path, id: &str, value: impl Deserializer<'de, Error = serde_json::Error>) -> Result<Value, IfcError> {
+        let (index, _, schema) = self.scope.get_full(id).ok_or_else(|| IfcError::Attribute { node: node.clone(), attribute: id.into(), reason: Fault::Undeclared })?;
+        let seed = self.seeds[index].get_or_init(|| Descriptions::new(vec![&schema.value], &self.scope));
+        seed.decode(node, id, value)
+    }
 }
 
 enum Structure<'schema> {
@@ -199,6 +215,13 @@ enum Structure<'schema> {
     Scalar,
     Array { element: Box<Descriptions<'schema>>, lengths: RangeInclusive<usize> },
     Object(IndexMap<&'schema str, (Descriptions<'schema>, bool)>),
+}
+
+struct Descriptions<'schema> {
+    described: Vec<&'schema ValueDescription>,
+    undefined: Option<&'schema str>,
+    scope: Rc<IndexMap<&'schema str, &'schema Schema>>,
+    structure: OnceCell<Structure<'schema>> = OnceCell::new(),
 }
 
 impl<'schema> Descriptions<'schema> {
@@ -366,6 +389,11 @@ impl<'de> Visitor<'de> for &Descriptions<'_> {
 
     scalar!(visit_bool(bool) => Bool, visit_i64(i64) => Signed, visit_f64(f64) => Float);
 
+    fn visit_u64<E>(self, v: u64) -> Result<Value, E>
+    where E: de::Error {
+        self.scalar(v.checked_cast_signed().map_or(Unexpected::Unsigned(v), Unexpected::Signed))
+    }
+
     fn visit_str<E>(self, v: &str) -> Result<Value, E>
     where E: de::Error {
         self.text(Cow::Borrowed(v))
@@ -374,11 +402,6 @@ impl<'de> Visitor<'de> for &Descriptions<'_> {
     fn visit_string<E>(self, v: String) -> Result<Value, E>
     where E: de::Error {
         self.text(Cow::Owned(v))
-    }
-
-    fn visit_u64<E>(self, v: u64) -> Result<Value, E>
-    where E: de::Error {
-        self.scalar(v.checked_cast_signed().map_or(Unexpected::Unsigned(v), Unexpected::Signed))
     }
 
     fn visit_seq<A>(self, mut seq: A) -> Result<Value, A::Error>
@@ -415,14 +438,6 @@ impl<'de> Visitor<'de> for &Descriptions<'_> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [RECORDS]
-
-fn encoded_value<T>(node: &Path, id: &str, value: &T) -> Result<(Box<str>, Option<Value>), IfcError>
-where T: Serialize {
-    let json = serde_path_to_error::serialize(value, Serializer).map_err(|source| IfcError::Invalid { node: node.clone(), attribute: id.into(), source })?;
-    Descriptions::new(Vec::new(), &Rc::new(IndexMap::new())).decode(node, id, json).map(|decoded| (id.into(), Some(decoded)))
-}
-
 pub(crate) fn record<'node, T>(node: &'node Composed, id: &str) -> Result<Option<T>, IfcError>
 where T: Deserialize<'node> {
     node.attributes.get(id).map(|value| decode(node, id, value)).transpose()
@@ -433,25 +448,10 @@ where T: Deserialize<'value> {
     serde_path_to_error::deserialize(value).map_err(|source| IfcError::Invalid { node: node.path.clone(), attribute: id.into(), source })
 }
 
-// --- [DECODING]
-
-pub(crate) struct Decoder<'schema> {
-    scope: Rc<IndexMap<&'schema str, &'schema Schema>>,
-    seeds: Box<[OnceCell<Descriptions<'schema>>]>,
-}
-
-impl<'schema> Decoder<'schema> {
-    pub(crate) fn new(described: impl IntoIterator<Item = (&'schema str, &'schema Schema)>) -> Self {
-        let scope = Rc::new(described.into_iter().collect::<IndexMap<_, _>>());
-        let seeds = iter::repeat_with(OnceCell::new).take(scope.len()).collect();
-        Self { scope, seeds }
-    }
-
-    pub(crate) fn decode<'de>(&self, node: &Path, id: &str, value: impl Deserializer<'de, Error = serde_json::Error>) -> Result<Value, IfcError> {
-        let (index, _, schema) = self.scope.get_full(id).ok_or_else(|| IfcError::Attribute { node: node.clone(), attribute: id.into(), reason: Fault::Undeclared })?;
-        let seed = self.seeds[index].get_or_init(|| Descriptions::new(vec![&schema.value], &self.scope));
-        seed.decode(node, id, value)
-    }
+fn encoded_value<T>(node: &Path, id: &str, value: &T) -> Result<(Box<str>, Option<Value>), IfcError>
+where T: Serialize {
+    let json = serde_path_to_error::serialize(value, Serializer).map_err(|source| IfcError::Invalid { node: node.clone(), attribute: id.into(), source })?;
+    Descriptions::new(Vec::new(), &Rc::new(IndexMap::new())).decode(node, id, json).map(|decoded| (id.into(), Some(decoded)))
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

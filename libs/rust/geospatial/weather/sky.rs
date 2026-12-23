@@ -52,8 +52,6 @@ pub enum Light {
     Global,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Model {
     Perez,
@@ -161,6 +159,7 @@ where K: Ord + Hash {
             efficacy: [[101.18, 1.58, -1.10, -8.29], [152.23, 0.35, -45.27, -7.98]],
         },
     ];
+
     struct Scattering {
         diffuse: f64,
         beam: f64,
@@ -266,6 +265,7 @@ where K: Ord + Hash {
         .into_iter()
         .collect::<Validated<Vec<_>, _>>()
         .ok()?;
+
     let sun = hourly
         .iter()
         .filter_map(|((column, _, _, share), reading, position)| {
@@ -277,6 +277,7 @@ where K: Ord + Hash {
                 .map(|beam| (*column, direction(Angle::new::<degree>(position.azimuth()), Angle::new::<degree>(position.elevation_angle()), UnitQuaternion::identity()), beam * share))
         })
         .collect();
+
     let mut radiance = Array2::<f64>::zeros((dome.len() + 1, groups.len()).f());
     radiance.axis_iter_mut(Axis(1)).into_par_iter().zip(hourly.chunk_by(|((earlier, ..), ..), ((later, ..), ..)| earlier == later).collect_vec()).for_each_init(
         Vec::<f64>::new,
@@ -316,12 +317,14 @@ where S: BuildHasher + Sync {
     let mut received = above.dot(&radiance);
     general_mat_mul(1.0, &below.sum_axis(Axis(1)).insert_axis(Axis(1)), &ground, 1.0, &mut received);
     drop(weighted);
+
     matrix.sun.chunks(radiance.nrows()).try_for_each(|suns| {
         let beams = suns.iter().map(|&(_, toward, _)| north * toward).collect_vec();
         let direct = occlusion.incidence(sensors, &beams)?;
         iter::zip(suns, direct.columns()).for_each(|(&(column, _, beam), incidence)| received.column_mut(column).scaled_add(beam, &incidence));
         Ok::<_, rasm_site::SiteError>(())
     })?;
+
     Ok(match matrix.sky.spectrum {
         Spectrum::Solar => Either::Left(received.mapv(HeatFluxDensity::new::<watt_per_square_meter>)),
         Spectrum::Visible => Either::Right(received.mapv(Illuminance::new::<lux>)),

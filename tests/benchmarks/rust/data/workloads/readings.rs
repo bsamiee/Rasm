@@ -21,12 +21,12 @@ use super::{ROWS, SEED, chunks};
 pub(super) trait Reading: Record + PartialEq + Serialize + DeserializeOwned + 'static {
     fn generated(generator: &mut ChaCha8Rng) -> Self;
 
-    fn hash(&self, hash: &mut Xxh3);
-
     fn readings(count: u32) -> impl ExactSizeIterator<Item = Self> {
         let mut generator = ChaCha8Rng::seed_from_u64(SEED);
         iter::repeat_with(move || Self::generated(&mut generator)).take(must(usize::try_from(count)))
     }
+
+    fn hash(&self, hash: &mut Xxh3);
 
     fn verified<'reading>(count: u32, readings: impl Iterator<Item = &'reading Self>, fact: &'static str) -> Result<u64, Refused> {
         let mut hash = Xxh3::new();
@@ -41,8 +41,6 @@ pub(super) trait Reading: Record + PartialEq + Serialize + DeserializeOwned + 's
         Id::new(operation, regime, Size::new(u64::from(count), "rows"))
     }
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(PartialEq, Deserialize, Serialize)]
 pub(super) struct Metered {
@@ -122,6 +120,17 @@ impl Reading for Profiled {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+fn hash_zone(zone: Option<&str>, hash: &mut Xxh3) {
+    hash.update(&[u8::from(zone.is_some())]);
+    zone.into_iter().for_each(|zone| hash.update(zone.as_bytes()));
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn zone(generator: &mut ChaCha8Rng) -> Option<String> { generator.random_ratio(19, 20).then(|| format!("zone-{:07}", generator.random_range(0..32_u32))) }
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
+
 pub(super) fn cases<R>() -> impl Iterator<Item = Case>
 where R: Reading {
     Case::per_call(
@@ -147,11 +156,4 @@ where R: Reading {
             R::verified(*count, batches.iter().flatten(), "decoded readings equal the generator's")
         },
     )
-}
-
-fn zone(generator: &mut ChaCha8Rng) -> Option<String> { generator.random_ratio(19, 20).then(|| format!("zone-{:07}", generator.random_range(0..32_u32))) }
-
-fn hash_zone(zone: Option<&str>, hash: &mut Xxh3) {
-    hash.update(&[u8::from(zone.is_some())]);
-    zone.into_iter().for_each(|zone| hash.update(zone.as_bytes()));
 }

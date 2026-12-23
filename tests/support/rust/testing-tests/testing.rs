@@ -13,7 +13,7 @@ use rstest::rstest;
 use tempfile::TempDir;
 use tokio::runtime::{Builder, Runtime};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 enum Entry {
     Sync,
@@ -51,6 +51,8 @@ impl Outcome {
 }
 
 fn fixture_parent() -> io::Result<TempDir> { TempDir::new_in(env!("CARGO_TARGET_TMPDIR")) }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 fn folder_cleanup_follows_body_outcome(

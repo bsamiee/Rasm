@@ -12,12 +12,7 @@ use rasm_testing::{CountingAlloc, Reallocation, Tally};
 use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
 use rayon::{ThreadPoolBuildError, ThreadPoolBuilder};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-#[global_allocator]
-static ALLOCATOR: CountingAlloc = CountingAlloc::new(System, Reallocation::Moving);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn ray_batches_allocate_their_answers_and_one_stack_per_split() -> Result<Result<(), NEVec<ProximityError>>, ThreadPoolBuildError> {
@@ -30,11 +25,13 @@ fn ray_batches_allocate_their_answers_and_one_stack_per_split() -> Result<Result
         let assembly = Assembly::new(BvhBuildStrategy::Binned, (0..side.pow(2)).map(at).map(|(x, y)| (Isometry3::translation(x, y, 0.0), cube.clone())))?;
         let probes = (0..count).map(at).map(|(x, y)| (Point3::new(x + 0.1, y + 0.1, 10.0), -Vector3::z_axis(), ..)).collect::<Vec<_>>();
         let rays = || probes.par_iter().copied();
+
         let max_allocations = 3 + count.next_power_of_two().ilog2().strict_cast::<usize>();
         let within = |query: &str, tally: Tally, answer: usize| {
             let max_bytes = count.strict_cast::<usize>() * (answer + size_of::<bool>()) + size_of::<[[usize; 3]; 63]>() + size_of::<usize>();
             assert!(tally.alloc_count <= max_allocations && tally.alloc_bytes <= max_bytes, "{query} allocated {} blocks of {} bytes over {count} rays", tally.alloc_count, tally.alloc_bytes);
         };
+
         drop(rays::hits(&assembly, rays())?);
         let (hits, hit_allocations) = ALLOCATOR.measure(|| rays::hits(&assembly, rays()));
         drop(hits?);
@@ -46,3 +43,8 @@ fn ray_batches_allocate_their_answers_and_one_stack_per_split() -> Result<Result
     };
     Ok(workers.install(|| [1_000, 100_000].into_iter().try_for_each(measure)))
 }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+#[global_allocator]
+static ALLOCATOR: CountingAlloc = CountingAlloc::new(System, Reallocation::Moving);

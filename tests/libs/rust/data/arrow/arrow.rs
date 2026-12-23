@@ -1,6 +1,6 @@
 #![feature(array_try_map, default_field_values, iter_next_chunk)]
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
 
 mod decode;
 mod errors;

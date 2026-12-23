@@ -9,7 +9,7 @@ use rayon::slice::{ParallelSlice as _, ParallelSliceMut as _};
 
 use crate::ImplicitError;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive_where(Debug)]
 pub struct Evaluation<'caller> {
@@ -45,6 +45,7 @@ impl Evaluation<'_> {
         let span = points.len().div_ceil(self.threads.map_or(1, ThreadPool::thread_count)).next_multiple_of(size);
         let segments = points.len().div_ceil(span);
         workers.resize_with(workers.len().max(segments), W::default);
+
         let run = |worker: &mut W, start, segment: &[P], samples: &mut [S]| {
             iter::zip(segment.chunks(size), samples.chunks_mut(size)).enumerate().try_for_each(|(chunk, (coordinates, results))| {
                 self.poll()?;

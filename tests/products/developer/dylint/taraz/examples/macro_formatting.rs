@@ -4,7 +4,7 @@ use core::hint::black_box;
 use core::{fmt, write as put};
 use std::format as render;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 struct Reading {
@@ -47,6 +47,8 @@ impl Status {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [INTERPOLATION]
+
 //~vvvv display_format
 //~vvv display_format
 //~vv display_format
@@ -54,6 +56,19 @@ impl Status {
 fn displayed(value: &Reading) -> impl IntoIterator<Item = String> { [format!("{value}"), format!("{0}", value), format!("{}", value), render!("{value}"), ToString::to_string(value)] }
 
 fn options(value: &Reading) -> impl IntoIterator<Item = String> { [format!("{value:>9}"), format!("{value:.2}"), format!("{value:?}"), format!("reading: {value}")] }
+
+fn ordinary_text(value: &str, owned: &String) -> impl IntoIterator<Item = String> { [format!("{value}"), format!("{owned}"), format!("literal"), String::new()] }
+
+//~vv display_format fix ["format!(\"{}\", 42_u32)", "42_u32.to_string()"]
+//~v display_format fix ["format!(\"{}\", format_args!(\"{}\", 7_u8))", "format_args!(\"{}\", 7_u8).to_string()"]
+fn literal_arguments() -> impl IntoIterator<Item = String> { [format!("{}", 42_u32), format!("{}", format_args!("{}", 7_u8))] }
+
+//~v display_format fix ["format!(\"{count}\")", "count.to_string()"]
+fn captured(count: u32) -> String { format!("{count}") }
+
+fn temporary_owners() -> impl IntoIterator<Item = String> { [format!("{}", Box::new(1)), format!("{}", &Box::new(2)), format!("{}", format_args!("{}", Box::new(3)))] }
+
+// --- [LITERAL_WRITES]
 
 fn literals() -> impl fmt::Display {
     fmt::from_fn(|formatter| {
@@ -67,17 +82,6 @@ fn literals() -> impl fmt::Display {
         formatter.write_str("direct")
     })
 }
-
-fn ordinary_text(value: &str, owned: &String) -> impl IntoIterator<Item = String> { [format!("{value}"), format!("{owned}"), format!("literal"), String::new()] }
-
-//~vv display_format fix ["format!(\"{}\", 42_u32)", "42_u32.to_string()"]
-//~v display_format fix ["format!(\"{}\", format_args!(\"{}\", 7_u8))", "format_args!(\"{}\", 7_u8).to_string()"]
-fn literal_arguments() -> impl IntoIterator<Item = String> { [format!("{}", 42_u32), format!("{}", format_args!("{}", 7_u8))] }
-
-//~v display_format fix ["format!(\"{count}\")", "count.to_string()"]
-fn captured(count: u32) -> String { format!("{count}") }
-
-fn temporary_owners() -> impl IntoIterator<Item = String> { [format!("{}", Box::new(1)), format!("{}", &Box::new(2)), format!("{}", format_args!("{}", Box::new(3)))] }
 
 fn shadowed() -> bool {
     macro_rules! format {
@@ -94,7 +98,7 @@ fn shadowed() -> bool {
     write!(unrelated, "literal")
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() -> fmt::Result {
     let reading = Reading { label: "items", count: 3 };

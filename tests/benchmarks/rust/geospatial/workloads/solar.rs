@@ -32,6 +32,16 @@ use uom::si::time::second;
 
 use super::site::position;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const DIRECTIONS: usize = 64;
+const SENSORS: [u32; 2] = [100, 10_000];
+const SLAB: f64 = 2.0;
+const SPACING: f64 = 0.5;
+
+const SETBACK: f64 = 8.0;
+const SITE: f64 = 64.0;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, strum::IntoStaticStr, strum::VariantArray)]
@@ -41,16 +51,22 @@ pub(super) enum Exposure {
     UrbanBlock,
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+struct Lot {
+    cells: Array2<Point3<f64>>,
+    edges: [[Point3<f64>; 2]; 4],
+    suns: [UnitVector3<f64>; 16],
+}
 
-const SENSORS: [u32; 2] = [100, 10_000];
-const DIRECTIONS: usize = 64;
-const SPACING: f64 = 0.5;
-const SLAB: f64 = 2.0;
-const SITE: f64 = 64.0;
-const SETBACK: f64 = 8.0;
+struct Annual {
+    cells: Vec<Range<Timestamp>>,
+    lit: Vec<Range<Timestamp>>,
+    rule: GaussLegendre,
+    sun: Sun,
+}
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+pub(super) fn place() -> Place { Place { position: position(), elevation: must(Elevation::try_new(Length::new::<meter>(100.0))), zone: TimeZone::UTC } }
 
 pub(super) struct Block {
     assembly: Assembly,
@@ -92,20 +108,14 @@ impl Block {
     }
 }
 
-struct Lot {
-    cells: Array2<Point3<f64>>,
-    edges: [[Point3<f64>; 2]; 4],
-    suns: [UnitVector3<f64>; 16],
+fn lowest_slope() -> f64 { 5.0_f64.to_radians().tan().recip() }
+
+fn toward(rng: &mut ChaCha8Rng, [low, high]: [f64; 2]) -> UnitVector3<f64> {
+    let (elevation, azimuth) = (rng.random_range(low..high).to_radians(), rng.random_range(0.0..TAU));
+    UnitVector3::new_normalize(Vector3::new(elevation.cos() * azimuth.sin(), elevation.cos() * azimuth.cos(), elevation.sin()))
 }
 
-struct Annual {
-    cells: Vec<Range<Timestamp>>,
-    lit: Vec<Range<Timestamp>>,
-    rule: GaussLegendre,
-    sun: Sun,
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::new(
@@ -220,13 +230,4 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 .process_results(|parts| digest(parts.flatten().map(|value| (value * 1.0e9).round().to_le_bytes())))
         },
     ))
-}
-
-pub(super) fn place() -> Place { Place { position: position(), elevation: must(Elevation::try_new(Length::new::<meter>(100.0))), zone: TimeZone::UTC } }
-
-fn lowest_slope() -> f64 { 5.0_f64.to_radians().tan().recip() }
-
-fn toward(rng: &mut ChaCha8Rng, [low, high]: [f64; 2]) -> UnitVector3<f64> {
-    let (elevation, azimuth) = (rng.random_range(low..high).to_radians(), rng.random_range(0.0..TAU));
-    UnitVector3::new_normalize(Vector3::new(elevation.cos() * azimuth.sin(), elevation.cos() * azimuth.cos(), elevation.sin()))
 }

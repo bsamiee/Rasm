@@ -8,208 +8,15 @@ use core::fmt::{self, Debug, Display};
 use core::hint::black_box;
 use core::ops::Neg;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-trait Shape {
-    fn area(&self) -> f64;
-
-    fn doubled(&self) -> f64;
-}
-
-trait Named {
-    fn name(&self) -> &str;
-}
-
-trait Bounds {
-    fn lower(&self) -> u32;
-
-    fn upper(&self) -> u32;
-}
-
-trait Hooks {
-    fn enter(&self) -> u32 { 0 }
-
-    fn exit(&self) -> u32 { 0 }
-}
-
-trait Weighted {
-    fn weight(&self) -> u32;
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug)]
-struct Route {
-    segments: Vec<String>,
-}
-
-#[derive(Debug)]
-struct Square {
-    side: f64,
-}
-
-#[derive(Debug)]
-struct Circle {
-    radius: f64,
-}
-
-#[derive(Debug)]
-struct Item {
-    name: String,
-}
-
-#[derive(Debug)]
-struct Catalog {
-    items: Vec<Item>,
-}
-
-#[derive(Debug)]
-struct User {
-    name: String,
-    email: String,
-}
-
-#[derive(Debug)]
-struct Team {
-    name: String,
-    size: usize,
-}
-
-#[derive(Debug)]
-struct Fixed {
-    limit: u32,
-}
-
-#[derive(Debug)]
-struct Spread {
-    floor: u32,
-    ceiling: u32,
-}
-
-#[derive(Debug)]
-struct Counter {
-    count: u32,
-}
-
-#[derive(Debug)]
-struct Labeled<T> {
-    name: &'static str,
-    value: T,
-}
-
-// --- [MACROS] --------------------------------------------------------------------------
-
-macro_rules! getter {
-    ($name:ident) => {
-        const fn $name(&self) -> u32 { self.count }
-    };
-}
-
-macro_rules! stepped {
-    () => {
-        fn forward(value: u32) -> u32 { value.strict_add(2) }
-
-        fn onward(value: u32) -> u32 { value.strict_add(2) }
-    };
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-impl Route {
-    fn path(&self) -> String { self.segments.join("/") }
-
-    fn url_path(&self) -> String { self.segments.join("/") } //~ duplicate_body
-}
-
-impl Shape for Square {
-    fn area(&self) -> f64 { self.side * self.side }
-
-    fn doubled(&self) -> f64 { self.area() * 2.0 }
-}
-
-impl Shape for Circle {
-    fn area(&self) -> f64 { PI * self.radius * self.radius }
-
-    fn doubled(&self) -> f64 { self.area() * 2.0 }
-}
-
-impl Display for Square {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result { formatter.write_str("shape") } //~ duplicate_body
-}
-
-impl Display for Circle {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result { formatter.write_str("shape") }
-}
-
-impl<C> Extend<C> for Square {
-    //~v duplicate_body
-    fn extend<I>(&mut self, items: I)
-    where I: IntoIterator<Item = C> {
-        items.into_iter().for_each(drop);
-    }
-}
-
-impl<C> Extend<C> for Circle {
-    fn extend<I>(&mut self, items: I)
-    where I: IntoIterator<Item = C> {
-        items.into_iter().for_each(drop);
-    }
-}
-
-impl Neg for Box<Square> {
-    type Output = f64;
-
-    fn neg(self) -> f64 { -1.0 }
-}
-
-impl Neg for Box<Circle> {
-    type Output = f64;
-
-    fn neg(self) -> f64 { -1.0 }
-}
-
-impl Display for Labeled<u8> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result { formatter.write_str(self.name) } //~ duplicate_body
-}
-
-impl Display for Labeled<u16> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result { formatter.write_str(self.name) }
-}
-
-impl Catalog {
-    fn names(&self) -> Vec<String> { self.items.iter().map(|item| item.name.clone()).collect() }
-
-    fn labels(&self) -> Vec<String> { self.items.iter().map(|entry| entry.name.clone()).collect() }
-}
-
-impl Named for User {
-    fn name(&self) -> &str { &self.name }
-}
-
-impl Named for Team {
-    fn name(&self) -> &str { &self.name }
-}
-
-impl Bounds for Fixed {
-    fn lower(&self) -> u32 { self.limit }
-
-    fn upper(&self) -> u32 { self.limit }
-}
-
-impl Bounds for Spread {
-    fn lower(&self) -> u32 { self.floor }
-
-    fn upper(&self) -> u32 { self.ceiling }
-}
-
-impl Counter {
-    getter!(current);
-
-    getter!(latest);
-}
+// --- [MODULES] -------------------------------------------------------------------------
 
 mod decimal {
+
+    // --- [VALUES] ----------------------------------------------------------------------
+
     pub(crate) const PREFIX: &str = "decimal:";
+
+    // --- [OPERATIONS] ------------------------------------------------------------------
 
     pub(super) fn parse(text: &str) -> u32 { text.parse().unwrap_or_default() }
 
@@ -224,7 +31,12 @@ mod decimal {
 }
 
 mod hexadecimal {
+
+    // --- [VALUES] ----------------------------------------------------------------------
+
     pub(crate) const PREFIX: &str = "hexadecimal:";
+
+    // --- [OPERATIONS] ------------------------------------------------------------------
 
     pub(super) fn parse(text: &str) -> u32 { u32::from_str_radix(text, 16).unwrap_or_default() }
 
@@ -238,130 +50,10 @@ mod hexadecimal {
     }
 }
 
-stepped!();
-
-fn total(values: &[u32]) -> u32 { values.iter().sum() }
-
-fn sum(numbers: &[u32]) -> u32 { numbers.iter().sum() } //~ duplicate_body
-
-fn pixel_area(width: f64, height: f64) -> f64 { width * height }
-
-fn area_of_pixels(width: f64, height: f64) -> f64 { width * height } //~ duplicate_body
-
-fn kept(log: &mut Vec<u32>, value: u32) {
-    log.push(value);
-    log.push(value);
-}
-
-//~v duplicate_body
-fn recorded(log: &mut Vec<u32>, value: u32) {
-    // --- [NOTES]
-
-    log.push(value);
-    log.push(value);
-}
-
-fn platform_recorded(log: &mut Vec<u32>, value: u32) {
-    log.push(value);
-    #[cfg(target_pointer_width = "16")]
-    log.clear();
-    log.push(value);
-}
-
-fn shown<T: Display>(value: &T) -> String { value.to_string() }
-
-fn rendered<T: Display + Debug>(value: &T) -> String { value.to_string() }
-
-async fn first(value: u32) -> u32 { value.strict_add(1) }
-
-async fn second(value: u32) -> u32 { value.strict_add(1) } //~ duplicate_body
-
-const fn shared() -> u32 { 1 }
-
-const fn support() -> u32 { 1 }
-
-async fn ready() -> u32 { 1 }
-
-async fn settled() -> u32 { 1 }
-
-fn shown_or_empty(value: Option<&str>) -> &str { value.unwrap_or("") }
-
-fn shown_or_missing(value: Option<&str>) -> &str { value.unwrap_or("n/a") }
-
-impl Hooks for Route {}
-
-impl Hooks for Catalog {}
-
-impl Weighted for Fixed {
-    fn weight(&self) -> u32 { 1 }
-}
-
-impl Weighted for Spread {
-    fn weight(&self) -> u32 { 1 }
-}
-
-impl Weighted for Counter {
-    fn weight(&self) -> u32 { 2 }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-#[tokio::main]
-async fn main() {
-    let route = Route { segments: vec![String::from("api"), String::from("v")] };
-    let catalog = Catalog { items: vec![Item { name: String::from("pen") }] };
-    let (user, team) = (User { name: String::from("ada"), email: String::from("ada@example.com") }, Team { name: String::from("core"), size: 3 });
-    let (fixed, spread, counter) = (Fixed { limit: 4 }, Spread { floor: 1, ceiling: 9 }, Counter { count: 2 });
-    let (mut square, mut circle) = (Square { side: 1.0 }, Circle { radius: 1.0 });
-    square.extend([1_u8]);
-    circle.extend([2_u8]);
-    let (small, large) = (Labeled { name: "small", value: 1_u8 }, Labeled { name: "large", value: 2_u16 });
-    black_box(&(
-        [Square { side: 2.0 }.doubled(), Circle { radius: 1.0 }.doubled()],
-        [Square { side: 3.0 }.to_string(), Circle { radius: 2.0 }.to_string()],
-        ([user.name(), team.name(), &user.email].concat(), team.size, route.path(), route.url_path(), catalog.names(), catalog.labels()),
-        [fixed.lower(), fixed.upper(), spread.lower(), spread.upper(), counter.current(), counter.latest()],
-        [decimal::read("10"), hexadecimal::read("a"), decimal::parse("7"), hexadecimal::parse("b"), total(&[1, 2]), sum(&[3])],
-        [decimal::marked(decimal::PREFIX), hexadecimal::marked(hexadecimal::PREFIX)],
-        [pixel_area(2.5, 4.0), area_of_pixels(1.5, 8.0)],
-        (shown(&1), rendered(&2), first(3).await, second(4).await, route.enter(), route.exit(), catalog.enter()),
-        [fixed.weight(), spread.weight(), counter.weight(), shared(), support(), ready().await, settled().await],
-        [shown_or_empty(None), shown_or_missing(None)],
-        [forward(1), onward(2)],
-        (-Box::new(square), -Box::new(circle), small.to_string(), large.to_string(), small.value, large.value),
-    ));
-    black_box((parameter_patterns::first((1, 2)), parameter_patterns::last((3, 4)), parameter_patterns::firsts(&[(1, 2)]), parameter_patterns::lasts(&[(3, 4)])));
-    black_box((typed_closures::byte_input(), typed_closures::word_input(), typed_closures::byte_output(), typed_closures::word_output()));
-    black_box((trait_methods::first::value(&1), trait_methods::last::value(&1), parameter_drops::values()));
-    black_box((resolved_paths::standard(b"42"), resolved_paths::qualified(b"42"), resolved_paths::radix(b"42")));
-    black_box((resolved_paths::row_and_stride::<2, 3>(1), resolved_paths::bytes_and_stride::<2, 3>(1), resolved_paths::row_and_width::<2, 3>(1)));
-    let state = core::cell::Cell::new(0);
-    black_box((stateful_binary::ordered(&state, 1, 2), stateful_binary::reversed(&state, 1, 2), stateful_binary::repeated(&state, 1, 2)));
-    black_box((stateful_binary::ordered_calls(&state, 1, 2), stateful_binary::reversed_calls(&state, 1, 2), stateful_binary::repeated_calls(&state, 1, 2)));
-    black_box((stateful_binary::delta(&state, 1, 2), stateful_binary::reversed_delta(&state, 1, 2), stateful_binary::repeated_delta(&state, 1, 2)));
-    black_box((stateful_binary::length_forward(core::convert::identity), stateful_binary::length_reversed(core::convert::identity)));
-    black_box((
-        contracts::runtime(1),
-        const { contracts::constant(2) },
-        contracts::tracked(3),
-        contracts::never(4),
-        contracts::static_borrow("static"),
-        contracts::borrowed("borrowed"),
-        contracts::renamed("renamed"),
-        contracts::independent("first", "second"),
-        contracts::tied("first", "second"),
-        contracts::outlives("first", "second"),
-        contracts::renamed_outlives("first", "second"),
-    ));
-    black_box(default_relocation::values());
-    let mut log = Vec::new();
-    kept(&mut log, 1);
-    recorded(&mut log, 2);
-    platform_recorded(&mut log, 3);
-    black_box(log);
-}
-
 mod parameter_patterns {
+
+    // --- [OPERATIONS] ------------------------------------------------------------------
+
     pub(super) const fn first((value, _): (u8, u8)) -> u8 { value }
 
     pub(super) const fn last((_, value): (u8, u8)) -> u8 { value }
@@ -372,6 +64,9 @@ mod parameter_patterns {
 }
 
 mod resolved_paths {
+
+    // --- [OPERATIONS] ------------------------------------------------------------------
+
     pub(super) fn standard(bytes: &[u8]) -> Option<u16> { std::str::from_utf8(bytes).ok()?.parse().ok() }
 
     pub(super) fn qualified(input: &[u8]) -> Option<u16> { core::str::from_utf8(input).ok()?.parse().ok() } //~ duplicate_body
@@ -387,6 +82,9 @@ mod resolved_paths {
 }
 
 mod typed_closures {
+
+    // --- [OPERATIONS] ------------------------------------------------------------------
+
     pub(super) fn byte_input() -> Option<u32> { (|value: u8| value.checked_add(1).map(u32::from))(255) }
 
     pub(super) fn word_input() -> Option<u32> { (|value: u16| value.checked_add(1).map(u32::from))(255) }
@@ -398,7 +96,25 @@ mod typed_closures {
 
 mod trait_methods {
 
-    // --- [TYPES]
+    // --- [MODULES] ---------------------------------------------------------------------
+
+    pub(super) mod first {
+        use super::First;
+
+        // --- [OPERATIONS] --------------------------------------------------------------
+
+        pub(crate) fn value(value: &u8) -> u32 { value.value() }
+    }
+
+    pub(super) mod last {
+        use super::Last;
+
+        // --- [OPERATIONS] --------------------------------------------------------------
+
+        pub(crate) fn value(value: &u8) -> u32 { value.value() }
+    }
+
+    // --- [TYPES] -----------------------------------------------------------------------
 
     trait First {
         fn value(&self) -> u32 { 1 }
@@ -408,29 +124,19 @@ mod trait_methods {
         fn value(&self) -> u32 { 2 }
     }
 
-    // --- [OPERATIONS]
-
     impl First for u8 {}
+
     impl First for u16 {}
+
     impl Last for u8 {}
+
     impl Last for u16 {}
-
-    // --- [COMPOSITION]
-
-    pub(super) mod first {
-        use super::First;
-
-        pub(crate) fn value(value: &u8) -> u32 { value.value() }
-    }
-
-    pub(super) mod last {
-        use super::Last;
-
-        pub(crate) fn value(value: &u8) -> u32 { value.value() }
-    }
 }
 
 mod contracts {
+
+    // --- [OPERATIONS] ------------------------------------------------------------------
+
     pub(super) fn runtime(value: u32) -> u32 { value }
 
     pub(super) const fn constant(value: u32) -> u32 { value }
@@ -460,6 +166,8 @@ mod parameter_drops {
     use core::cell::RefCell;
     use core::mem::DropGuard;
 
+    // --- [OPERATIONS] ------------------------------------------------------------------
+
     pub(super) fn values() -> Vec<&'static str> {
         struct Fields<T> {
             first: T,
@@ -487,6 +195,8 @@ mod parameter_drops {
 
 mod stateful_binary {
     use core::cell::Cell;
+
+    // --- [OPERATIONS] ------------------------------------------------------------------
 
     pub(super) fn ordered(state: &Cell<u8>, left: u8, right: u8) -> bool { state.replace(left) == state.replace(right) }
 
@@ -530,7 +240,7 @@ mod default_relocation {
 
     use super::{Circle, Square};
 
-    // --- [TYPES]
+    // --- [TYPES] -----------------------------------------------------------------------
 
     trait Counted {
         fn count(values: &[u8]) -> usize; //~ duplicate_body
@@ -564,13 +274,9 @@ mod default_relocation {
         fn into_display(self: Box<Self>) -> Box<dyn Display>;
     }
 
-    // --- [MODELS]
-
     struct SendBound<T: Send + ?Sized>(Box<T>);
 
     struct LifetimeBound<'a, T: ?Sized + 'a>(&'a T);
-
-    // --- [OPERATIONS]
 
     impl Counted for Square {
         fn count(values: &[u8]) -> usize { values.len() }
@@ -636,6 +342,8 @@ mod default_relocation {
         fn into_display(self: Box<Self>) -> Box<dyn Display> { self }
     }
 
+    // --- [OPERATIONS] ------------------------------------------------------------------
+
     pub(super) fn values() -> impl Debug {
         let (square, circle) = (Square { side: 1.0 }, Circle { radius: 2.0 });
         (
@@ -649,4 +357,327 @@ mod default_relocation {
             [Box::new(square).into_display().to_string(), Box::new(circle).into_display().to_string()],
         )
     }
+}
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+trait Shape {
+    fn area(&self) -> f64;
+
+    fn doubled(&self) -> f64;
+}
+
+trait Named {
+    fn name(&self) -> &str;
+}
+
+trait Bounds {
+    fn lower(&self) -> u32;
+
+    fn upper(&self) -> u32;
+}
+
+trait Hooks {
+    fn enter(&self) -> u32 { 0 }
+
+    fn exit(&self) -> u32 { 0 }
+}
+
+trait Weighted {
+    fn weight(&self) -> u32;
+}
+
+#[derive(Debug)]
+struct Route {
+    segments: Vec<String>,
+}
+
+impl Route {
+    fn path(&self) -> String { self.segments.join("/") }
+
+    fn url_path(&self) -> String { self.segments.join("/") } //~ duplicate_body
+}
+
+impl Hooks for Route {}
+
+#[derive(Debug)]
+struct Square {
+    side: f64,
+}
+
+impl Shape for Square {
+    fn area(&self) -> f64 { self.side * self.side }
+
+    fn doubled(&self) -> f64 { self.area() * 2.0 }
+}
+
+impl Display for Square {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result { formatter.write_str("shape") } //~ duplicate_body
+}
+
+impl<C> Extend<C> for Square {
+    //~v duplicate_body
+    fn extend<I>(&mut self, items: I)
+    where I: IntoIterator<Item = C> {
+        items.into_iter().for_each(drop);
+    }
+}
+
+impl Neg for Box<Square> {
+    type Output = f64;
+
+    fn neg(self) -> f64 { -1.0 }
+}
+
+#[derive(Debug)]
+struct Circle {
+    radius: f64,
+}
+
+impl Shape for Circle {
+    fn area(&self) -> f64 { PI * self.radius * self.radius }
+
+    fn doubled(&self) -> f64 { self.area() * 2.0 }
+}
+
+impl Display for Circle {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result { formatter.write_str("shape") }
+}
+
+impl<C> Extend<C> for Circle {
+    fn extend<I>(&mut self, items: I)
+    where I: IntoIterator<Item = C> {
+        items.into_iter().for_each(drop);
+    }
+}
+
+impl Neg for Box<Circle> {
+    type Output = f64;
+
+    fn neg(self) -> f64 { -1.0 }
+}
+
+#[derive(Debug)]
+struct Item {
+    name: String,
+}
+
+#[derive(Debug)]
+struct Catalog {
+    items: Vec<Item>,
+}
+
+impl Catalog {
+    fn names(&self) -> Vec<String> { self.items.iter().map(|item| item.name.clone()).collect() }
+
+    fn labels(&self) -> Vec<String> { self.items.iter().map(|entry| entry.name.clone()).collect() }
+}
+
+impl Hooks for Catalog {}
+
+#[derive(Debug)]
+struct User {
+    name: String,
+    email: String,
+}
+
+impl Named for User {
+    fn name(&self) -> &str { &self.name }
+}
+
+#[derive(Debug)]
+struct Team {
+    name: String,
+    size: usize,
+}
+
+impl Named for Team {
+    fn name(&self) -> &str { &self.name }
+}
+
+#[derive(Debug)]
+struct Fixed {
+    limit: u32,
+}
+
+impl Bounds for Fixed {
+    fn lower(&self) -> u32 { self.limit }
+
+    fn upper(&self) -> u32 { self.limit }
+}
+
+impl Weighted for Fixed {
+    fn weight(&self) -> u32 { 1 }
+}
+
+#[derive(Debug)]
+struct Spread {
+    floor: u32,
+    ceiling: u32,
+}
+
+impl Bounds for Spread {
+    fn lower(&self) -> u32 { self.floor }
+
+    fn upper(&self) -> u32 { self.ceiling }
+}
+
+impl Weighted for Spread {
+    fn weight(&self) -> u32 { 1 }
+}
+
+#[derive(Debug)]
+struct Counter {
+    count: u32,
+}
+
+macro_rules! getter {
+    ($name:ident) => {
+        const fn $name(&self) -> u32 { self.count }
+    };
+}
+
+impl Counter {
+    getter!(current);
+
+    getter!(latest);
+}
+
+impl Weighted for Counter {
+    fn weight(&self) -> u32 { 2 }
+}
+
+#[derive(Debug)]
+struct Labeled<T> {
+    name: &'static str,
+    value: T,
+}
+
+impl Display for Labeled<u8> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result { formatter.write_str(self.name) } //~ duplicate_body
+}
+
+impl Display for Labeled<u16> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result { formatter.write_str(self.name) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [ARITHMETIC]
+
+macro_rules! stepped {
+    () => {
+        fn forward(value: u32) -> u32 { value.strict_add(2) }
+
+        fn onward(value: u32) -> u32 { value.strict_add(2) }
+    };
+}
+
+stepped!();
+
+fn total(values: &[u32]) -> u32 { values.iter().sum() }
+
+fn sum(numbers: &[u32]) -> u32 { numbers.iter().sum() } //~ duplicate_body
+
+fn pixel_area(width: f64, height: f64) -> f64 { width * height }
+
+fn area_of_pixels(width: f64, height: f64) -> f64 { width * height } //~ duplicate_body
+
+// --- [EFFECTS]
+
+fn kept(log: &mut Vec<u32>, value: u32) {
+    log.push(value);
+    log.push(value);
+}
+
+fn recorded(log: &mut Vec<u32>, value: u32) {
+    //~^ duplicate_body
+    log.push(value);
+    log.push(value);
+}
+
+fn platform_recorded(log: &mut Vec<u32>, value: u32) {
+    log.push(value);
+    #[cfg(target_pointer_width = "16")]
+    log.clear();
+    log.push(value);
+}
+
+// --- [SIGNATURES_AND_LITERALS]
+
+fn shown<T: Display>(value: &T) -> String { value.to_string() }
+
+fn rendered<T: Display + Debug>(value: &T) -> String { value.to_string() }
+
+async fn first(value: u32) -> u32 { value.strict_add(1) }
+
+async fn second(value: u32) -> u32 { value.strict_add(1) } //~ duplicate_body
+
+const fn shared() -> u32 { 1 }
+
+const fn support() -> u32 { 1 }
+
+async fn ready() -> u32 { 1 }
+
+async fn settled() -> u32 { 1 }
+
+fn shown_or_empty(value: Option<&str>) -> &str { value.unwrap_or("") }
+
+fn shown_or_missing(value: Option<&str>) -> &str { value.unwrap_or("n/a") }
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+#[tokio::main]
+async fn main() {
+    let route = Route { segments: vec![String::from("api"), String::from("v")] };
+    let catalog = Catalog { items: vec![Item { name: String::from("pen") }] };
+    let (user, team) = (User { name: String::from("ada"), email: String::from("ada@example.com") }, Team { name: String::from("core"), size: 3 });
+    let (fixed, spread, counter) = (Fixed { limit: 4 }, Spread { floor: 1, ceiling: 9 }, Counter { count: 2 });
+    let (mut square, mut circle) = (Square { side: 1.0 }, Circle { radius: 1.0 });
+    square.extend([1_u8]);
+    circle.extend([2_u8]);
+    let (small, large) = (Labeled { name: "small", value: 1_u8 }, Labeled { name: "large", value: 2_u16 });
+    black_box(&(
+        [Square { side: 2.0 }.doubled(), Circle { radius: 1.0 }.doubled()],
+        [Square { side: 3.0 }.to_string(), Circle { radius: 2.0 }.to_string()],
+        ([user.name(), team.name(), &user.email].concat(), team.size, route.path(), route.url_path(), catalog.names(), catalog.labels()),
+        [fixed.lower(), fixed.upper(), spread.lower(), spread.upper(), counter.current(), counter.latest()],
+        [decimal::read("10"), hexadecimal::read("a"), decimal::parse("7"), hexadecimal::parse("b"), total(&[1, 2]), sum(&[3])],
+        [decimal::marked(decimal::PREFIX), hexadecimal::marked(hexadecimal::PREFIX)],
+        [pixel_area(2.5, 4.0), area_of_pixels(1.5, 8.0)],
+        (shown(&1), rendered(&2), first(3).await, second(4).await, route.enter(), route.exit(), catalog.enter()),
+        [fixed.weight(), spread.weight(), counter.weight(), shared(), support(), ready().await, settled().await],
+        [shown_or_empty(None), shown_or_missing(None)],
+        [forward(1), onward(2)],
+        (-Box::new(square), -Box::new(circle), small.to_string(), large.to_string(), small.value, large.value),
+    ));
+    black_box((parameter_patterns::first((1, 2)), parameter_patterns::last((3, 4)), parameter_patterns::firsts(&[(1, 2)]), parameter_patterns::lasts(&[(3, 4)])));
+    black_box((typed_closures::byte_input(), typed_closures::word_input(), typed_closures::byte_output(), typed_closures::word_output()));
+    black_box((trait_methods::first::value(&1), trait_methods::last::value(&1), parameter_drops::values()));
+    black_box((resolved_paths::standard(b"42"), resolved_paths::qualified(b"42"), resolved_paths::radix(b"42")));
+    black_box((resolved_paths::row_and_stride::<2, 3>(1), resolved_paths::bytes_and_stride::<2, 3>(1), resolved_paths::row_and_width::<2, 3>(1)));
+    let state = core::cell::Cell::new(0);
+    black_box((stateful_binary::ordered(&state, 1, 2), stateful_binary::reversed(&state, 1, 2), stateful_binary::repeated(&state, 1, 2)));
+    black_box((stateful_binary::ordered_calls(&state, 1, 2), stateful_binary::reversed_calls(&state, 1, 2), stateful_binary::repeated_calls(&state, 1, 2)));
+    black_box((stateful_binary::delta(&state, 1, 2), stateful_binary::reversed_delta(&state, 1, 2), stateful_binary::repeated_delta(&state, 1, 2)));
+    black_box((stateful_binary::length_forward(core::convert::identity), stateful_binary::length_reversed(core::convert::identity)));
+    black_box((
+        contracts::runtime(1),
+        const { contracts::constant(2) },
+        contracts::tracked(3),
+        contracts::never(4),
+        contracts::static_borrow("static"),
+        contracts::borrowed("borrowed"),
+        contracts::renamed("renamed"),
+        contracts::independent("first", "second"),
+        contracts::tied("first", "second"),
+        contracts::outlives("first", "second"),
+        contracts::renamed_outlives("first", "second"),
+    ));
+    black_box(default_relocation::values());
+    let mut log = Vec::new();
+    kept(&mut log, 1);
+    recorded(&mut log, 2);
+    platform_recorded(&mut log, 3);
+    black_box(log);
 }

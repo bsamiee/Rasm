@@ -33,13 +33,33 @@ use tokio_util::sync::CancellationToken;
 
 use crate::errors::Failure;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) const WATCHED: &str = "test://watched-resource";
+async fn asked(context: RequestContext<RoleServer>, message: &str, schema: Value) -> Result<String, ErrorData> {
+    let requested_schema = serde_path_to_error::deserialize(schema).map_err(fail)?;
+    let params = ElicitRequestParams::FormElicitationParams { meta: None, message: message.to_owned(), requested_schema };
+    let answered = context.peer.create_elicitation(params).await.map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
+    Ok(format!("Elicitation completed: action={:?}, content={:?}", answered.action, answered.content))
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [DATA]
+
 const IMAGE: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
 const TEXT: &str = "text/plain";
+pub(super) const WATCHED: &str = "test://watched-resource";
 
-// --- [MODELS] --------------------------------------------------------------------------
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+struct Asked {
+    message: String,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+struct Greeted {
+    #[serde(rename = "Name")]
+    name: String,
+}
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 struct Prompted {
@@ -47,9 +67,11 @@ struct Prompted {
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
-struct Asked {
-    message: String,
+struct Confirmed {
+    ok: bool,
 }
+
+rmcp::elicit_safe!(Confirmed);
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 struct Identity {
@@ -73,12 +95,6 @@ struct Embedded {
     resource_uri: String,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-struct Greeted {
-    #[serde(rename = "Name")]
-    name: String,
-}
-
 #[derive(Debug, Clone, Deserialize)]
 struct Row {
     id: String,
@@ -92,22 +108,17 @@ struct Templated {
     data: String,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-struct Confirmed {
-    ok: bool,
-}
-
-rmcp::elicit_safe!(Confirmed);
-
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [SERVER]
 
 #[derive(Debug, Clone)]
 pub(super) struct Everything {
     pub(super) routers: Routers<Self>,
+
     pub(super) entered: CancellationToken,
     pub(super) cancelled: CancellationToken,
     pub(super) left: CancellationToken,
     pub(super) release: CancellationToken,
+
     pub(super) watched: watch::Sender<()>,
 }
 
@@ -319,15 +330,6 @@ impl Everything {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-async fn asked(context: RequestContext<RoleServer>, message: &str, schema: Value) -> Result<String, ErrorData> {
-    let requested_schema = serde_path_to_error::deserialize(schema).map_err(fail)?;
-    let params = ElicitRequestParams::FormElicitationParams { meta: None, message: message.to_owned(), requested_schema };
-    let answered = context.peer.create_elicitation(params).await.map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
-    Ok(format!("Elicitation completed: action={:?}, content={:?}", answered.action, answered.content))
-}
-
 pub(super) async fn everything() -> Result<(Arc<Hub<Router<Everything>>>, Everything), Failure> {
     let settings = Settings {
         instructions: Some("Everything server for the MCP suites".to_owned()),
@@ -336,6 +338,7 @@ pub(super) async fn everything() -> Result<(Arc<Hub<Router<Everything>>>, Everyt
         task_after: Some(Duration::ZERO),
         ..
     };
+
     let listed = |uri: &str, name: &str, mime: &str| Resource::new(uri, name).with_mime_type(mime);
     let matching = |values: [&str; 3], argument: &ArgumentInfo| ready(Ok::<_, ErrorData>(Vec::from_iter(values.into_iter().filter(|value| value.starts_with(&argument.value)).map(str::to_owned))));
     let resources = ResourceRouter::default()
@@ -357,6 +360,7 @@ pub(super) async fn everything() -> Result<(Arc<Hub<Router<Everything>>>, Everyt
         );
     let completions = CompletionRouter::default()
         .prompt("test_prompt_with_arguments".to_owned(), move |_: Everything, argument: ArgumentInfo, _: Option<CompletionContext>| matching(["testing", "tested", "other"], &argument));
+
     let built = Cell::new(None);
     let hub = Hub::routed(Implementation::new("everything", "1.0.0"), settings, async |routers: Routers<Everything>| {
         routers.tools(Everything::tool_router())?;

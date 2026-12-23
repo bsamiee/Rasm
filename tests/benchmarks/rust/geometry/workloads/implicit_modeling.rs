@@ -22,6 +22,19 @@ use strum::{IntoStaticStr, VariantArray};
 
 use super::{closed_euler, surface_area, volume_and_centroid};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const CELL: f64 = 1.5;
+const EXTENT: f64 = 1.5;
+const RADIUS: f32 = 1.0;
+const RESOLUTIONS: [u32; 2] = [16, 128];
+const SHEET: f32 = 0.3;
+
+const EVALUATION: Evaluation<'static> = Evaluation { batch: NonZero::new(4_096).unwrap(), .. };
+const GRADIENT_TOLERANCE: f64 = 1.0e-4;
+const SLACK: f64 = 1.0e-5;
+const TOLERANCE: f64 = 1.0e-5;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
@@ -39,20 +52,6 @@ impl Body {
         }
     }
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const RESOLUTIONS: [u32; 2] = [16, 128];
-const EXTENT: f64 = 1.5;
-const CELL: f64 = 1.5;
-const SHEET: f32 = 0.3;
-const RADIUS: f32 = 1.0;
-const SLACK: f64 = 1.0e-5;
-const TOLERANCE: f64 = 1.0e-5;
-const GRADIENT_TOLERANCE: f64 = 1.0e-4;
-const EVALUATION: Evaluation<'static> = Evaluation { batch: NonZero::new(4_096).unwrap(), .. };
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 struct Samples {
     shape: Shape,
@@ -82,11 +81,11 @@ fn gyroid(point: &Point3<f64>) -> (f64, Vector3<f64>) {
     (sx.mul_add(cy, sy.mul_add(cz, sz * cx)), Vector3::new(cx.mul_add(cy, -sz * sx), cy.mul_add(cz, -sx * sy), cz.mul_add(cx, -sy * sz)) * wave)
 }
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 fn shape(tree: Tree) -> Shape { Shape::from(Field { origin: Point3::origin(), tree }) }
 
 fn domain() -> Domain { must(Domain::new(RangeInclusive { start: Point3::from([-EXTENT; 3]), last: Point3::from([EXTENT; 3]) }).ok_or("degenerate domain")) }
-
-fn spacing(resolution: u32) -> f64 { 2.0 * EXTENT / f64::from(resolution) }
 
 fn lattice_points(resolution: u32) -> impl Iterator<Item = Point3<f64>> {
     let spacing = spacing(resolution);
@@ -94,7 +93,9 @@ fn lattice_points(resolution: u32) -> impl Iterator<Item = Point3<f64>> {
     iproduct!(axis.clone(), axis.clone(), axis).map(|(x, y, z)| Point3::new(x, y, z))
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+fn spacing(resolution: u32) -> f64 { 2.0 * EXTENT / f64::from(resolution) }
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::new(

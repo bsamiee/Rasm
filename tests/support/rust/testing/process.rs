@@ -16,6 +16,7 @@ pub fn isolated(program: impl AsRef<OsStr>, dir: &Path) -> io::Result<Command> {
             &resolved
         }
     };
+
     let directories: &[&str] = cfg_select! {
         windows => &["USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"],
         _ => &[],

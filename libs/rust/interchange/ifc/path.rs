@@ -8,6 +8,8 @@ use serde_with::{DeserializeFromStr, SerializeDisplay};
 
 use crate::IfcError;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[nutype::nutype(
     validate(with = |name: &Arc<str>| -> Result<(), IfcError> { (!name.is_empty() && !name.contains('/')).ok_or_else(|| IfcError::Name { name: name.clone() }) }, error = IfcError),
     derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Display, AsRef, Deref, Borrow, Serialize, Deserialize)
@@ -26,13 +28,13 @@ impl Path {
     #[must_use]
     pub fn head(&self) -> &Name { self.0.first() }
 
+    pub(crate) fn parts(&self) -> &[Name] { self.0.iter().as_slice() }
+
     #[must_use]
     pub fn child(&self, name: Name) -> Self { Self(self.0.nonempty_iter().cloned().chain([name]).collect()) }
 
     #[must_use]
     pub(crate) fn join(&self, names: impl IntoIterator<Item = impl Borrow<Name>>) -> Self { Self(self.0.nonempty_iter().cloned().chain(names.into_iter().map(|name| name.borrow().clone())).collect()) }
-
-    pub(crate) fn parts(&self) -> &[Name] { self.0.iter().as_slice() }
 }
 
 impl Borrow<[Name]> for Path {

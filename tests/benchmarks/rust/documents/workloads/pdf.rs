@@ -40,7 +40,28 @@ use uom::si::f64::{Length, LinearNumberDensity};
 use uom::si::length::point_computer;
 use uom::si::linear_number_density::per_inch;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const APPLICATION: &str = "specification";
+const PAGES: [u32; 2] = [10, 1_000];
+const POINTS: f32 = 9.0;
+const PROBE_DPI: u32 = 72;
+const PROOF_PAGES: u32 = 2;
+const ROWS: usize = 48;
+const SHEET: [u32; 2] = [612, 792];
+const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 0.05);
+
+const BLACK: Color = Color::Srgb(OpaqueColor::new([0.0; 3]));
+const BLUE: OpaqueColor<Srgb> = OpaqueColor::new([0.0, 0.0, 1.0]);
+
+const CELL: Probe = Probe { x: 66, y: 146, color: [0; 3], fact: "survey cell fills black" };
+const MARGIN: Probe = Probe { x: 18, y: 18, color: [u8::MAX; 3], fact: "margin stays white" };
+const MARKER: Probe = Probe { x: 60, y: 102, color: [0; 3], fact: "revision marker fills black" };
+const TITLE: Probe = Probe { x: 306, y: 732, color: [0; 3], fact: "title band fills black" };
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [DRAWINGS]
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -50,13 +71,6 @@ enum Drawing {
 }
 
 impl Drawing {
-    const fn probes(self) -> &'static [Probe] {
-        match self {
-            Self::Linework => &[TITLE, MARGIN, MARKER, CELL, Probe { x: 102, y: 146, color: [u8::MAX; 3], fact: "gap between cells stays white" }],
-            Self::Glyphs => &[TITLE, MARGIN, MARKER],
-        }
-    }
-
     fn pages(self, count: u32, revision: u32) -> NEVec<Page> {
         let frame = [filled(Rect::new(36.0, 708.0, 576.0, 756.0)), filled(Rect::from_origin_size((f64::from(48 + 48 * revision), 96.0), (24.0, 12.0)))];
         let pages = match self {
@@ -112,26 +126,14 @@ impl Drawing {
         };
         must(NEVec::try_from_vec(pages).ok_or("survey holds a page"))
     }
+
+    const fn probes(self) -> &'static [Probe] {
+        match self {
+            Self::Linework => &[TITLE, MARGIN, MARKER, CELL, Probe { x: 102, y: 146, color: [u8::MAX; 3], fact: "gap between cells stays white" }],
+            Self::Glyphs => &[TITLE, MARGIN, MARKER],
+        }
+    }
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const PAGES: [u32; 2] = [10, 1_000];
-const PROOF_PAGES: u32 = 2;
-const SHEET: [u32; 2] = [612, 792];
-const ROWS: usize = 48;
-const PROBE_DPI: u32 = 72;
-const POINTS: f32 = 9.0;
-const APPLICATION: &str = "specification";
-const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 0.05);
-const BLACK: Color = Color::Srgb(OpaqueColor::new([0.0; 3]));
-const BLUE: OpaqueColor<Srgb> = OpaqueColor::new([0.0, 0.0, 1.0]);
-const TITLE: Probe = Probe { x: 306, y: 732, color: [0; 3], fact: "title band fills black" };
-const MARGIN: Probe = Probe { x: 18, y: 18, color: [u8::MAX; 3], fact: "margin stays white" };
-const MARKER: Probe = Probe { x: 60, y: 102, color: [0; 3], fact: "revision marker fills black" };
-const CELL: Probe = Probe { x: 66, y: 146, color: [0; 3], fact: "survey cell fills black" };
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
 struct Probe {
@@ -160,6 +162,8 @@ struct Proofs {
     dpi: u32,
     probes: &'static [Probe],
 }
+
+// --- [EXTRACTION]
 
 struct Plan {
     document: Document,
@@ -194,6 +198,8 @@ struct Specification {
     expected: u64,
 }
 
+// --- [EDITING]
+
 struct Assembly {
     part: Part,
     pages: usize,
@@ -208,6 +214,40 @@ struct PageMetadata {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+fn probed(document: &Document, probes: &[Probe]) -> Result<u64, Refused> {
+    let raster = raster(PROBE_DPI);
+    [0, document.page_count() - 1]
+        .into_iter()
+        .flat_map(|page| match render(document, page, &raster).or_refuse("probe render") {
+            Ok(image) => Either::Left(probes.iter().map(move |probe| probe.sampled(PROBE_DPI, &image))),
+            Err(error) => Either::Right(iter::once(Err(error))),
+        })
+        .process_results(|colors| digest(colors))
+}
+
+fn lines(spans: &[Vec<TextSpan>]) -> Result<u64, Refused> {
+    let [width, height] = SHEET.map(|side| side as f32);
+    spans
+        .iter()
+        .map(|page| {
+            Refused::equal(page.len(), ROWS, "each content-stream row extracts as one span")?;
+            Refused::unless(
+                page.iter().all(|span| {
+                    let bounds = span.bbox;
+                    (bounds.x - 36.0).abs() <= 3.0 && bounds.width > 0.0 && bounds.height > 0.0 && bounds.y >= 0.0 && bounds.x + bounds.width <= width && bounds.y + bounds.height <= height
+                }),
+                "spans keep the left margin inside the page",
+            )?;
+            Refused::unless(page.array_windows().all(|[upper, lower]| (12.0..=16.0).contains(&(upper.bbox.y - lower.bbox.y).abs())), "spans keep the 14-point row pitch")
+                .map(|()| Iterator::intersperse(page.iter().map(|span| span.text.as_bytes()), b"\n".as_slice()))
+        })
+        .process_results(|pages| digest(pages.flatten()))
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [PAGE_SETUP]
+
 fn options() -> Options {
     Options {
         application: Arc::from(APPLICATION),
@@ -218,8 +258,6 @@ fn options() -> Options {
         ..
     }
 }
-
-fn raster(dpi: u32) -> Raster { Raster { resolution: must(Resolution::try_new(LinearNumberDensity::new::<per_inch>(f64::from(dpi)))), .. } }
 
 fn sheet_page(elements: impl IntoIterator<Item = Element>) -> Page {
     Page {
@@ -232,18 +270,9 @@ fn sheet_page(elements: impl IntoIterator<Item = Element>) -> Page {
 
 fn filled(rectangle: Rect) -> Element { Element::Fill { region: must(Region::new(rectangle, FillRule::NonZero, TOLERANCE)), color: BLACK, .. } }
 
-fn line(sheet: u32, row: u32, material: &str) -> String { format!("P{sheet:03}-R{row:02} Section {} {material} tolerance {} mm", row + 1, 5 + row % 7) }
+fn raster(dpi: u32) -> Raster { Raster { resolution: must(Resolution::try_new(LinearNumberDensity::new::<per_inch>(f64::from(dpi)))), .. } }
 
-fn probed(document: &Document, probes: &[Probe]) -> Result<u64, Refused> {
-    let raster = raster(PROBE_DPI);
-    [0, document.page_count() - 1]
-        .into_iter()
-        .flat_map(|page| match render(document, page, &raster).or_refuse("probe render") {
-            Ok(image) => Either::Left(probes.iter().map(move |probe| probe.sampled(PROBE_DPI, &image))),
-            Err(error) => Either::Right(iter::once(Err(error))),
-        })
-        .process_results(|colors| digest(colors))
-}
+// --- [CONTENT_STREAMS]
 
 fn specification(pages: u32) -> (Document, Vec<String>) {
     let mut structure = lopdf::Document::with_version("1.7");
@@ -281,26 +310,9 @@ fn specification(pages: u32) -> (Document, Vec<String>) {
     (must(Document::new(bytes, None)), text)
 }
 
-fn lines(spans: &[Vec<TextSpan>]) -> Result<u64, Refused> {
-    let [width, height] = SHEET.map(|side| side as f32);
-    spans
-        .iter()
-        .map(|page| {
-            Refused::equal(page.len(), ROWS, "each content-stream row extracts as one span")?;
-            Refused::unless(
-                page.iter().all(|span| {
-                    let bounds = span.bbox;
-                    (bounds.x - 36.0).abs() <= 3.0 && bounds.width > 0.0 && bounds.height > 0.0 && bounds.y >= 0.0 && bounds.x + bounds.width <= width && bounds.y + bounds.height <= height
-                }),
-                "spans keep the left margin inside the page",
-            )?;
-            Refused::unless(page.array_windows().all(|[upper, lower]| (12.0..=16.0).contains(&(upper.bbox.y - lower.bbox.y).abs())), "spans keep the 14-point row pitch")
-                .map(|()| Iterator::intersperse(page.iter().map(|span| span.text.as_bytes()), b"\n".as_slice()))
-        })
-        .process_results(|pages| digest(pages.flatten()))
-}
+fn line(sheet: u32, row: u32, material: &str) -> String { format!("P{sheet:03}-R{row:02} Section {} {material} tolerance {} mm", row + 1, 5 + row % 7) }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::new(

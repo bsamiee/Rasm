@@ -10,6 +10,8 @@ use tracing_subscriber::{filter::ParseError, reload};
 
 use crate::export::Signal;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ObservabilityError {
@@ -19,6 +21,7 @@ pub enum ObservabilityError {
     Thread { signal: Signal, source: io::Error },
     #[error("cannot shut down {signal}")]
     Provider { signal: Signal, source: OTelSdkError },
+
     #[cfg(feature = "process")]
     #[error("cannot filter scope {scope}")]
     Scope { scope: &'static str, source: ParseError },
@@ -36,6 +39,10 @@ pub enum ObservabilityError {
     Folder,
 }
 
+impl From<ObservabilityError> for NEVec<ObservabilityError> {
+    fn from(value: ObservabilityError) -> Self { Self::new(value) }
+}
+
 impl From<ObservabilityError> for sysexits::ExitCode {
     fn from(value: ObservabilityError) -> Self {
         match value {
@@ -50,8 +57,4 @@ impl From<ObservabilityError> for sysexits::ExitCode {
             ObservabilityError::Folder => Self::Config,
         }
     }
-}
-
-impl From<ObservabilityError> for NEVec<ObservabilityError> {
-    fn from(value: ObservabilityError) -> Self { Self::new(value) }
 }

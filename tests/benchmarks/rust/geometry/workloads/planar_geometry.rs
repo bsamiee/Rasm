@@ -16,6 +16,18 @@ use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
 use typed_floats::tf64::{NonNaNFinite, StrictlyPositiveFinite};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const DISTANCE: NonNaNFinite = as_const!(NonNaNFinite, -0.02);
+const RADIUS: f64 = 10.0;
+const TEETH: f64 = 4.0;
+const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0e-7);
+const VERTICES: [u32; 2] = [100, 10_000];
+
+const ANNULI: [[f64; 2]; 2] = [[5.0, 4.0], [2.0, 1.0]];
+const OFFSETS: [f64; 4] = [4.5, 3.0, 1.5, 0.0];
+const PITCH: f64 = 15.0;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
@@ -25,11 +37,23 @@ enum Overlap {
     Overlapping,
 }
 
+struct Union {
+    left: Polyline<{ Closure::Closed }>,
+    right: Polyline<{ Closure::Closed }>,
+    area: f64,
+}
+
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
 enum Outline {
     Convex,
     AcuteSpikes,
+}
+
+struct Offset {
+    footprint: Region,
+    area: f64,
+    slack: f64,
 }
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
@@ -39,42 +63,17 @@ enum Density {
     Dense,
 }
 
+struct Crossing {
+    left: Polyline<{ Closure::Open }>,
+    right: Polyline<{ Closure::Open }>,
+    expected: Vec<(Point2<f64>, f64)>,
+}
+
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
 enum Meshing {
     NestedHoles,
     Refined,
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const VERTICES: [u32; 2] = [100, 10_000];
-const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0e-7);
-const DISTANCE: NonNaNFinite = as_const!(NonNaNFinite, -0.02);
-const RADIUS: f64 = 10.0;
-const TEETH: f64 = 4.0;
-const PITCH: f64 = 15.0;
-const ANNULI: [[f64; 2]; 2] = [[5.0, 4.0], [2.0, 1.0]];
-const OFFSETS: [f64; 4] = [4.5, 3.0, 1.5, 0.0];
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Union {
-    left: Polyline<{ Closure::Closed }>,
-    right: Polyline<{ Closure::Closed }>,
-    area: f64,
-}
-
-struct Offset {
-    footprint: Region,
-    area: f64,
-    slack: f64,
-}
-
-struct Crossing {
-    left: Polyline<{ Closure::Open }>,
-    right: Polyline<{ Closure::Open }>,
-    expected: Vec<(Point2<f64>, f64)>,
 }
 
 struct Islands {
@@ -85,16 +84,11 @@ struct Islands {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+fn covered(reach: f64) -> bool { ANNULI.iter().any(|&[outer, inner]| (inner..=outer).contains(&reach)) }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 fn closed(points: impl IntoIterator<Item = Point2<f64>>) -> Polyline<{ Closure::Closed }> { must(Polyline::new(points.into_iter().map(|point| (point, 0.0)), TOLERANCE)) }
-
-fn rectangle(low: Point2<f64>, high: Point2<f64>) -> Polyline<{ Closure::Closed }> { closed([low, Point2::new(high.x, low.y), high, Point2::new(low.x, high.y)]) }
-
-fn polygon(vertices: u32, radius: f64, phase: f64) -> impl Iterator<Item = Point2<f64>> {
-    (0..vertices).map(move |index| {
-        let (sin, cos) = (TAU / f64::from(vertices)).mul_add(f64::from(index), phase).sin_cos();
-        Point2::new(radius * cos, radius * sin)
-    })
-}
 
 fn comb(teeth: u32, [dx, dy]: [f64; 2]) -> impl Iterator<Item = Point2<f64>> {
     let top = 1.0 + TEETH;
@@ -108,9 +102,16 @@ fn comb(teeth: u32, [dx, dy]: [f64; 2]) -> impl Iterator<Item = Point2<f64>> {
     .map(move |[x, y]| Point2::new(x + dx, y + dy))
 }
 
-fn covered(reach: f64) -> bool { ANNULI.iter().any(|&[outer, inner]| (inner..=outer).contains(&reach)) }
+fn polygon(vertices: u32, radius: f64, phase: f64) -> impl Iterator<Item = Point2<f64>> {
+    (0..vertices).map(move |index| {
+        let (sin, cos) = (TAU / f64::from(vertices)).mul_add(f64::from(index), phase).sin_cos();
+        Point2::new(radius * cos, radius * sin)
+    })
+}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+fn rectangle(low: Point2<f64>, high: Point2<f64>) -> Polyline<{ Closure::Closed }> { closed([low, Point2::new(high.x, low.y), high, Point2::new(low.x, high.y)]) }
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::new(

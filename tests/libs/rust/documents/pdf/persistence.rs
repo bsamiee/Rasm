@@ -22,7 +22,7 @@ use secrecy::SecretString;
 use crate::errors::Failure;
 use crate::fixtures::{base_options, filled_layer, simple_page};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn sample_doc() -> Result<Document, Failure> {
     let page = simple_page(Size::new(100.0, 100.0), vec![filled_layer("Base".into(), [(Rect::new(10.0, 10.0, 50.0, 50.0), [0.2, 0.4, 0.6])])?])?;
@@ -35,6 +35,10 @@ fn encrypt_doc(document: &Document, algorithm: EncryptionAlgorithm) -> Result<Do
     let bytes = document.save(SaveOptions { encryption: Some(config), ..SaveOptions::default() }, &mut rng)?;
     Ok(Document::new(bytes, Some(&SecretString::from("user-pass")))?)
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [SAVING]
 
 #[rstest]
 #[case::rc4_40(EncryptionAlgorithm::Rc4_40, 1)]
@@ -56,6 +60,31 @@ fn save_encrypts_with_selected_algorithm_and_requires_password(#[case] algorithm
     assert_eq!(decode_text_string(owner.get_dictionary(layer[0].as_reference()?)?.get(b"Name")?)?, "Base");
     Ok(())
 }
+
+#[rstest]
+#[case::full(false)]
+#[case::incremental(true)]
+fn save_with_encryption_none_writes_ordinary_pdf(#[case] incremental: bool) -> Result<(), Failure> {
+    let encrypted = encrypt_doc(&sample_doc()?, EncryptionAlgorithm::Aes256)?;
+    let mut rng = StdRng::seed_from_u64(7);
+    let plain_bytes = encrypted.save(SaveOptions { incremental, ..SaveOptions::default() }, &mut rng)?;
+    let plain = lopdf::Document::load_mem(&plain_bytes)?;
+    assert!(!plain.trailer.has(b"Encrypt"));
+    let reopened = Document::new(plain_bytes, None)?;
+    assert_eq!(groups(&reopened)?.into_iter().map(|(_, group)| group).collect::<Vec<_>>(), vec![Group { name: Arc::from("Base"), print: Visibility::Visible, view: Visibility::Visible }]);
+    Ok(())
+}
+
+#[test]
+fn incremental_save_without_changes_keeps_unencrypted_document_bytes() -> Result<(), Failure> {
+    let doc = sample_doc()?;
+    let mut rng = StdRng::seed_from_u64(7);
+    let bytes = doc.save(SaveOptions::incremental(), &mut rng)?;
+    assert_eq!(bytes.as_slice(), doc.bytes());
+    Ok(())
+}
+
+// --- [REVISIONS]
 
 #[test]
 fn incremental_revisions_on_encrypted_documents_preserve_password_and_editable_data() -> Result<(), Failure> {
@@ -82,29 +111,6 @@ fn incremental_revisions_on_encrypted_documents_preserve_password_and_editable_d
     let private = owner.get_dictionary(page)?.get_deref(b"PieceInfo", &owner)?.as_dict()?.get_deref(b"rasm-test", &owner)?.as_dict()?.get_deref(b"Private", &owner)?.as_dict()?;
     assert_eq!((decode_text_string(private.get(b"sheet_id")?)?, decode_text_string(private.get(b"status")?)?), ("A-101".to_owned(), "issued".to_owned()));
     assert_eq!(decode_text_string(owner.get_dictionary(*id)?.get(b"Name")?)?, "HiddenBase");
-    Ok(())
-}
-
-#[rstest]
-#[case::full(false)]
-#[case::incremental(true)]
-fn save_with_encryption_none_writes_ordinary_pdf(#[case] incremental: bool) -> Result<(), Failure> {
-    let encrypted = encrypt_doc(&sample_doc()?, EncryptionAlgorithm::Aes256)?;
-    let mut rng = StdRng::seed_from_u64(7);
-    let plain_bytes = encrypted.save(SaveOptions { incremental, ..SaveOptions::default() }, &mut rng)?;
-    let plain = lopdf::Document::load_mem(&plain_bytes)?;
-    assert!(!plain.trailer.has(b"Encrypt"));
-    let reopened = Document::new(plain_bytes, None)?;
-    assert_eq!(groups(&reopened)?.into_iter().map(|(_, group)| group).collect::<Vec<_>>(), vec![Group { name: Arc::from("Base"), print: Visibility::Visible, view: Visibility::Visible }]);
-    Ok(())
-}
-
-#[test]
-fn incremental_save_without_changes_keeps_unencrypted_document_bytes() -> Result<(), Failure> {
-    let doc = sample_doc()?;
-    let mut rng = StdRng::seed_from_u64(7);
-    let bytes = doc.save(SaveOptions::incremental(), &mut rng)?;
-    assert_eq!(bytes.as_slice(), doc.bytes());
     Ok(())
 }
 

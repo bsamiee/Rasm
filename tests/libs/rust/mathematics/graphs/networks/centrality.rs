@@ -17,10 +17,6 @@ use crate::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const CATCHMENT: Catchment = Catchment { .. };
-
-const CONVERGENCE: Convergence = Convergence { max_iter: NonZero::new(1000), tol: Some(as_const!(StrictlyPositiveFinite, 1.0e-12)) };
-
 #[track_caller]
 fn assert_scores(actual: &BTreeMap<NodeIndex, Centrality>, expected: &[[f64; 4]]) {
     assert!(actual.keys().copied().eq((0..expected.len()).map(NodeIndex::new)));
@@ -28,6 +24,16 @@ fn assert_scores(actual: &BTreeMap<NodeIndex, Centrality>, expected: &[[f64; 4]]
         assert_abs_diff_eq!([got.reach, got.farness, got.gravity, got.betweenness].as_slice(), expected.as_slice(), epsilon = 1.0e-12);
     });
 }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const CATCHMENT: Catchment = Catchment { .. };
+
+const CONVERGENCE: Convergence = Convergence { max_iter: NonZero::new(1000), tol: Some(as_const!(StrictlyPositiveFinite, 1.0e-12)) };
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [GEODESIC]
 
 #[rstest]
 #[case::path(&[(0, 1), (1, 2), (2, 3)], &[[3.0, 6.0, 11.0 / 6.0, 0.0], [3.0, 4.0, 2.5, 2.0], [3.0, 4.0, 2.5, 2.0], [3.0, 6.0, 11.0 / 6.0, 0.0]])]
@@ -74,6 +80,16 @@ fn geodesic_routes_dependency_through_feasible_prefixes(#[case] short_span_cost:
 }
 
 #[test]
+fn geodesic_weights_destination_metrics_and_origin_to_destination_betweenness() -> Result<(), Failure> {
+    let network = graph::<_, Directed>(3, [(0, 1, 2_u16), (1, 2, 3_u16)]);
+    let actual = geodesic(&network, [NodeIndex::new(0)], |edge| PositiveFinite::from(*edge.weight()), |_, cost| cost, |node| PositiveFinite::from([2_u16, 3, 5][node.index()]), f64::recip, CATCHMENT)?;
+    assert_scores(&actual, &[[8.0, 31.0, 2.5, 0.0], [0.0, 0.0, 0.0, 10.0], [0.0; 4]]);
+    Ok(())
+}
+
+// --- [SPECTRAL]
+
+#[test]
 fn eigenvector_of_star_satisfies_unit_norm_and_analytic_eigenpair() -> Result<(), Failure> {
     let network = graph::<_, Undirected>(5, [(0, 1, 1_u16), (0, 2, 1_u16), (0, 3, 1_u16), (0, 4, 1_u16)]);
     let scores = eigenvector(&network, |edge| PositiveFinite::from(*edge.weight()), Direction::Outgoing, CONVERGENCE)?;
@@ -101,12 +117,4 @@ fn power_iterations_report_requested_convergence_limit() {
     assert_matches!(spectral, Err(NetworkError::Unconverged { convergence: reported }) if reported == convergence);
     let attenuated = katz(&network, |edge| PositiveFinite::from(*edge.weight()), |_| PositiveFinite::from(1_u16), as_const!(PositiveFinite, 0.1), Direction::Outgoing, convergence);
     assert_matches!(attenuated, Err(NetworkError::Unconverged { convergence: reported }) if reported == convergence);
-}
-
-#[test]
-fn geodesic_weights_destination_metrics_and_origin_to_destination_betweenness() -> Result<(), Failure> {
-    let network = graph::<_, Directed>(3, [(0, 1, 2_u16), (1, 2, 3_u16)]);
-    let actual = geodesic(&network, [NodeIndex::new(0)], |edge| PositiveFinite::from(*edge.weight()), |_, cost| cost, |node| PositiveFinite::from([2_u16, 3, 5][node.index()]), f64::recip, CATCHMENT)?;
-    assert_scores(&actual, &[[8.0, 31.0, 2.5, 0.0], [0.0, 0.0, 0.0, 10.0], [0.0; 4]]);
-    Ok(())
 }

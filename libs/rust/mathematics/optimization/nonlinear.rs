@@ -24,11 +24,6 @@ pub enum Relation {
     Equality,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[nutype::nutype(validate(predicate = |maxtime| !maxtime.is_zero()), derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord))]
-pub struct Maxtime(Duration);
-
 #[derive(derive_more::Debug, Clone)]
 pub struct Constraint<'function> {
     pub relation: Relation,
@@ -36,45 +31,6 @@ pub struct Constraint<'function> {
     #[debug(skip)]
     pub evaluate: &'function (dyn MObjFn<()> + Sync),
 }
-
-#[derive(Debug, Clone)]
-pub struct Optimizer {
-    pub algorithm: Algorithm,
-    pub maxeval: BoundedU32<1, { i32::MAX.cast_unsigned() }>,
-    pub maxtime: Option<Maxtime> = None,
-    pub ftol_rel: Option<StrictlyPositiveFinite> = None,
-    pub ftol_abs: Option<StrictlyPositiveFinite> = None,
-    pub xtol_rel: Option<StrictlyPositiveFinite> = None,
-    pub xtol_abs: Option<DVector<StrictlyPositiveFinite>> = None,
-    pub population: Option<NonZero<u16>> = None,
-    pub vector_storage: Option<NonZero<u16>> = None,
-}
-
-#[derive(Debug, Clone)]
-pub struct Settings<'problem> {
-    pub optimizer: Optimizer,
-    pub seed: u32,
-    pub local_optimizer: Option<Optimizer> = None,
-    pub stopval: Option<NonNaNFinite> = None,
-    pub initial_step: Option<DVector<f64>> = None,
-    pub constraints: Vec<Constraint<'problem>> = Vec::new(),
-}
-
-#[derive(Debug, Clone)]
-pub struct Solution {
-    pub point: DVector<f64>,
-    pub objective: f64,
-    pub status: SuccessState,
-}
-
-struct Iterates {
-    point: Vec<f64>,
-    objective: Option<f64>,
-    feasible: Vec<bool>,
-    best: Option<(DVector<f64>, f64)>,
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 impl Constraint<'_> {
     fn violation(&self, constraint: usize, values: &[f64]) -> Option<OptimizeError> {
@@ -89,29 +45,32 @@ impl Constraint<'_> {
     }
 }
 
-impl Iterates {
-    fn observe(&mut self, point: &[f64], improves: fn(f64, f64) -> bool, update: impl FnOnce(&mut Self)) {
-        let same = self.feasible.is_empty() || self.point.len() == point.len() && iter::zip(&self.point, point).all(|(left, right)| left.to_bits() == right.to_bits());
-        self.objective = match self.objective {
-            objective if same => objective,
-            _ => {
-                self.point.clear();
-                self.point.extend_from_slice(point);
-                self.feasible.fill(false);
-                None
-            }
-        };
-        update(self);
-        self.objective.filter(|&value| self.best.as_ref().is_none_or(|(_, best)| improves(value, *best)) && self.feasible.iter().all(|&feasible| feasible)).into_iter().for_each(
-            |value| match &mut self.best {
-                Some((best, objective)) => {
-                    best.as_mut_slice().copy_from_slice(point);
-                    *objective = value;
-                }
-                None => self.best = Some((DVector::from_column_slice(point), value)),
-            },
-        );
-    }
+#[nutype::nutype(validate(predicate = |maxtime| !maxtime.is_zero()), derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord))]
+pub struct Maxtime(Duration);
+
+#[derive(Debug, Clone)]
+pub struct Optimizer {
+    pub algorithm: Algorithm,
+    pub maxeval: BoundedU32<1, { i32::MAX.cast_unsigned() }>,
+    pub maxtime: Option<Maxtime> = None,
+
+    pub ftol_rel: Option<StrictlyPositiveFinite> = None,
+    pub ftol_abs: Option<StrictlyPositiveFinite> = None,
+    pub xtol_rel: Option<StrictlyPositiveFinite> = None,
+    pub xtol_abs: Option<DVector<StrictlyPositiveFinite>> = None,
+
+    pub population: Option<NonZero<u16>> = None,
+    pub vector_storage: Option<NonZero<u16>> = None,
+}
+
+#[derive(Debug, Clone)]
+pub struct Settings<'problem> {
+    pub optimizer: Optimizer,
+    pub seed: u32,
+    pub local_optimizer: Option<Optimizer> = None,
+    pub stopval: Option<NonNaNFinite> = None,
+    pub initial_step: Option<DVector<f64>> = None,
+    pub constraints: Vec<Constraint<'problem>> = Vec::new(),
 }
 
 impl Settings<'_> {
@@ -159,24 +118,6 @@ impl Settings<'_> {
         }
     }
 
-    fn solution(&self, bounds: &[RangeInclusive<f64>], point: DVector<f64>, objective: f64, status: SuccessState, values: &mut Vec<f64>) -> Result<Solution, OptimizeError> {
-        match point {
-            point if !objective.is_finite() || iter::zip(&point, bounds).any(|(coordinate, range)| !coordinate.is_finite() || !range.contains(coordinate)) =>
-                Err(OptimizeError::Nonlinear { point, objective, termination: None }),
-            point => self
-                .constraints
-                .iter()
-                .enumerate()
-                .find_map(|(index, constraint)| {
-                    values.clear();
-                    values.resize(constraint.tolerances.len().get(), f64::NAN);
-                    (constraint.evaluate)(values, point.as_slice(), None, &mut ());
-                    constraint.violation(index, values)
-                })
-                .map_or(Ok(Solution { point, objective, status }), Err),
-        }
-    }
-
     fn search<F, E>(&self, bounds: &[RangeInclusive<f64>], mut point: DVector<f64>, target: Target, evaluate_objective: F, values: &mut Vec<f64>) -> Result<Solution, Either<E, NEVec<OptimizeError>>>
     where F: FnMut(&[f64], Option<&mut [f64]>) -> Result<f64, E> {
         fn configure<O, U>(nlopt: &mut Nlopt<O, U>, optimizer: &Optimizer, values: &mut Vec<f64>) -> Result<(), FailState>
@@ -198,6 +139,7 @@ impl Settings<'_> {
             optimizer.population.map(|population| nlopt.set_population(NonZero::<usize>::from(population).get())).transpose()?;
             nlopt.set_vector_storage(optimizer.vector_storage.map(|storage| NonZero::<usize>::from(storage).get())).map(drop)
         }
+
         values.extend(bounds.iter().map(|range| range.start));
         let (worst, improves): (f64, fn(f64, f64) -> bool) = match target {
             Target::Minimize => (f64::INFINITY, |candidate, incumbent| candidate < incumbent),
@@ -247,6 +189,7 @@ impl Settings<'_> {
                 configure(&mut local_optimizer, local, values).and_then(|()| nlopt.set_local_optimizer(local_optimizer)).map_err(|state| reject(local.algorithm, state))
             })
             .transpose()?;
+
         self.constraints.iter().enumerate().try_for_each(|(index, constraint)| {
             values.clear();
             values.extend(constraint.tolerances.iter().map(|tolerance| tolerance.map_or_default(f64::from)));
@@ -263,6 +206,7 @@ impl Settings<'_> {
             .map(drop)
             .map_err(|state| Either::Right(OptimizeError::Constraint { constraint: index, state }.into()))
         })?;
+
         Nlopt::<fn(&[f64], Option<&mut [f64]>, &mut ()) -> f64, ()>::srand_seed(Some(u64::from(self.seed)));
         let outcome = nlopt.optimize(point.as_mut_slice());
         let (_, failure, observed) = nlopt.recover_user_data();
@@ -285,5 +229,62 @@ impl Settings<'_> {
                 }
             }
         }
+    }
+
+    fn solution(&self, bounds: &[RangeInclusive<f64>], point: DVector<f64>, objective: f64, status: SuccessState, values: &mut Vec<f64>) -> Result<Solution, OptimizeError> {
+        match point {
+            point if !objective.is_finite() || iter::zip(&point, bounds).any(|(coordinate, range)| !coordinate.is_finite() || !range.contains(coordinate)) =>
+                Err(OptimizeError::Nonlinear { point, objective, termination: None }),
+            point => self
+                .constraints
+                .iter()
+                .enumerate()
+                .find_map(|(index, constraint)| {
+                    values.clear();
+                    values.resize(constraint.tolerances.len().get(), f64::NAN);
+                    (constraint.evaluate)(values, point.as_slice(), None, &mut ());
+                    constraint.violation(index, values)
+                })
+                .map_or(Ok(Solution { point, objective, status }), Err),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Solution {
+    pub point: DVector<f64>,
+    pub objective: f64,
+    pub status: SuccessState,
+}
+
+struct Iterates {
+    point: Vec<f64>,
+    objective: Option<f64>,
+    feasible: Vec<bool>,
+    best: Option<(DVector<f64>, f64)>,
+}
+
+impl Iterates {
+    fn observe(&mut self, point: &[f64], improves: fn(f64, f64) -> bool, update: impl FnOnce(&mut Self)) {
+        let same = self.feasible.is_empty() || self.point.len() == point.len() && iter::zip(&self.point, point).all(|(left, right)| left.to_bits() == right.to_bits());
+        self.objective = match self.objective {
+            objective if same => objective,
+            _ => {
+                self.point.clear();
+                self.point.extend_from_slice(point);
+                self.feasible.fill(false);
+                None
+            }
+        };
+        update(self);
+        self.objective.filter(|&value| self.best.as_ref().is_none_or(|(_, best)| improves(value, *best)) && self.feasible.iter().all(|&feasible| feasible)).into_iter().for_each(
+            |value| match &mut self.best {
+                Some((best, objective)) => {
+                    best.as_mut_slice().copy_from_slice(point);
+                    *objective = value;
+                }
+                None => self.best = Some((DVector::from_column_slice(point), value)),
+            },
+        );
     }
 }

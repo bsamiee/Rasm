@@ -11,9 +11,11 @@ use tracing_subscriber::layer::Identity;
 
 use self::tools::Arguments;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
 
 mod tools;
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() -> ExitCode {
     rasm_cli::command::run(

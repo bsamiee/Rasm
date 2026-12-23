@@ -7,19 +7,13 @@ use core::hint::black_box;
 use core::num::ParseIntError;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-// --- [MACROS] --------------------------------------------------------------------------
-
-macro_rules! source_type {
-    ($source:ty) => {
-        $source
-    };
-}
-
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [ALIASES]
 
 type Backtrace = u16;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [SOURCE_HANDLING]
 
 #[derive(Debug)]
 struct Manual;
@@ -29,6 +23,12 @@ impl fmt::Display for Manual {
 }
 
 impl Error for Manual {} //~ manual_error_impl
+
+#[derive(Debug, derive_more::Display)]
+#[display("marker failure")]
+struct Marker<'value>(&'value ());
+
+impl Error for Marker<'static> {}
 
 #[derive(Debug, derive_more::Display)]
 #[display("source failure")]
@@ -45,6 +45,12 @@ struct Constrained<E>(E);
 
 impl<E: Error + Send + 'static> Error for Constrained<E> {
     fn source(&self) -> Option<&(dyn Error + 'static)> { Some(&self.0) }
+}
+
+macro_rules! source_type {
+    ($source:ty) => {
+        $source
+    };
 }
 
 struct MacroSource<E> {
@@ -64,12 +70,6 @@ impl<E> fmt::Display for MacroSource<E> {
 impl<E: Error + 'static> Error for MacroSource<E> {
     fn source(&self) -> Option<&(dyn Error + 'static)> { Some(&self.source) }
 }
-
-#[derive(Debug, derive_more::Display)]
-#[display("marker failure")]
-struct Marker<'value>(&'value ());
-
-impl Error for Marker<'static> {}
 
 #[derive(Debug, derive_more::Display)]
 #[display("hidden {source}, trace {backtrace}")]
@@ -101,6 +101,8 @@ struct Projected(Inner);
 impl Error for Projected {
     fn source(&self) -> Option<&(dyn Error + 'static)> { Some(&self.source) }
 }
+
+// --- [CUSTOM_BEHAVIOR]
 
 #[derive(Debug, derive_more::Display)]
 #[display("provided failure {_0}")]
@@ -168,7 +170,7 @@ impl Error for RawError {}
 #[error("derived failure")]
 struct Derived;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let source = || "invalid".parse::<u16>().unwrap_err();

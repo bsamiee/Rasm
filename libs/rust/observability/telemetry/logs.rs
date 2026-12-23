@@ -28,14 +28,9 @@ use tracing_subscriber::{Layer, layer};
 
 use crate::events::PANIC;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Default)]
-struct Fields {
-    body: Option<FieldValue>,
-    attributes: IndexMap<Key, FieldValue>,
-    forwarded: bool,
-}
+// --- [RECORDS]
 
 #[derive(Serialize)]
 #[serde(untagged)]
@@ -46,6 +41,13 @@ enum FieldValue {
     Bool(bool),
     Text(String),
     Bytes(Vec<u8>),
+}
+
+#[derive(Default)]
+struct Fields {
+    body: Option<FieldValue>,
+    attributes: IndexMap<Key, FieldValue>,
+    forwarded: bool,
 }
 
 impl Fields {
@@ -95,19 +97,21 @@ struct Record<'event> {
     severity_number: u8,
     body: Option<FieldValue>,
     scope: &'event str,
+
     #[serde_as(as = "Option<DisplayFromStr>")]
     trace_id: Option<TraceId>,
     #[serde_as(as = "Option<DisplayFromStr>")]
     span_id: Option<SpanId>,
     #[serde_as(as = "Option<Hex>")]
     trace_flags: Option<[u8; 1]>,
+
     #[serde_as(as = "IndexMap<DisplayFromStr, _>")]
     #[serde(skip_serializing_if = "IndexMap::is_empty")]
     attributes: IndexMap<Key, FieldValue>,
     resource: &'event Value,
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [LAYERS]
 
 #[derive(Clone, Debug)]
 pub struct Json {
@@ -140,6 +144,7 @@ impl Json {
 struct Located<W> {
     resource: Arc<Value>,
     dispatch: OnceLock<WeakDispatch>,
+
     line: Mutex<Vec<u8>>,
     stderr: AtomicBool,
     write: W,
@@ -173,9 +178,11 @@ where
                 fields.attributes.entry(Key::from_static_str(CODE_LINE_NUMBER)).or_insert_with(|| FieldValue::Unsigned(u128::from(line)));
             });
         });
+
         let context = ctx.event_span(event).and_then(|parent| tracing_opentelemetry::get_otel_context(&parent.id(), &self.dispatch.get()?.upgrade()?)).unwrap_or_else(Context::current);
         let span = context.span();
         let held = Some(span.span_context()).filter(|held| held.is_valid());
+
         let record = Record {
             timestamp: Timestamp::now(),
             severity_text: severity.name(),
@@ -188,6 +195,7 @@ where
             attributes: fields.attributes,
             resource: &self.resource,
         };
+
         let write = |line: &mut Vec<u8>| {
             line.clear();
             serde_json::to_writer(&mut *line, &record)?;

@@ -24,7 +24,7 @@ use crate::symbols::{self, Definition, Instance};
 use crate::text::{Label, Typesetter, labelled};
 use crate::{DraftingError, Graphics};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Swatch {
@@ -84,6 +84,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                     labelled(typesetter, style, &entry.label, Point::ORIGIN, Vec2::new(1.0, 0.0), Anchor::Start, Baseline::Middle).map(|graphics| (graphics.bounds(Affine::IDENTITY), graphics))
                 })
                 .collect::<Vec<_>>();
+
             let depth = entries.len().div_ceil(NonZero::from(*columns)).get();
             let lefts = edges(labels.chunks(depth).map(|column| swatch.width + gap + column.iter().flat_map(Result::iter).map(|(extent, _)| extent.width()).fold(0.0, f64::max))).collect::<Vec<_>>();
             let rows = labels.into_iter().enumerate().scan(0.0, |top, (index, label)| {
@@ -97,6 +98,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 *top = start + (height + gap);
                 Some((label, rect))
             });
+
             indexed(iter::zip(entries.iter(), rows).map(|(Entry { swatches, outline, .. }, (set, rect))| {
                 let clearance = style.mask(rect.inflate(gap, gap)).map(|region| Graphics { masks: vec![region], .. }).map_err(NEVec::from);
                 let samples = swatches.iter().map(|sample| swatched(typesetter, style, placement, sample, rect));
@@ -115,11 +117,13 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 Size { width, height } if width >= height => (Affine::translate(origin.to_vec2()), extent.width, extent.height, Anchor::Middle, Baseline::Top),
                 _ => (Affine::rotate(-FRAC_PI_2).then_translate(Vec2::new(origin.x, origin.y + extent.height)), extent.height, extent.width, Anchor::Start, Baseline::Middle),
             };
+
             let count = bands.get();
             let fills = (0..=count).map(|band| length * f64::from(band) / f64::from(count)).array_windows().map(|[near, far]| {
                 colored(AlphaColor::<Srgb>::new(gradient.at(span.mul_add(near.midpoint(far) / length, low).cast::<f32>()).clamp().to_array()))
                     .and_then(|(color, opacity)| filled(basis * Rect::new(near, 0.0, far, thickness).to_path(accuracy), FillRule::NonZero, color, opacity, style.tolerance))
             });
+
             let along = |value: f64| length * (value - low) / span;
             joined(fills, [graduated(
                 typesetter,

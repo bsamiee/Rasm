@@ -19,8 +19,10 @@ use crate::types::result_parts;
 lint!(|tcx, _| Pass {
     buffers: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["futures::stream::StreamExt::buffered", "futures::stream::StreamExt::buffer_unordered"]),
     collects: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["futures::stream::StreamExt::collect", "tokio_stream::StreamExt::collect"]),
+
     join_all: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["futures::future::join_all", "tokio::task::JoinSet::join_all"]),
     single_inputs: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["core::iter::Once", "core::iter::OnceWith", "core::iter::Empty", "core::option::IntoIter", "core::result::IntoIter"]),
+
     try_collects: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["core::iter::Iterator::try_collect", "itertools::Itertools::try_collect"]),
     process_results: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["itertools::process_results", "itertools::Itertools::process_results"]),
 }; SHORT_CIRCUITED_JOIN: "completed native future batches collected into a `Result` that keeps only the first error");
@@ -50,6 +52,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             };
             Some((stop, vector))
         });
+
         if !expanded_externally(cx, expr.span)
             && let Some((stop, vector)) = batch
             && result_parts(cx, cx.typeck_results().expr_ty(expr)).is_some_and(|(_, error)| !error.is_privately_uninhabited(cx.tcx, cx.typing_env()))

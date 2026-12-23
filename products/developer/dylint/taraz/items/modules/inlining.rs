@@ -11,6 +11,8 @@ use rustc_lint::LateContext;
 use crate::bodies::{NESTING_LIMIT, deepest, fn_item_value, levels};
 use crate::origins::workspace_def;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 pub(super) fn movable(cx: &LateContext<'_>, target: LocalDefId, caller: LocalDefId, read: HirId) -> bool {
     let tcx = cx.tcx;
     tcx.hir_maybe_body_owned_by(target).is_some_and(|body| {

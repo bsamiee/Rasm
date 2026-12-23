@@ -14,15 +14,9 @@ use typed_floats::as_const;
 
 use crate::{Failure, affine, assert_matrix_close, observations};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
-#[test]
-fn design_builds_exact_multivariate_monomial_matrix() -> Result<(), Failure> {
-    let exponents = DMatrix::from_column_slice(2, 3, &[0_u8, 0, 1, 0, 1, 2]);
-    let sites = DMatrix::from_column_slice(2, 2, &[2.0, 3.0, -1.0, 4.0]);
-    assert_matrix_close(&design(&exponents, &sites.as_view())?, &nalgebra::matrix![1.0, 2.0, 18.0; 1.0, -1.0, -16.0], 1.0e-15);
-    Ok(())
-}
+// --- [DESIGN]
 
 #[rstest]
 #[case::univariate(1, 3, 4)]
@@ -34,6 +28,16 @@ fn total_degree_enumerates_each_admissible_monomial(#[case] dimensions: usize, #
     assert_eq!((terms.shape(), actual.len()), ((dimensions, count), count));
     assert!(actual.iter().all(|powers| powers.iter().sum::<u8>() <= degree));
 }
+
+#[test]
+fn design_builds_exact_multivariate_monomial_matrix() -> Result<(), Failure> {
+    let exponents = DMatrix::from_column_slice(2, 3, &[0_u8, 0, 1, 0, 1, 2]);
+    let sites = DMatrix::from_column_slice(2, 2, &[2.0, 3.0, -1.0, 4.0]);
+    assert_matrix_close(&design(&exponents, &sites.as_view())?, &nalgebra::matrix![1.0, 2.0, 18.0; 1.0, -1.0, -16.0], 1.0e-15);
+    Ok(())
+}
+
+// --- [FITTING]
 
 #[test]
 fn shifted_quadratic_recovers_raw_coefficients_and_dual_derivative() -> Result<(), Failure> {
@@ -68,14 +72,11 @@ fn sparse_trivariate_polynomial_retains_unshifted_exponents() -> Result<(), Fail
     Ok(())
 }
 
-#[rstest]
-#[case::ridge(Regularization::Tikhonov(as_const!(StrictlyPositiveFinite, 1.0)))]
-#[case::gcv(Regularization::Gcv)]
-fn orthogonal_design_has_closed_form_shrinkage(#[case] regularization: Regularization) -> Result<(), Failure> {
-    let (_, estimate) = fit(&observations(&[-1.0, -1.0, 1.0, 1.0], &[0.0, -2.0, 4.0, 2.0], None)?, DMatrix::from_row_slice(1, 2, &[0, 1]), Options { regularization, .. }, SearchControl::default())?;
-    assert_relative_eq!(estimate.lambda, 1.0, max_relative = 1.0e-5);
-    assert_matrix_close(&estimate.parameters, &DMatrix::from_column_slice(2, 1, &[0.8, 1.6]), 1.0e-5);
-    assert_matrix_close(&estimate.leverage, &DVector::repeat(4, 0.4), 1.0e-5);
+#[test]
+fn polynomial_unconditioning_does_not_overflow_finite_ratio_of_large_powers() -> Result<(), Failure> {
+    let x = [1.0e100, 2.0e100, 3.0e100, 4.0e100, 5.0e100, 6.0e100];
+    let (polynomial, _) = fit(&observations(&x, &[1.0; 6], None)?, DMatrix::from_row_slice(1, 5, &[0, 1, 2, 3, 4]), Options { .. }, SearchControl::default())?;
+    assert_matrix_close(&polynomial.coefficients, &DMatrix::from_column_slice(5, 1, &[1.0, 0.0, 0.0, 0.0, 0.0]), 1.0e-10);
     Ok(())
 }
 
@@ -100,14 +101,6 @@ fn saturated_fit_is_rejected_before_zero_residual_degrees_of_freedom() -> Result
 }
 
 #[test]
-fn polynomial_unconditioning_does_not_overflow_finite_ratio_of_large_powers() -> Result<(), Failure> {
-    let x = [1.0e100, 2.0e100, 3.0e100, 4.0e100, 5.0e100, 6.0e100];
-    let (polynomial, _) = fit(&observations(&x, &[1.0; 6], None)?, DMatrix::from_row_slice(1, 5, &[0, 1, 2, 3, 4]), Options { .. }, SearchControl::default())?;
-    assert_matrix_close(&polynomial.coefficients, &DMatrix::from_column_slice(5, 1, &[1.0, 0.0, 0.0, 0.0, 0.0]), 1.0e-10);
-    Ok(())
-}
-
-#[test]
 fn two_dimensional_raw_nullspace_preserves_orthogonality_after_conditioning() -> Result<(), Failure> {
     let sites = DMatrix::from_column_slice(3, 5, &[-2.0, -4.0, 6.0, -1.0, -2.0, 3.0, 0.0, 0.0, 0.0, 1.0, 2.0, -3.0, 2.0, 4.0, -6.0]);
     let obs = Observations::new(sites.clone(), DMatrix::from_row_slice(1, 5, &[-2.0, -1.0, 0.0, 1.0, 2.0]), None)?;
@@ -118,5 +111,16 @@ fn two_dimensional_raw_nullspace_preserves_orthogonality_after_conditioning() ->
     assert_matrix_close(&(null.transpose() * null), &DMatrix::identity(2, 2), 1.0e-12);
     assert_matrix_close(&estimate.parameters, &(DMatrix::from_column_slice(3, 1, &[1.0, 2.0, -3.0]) / 14.0), 1.0e-12);
     assert_abs_diff_eq!(estimate.leverage.sum(), 1.0, epsilon = 1.0e-12);
+    Ok(())
+}
+
+#[rstest]
+#[case::ridge(Regularization::Tikhonov(as_const!(StrictlyPositiveFinite, 1.0)))]
+#[case::gcv(Regularization::Gcv)]
+fn orthogonal_design_has_closed_form_shrinkage(#[case] regularization: Regularization) -> Result<(), Failure> {
+    let (_, estimate) = fit(&observations(&[-1.0, -1.0, 1.0, 1.0], &[0.0, -2.0, 4.0, 2.0], None)?, DMatrix::from_row_slice(1, 2, &[0, 1]), Options { regularization, .. }, SearchControl::default())?;
+    assert_relative_eq!(estimate.lambda, 1.0, max_relative = 1.0e-5);
+    assert_matrix_close(&estimate.parameters, &DMatrix::from_column_slice(2, 1, &[0.8, 1.6]), 1.0e-5);
+    assert_matrix_close(&estimate.leverage, &DVector::repeat(4, 0.4), 1.0e-5);
     Ok(())
 }

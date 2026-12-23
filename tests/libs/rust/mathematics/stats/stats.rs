@@ -1,6 +1,6 @@
 #![feature(const_result_trait_fn, const_trait_impl, integer_casts)]
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
 
 mod calibration;
 mod descriptive;

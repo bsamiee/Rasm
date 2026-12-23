@@ -19,7 +19,13 @@ use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
 use typed_floats::tf64::PositiveFinite;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const QUERIES: usize = 32;
+const TERMINALS: usize = 16;
+const UNIT: PositiveFinite = as_const!(PositiveFinite, 1.0);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -52,13 +58,9 @@ impl Degree {
     }
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const UNIT: PositiveFinite = as_const!(PositiveFinite, 1.0);
-const QUERIES: usize = 32;
-const TERMINALS: usize = 16;
-
-// --- [MODELS] --------------------------------------------------------------------------
+fn network(edges: impl Iterator<Item = (usize, usize)>, weight: impl Fn(usize, usize) -> u16) -> StableUnGraph<(), u16> {
+    StableUnGraph::from_edges(edges.map(|(source, target)| (NodeIndex::new(source), NodeIndex::new(target), weight(source, target))))
+}
 
 struct Centralities {
     expected: Vec<Centrality>,
@@ -87,6 +89,7 @@ impl Centralities {
             preceding.clear();
             distances[origin.index()] = 0;
             paths[origin.index()] = 1.0;
+
             let (farness, gravity) = iter::from_fn(|| bfs.next(&graph)).skip(1).fold((0.0, 0.0), |(farness, gravity), node| {
                 let adjacent = graph.neighbors(node).map(NodeIndex::index);
                 let nearest = adjacent.clone().map(|neighbor| distances[neighbor]).min().unwrap_or(u32::MAX);
@@ -95,6 +98,7 @@ impl Centralities {
                 paths[node.index()] = adjacent.filter(|&neighbor| distances[neighbor] == nearest).inspect(|&neighbor| preceding.push((node.index(), neighbor))).map(|neighbor| paths[neighbor]).sum();
                 (farness + f64::from(distance), gravity + f64::from(distance).recip())
             });
+
             preceding.iter().rev().for_each(|&(node, before)| {
                 dependencies[before] = (paths[before] / paths[node]).mul_add(dependencies[node] + 0.5, dependencies[before]);
             });
@@ -126,13 +130,7 @@ struct Terminals {
     demand: BTreeSet<NodeIndex>,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn network(edges: impl Iterator<Item = (usize, usize)>, weight: impl Fn(usize, usize) -> u16) -> StableUnGraph<(), u16> {
-    StableUnGraph::from_edges(edges.map(|(source, target)| (NodeIndex::new(source), NodeIndex::new(target), weight(source, target))))
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     const GRIDS: [(usize, usize); 2] = [(25, 40), (250, 400)];

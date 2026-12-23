@@ -15,7 +15,16 @@ use uuid::Uuid;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const DESCRIPTION: &str = "Inspect floor ";
+const TOLERANCE: f64 = 5.0e-10;
+const TOPICS: [u32; 2] = [10, 1_000];
+const VIEWPOINTS: u32 = 2;
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [ARCHIVES]
 
 #[derive(Clone, Copy, strum::IntoStaticStr, strum::VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -49,6 +58,54 @@ impl View {
         })
     }
 }
+
+struct Review<T> {
+    source: T,
+    topics: u32,
+    view: View,
+}
+
+impl Review<Vec<u8>> {
+    fn archive(view: View, topics: u32) -> Self {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        let mut name = String::new();
+        let options = SimpleFileOptions::DEFAULT.compression_method(CompressionMethod::Deflated);
+        let mut write = |path: fmt::Arguments<'_>, xml: fmt::Arguments<'_>| {
+            name.clear();
+            must(fmt::write(&mut name, path));
+            must(writer.start_file_with_options(options.name(name.as_bytes())));
+            must(writer.write_fmt(xml));
+        };
+        write(format_args!("bcf.version"), format_args!(r#"<?xml version="1.0" encoding="UTF-8"?><Version VersionId="3.0"/>"#));
+        (0..topics).for_each(|index| {
+            let topic = topic_id(index);
+            let references = (0..VIEWPOINTS).format_with("", |shot, line| {
+                let id = viewpoint_id(index, shot);
+                line(&format_args!(r#"<ViewPoint Guid="{id}"><Viewpoint>{id}.bcfv</Viewpoint><Index>{shot}</Index></ViewPoint>"#))
+            });
+            write(
+                format_args!("{topic}/markup.bcf"),
+                format_args!(
+                    "<Markup><Topic Guid=\"{topic}\" TopicType=\"Clash\" TopicStatus=\"Open\"><Title>Façade &amp; structure 東京</Title>\
+                     <CreationDate>2026-01-01T00:00:00Z</CreationDate><CreationAuthor>coordinator@example.com</CreationAuthor>\
+                     <Description>{DESCRIPTION}{index}</Description><Viewpoints>{references}</Viewpoints></Topic></Markup>"
+                ),
+            );
+            (0..VIEWPOINTS).for_each(|shot| {
+                let id = viewpoint_id(index, shot);
+                write(format_args!("{topic}/{id}.bcfv"), format_args!("{}", view.visualization(id, index, shot)));
+            });
+        });
+        Self { source: must(writer.finish()).into_inner(), topics, view }
+    }
+
+    fn read(self) -> Review<Issues> {
+        let source = must(Issues::read(Cursor::new(self.source)).map_err(Refused::joining("BCF read of the source archive")));
+        Review { source, ..self }
+    }
+}
+
+// --- [EXCHANGES]
 
 #[derive(Clone, Copy, strum::IntoStaticStr, strum::VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -108,61 +165,6 @@ impl Side {
     }
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const TOPICS: [u32; 2] = [10, 1_000];
-const VIEWPOINTS: u32 = 2;
-const DESCRIPTION: &str = "Inspect floor ";
-const TOLERANCE: f64 = 5.0e-10;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Review<T> {
-    source: T,
-    topics: u32,
-    view: View,
-}
-
-impl Review<Vec<u8>> {
-    fn archive(view: View, topics: u32) -> Self {
-        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
-        let mut name = String::new();
-        let options = SimpleFileOptions::DEFAULT.compression_method(CompressionMethod::Deflated);
-        let mut write = |path: fmt::Arguments<'_>, xml: fmt::Arguments<'_>| {
-            name.clear();
-            must(fmt::write(&mut name, path));
-            must(writer.start_file_with_options(options.name(name.as_bytes())));
-            must(writer.write_fmt(xml));
-        };
-        write(format_args!("bcf.version"), format_args!(r#"<?xml version="1.0" encoding="UTF-8"?><Version VersionId="3.0"/>"#));
-        (0..topics).for_each(|index| {
-            let topic = topic_id(index);
-            let references = (0..VIEWPOINTS).format_with("", |shot, line| {
-                let id = viewpoint_id(index, shot);
-                line(&format_args!(r#"<ViewPoint Guid="{id}"><Viewpoint>{id}.bcfv</Viewpoint><Index>{shot}</Index></ViewPoint>"#))
-            });
-            write(
-                format_args!("{topic}/markup.bcf"),
-                format_args!(
-                    "<Markup><Topic Guid=\"{topic}\" TopicType=\"Clash\" TopicStatus=\"Open\"><Title>Façade &amp; structure 東京</Title>\
-                     <CreationDate>2026-01-01T00:00:00Z</CreationDate><CreationAuthor>coordinator@example.com</CreationAuthor>\
-                     <Description>{DESCRIPTION}{index}</Description><Viewpoints>{references}</Viewpoints></Topic></Markup>"
-                ),
-            );
-            (0..VIEWPOINTS).for_each(|shot| {
-                let id = viewpoint_id(index, shot);
-                write(format_args!("{topic}/{id}.bcfv"), format_args!("{}", view.visualization(id, index, shot)));
-            });
-        });
-        Self { source: must(writer.finish()).into_inner(), topics, view }
-    }
-
-    fn read(self) -> Review<Issues> {
-        let source = must(Issues::read(Cursor::new(self.source)).map_err(Refused::joining("BCF read of the source archive")));
-        Review { source, ..self }
-    }
-}
-
 struct Exchange {
     held: Issues,
     incoming: Issues,
@@ -171,6 +173,72 @@ struct Exchange {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn verified(topics: u32, view: View, issues: &Issues) -> Result<u64, Refused> {
+    Refused::equal(u32::try_from(issues.topics.len()).or_refuse("topic count")?, topics, "one topic per markup entry")?;
+    (0..topics)
+        .map(|index| {
+            let topic = issues.topics.get(&topic_id(index)).or_refuse("topic of every markup GUID")?;
+            let floor = topic.description.as_ref().and_then(|text| text.as_str().strip_prefix(DESCRIPTION)).or_refuse("topic markup")?;
+            Refused::unless(
+                topic.title.as_str() == "Façade & structure 東京"
+                    && topic.r#type.as_ref().map(|kind| kind.as_str()) == Some("Clash")
+                    && topic.status.as_ref().map(|status| status.as_str()) == Some("Open")
+                    && topic.creation_author.as_str() == "coordinator@example.com"
+                    && floor.parse::<u32>() == Ok(index)
+                    && u32::try_from(floor.len()) == Ok(index.max(1).ilog10() + 1),
+                "topic markup",
+            )?;
+            Refused::equal(u32::try_from(topic.viewpoints.len()).or_refuse("viewpoint count")?, VIEWPOINTS, "viewpoints per topic")?;
+            Ok::<_, Refused>((0..VIEWPOINTS).map(move |shot| {
+                let viewpoint = topic.viewpoints.get(&viewpoint_id(index, shot)).or_refuse("viewpoint of every reference")?;
+                let visualization = viewpoint.visualization.as_ref().or_refuse("visualization of every viewpoint")?;
+                let selected =
+                    visualization.components.selection.iter().exactly_one().ok().and_then(|component| component.reference.as_ref().left().copied()).or_refuse("one selected IFC GUID per viewpoint")?;
+                Refused::unless(Uuid::from(selected) == component_id(index, shot), "selected component GUID")?;
+                let camera = visualization.camera;
+                let (scale, direction) = match (shot, camera.projection) {
+                    (0, Projection::Perspective(field)) => Some((field.into_inner().get::<degree>() - 60.0, Vector3::z())),
+                    (1, Projection::Orthogonal(scale)) => Some((scale.get::<meter>() - 10.0, Vector3::x())),
+                    (_, Projection::Perspective(_) | Projection::Orthogonal(_)) => None,
+                }
+                .or_refuse("perspective then orthogonal camera")?;
+                let placed = [camera.placement.translation.vector, camera.placement.rotation * Vector3::z(), camera.placement.rotation * Vector3::y()];
+                iter::zip(placed, [Vector3::new(f64::from(index), f64::from(shot), 30.0), direction, Vector3::y()])
+                    .try_for_each(|(found, expected)| Refused::unless((found - expected).norm() < TOLERANCE, "camera point, direction and up vector"))?;
+                Refused::unless(scale.abs() < TOLERANCE && (camera.aspect_ratio.get() - 1.5).abs() < TOLERANCE, "field of view, world scale and aspect ratio")?;
+                Refused::equal(
+                    visualization.clipping_planes.len(),
+                    match view {
+                        View::Camera => 0,
+                        View::Clipping => 2,
+                    },
+                    "clipping planes per viewpoint",
+                )?;
+                iter::zip(&visualization.clipping_planes, [(Vector3::new(f64::from(index), 0.0, 0.0), Vector3::x()), (Vector3::new(f64::from(index), 10.0, 20.0), -Vector3::y())]).try_for_each(
+                    |(plane, (location, normal))| {
+                        Refused::unless((plane.location.coords - location).norm() < TOLERANCE && (plane.direction.into_inner() - normal).norm() < TOLERANCE, "clipping plane")
+                    },
+                )?;
+                Ok::<_, Refused>(
+                    iter::chain(placed, visualization.clipping_planes.iter().flat_map(|plane| [plane.location.coords, plane.direction.into_inner()])).flat_map(|vector| [vector.x, vector.y, vector.z]),
+                )
+            }))
+        })
+        .flatten_ok()
+        .flatten_ok()
+        .process_results(|facts| digest(facts.flatten().map(|value| ((value * 1.0e6).round() + 0.0).to_le_bytes())))
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn topic_id(index: u32) -> TypedUuid<Topic> { TypedUuid::from_u128(u128::from(index) + 1) }
+
+fn viewpoint_id(index: u32, shot: u32) -> TypedUuid<Viewpoint> { TypedUuid::from_u128(0x1000 + u128::from(index * VIEWPOINTS + shot)) }
+
+fn component_id(index: u32, shot: u32) -> Uuid { Uuid::from_u128(0x2000 + u128::from(index * VIEWPOINTS + shot)) }
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::new(
@@ -228,66 +296,4 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
                 .process_results(|descriptions| digest(descriptions))
         },
     ))
-}
-
-fn topic_id(index: u32) -> TypedUuid<Topic> { TypedUuid::from_u128(u128::from(index) + 1) }
-
-fn viewpoint_id(index: u32, shot: u32) -> TypedUuid<Viewpoint> { TypedUuid::from_u128(0x1000 + u128::from(index * VIEWPOINTS + shot)) }
-
-fn component_id(index: u32, shot: u32) -> Uuid { Uuid::from_u128(0x2000 + u128::from(index * VIEWPOINTS + shot)) }
-
-fn verified(topics: u32, view: View, issues: &Issues) -> Result<u64, Refused> {
-    Refused::equal(u32::try_from(issues.topics.len()).or_refuse("topic count")?, topics, "one topic per markup entry")?;
-    (0..topics)
-        .map(|index| {
-            let topic = issues.topics.get(&topic_id(index)).or_refuse("topic of every markup GUID")?;
-            let floor = topic.description.as_ref().and_then(|text| text.as_str().strip_prefix(DESCRIPTION)).or_refuse("topic markup")?;
-            Refused::unless(
-                topic.title.as_str() == "Façade & structure 東京"
-                    && topic.r#type.as_ref().map(|kind| kind.as_str()) == Some("Clash")
-                    && topic.status.as_ref().map(|status| status.as_str()) == Some("Open")
-                    && topic.creation_author.as_str() == "coordinator@example.com"
-                    && floor.parse::<u32>() == Ok(index)
-                    && u32::try_from(floor.len()) == Ok(index.max(1).ilog10() + 1),
-                "topic markup",
-            )?;
-            Refused::equal(u32::try_from(topic.viewpoints.len()).or_refuse("viewpoint count")?, VIEWPOINTS, "viewpoints per topic")?;
-            Ok::<_, Refused>((0..VIEWPOINTS).map(move |shot| {
-                let viewpoint = topic.viewpoints.get(&viewpoint_id(index, shot)).or_refuse("viewpoint of every reference")?;
-                let visualization = viewpoint.visualization.as_ref().or_refuse("visualization of every viewpoint")?;
-                let selected =
-                    visualization.components.selection.iter().exactly_one().ok().and_then(|component| component.reference.as_ref().left().copied()).or_refuse("one selected IFC GUID per viewpoint")?;
-                Refused::unless(Uuid::from(selected) == component_id(index, shot), "selected component GUID")?;
-                let camera = visualization.camera;
-                let (scale, direction) = match (shot, camera.projection) {
-                    (0, Projection::Perspective(field)) => Some((field.into_inner().get::<degree>() - 60.0, Vector3::z())),
-                    (1, Projection::Orthogonal(scale)) => Some((scale.get::<meter>() - 10.0, Vector3::x())),
-                    (_, Projection::Perspective(_) | Projection::Orthogonal(_)) => None,
-                }
-                .or_refuse("perspective then orthogonal camera")?;
-                let placed = [camera.placement.translation.vector, camera.placement.rotation * Vector3::z(), camera.placement.rotation * Vector3::y()];
-                iter::zip(placed, [Vector3::new(f64::from(index), f64::from(shot), 30.0), direction, Vector3::y()])
-                    .try_for_each(|(found, expected)| Refused::unless((found - expected).norm() < TOLERANCE, "camera point, direction and up vector"))?;
-                Refused::unless(scale.abs() < TOLERANCE && (camera.aspect_ratio.get() - 1.5).abs() < TOLERANCE, "field of view, world scale and aspect ratio")?;
-                Refused::equal(
-                    visualization.clipping_planes.len(),
-                    match view {
-                        View::Camera => 0,
-                        View::Clipping => 2,
-                    },
-                    "clipping planes per viewpoint",
-                )?;
-                iter::zip(&visualization.clipping_planes, [(Vector3::new(f64::from(index), 0.0, 0.0), Vector3::x()), (Vector3::new(f64::from(index), 10.0, 20.0), -Vector3::y())]).try_for_each(
-                    |(plane, (location, normal))| {
-                        Refused::unless((plane.location.coords - location).norm() < TOLERANCE && (plane.direction.into_inner() - normal).norm() < TOLERANCE, "clipping plane")
-                    },
-                )?;
-                Ok::<_, Refused>(
-                    iter::chain(placed, visualization.clipping_planes.iter().flat_map(|plane| [plane.location.coords, plane.direction.into_inner()])).flat_map(|vector| [vector.x, vector.y, vector.z]),
-                )
-            }))
-        })
-        .flatten_ok()
-        .flatten_ok()
-        .process_results(|facts| digest(facts.flatten().map(|value| ((value * 1.0e6).round() + 0.0).to_le_bytes())))
 }

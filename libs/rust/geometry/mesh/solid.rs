@@ -30,8 +30,7 @@ use uom::si::f64::Angle;
 
 use crate::{Defect, MeshError, Operation};
 
-#[nutype::nutype(validate(predicate = |scale| scale.vector.iter().all(|&factor| factor >= 0.0)), derive(Debug, Clone, Copy, PartialEq))]
-pub struct Taper(Scale2<f64>);
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Import<'faces> {
@@ -39,6 +38,9 @@ pub struct Import<'faces> {
     pub repair: Option<WindingRule> = None,
     pub face_id: Option<&'faces [BoundedU32<0, { i32::MAX.cast_unsigned() }>]> = None,
 }
+
+#[nutype::nutype(validate(predicate = |scale| scale.vector.iter().all(|&factor| factor >= 0.0)), derive(Debug, Clone, Copy, PartialEq))]
+pub struct Taper(Scale2<f64>);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Extrusion {
@@ -113,6 +115,8 @@ impl Solid {
         Self::checked(Operation::Hull, hull, None)
     }
 
+    // --- [GEOMETRY]
+
     pub fn transform(&self, placement: &Affine3<f64>, token: Option<&CancelToken>) -> Result<Option<Self>, MeshError> {
         Self::checked(Operation::Transform, self.0.transform(&columns(placement.matrix())), token)
     }
@@ -121,34 +125,6 @@ impl Solid {
     where F: Fn(Point3<f64>) -> Point3<f64> + Sync {
         Self::checked(Operation::Warp, self.0.warp_batch(|vertices| vertices.par_iter_mut().for_each(|vertex| *vertex = coordinates(warp(coordinates(*vertex))))), token)
     }
-
-    #[must_use]
-    pub fn as_original(&self) -> Self { Self(self.0.as_original()) }
-
-    #[must_use]
-    pub fn original(&self) -> Option<NonZero<u32>> { original_id(self.0.original_id()) }
-
-    pub fn triangles(&self) -> impl ExactSizeIterator<Item = Triangle> {
-        let surface = self.0.as_impl();
-        surface.halfedge.as_chunks::<3>().0.iter().map(|edges| {
-            let [first, second, third] = edges.map(|edge| coordinates(surface.vert_pos[edge.start_vert.strict_cast::<usize>()]));
-            Triangle::new(first, second, third)
-        })
-    }
-
-    pub fn export(&self) -> Result<(TriMesh, Vec<Source>), MeshError> {
-        let buffers = self.mesh_gl();
-        let sources = iter::zip(0_u32.., buffers.run_index.array_windows::<2>().zip(&buffers.run_original_id))
-            .flat_map(|(run, (&[start, end], &original))| iter::repeat_n((NonZero::new(original), run), ((end - start) / 3).strict_cast::<usize>()))
-            .zip(&buffers.face_id)
-            .map(|((original, run), &face)| Source { original, run, face })
-            .collect();
-        let vertices = Vec::from_fn(buffers.num_vert(), |vertex| Vector::from_array(buffers.get_vert_pos(vertex)));
-        trimesh(vertices, buffers.tri_verts, TriMeshFlags::empty(), Operation::Export).map(|mesh| (mesh, sources))
-    }
-
-    #[must_use]
-    pub fn mesh_gl(&self) -> MeshGLP<f64, u32> { self.0.get_mesh_glp(-1) }
 
     #[must_use]
     pub fn decompose(&self) -> Vec<Self> {
@@ -163,6 +139,7 @@ impl Solid {
                     (_, shell) => Either::Right(shell),
                 },
             );
+
         let enclosed = {
             let hierarchy = LazyLock::new(|| Bvh::from_iter(BvhBuildStrategy::default(), bodies.iter().map(|(shell, ..)| bounds(shell)).enumerate()));
             cavities
@@ -196,6 +173,7 @@ impl Solid {
                 })
                 .collect::<Vec<_>>()
         };
+
         enclosed.into_iter().for_each(|(owner, cavity)| bodies[owner].2.push(cavity));
         bodies
             .into_par_iter()
@@ -208,6 +186,38 @@ impl Solid {
             })
             .collect()
     }
+
+    // --- [MESH_ACCESS]
+
+    pub fn triangles(&self) -> impl ExactSizeIterator<Item = Triangle> {
+        let surface = self.0.as_impl();
+        surface.halfedge.as_chunks::<3>().0.iter().map(|edges| {
+            let [first, second, third] = edges.map(|edge| coordinates(surface.vert_pos[edge.start_vert.strict_cast::<usize>()]));
+            Triangle::new(first, second, third)
+        })
+    }
+
+    #[must_use]
+    pub fn original(&self) -> Option<NonZero<u32>> { original_id(self.0.original_id()) }
+
+    #[must_use]
+    pub fn as_original(&self) -> Self { Self(self.0.as_original()) }
+
+    pub fn export(&self) -> Result<(TriMesh, Vec<Source>), MeshError> {
+        let buffers = self.mesh_gl();
+        let sources = iter::zip(0_u32.., buffers.run_index.array_windows::<2>().zip(&buffers.run_original_id))
+            .flat_map(|(run, (&[start, end], &original))| iter::repeat_n((NonZero::new(original), run), ((end - start) / 3).strict_cast::<usize>()))
+            .zip(&buffers.face_id)
+            .map(|((original, run), &face)| Source { original, run, face })
+            .collect();
+        let vertices = Vec::from_fn(buffers.num_vert(), |vertex| Vector::from_array(buffers.get_vert_pos(vertex)));
+        trimesh(vertices, buffers.tri_verts, TriMeshFlags::empty(), Operation::Export).map(|mesh| (mesh, sources))
+    }
+
+    #[must_use]
+    pub fn mesh_gl(&self) -> MeshGLP<f64, u32> { self.0.get_mesh_glp(-1) }
+
+    // --- [VALIDITY]
 
     pub(crate) fn checked(operation: Operation, manifold: Manifold, token: Option<&CancelToken>) -> Result<Option<Self>, MeshError> {
         Self::classify(operation, &manifold, token).map(|accepted| accepted.then_some(Self(manifold)))
@@ -251,21 +261,17 @@ impl Solid {
     }
 }
 
-fn mirrored(manifold: Manifold, signed: f64, normal: Vec3) -> Manifold {
-    match manifold {
-        reflected if signed.is_sign_negative() => reflected.mirror(normal).as_original(),
-        kept => kept,
-    }
-}
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn polygons(profile: impl IntoIterator<Item: IntoIterator<Item: Borrow<Point2<f64>>>>) -> Polygons {
     CrossSection::new(profile.into_iter().map(|ring| ring.into_iter().map(|vertex| coordinates(*vertex.borrow())).collect()).collect()).to_polygons()
 }
 
-pub(crate) fn trimesh(vertices: Vec<Vector>, indices: Vec<u32>, flags: TriMeshFlags, operation: Operation) -> Result<TriMesh, MeshError> {
-    TriMesh::new(vertices, indices.into_chunks::<3>())
-        .and_then(|mut mesh| mesh.set_flags(flags).map_err(TriMeshBuilderError::TopologyError).map(|()| mesh))
-        .map_err(|source| MeshError::Mesh { operation, source })
+fn mirrored(manifold: Manifold, signed: f64, normal: Vec3) -> Manifold {
+    match manifold {
+        reflected if signed.is_sign_negative() => reflected.mirror(normal).as_original(),
+        kept => kept,
+    }
 }
 
 pub(crate) fn columns(placement: &Matrix4<f64>) -> Mat3x4 {
@@ -279,3 +285,9 @@ where B: From<[f64; N]> {
 }
 
 pub(crate) fn original_id(original_id: i32) -> Option<NonZero<u32>> { NonZero::new(original_id).filter(|id| id.is_positive()).map(NonZero::<i32>::cast_unsigned) }
+
+pub(crate) fn trimesh(vertices: Vec<Vector>, indices: Vec<u32>, flags: TriMeshFlags, operation: Operation) -> Result<TriMesh, MeshError> {
+    TriMesh::new(vertices, indices.into_chunks::<3>())
+        .and_then(|mut mesh| mesh.set_flags(flags).map_err(TriMeshBuilderError::TopologyError).map(|()| mesh))
+        .map_err(|source| MeshError::Mesh { operation, source })
+}

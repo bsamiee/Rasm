@@ -29,11 +29,27 @@ use uom::si::length::millimeter;
 use crate::errors::Failure;
 use crate::fixture::{Drafting, black_pen, fill_region, first_line, glyph_run, glyph_texts, stroke_path};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#[track_caller]
+fn only_stroke(elements: &[Element]) -> Result<&Path, Failure> {
+    match elements {
+        [Element::Stroke { path, .. }] => Ok(path),
+        _ => Err(Failure::Missing(Location::caller())),
+    }
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const SWATCH_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect x="0" y="0" width="10" height="10" fill="#112233"/></svg>"##;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+fn zero_derivative_path() -> Result<Path, Failure> {
+    Ok(Path::try_new(BezPath::from_vec(vec![PathEl::MoveTo(Point::ORIGIN), PathEl::CurveTo(Point::ORIGIN, Point::new(10.0, 0.0), Point::new(20.0, 0.0))]))?)
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [LEADERS]
 
 #[test]
 fn leader_with_underline_frame_draws_single_landing_underline_without_double_stroke() -> Result<(), Failure> {
@@ -79,6 +95,8 @@ fn spline_leader_places_a_circular_dot_and_approaches_its_horizontal_landing() -
     assert_abs_diff_eq!(approach.p1.y, approach.p2.y, epsilon = 1.0e-9);
     Ok(())
 }
+
+// --- [FEATURE_CONTROL_FRAMES]
 
 #[test]
 fn feature_control_frame_renders_gdt_characteristic_zone_modifiers_and_datums() -> Result<(), Failure> {
@@ -127,6 +145,8 @@ fn feature_control_frame_renders_gdt_characteristic_zone_modifiers_and_datums() 
     Ok(())
 }
 
+// --- [MARKS]
+
 #[rstest]
 #[case::loop_curve(Point::new(5.0, 5.0), Point::new(5.0, -5.0), [0.0, -1.0])]
 #[case::cusp(Point::new(5.0, 0.0), Point::new(5.0, 0.0), [1.0, 0.0])]
@@ -140,18 +160,6 @@ fn closed_arrow_first_segment_places_the_label_along_its_midpoint_tangent(#[case
     let [x, y, ..] = run.placement.as_coeffs();
     assert_abs_diff_eq!([x, y], direction, epsilon = 1.0e-8);
     Ok(())
-}
-
-fn zero_derivative_path() -> Result<Path, Failure> {
-    Ok(Path::try_new(BezPath::from_vec(vec![PathEl::MoveTo(Point::ORIGIN), PathEl::CurveTo(Point::ORIGIN, Point::new(10.0, 0.0), Point::new(20.0, 0.0))]))?)
-}
-
-#[track_caller]
-fn only_stroke(elements: &[Element]) -> Result<&Path, Failure> {
-    match elements {
-        [Element::Stroke { path, .. }] => Ok(path),
-        _ => Err(Failure::Missing(Location::caller())),
-    }
 }
 
 #[test]
@@ -249,14 +257,17 @@ fn marks_generate_outward_clouds_alternating_waves_graduated_bars_and_extended_a
     ];
     let drawn = drafting.draw(marks)?;
     let [cloud, wave, bar, center, axis] = drawn.graphics.as_array().ok_or(Location::caller())?;
+
     let scallops = only_stroke(&cloud.elements)?;
     assert_eq!(scallops.elements().last(), Some(&PathEl::ClosePath));
     let cloud_box = scallops.bounding_box();
     assert!(cloud_box.x0 < 0.0 && cloud_box.y0 < 0.0 && cloud_box.x1 > 20.0 && cloud_box.y1 > 10.0, "outward cloud scallops {cloud_box:?}");
+
     let undulation = only_stroke(&wave.elements)?;
     assert_eq!(undulation.segments().next().map(|segment| segment.start()), Some(Point::ORIGIN));
     assert_eq!(undulation.segments().last().map(|segment| segment.end()), Some(Point::new(12.0, 0.0)));
     assert_equal(undulation.segments().map(|segment| segment.eval(0.5)), [(1.0, -1.0), (3.0, 1.0), (5.0, -1.0), (7.0, 1.0), (9.0, -1.0), (11.0, 1.0)].map(Point::from));
+
     assert_equal(glyph_texts(&bar.elements), ["10.0", "0", "10.0", "20.0"]);
     let region = bar.elements.first().and_then(fill_region).ok_or(Location::caller())?;
     assert_abs_diff_eq!(region.area().abs(), 30.0, epsilon = 1.0e-6);
@@ -264,17 +275,21 @@ fn marks_generate_outward_clouds_alternating_waves_graduated_bars_and_extended_a
     let bounds = scale_outline.bounding_box();
     assert_abs_diff_eq!([bounds.x0, bounds.x1], [-10.0, 20.0], epsilon = 1.0e-6);
     insta::assert_snapshot!("scale-bar", scale_outline.to_svg());
+
     let (short, long) = match &center.elements {
         [Element::Stroke { path: short, .. }, Element::Stroke { path: long, .. }] => Ok((short, long)),
         _ => Err(Failure::Missing(Location::caller())),
     }?;
     assert_abs_diff_eq!(short.perimeter(1.0e-5), 8.0);
     assert_abs_diff_eq!(long.perimeter(1.0e-5), 38.0);
+
     let axis_line = axis.elements.first().and_then(stroke_path).ok_or(Location::caller())?;
     assert_eq!(axis_line.segments().next().map(|segment| segment.start()), Some(Point::new(0.0, -3.0)));
     assert_eq!(axis_line.segments().last().map(|segment| segment.end()), Some(Point::new(0.0, 33.0)));
     Ok(())
 }
+
+// --- [LEGENDS]
 
 #[test]
 fn legend_key_and_ramp_have_labels_and_equal_area_gradient_bands() -> Result<(), Failure> {

@@ -5,46 +5,37 @@ use core::hint::black_box;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn summed(items: &[u32]) -> u32 {
-    let total = Cell::new(0); //~ needless_cell
-    for item in items {
-        total.update(|current| item.strict_add(current));
-    }
-    total.get()
+// --- [OWNED_CELLS]
+
+fn nested_replacement(start: u32) -> (u32, u32) {
+    let value = Cell::new(start);
+    let replaced = value.replace(value.get().strict_add(1));
+    (replaced, value.into_inner())
 }
 
-fn listed(items: &[u32]) -> Vec<u32> {
-    let listed = RefCell::new(Vec::new());
-    for item in items {
-        listed.borrow_mut().push(*item);
-    }
-    listed.into_inner()
+fn noncopy_value(value: String) -> String {
+    let value = Cell::new(value);
+    value.into_inner()
 }
 
-fn captured() -> u32 {
-    let total = Cell::new(0_u32);
-    let bump = || total.update(|current| current.strict_add(1));
-    bump();
-    bump();
-    total.get()
-}
-
-fn added(total: &Cell<u32>, items: &[u32]) {
-    for item in items {
-        total.update(|current| item.strict_add(current));
-    }
-}
-
-fn shared(items: &[u32]) -> u32 {
-    let total = Cell::new(0);
-    added(&total, items);
-    total.get()
+fn qualified(start: u32) -> u32 {
+    let value = Cell::new(start); //~ needless_cell
+    Cell::set(&value, start.strict_add(1));
+    Cell::into_inner(value)
 }
 
 fn returned(start: u32) -> Cell<u32> {
     let total = Cell::new(start);
     total.update(|current| current.strict_add(1));
     total
+}
+
+fn summed(items: &[u32]) -> u32 {
+    let total = Cell::new(0); //~ needless_cell
+    for item in items {
+        total.update(|current| item.strict_add(current));
+    }
+    total.get()
 }
 
 fn value_operations(start: u32) -> (u32, u32, u32) {
@@ -55,24 +46,42 @@ fn value_operations(start: u32) -> (u32, u32, u32) {
     (previous, taken, value.into_inner())
 }
 
-fn qualified(start: u32) -> u32 {
-    let value = Cell::new(start); //~ needless_cell
-    Cell::set(&value, start.strict_add(1));
-    Cell::into_inner(value)
+// --- [SHARED_CELLS]
+
+fn array_view(values: [u32; 2]) -> u32 {
+    let values = Cell::new(values);
+    consume_cells(values.as_array_of_cells())
 }
 
-fn nested_replacement(start: u32) -> (u32, u32) {
-    let value = Cell::new(start);
-    let replaced = value.replace(value.get().strict_add(1));
-    (replaced, value.into_inner())
+fn consume_cells(values: &[Cell<u32>; 2]) -> u32 { values.iter().map(Cell::get).sum() }
+
+fn captured() -> u32 {
+    let total = Cell::new(0_u32);
+    let bump = || total.update(|current| current.strict_add(1));
+    bump();
+    bump();
+    total.get()
 }
 
-fn consume_guard(value: Ref<'_, String>) -> usize { value.len() }
-
-fn guarded(value: String) -> usize {
-    let value = RefCell::new(value);
-    consume_guard(value.borrow())
+fn shared(items: &[u32]) -> u32 {
+    let total = Cell::new(0);
+    added(&total, items);
+    total.get()
 }
+
+fn added(total: &Cell<u32>, items: &[u32]) {
+    for item in items {
+        total.update(|current| item.strict_add(current));
+    }
+}
+
+fn shared_alias(external: &Cell<u32>) -> u32 {
+    let ref value = *external;
+    value.set(1);
+    value.get()
+}
+
+// --- [RUNTIME_BORROWS]
 
 fn borrow_result() -> bool {
     let value = RefCell::new(1);
@@ -82,25 +91,22 @@ fn borrow_result() -> bool {
     refused
 }
 
-fn consume_cells(values: &[Cell<u32>; 2]) -> u32 { values.iter().map(Cell::get).sum() }
-
-fn array_view(values: [u32; 2]) -> u32 {
-    let values = Cell::new(values);
-    consume_cells(values.as_array_of_cells())
+fn guarded(value: String) -> usize {
+    let value = RefCell::new(value);
+    consume_guard(value.borrow())
 }
 
-fn noncopy_value(value: String) -> String {
-    let value = Cell::new(value);
-    value.into_inner()
+fn consume_guard(value: Ref<'_, String>) -> usize { value.len() }
+
+fn listed(items: &[u32]) -> Vec<u32> {
+    let listed = RefCell::new(Vec::new());
+    for item in items {
+        listed.borrow_mut().push(*item);
+    }
+    listed.into_inner()
 }
 
-fn shared_alias(external: &Cell<u32>) -> u32 {
-    let ref value = *external;
-    value.set(1);
-    value.get()
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let items = [1, 2, 3];

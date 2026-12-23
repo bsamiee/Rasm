@@ -14,13 +14,15 @@ use crate::errors::{Moment, Sample};
 use crate::sampling::{Window, place, sobol_point};
 use crate::{Bounds, StatsError};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub struct Sensitivity<'space, K, E> {
     pub dimensions: NEBTreeMap<&'space K, E>,
     pub non_finite: u64,
 }
+
+// --- [SOBOL]
 
 #[derive(Debug, Clone)]
 pub struct Indices {
@@ -77,6 +79,8 @@ impl<'space, K> Saltelli<'space, K> {
     }
 }
 
+// --- [MORRIS]
+
 #[derive(Debug, Clone)]
 pub struct Effects {
     pub signed: Variance,
@@ -115,6 +119,7 @@ impl<'space, K> Morris<'space, K> {
                 (rank, [level, level + jump][falling], [jump, -jump][falling])
             }));
         });
+
         let points = |moves: &[(usize, f64, f64)]| {
             DMatrix::from_fn(dimensions, moves.len() / dimensions * width, |row, column| {
                 let (rank, start, delta) = moves[column / width * dimensions + row];
@@ -183,6 +188,7 @@ fn select_trajectories(pool: &DMatrix<f64>, width: usize, trajectories: NonZero<
         scores[right] = distances.iter().sum();
         iter::zip(scores.iter_mut(), &distances).for_each(|(score, distance)| *score += distance);
     });
+
     let seed = scores.argmax().0;
     scores.as_mut_slice().par_iter_mut().enumerate().for_each(|(group, score)| *score = squared(seed, group));
     scores[seed] = f64::NEG_INFINITY;

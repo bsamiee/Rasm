@@ -23,7 +23,7 @@ use crate::conformance::OutputIntent;
 use crate::document::frame;
 use crate::{Document, PdfError, Subject};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub enum Appearance {
@@ -36,6 +36,7 @@ pub enum Appearance {
 pub struct Raster {
     pub resolution: Resolution,
     pub appearance: Option<Appearance> = None,
+
     pub tile: NonZero<u16> = NonZero::new(4096).unwrap(),
     #[derive_where(skip(Debug))]
     pub interpreter: Option<InterpreterSettings> = None,
@@ -44,6 +45,8 @@ pub struct Raster {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [RENDERING]
 
 pub fn render(document: &Document, index: usize, raster: &Raster) -> Result<RgbaImage, PdfError> { render_window(document, index, raster, None).map(|(image, _)| image) }
 
@@ -57,12 +60,14 @@ pub fn render_window(document: &Document, index: usize, raster: &Raster, area: O
         None => (paper * density).ceil().to_rect(),
     };
     let origin = window.origin();
+
     let [width, height] = [window.width(), window.height()].map(f64::to_int_saturating::<u64>);
     let refused = || PdfError::Raster { width, height };
     let [columns, rows] = [width, height].try_map(|side| side.checked_cast::<u32>().ok_or_else(refused))?;
     let channels = <Rgba<u8> as Pixel>::CHANNEL_COUNT;
     let length = width.checked_mul(height).and_then(|pixels| pixels.checked_mul(u64::from(channels))).and_then(|length| usize::try_from(length).ok()).ok_or_else(refused)?;
     let mut image = RgbaImage::from_raw(columns, rows, zeroed(length)?).ok_or_else(refused)?;
+
     (!image.is_empty()).then(|| render_tiles(page, raster, &mut image, frame.then_scale(density).then_translate(-origin.to_vec2()))).transpose()?;
     Ok((image, origin))
 }
@@ -82,6 +87,7 @@ fn render_tiles(page: &Page<'_>, raster: &Raster, image: &mut RgbaImage, placeme
             )
         }
     };
+
     let layout = image.sample_layout();
     let (columns, rows) = image.dimensions();
     let tile = raster.tile.get();
@@ -112,6 +118,7 @@ fn render_tiles(page: &Page<'_>, raster: &Raster, image: &mut RgbaImage, placeme
             .transpose()?;
         Ok::<_, PdfError>(())
     };
+
     let row_bytes = layout.height_stride;
     let tile_bytes = usize::from(tile) * layout.width_stride;
     let band_height = usize::from(side(0, rows));
@@ -141,9 +148,13 @@ fn zeroed(length: usize) -> Result<Vec<u8>, ImageError> {
     Ok(pixels)
 }
 
+pub(crate) fn per_point(resolution: Resolution) -> f64 { resolution.get::<per_inch>() / 72.0 }
+
 pub fn svg(document: &Document, index: usize, background: AlphaColor<Srgb>, interpreter: &InterpreterSettings) -> Result<String, PdfError> {
     document.page(index).map(|sheet| hayro_svg::convert(sheet, &hayro_svg::RenderCache::new(), interpreter, &SvgRenderSettings { bg_color: background.to_rgba8().to_u8_array() }))
 }
+
+// --- [COMPARISON]
 
 pub fn compare(pages: [(&Document, usize); 2], raster: &Raster, algorithm: &Algorithm) -> Result<Similarity, PdfError> {
     let rendered = |part: usize, (document, index): (&Document, usize)| Validated::from(render(document, index, raster).map(|image| image.convert()).map_err(|error| (Subject::Part(part), error)));
@@ -154,5 +165,3 @@ pub fn compare(pages: [(&Document, usize); 2], raster: &Raster, algorithm: &Algo
         first => first.map2(rendered(1, after), |first, second| similarity(&first, &second)).ok()?,
     }
 }
-
-pub(crate) fn per_point(resolution: Resolution) -> f64 { resolution.get::<per_inch>() / 72.0 }

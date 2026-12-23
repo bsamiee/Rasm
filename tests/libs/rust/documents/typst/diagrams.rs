@@ -14,7 +14,7 @@ use typst_layout::PagedDocument;
 use crate::errors::Failure;
 use crate::fixture::{file_id, project};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::non_mermaid("```rust\nfn ignored() {}\n```", &[])]
@@ -55,6 +55,7 @@ totally_invalid_mermaid_keyword ???
 ]
 ";
     let chart = "sequenceDiagram\nMmdOne->>MmdTwo: Read";
+
     let mut project = project(main_src)?;
     let dependencies = [(file_id("child.typ")?, Bytes::from_string(child_src)), (file_id("chart.mmd")?, Bytes::from_string(chart))];
     project.revise_files(|files| files.overlay.extend(dependencies));
@@ -65,6 +66,7 @@ totally_invalid_mermaid_keyword ???
     let compilation = diagrams::compile::<PagedDocument, _>(&mut project, &renderer, &request, &control);
     let warned = compilation.output?;
     assert_eq!(compilation.evidence.len(), 3, "main, imported Typst and external Mermaid each rendered");
+
     let (alts, text): (Vec<_>, String) = warned
         .output
         .pages()

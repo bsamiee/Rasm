@@ -45,7 +45,79 @@ use strum::{IntoStaticStr, VariantArray};
 use tracing::{Dispatch, dispatcher, field};
 use tracing_subscriber::layer::SubscriberExt as _;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const ROUTE: &str = "/駅/section?label=\"北\"\n";
+const SCOPE: &str = "benchmark::runtime";
+const SERVICE: &str = "renderer";
+
+const COMPLETED: &str = "request completed";
+const FAILED: &str = "request failed";
+
+const METHOD: &str = "render";
+const OPERATION: &str = "delivery";
+const STATUS: &str = "OK";
+const WARNING: &str = "slow export";
+
+static RESOURCE: LazyLock<Resource> = LazyLock::new(|| Resource::builder_empty().with_attribute(KeyValue::new(SERVICE_NAME, SERVICE)).build());
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn displayed(text: &str, shown: impl fmt::Display) -> bool {
+    struct Remaining<'text>(&'text str);
+
+    impl fmt::Write for Remaining<'_> {
+        fn write_str(&mut self, s: &str) -> fmt::Result {
+            self.0 = self.0.strip_prefix(s).ok_or(fmt::Error)?;
+            Ok(())
+        }
+    }
+
+    let mut remaining = Remaining(text);
+    write!(remaining, "{shown}").is_ok() && remaining.0.is_empty()
+}
+
+fn exported_spans(batches: &[Vec<u8>], name: &'static str) -> impl Iterator<Item = Result<Span, Refused>> {
+    batches
+        .iter()
+        .map(|batch| ExportTraceServiceRequest::decode(batch.as_slice()).or_refuse("OTLP batch decodes").map(|request| request.resource_spans))
+        .flatten_ok()
+        .map(|decoded| {
+            let resource = decoded?;
+            let described =
+                resource.resource.as_ref().is_some_and(|described| matches!(attribute(&described.attributes, SERVICE_NAME), Some(any_value::Value::StringValue(service)) if service == SERVICE));
+            Refused::unless(described, "service resource of each batch").map(|()| resource.scope_spans.into_iter().flat_map(|scope| scope.spans))
+        })
+        .flatten_ok()
+        .map(move |decoded| {
+            let span = decoded?;
+            Refused::unless(
+                span.name == name
+                    && span.trace_id.as_array().is_some_and(|&trace| TraceId::from_bytes(trace) != TraceId::INVALID)
+                    && span.span_id.as_array().is_some_and(|&id| SpanId::from_bytes(id) != SpanId::INVALID)
+                    && span.start_time_unix_nano > 0
+                    && span.end_time_unix_nano >= span.start_time_unix_nano
+                    && (span.dropped_attributes_count, span.dropped_events_count, span.dropped_links_count) == (0, 0, 0),
+                "span name, ids, times, and counts",
+            )
+            .map(|()| span)
+        })
+}
+
+fn integer(attributes: &[v1::KeyValue], key: &str) -> Option<u64> {
+    match attribute(attributes, key) {
+        Some(&any_value::Value::IntValue(value)) => u64::try_from(value).ok(),
+        _ => None,
+    }
+}
+
+fn attribute<'span>(attributes: &'span [v1::KeyValue], key: &str) -> Option<&'span any_value::Value> {
+    attributes.iter().find(|entry| entry.key == key).and_then(|entry| entry.value.as_ref()?.value.as_ref())
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [JSON_EVENTS]
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -53,43 +125,6 @@ enum Outcome {
     Completed,
     Failed,
 }
-
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Spans {
-    Plain,
-    Warned,
-}
-
-impl Spans {
-    fn warning(self, sequence: u64) -> Option<u64> {
-        match self {
-            Self::Plain => None,
-            Self::Warned => Some(sequence + 4096),
-        }
-    }
-
-    fn emit(self, sequence: u64) {
-        let span = tracing::info_span!(target: SCOPE, OPERATION, sequence, route = ROUTE);
-        self.warning(sequence).into_iter().for_each(|bytes| span.in_scope(|| tracing::warn!(target: SCOPE, message = %WARNING, bytes)));
-    }
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SCOPE: &str = "benchmark::runtime";
-const SERVICE: &str = "renderer";
-const OPERATION: &str = "delivery";
-const METHOD: &str = "render";
-const STATUS: &str = "OK";
-const COMPLETED: &str = "request completed";
-const FAILED: &str = "request failed";
-const WARNING: &str = "slow export";
-const ROUTE: &str = "/駅/section?label=\"北\"\n";
-
-static RESOURCE: LazyLock<Resource> = LazyLock::new(|| Resource::builder_empty().with_attribute(KeyValue::new(SERVICE_NAME, SERVICE)).build());
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Deserialize, Serialize)]
 #[serde(untagged, deny_unknown_fields)]
@@ -141,8 +176,6 @@ struct Recorded<'record> {
     resource: LoggedResource<'record>,
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
 #[derive(Debug, thiserror::Error)]
 #[error("request {sequence} failed")]
 struct Failure {
@@ -154,8 +187,6 @@ impl Failure {
     fn new(sequence: u32) -> Self { Self { sequence, source: io::ErrorKind::TimedOut.into() } }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 #[derive(Default)]
 struct Sink(Mutex<Vec<u8>>);
 
@@ -163,6 +194,36 @@ impl io::Write for &Sink {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> { io::Write::write(&mut *self.0.lock(), buf) }
 
     fn flush(&mut self) -> io::Result<()> { Ok(()) }
+}
+
+struct Logged {
+    dispatch: Dispatch,
+    sink: Arc<Sink>,
+    outcome: Outcome,
+    events: u32,
+}
+
+// --- [SPANS]
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Spans {
+    Plain,
+    Warned,
+}
+
+impl Spans {
+    fn emit(self, sequence: u64) {
+        let span = tracing::info_span!(target: SCOPE, OPERATION, sequence, route = ROUTE);
+        self.warning(sequence).into_iter().for_each(|bytes| span.in_scope(|| tracing::warn!(target: SCOPE, message = %WARNING, bytes)));
+    }
+
+    fn warning(self, sequence: u64) -> Option<u64> {
+        match self {
+            Self::Plain => None,
+            Self::Warned => Some(sequence + 4096),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -209,13 +270,6 @@ impl Pipeline {
     }
 }
 
-struct Logged {
-    dispatch: Dispatch,
-    sink: Arc<Sink>,
-    outcome: Outcome,
-    events: u32,
-}
-
 struct Batched {
     pipeline: Pipeline,
     spans: Spans,
@@ -231,61 +285,7 @@ struct Requested {
     _meter: SdkMeterProvider,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn attribute<'span>(attributes: &'span [v1::KeyValue], key: &str) -> Option<&'span any_value::Value> {
-    attributes.iter().find(|entry| entry.key == key).and_then(|entry| entry.value.as_ref()?.value.as_ref())
-}
-
-fn integer(attributes: &[v1::KeyValue], key: &str) -> Option<u64> {
-    match attribute(attributes, key) {
-        Some(&any_value::Value::IntValue(value)) => u64::try_from(value).ok(),
-        _ => None,
-    }
-}
-
-fn displayed(text: &str, shown: impl fmt::Display) -> bool {
-    struct Remaining<'text>(&'text str);
-
-    impl fmt::Write for Remaining<'_> {
-        fn write_str(&mut self, s: &str) -> fmt::Result {
-            self.0 = self.0.strip_prefix(s).ok_or(fmt::Error)?;
-            Ok(())
-        }
-    }
-
-    let mut remaining = Remaining(text);
-    write!(remaining, "{shown}").is_ok() && remaining.0.is_empty()
-}
-
-fn exported_spans(batches: &[Vec<u8>], name: &'static str) -> impl Iterator<Item = Result<Span, Refused>> {
-    batches
-        .iter()
-        .map(|batch| ExportTraceServiceRequest::decode(batch.as_slice()).or_refuse("OTLP batch decodes").map(|request| request.resource_spans))
-        .flatten_ok()
-        .map(|decoded| {
-            let resource = decoded?;
-            let described =
-                resource.resource.as_ref().is_some_and(|described| matches!(attribute(&described.attributes, SERVICE_NAME), Some(any_value::Value::StringValue(service)) if service == SERVICE));
-            Refused::unless(described, "service resource of each batch").map(|()| resource.scope_spans.into_iter().flat_map(|scope| scope.spans))
-        })
-        .flatten_ok()
-        .map(move |decoded| {
-            let span = decoded?;
-            Refused::unless(
-                span.name == name
-                    && span.trace_id.as_array().is_some_and(|&trace| TraceId::from_bytes(trace) != TraceId::INVALID)
-                    && span.span_id.as_array().is_some_and(|&id| SpanId::from_bytes(id) != SpanId::INVALID)
-                    && span.start_time_unix_nano > 0
-                    && span.end_time_unix_nano >= span.start_time_unix_nano
-                    && (span.dropped_attributes_count, span.dropped_events_count, span.dropped_links_count) == (0, 0, 0),
-                "span name, ids, times, and counts",
-            )
-            .map(|()| span)
-        })
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     let logs = Case::new(
@@ -337,6 +337,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 .process_results(|encoded| digest(encoded))
         },
     );
+
     let batches = Case::new(
         iproduct!(Spans::VARIANTS, [256_usize, 65_536]),
         |(&spans, count)| Id::new("otlp-batch", spans.into(), Size::new(count.strict_cast(), "spans")),
@@ -358,6 +359,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Ok(digest((0..batched.count).map(|sequence| sequence.strict_cast::<u64>().to_le_bytes())))
         },
     );
+
     let requests = Case::new(
         [512, 65_536],
         |calls| Id::new("request-span", "default", Size::new(calls, "calls")),
@@ -371,6 +373,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 .with_unit("s")
                 .with_boundaries(vec![0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0])
                 .build();
+
             let mut random = ChaCha8Rng::seed_from_u64(0x7472_6163_6570_6172);
             let (carriers, mut parents): (Vec<_>, Vec<_>) = iter::repeat_with(|| {
                 let (trace, parent) = (random.random_range(1..=u128::MAX).to_be_bytes(), random.random_range(1..=u64::MAX).to_be_bytes());
@@ -411,5 +414,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Ok(digest(requested.parents.iter().flat_map(|(trace, parent)| [trace.as_slice(), parent.as_slice()])))
         },
     );
+
     logs.chain(batches.chain(requests).map(Case::pooled))
 }

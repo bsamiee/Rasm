@@ -13,14 +13,6 @@ use crate::{MeshError, Operation, Solid};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Minkowski {
-    Sum,
-    Difference,
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Clone, derive_more::Debug)]
 pub struct Csg(#[debug(skip)] Arc<CsgNode>);
 
@@ -53,6 +45,12 @@ impl Csg {
     pub fn evaluate(&self, token: Option<&CancelToken>, progress: Option<&ProgressReporter>) -> Result<Option<Solid>, MeshError> {
         Solid::checked(Operation::Boolean, Manifold::from_impl(self.0.evaluate_with_token_and_progress(token, progress)), token)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Minkowski {
+    Sum,
+    Difference,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

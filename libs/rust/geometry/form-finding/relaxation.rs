@@ -10,18 +10,13 @@ use typed_floats::tf64::StrictlyPositiveFinite;
 use crate::network::norm;
 use crate::{Form, FormError, Input, Network};
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Response {
     Bar,
     Cable,
     Strut,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Member {
-    pub stiffness: f64,
-    pub rest: f64,
-    pub response: Response,
 }
 
 impl Response {
@@ -32,6 +27,13 @@ impl Response {
             Self::Strut => axial.min(0.0),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Member {
+    pub stiffness: f64,
+    pub rest: f64,
+    pub response: Response,
 }
 
 impl Member {
@@ -53,9 +55,12 @@ impl Member {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 pub fn equilibrium(network: &Network, members: &[Member], tolerance: StrictlyPositiveFinite, steps: NonZero<u32>) -> Result<Form, NEVec<FormError>> {
     let invalid = members.iter().positions(|&Member { stiffness, rest, .. }| !(stiffness.is_finite() && stiffness > 0.0 && rest.is_finite() && rest >= 0.0));
     network.edge_input(Input::Members, members.len(), invalid)?;
+
     let mut form = Form::new(network.positions(), members.len());
     let mut motion = vec![(Vector3::zeros(), 0.0); network.free.len()];
     let outcome = (0..steps.get()).try_fold(0.0, |previous, step| match observe(network, members, &mut form, &mut motion, step) {
@@ -63,11 +68,24 @@ pub fn equilibrium(network: &Network, members: &[Member], tolerance: StrictlyPos
         Ok(peak) if peak <= tolerance.get() => ControlFlow::Break(Ok(())),
         Ok(_) => advance(&network.free, &mut form, &mut motion, previous, step),
     });
+
     match outcome {
         ControlFlow::Break(result) => result,
         ControlFlow::Continue(_) => observe(network, members, &mut form, &mut motion, steps.get()).and_then(|residual| (residual <= tolerance.get()).ok_or(FormError::Unconverged { steps, residual })),
     }?;
     Ok(form)
+}
+
+fn observe(network: &Network, members: &[Member], form: &mut Form, motion: &mut [(Vector3<f64>, f64)], step: u32) -> Result<f64, FormError> {
+    motion.iter_mut().for_each(|(_, mass)| *mass = 0.0);
+    network.balance(form, |edge, ends, span, length| {
+        let (force, pull, mass) = members[edge].resolve(span, length);
+        ends.into_iter().filter_map(|node| network.rank(node)).for_each(|row| motion[row].1 += mass);
+        (force, pull)
+    });
+    let finite = form.forces.iter().chain(form.lengths.iter()).chain(form.reactions.iter().flatten()).all(|value| value.is_finite());
+    let peak = network.free.iter().map(|&node| norm(form.reactions[node])).fold(0.0_f64, f64::max);
+    (finite && peak.is_finite()).then_some(peak).ok_or(FormError::Diverged { step })
 }
 
 fn advance(free: &[usize], form: &mut Form, motion: &mut [(Vector3<f64>, f64)], previous: f64, step: u32) -> ControlFlow<Result<(), FormError>, f64> {
@@ -95,16 +113,4 @@ fn advance(free: &[usize], form: &mut Form, motion: &mut [(Vector3<f64>, f64)], 
         }
         _ => ControlFlow::Break(Err(FormError::Diverged { step })),
     }
-}
-
-fn observe(network: &Network, members: &[Member], form: &mut Form, motion: &mut [(Vector3<f64>, f64)], step: u32) -> Result<f64, FormError> {
-    motion.iter_mut().for_each(|(_, mass)| *mass = 0.0);
-    network.balance(form, |edge, ends, span, length| {
-        let (force, pull, mass) = members[edge].resolve(span, length);
-        ends.into_iter().filter_map(|node| network.rank(node)).for_each(|row| motion[row].1 += mass);
-        (force, pull)
-    });
-    let finite = form.forces.iter().chain(form.lengths.iter()).chain(form.reactions.iter().flatten()).all(|value| value.is_finite());
-    let peak = network.free.iter().map(|&node| norm(form.reactions[node])).fold(0.0_f64, f64::max);
-    (finite && peak.is_finite()).then_some(peak).ok_or(FormError::Diverged { step })
 }

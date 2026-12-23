@@ -7,7 +7,11 @@ use perf_event::{Builder, Counter, Group};
 use crate::errors::{CounterFault, Fault};
 use crate::{BenchError, Id};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 pub(crate) const METRICS: [&str; 4] = ["instructions", "cycles", "cache_misses", "branch_misses"];
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 pub(crate) struct Counters {
     group: Group,
@@ -25,11 +29,13 @@ impl Counters {
         let before = self.group.read().map_err(Fault::host(id))?;
         self.group.reset().map_err(Fault::host(id))?;
         self.group.enable().map_err(Fault::host(id))?;
+
         let disabled = Cell::new(Ok(()));
         let interval = DropGuard::new(&mut self.group, |group| disabled.set(group.disable()));
         operation();
         drop(interval);
         disabled.into_inner().map_err(Fault::host(id))?;
+
         let after = self.group.read().map_err(Fault::host(id))?;
         let unavailable = || Fault::Counters { id, reason: CounterFault::Unavailable };
         let enabled = after.time_enabled().zip(before.time_enabled()).and_then(|(end, start)| end.checked_sub(start)).ok_or_else(unavailable)?;

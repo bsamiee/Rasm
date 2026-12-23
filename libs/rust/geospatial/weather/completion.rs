@@ -26,6 +26,10 @@ use crate::comfort::{dew_point, relative_humidity};
 use crate::series::length;
 use crate::{Hour, Hours, WeatherError};
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [WEATHER_ADJUSTMENTS]
+
 impl Hours<Sun> {
     pub fn completed(&self) -> Result<Self, WeatherError> {
         fn irradiance(hour: &Hour, site: &Sun) -> Result<[Option<HeatFluxDensity>; 2], WeatherError> {
@@ -74,6 +78,7 @@ impl Hours<Sun> {
             *on_normal += arriving;
             Ok::<_, rasm_site::SiteError>(())
         })?;
+
         let mut incoming = iter::zip(lacking, incoming).peekable();
         let records = self
             .records
@@ -130,18 +135,18 @@ impl<S: AsRef<Place> + Clone> Hours<S> {
     }
 }
 
-// --- [SOLAR] ---------------------------------------------------------------------------
+// --- [RADIATION]
 
 pub(crate) fn position(sun: &Sun, interval: Range<Timestamp>) -> Result<(PreparedPositions, SolarPosition), WeatherError> {
     rasm_site::solar::at(interval, 0.5).and_then(|at| sun.position(at)).map_err(WeatherError::Site)
 }
 
+pub(crate) fn cos_zenith(solar: &SolarPosition) -> f64 { solar.elevation_angle().to_radians().sin().max(0.0) }
+
 pub(crate) fn extraterrestrial(prepared: &PreparedPositions) -> HeatFluxDensity {
     const SOLAR_CONSTANT: f64 = 1367.0;
     HeatFluxDensity::new::<watt_per_square_meter>(prepared.earth_radius_vector().map_or(SOLAR_CONSTANT, |distance| SOLAR_CONSTANT / distance.powi(2)))
 }
-
-pub(crate) fn cos_zenith(solar: &SolarPosition) -> f64 { solar.elevation_angle().to_radians().sin().max(0.0) }
 
 pub(crate) fn stefan_boltzmann() -> Quantity<ISQ<Z0, P1, N3, Z0, N4, Z0, Z0>, SI<f64>, f64> {
     let (boltzmann, planck, light) = (HeatCapacity::new::<boltzmann_constant>(1.0), Action::new::<planck_constant>(1.0), Velocity::new::<speed_of_light_in_vacuum>(1.0));

@@ -8,11 +8,11 @@ use rasm_cli_tests::peer::Mode;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::Command;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const BOUND: Duration = Duration::from_secs(12);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Parser)]
 struct Arguments {
@@ -21,6 +21,8 @@ struct Arguments {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [STREAMS]
 
 async fn echo(mut read: impl tokio::io::AsyncRead + Unpin, mut write: impl tokio::io::AsyncWrite + Unpin) -> io::Result<ExitCode> {
     tokio::io::copy(&mut read, &mut write).await?;
@@ -33,6 +35,37 @@ async fn report(text: &str) -> io::Result<()> {
     stdout.write_all(text.as_bytes()).await?;
     stdout.flush().await
 }
+
+// --- [PROCESS_TREES]
+
+async fn owner() -> io::Result<ExitCode> {
+    let mut command = Mode::Tree.command(Command::new(env::current_exe()?))?;
+    command.stdin(Stdio::null()).stdout(Stdio::inherit());
+    let mut child = rasm_cli::process::Group::spawn(command, Duration::from_millis(100))?;
+    child.wait().await?;
+    Ok(ExitCode::from(94))
+}
+
+async fn tree() -> io::Result<ExitCode> {
+    let mut child = Mode::Leaf.command(Command::new(env::current_exe()?))?.stdin(Stdio::null()).stdout(Stdio::piped()).kill_on_drop(true).spawn()?;
+    let mut lines = BufReader::new(child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?).lines();
+    let ready = lines.next_line().await?.ok_or(io::ErrorKind::UnexpectedEof)?;
+    let leaf = ready.parse::<NonZero<u32>>().map_err(io::Error::other)?;
+    let pids = serde_json::to_string(&[std::process::id(), leaf.get()]).map_err(io::Error::other)?;
+    report(&format!("{pids}\n")).await?;
+    child.wait().await?;
+    Ok(ExitCode::from(93))
+}
+
+async fn leaf() -> io::Result<ExitCode> {
+    #[cfg(unix)]
+    let _term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    report(&format!("{}\n", std::process::id())).await?;
+    tokio::time::sleep(BOUND).await;
+    Ok(ExitCode::from(92))
+}
+
+// --- [SIGNALS_AND_TERMINALS]
 
 #[cfg(unix)]
 async fn term(exit: Option<u8>) -> io::Result<ExitCode> {
@@ -50,33 +83,6 @@ async fn term(exit: Option<u8>) -> io::Result<ExitCode> {
         }
         _ => Ok(ExitCode::from(91)),
     }
-}
-
-async fn leaf() -> io::Result<ExitCode> {
-    #[cfg(unix)]
-    let _term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    report(&format!("{}\n", std::process::id())).await?;
-    tokio::time::sleep(BOUND).await;
-    Ok(ExitCode::from(92))
-}
-
-async fn tree() -> io::Result<ExitCode> {
-    let mut child = Mode::Leaf.command(Command::new(env::current_exe()?))?.stdin(Stdio::null()).stdout(Stdio::piped()).kill_on_drop(true).spawn()?;
-    let mut lines = BufReader::new(child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?).lines();
-    let ready = lines.next_line().await?.ok_or(io::ErrorKind::UnexpectedEof)?;
-    let leaf = ready.parse::<NonZero<u32>>().map_err(io::Error::other)?;
-    let pids = serde_json::to_string(&[std::process::id(), leaf.get()]).map_err(io::Error::other)?;
-    report(&format!("{pids}\n")).await?;
-    child.wait().await?;
-    Ok(ExitCode::from(93))
-}
-
-async fn owner() -> io::Result<ExitCode> {
-    let mut command = Mode::Tree.command(Command::new(env::current_exe()?))?;
-    command.stdin(Stdio::null()).stdout(Stdio::inherit());
-    let mut child = rasm_cli::process::Group::spawn(command, Duration::from_millis(100))?;
-    child.wait().await?;
-    Ok(ExitCode::from(94))
 }
 
 #[cfg(unix)]
@@ -110,7 +116,7 @@ fn detach_inherited() -> io::Result<ExitCode> {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<ExitCode> {

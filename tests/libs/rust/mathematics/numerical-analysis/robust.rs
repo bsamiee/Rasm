@@ -10,7 +10,7 @@ use typed_floats::as_const;
 
 use crate::{Failure, observations};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::squared_mean(Loss::Squared, 21.6, 1.0e-12)]

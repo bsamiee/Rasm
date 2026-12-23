@@ -10,18 +10,7 @@ use rasm_numerical_analysis::roots::SearchControl;
 use crate::affine::{self, DESIGN, TARGET};
 use crate::{Failure, observations};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#[test]
-fn exact_fit_has_zero_diagnostics_without_undefined_aicc() -> Result<(), Failure> {
-    let (_, estimate) = fit(&observations(&[0.0, 1.0, 2.0, 3.0], &[0.0; 4], None)?, DMatrix::from_element(1, 1, 0), Options { .. }, SearchControl::default())?;
-    let reading = &estimate.influence()?[0];
-    assert_abs_diff_eq!(reading.studentized.as_slice(), [0.0; 4].as_slice(), epsilon = 1.0e-15);
-    assert_abs_diff_eq!(reading.cook.as_slice(), [0.0; 4].as_slice(), epsilon = 1.0e-15);
-    assert_abs_diff_eq!(reading.press, 0.0, epsilon = 1.0e-15);
-    assert_eq!(reading.aicc, None);
-    Ok(())
-}
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn influence_matches_independent_deleted_row_normal_equations() -> Result<(), Failure> {
@@ -40,6 +29,17 @@ fn influence_matches_independent_deleted_row_normal_equations() -> Result<(), Fa
     assert_abs_diff_eq!(reading.cook.as_slice(), cook.as_slice(), epsilon = 1.0e-11);
     assert_abs_diff_eq!(reading.studentized.as_slice(), studentized.as_slice(), epsilon = 1.0e-11);
     assert_abs_diff_eq!(reading.aicc.ok_or(Location::caller())?, 5.0_f64.mul_add(0.72_f64.ln(), 10.0), epsilon = 1.0e-11);
+    Ok(())
+}
+
+#[test]
+fn exact_fit_has_zero_diagnostics_without_undefined_aicc() -> Result<(), Failure> {
+    let (_, estimate) = fit(&observations(&[0.0, 1.0, 2.0, 3.0], &[0.0; 4], None)?, DMatrix::from_element(1, 1, 0), Options { .. }, SearchControl::default())?;
+    let reading = &estimate.influence()?[0];
+    assert_abs_diff_eq!(reading.studentized.as_slice(), [0.0; 4].as_slice(), epsilon = 1.0e-15);
+    assert_abs_diff_eq!(reading.cook.as_slice(), [0.0; 4].as_slice(), epsilon = 1.0e-15);
+    assert_abs_diff_eq!(reading.press, 0.0, epsilon = 1.0e-15);
+    assert_eq!(reading.aicc, None);
     Ok(())
 }
 

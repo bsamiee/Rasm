@@ -28,51 +28,7 @@ pub enum Method {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn t_eval(instants: &[Time]) -> Vec<f64> { instants.iter().map(Time::get::<second>).collect() }
-
-fn recorded<M>(
-    grid: &Grid,
-    reason: OdeSolverStopReason<f64>,
-    mut values: M,
-    sensitivities: impl IntoIterator<Item = M>,
-    terminal_output: impl FnOnce(&mut M, usize),
-) -> Result<(Trajectory, Vec<DMatrix<f64>>), DynamicsError>
-where
-    M: DenseMatrix<T = f64>,
-{
-    let (times, stop) = match reason {
-        OdeSolverStopReason::RootFound(root, function) => {
-            let root = Time::new::<second>(root);
-            let requested = grid.through(root);
-            let added = Some(root).filter(|&root| requested.last().copied() != Some(root)).inspect(|_| terminal_output(&mut values, requested.len()));
-            (requested.iter().copied().chain(added).collect(), Some(Stop::Root { function }))
-        }
-        OdeSolverStopReason::InternalTimestep | OdeSolverStopReason::TstopReached => (grid.as_ref().clone(), None),
-    };
-    let mut invalid = times.len();
-    let values = selected(&values, times.len(), &mut invalid);
-    let sensitivities = sensitivities.into_iter().map(|matrix| selected(&matrix, times.len(), &mut invalid)).collect();
-    times.get(invalid).map_or(Ok(()), |&time| Err(DynamicsError::Diverged { time: Some(time) }))?;
-    Ok((Trajectory { times, values, stop }, sensitivities))
-}
-
-fn selected<M>(matrix: &M, count: usize, invalid: &mut usize) -> DMatrix<f64>
-where M: DenseMatrix<T = f64> {
-    let rows = matrix.nrows() * matrix.context().nbatch();
-    let mut values = Vec::with_capacity(rows * count);
-    let mut column = M::V::zeros(matrix.nrows(), matrix.context().clone());
-    (0..count).for_each(|index| {
-        column.copy_from_view(&matrix.column(index));
-        column.for_each_batch_host([], |lane, [], _| {
-            *invalid = match *invalid {
-                first if index < first && lane.iter().any(|value| !value.is_finite()) => index,
-                first => first,
-            };
-            values.extend_from_slice(lane);
-        });
-    });
-    DMatrix::from_vec(rows, count, values)
-}
+// --- [SOLVERS]
 
 pub fn trajectory<Eqn>(problem: &OdeSolverProblem<Eqn>, method: Method, grid: &Grid) -> Result<Trajectory, DynamicsError>
 where
@@ -162,6 +118,7 @@ where
                 (false, None) => view.copy_from(state.y),
             }
         })?;
+
         let held = cotangents(&trajectory);
         let context = forward.problem().context();
         let outputs = trajectory.values.nrows() / context.nbatch();
@@ -187,6 +144,7 @@ where
                 <Eqn::V as DefaultDenseMatrix>::M::from_vec(outputs, columns, data, context.clone())
             })
             .collect::<Vec<_>>();
+
         let count = NonZero::new(lanes.len());
         match count {
             Some(_) => {
@@ -223,6 +181,10 @@ where
     }
 }
 
+fn t_eval(instants: &[Time]) -> Vec<f64> { instants.iter().map(Time::get::<second>).collect() }
+
+// --- [PARAMETER_SWEEPS]
+
 #[must_use]
 pub fn sweep<Eqn, Output>(
     build: impl Fn() -> Result<OdeSolverProblem<Eqn>, DynamicsError> + Sync,
@@ -243,6 +205,7 @@ where
                     let parameters = Eqn::V::zeros(problem.eqn.nparams(), problem.context().clone());
                     Ok::<_, DynamicsError>((problem, parameters))
                 })?;
+
                 let scenario = design.column(column);
                 let (expected, found) = (parameters.total_len(), scenario.nrows());
                 (found == expected).ok_or(DynamicsError::Parameters { expected, found })?;
@@ -252,6 +215,7 @@ where
                     .try_into_nonempty_iter()
                     .map(NonEmptyIterator::collect::<NEVec<_>>)
                     .map_or(Ok(()), |rows| Err(DynamicsError::Design { column, rows }))?;
+
                 parameters.for_each_batch_host([], |lane, [], index| {
                     let start = index * lane.len();
                     lane.copy_from_slice(&scenario.as_slice()[start..start + lane.len()]);
@@ -261,4 +225,50 @@ where
             },
         )
         .collect()
+}
+
+// --- [OUTPUTS]
+
+fn recorded<M>(
+    grid: &Grid,
+    reason: OdeSolverStopReason<f64>,
+    mut values: M,
+    sensitivities: impl IntoIterator<Item = M>,
+    terminal_output: impl FnOnce(&mut M, usize),
+) -> Result<(Trajectory, Vec<DMatrix<f64>>), DynamicsError>
+where
+    M: DenseMatrix<T = f64>,
+{
+    let (times, stop) = match reason {
+        OdeSolverStopReason::RootFound(root, function) => {
+            let root = Time::new::<second>(root);
+            let requested = grid.through(root);
+            let added = Some(root).filter(|&root| requested.last().copied() != Some(root)).inspect(|_| terminal_output(&mut values, requested.len()));
+            (requested.iter().copied().chain(added).collect(), Some(Stop::Root { function }))
+        }
+        OdeSolverStopReason::InternalTimestep | OdeSolverStopReason::TstopReached => (grid.as_ref().clone(), None),
+    };
+    let mut invalid = times.len();
+    let values = selected(&values, times.len(), &mut invalid);
+    let sensitivities = sensitivities.into_iter().map(|matrix| selected(&matrix, times.len(), &mut invalid)).collect();
+    times.get(invalid).map_or(Ok(()), |&time| Err(DynamicsError::Diverged { time: Some(time) }))?;
+    Ok((Trajectory { times, values, stop }, sensitivities))
+}
+
+fn selected<M>(matrix: &M, count: usize, invalid: &mut usize) -> DMatrix<f64>
+where M: DenseMatrix<T = f64> {
+    let rows = matrix.nrows() * matrix.context().nbatch();
+    let mut values = Vec::with_capacity(rows * count);
+    let mut column = M::V::zeros(matrix.nrows(), matrix.context().clone());
+    (0..count).for_each(|index| {
+        column.copy_from_view(&matrix.column(index));
+        column.for_each_batch_host([], |lane, [], _| {
+            *invalid = match *invalid {
+                first if index < first && lane.iter().any(|value| !value.is_finite()) => index,
+                first => first,
+            };
+            values.extend_from_slice(lane);
+        });
+    });
+    DMatrix::from_vec(rows, count, values)
 }

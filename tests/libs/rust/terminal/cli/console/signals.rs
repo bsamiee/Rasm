@@ -9,7 +9,7 @@ use super::{LIMIT, command};
 use crate::errors::Failure;
 use crate::process::signal;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn broken_stdout_pipe_ends_successfully() -> Result<(), Failure> {

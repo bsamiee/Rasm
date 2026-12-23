@@ -7,9 +7,17 @@ use umya_spreadsheet::writer::xlsx;
 
 use crate::errors::Failure;
 
-pub(super) fn grid((top, left): (u32, u32), rows: impl IntoIterator<Item: IntoIterator<Item = Data>>) -> Result<Range<Data>, CellLimitExceeded> {
-    Range::from_sparse((top..).zip(rows).flat_map(|(row, values)| (left..).zip(values).map(move |(column, value)| Cell::new((row, column), value))).collect())
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#[track_caller]
+pub(super) fn serialized_sheet(workbook: &Workbook) -> Result<Range<Data>, Failure> {
+    let mut bytes = Vec::new();
+    xlsx::write_writer(workbook, &mut bytes)?;
+    xlsx_sheet(bytes)
 }
+
+#[track_caller]
+pub(super) fn xlsx_sheet(bytes: Vec<u8>) -> Result<Range<Data>, Failure> { first_sheet(Xlsx::new(Cursor::new(bytes)).map_err(calamine::Error::from)?) }
 
 #[track_caller]
 pub(super) fn first_sheet<Input, Source>(mut workbook: Source) -> Result<Range<Data>, Failure>
@@ -21,12 +29,8 @@ where
     Ok(workbook.worksheet_range_at(0).ok_or(Location::caller())?.map_err(calamine::Error::from)?)
 }
 
-#[track_caller]
-pub(super) fn xlsx_sheet(bytes: Vec<u8>) -> Result<Range<Data>, Failure> { first_sheet(Xlsx::new(Cursor::new(bytes)).map_err(calamine::Error::from)?) }
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-#[track_caller]
-pub(super) fn serialized_sheet(workbook: &Workbook) -> Result<Range<Data>, Failure> {
-    let mut bytes = Vec::new();
-    xlsx::write_writer(workbook, &mut bytes)?;
-    xlsx_sheet(bytes)
+pub(super) fn grid((top, left): (u32, u32), rows: impl IntoIterator<Item: IntoIterator<Item = Data>>) -> Result<Range<Data>, CellLimitExceeded> {
+    Range::from_sparse((top..).zip(rows).flat_map(|(row, values)| (left..).zip(values).map(move |(column, value)| Cell::new((row, column), value))).collect())
 }

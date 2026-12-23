@@ -34,7 +34,28 @@ use uom::si::length::{inch, millimeter};
 
 use super::{INK, TOLERANCE, stroke};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const LETTERING: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 2.5);
+
+const PEN: Pen = Pen { width: as_const!(PositiveFinite, 0.2), color: INK, .. };
+const SPACIOUS: f64 = 24.0;
+const SPANS: usize = 10;
+const TERMINATOR: PositiveFinite = as_const!(PositiveFinite, 3.0);
+
+const FULL_TURN: f64 = 360.0;
+const HALF_TURN: f64 = 180.0;
+const MINUTE: f64 = 1.0 / 60.0;
+
+const COLUMNS: u32 = 8;
+const MARGIN: f64 = 20.0;
+const PITCH: Vec2 = Vec2::new(100.0, 70.0);
+const ROOM: Rect = Rect::new(0.0, 0.0, 2_000.0, 1_500.0);
+const SLOTS: u32 = 64;
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [TEXT]
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -57,44 +78,6 @@ impl Writing {
             ..
         })
     }
-}
-
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Density {
-    Spacious,
-    Tight,
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const LETTERING: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 2.5);
-const TERMINATOR: PositiveFinite = as_const!(PositiveFinite, 3.0);
-const PEN: Pen = Pen { width: as_const!(PositiveFinite, 0.2), color: INK, .. };
-const SPANS: usize = 10;
-const SPACIOUS: f64 = 24.0;
-const MINUTE: f64 = 1.0 / 60.0;
-const HALF_TURN: f64 = 180.0;
-const FULL_TURN: f64 = 360.0;
-const COLUMNS: u32 = 8;
-const SLOTS: u32 = 64;
-const MARGIN: f64 = 20.0;
-const PITCH: Vec2 = Vec2::new(100.0, 70.0);
-const ROOM: Rect = Rect::new(0.0, 0.0, 2_000.0, 1_500.0);
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Clone, Copy, IntoStaticStr)]
-#[strum(serialize_all = "kebab-case")]
-enum Rendering {
-    Decimal(notation::Decimal),
-    Linear(notation::Linear),
-    Bearing(notation::Angular),
-}
-
-struct Readings {
-    rendering: Rendering,
-    values: Vec<f64>,
 }
 
 struct Typesetting {
@@ -131,6 +114,15 @@ impl Outlining {
     }
 }
 
+// --- [ANNOTATIONS]
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Density {
+    Spacious,
+    Tight,
+}
+
 struct Annotating {
     setter: Typesetter,
     style: Style,
@@ -158,6 +150,21 @@ impl Annotating {
             }),
         }
     }
+}
+
+// --- [NOTATION]
+
+#[derive(Clone, Copy, IntoStaticStr)]
+#[strum(serialize_all = "kebab-case")]
+enum Rendering {
+    Decimal(notation::Decimal),
+    Linear(notation::Linear),
+    Bearing(notation::Angular),
+}
+
+struct Readings {
+    rendering: Rendering,
+    values: Vec<f64>,
 }
 
 impl Readings {
@@ -227,6 +234,8 @@ fn glyph_text(element: &Element) -> Option<&str> {
     }
 }
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 fn typesetter() -> Typesetter {
     must(
         Typesetter::new(typst_assets::fonts().map(|font| Blob::new(Arc::new(font))), [(GenericFamily::SansSerif, Arc::from("Libertinus Serif"))], [])
@@ -250,7 +259,7 @@ fn style() -> Style {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     const RUNS: [u32; 2] = [100, 10_000];
@@ -262,6 +271,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
         (Rendering::Linear(notation::Linear::Imperial { inches: Inches::Fractional(must(Denominator::try_new(const { NonZero::new(16).unwrap() }))), .. }), 0.0, 1_200.0),
         (Rendering::Bearing(notation::Angular::Sexagesimal { subdivision: Subdivision::Minute, decimal: notation::Decimal { increment: must(Increment::try_new(Decimal::ONE)), .. } }), 0.0, FULL_TURN),
     ];
+
     Case::stateful(
         iproduct!(Writing::VARIANTS, RUNS),
         |(&writing, count)| Id::new("typeset", writing.into(), Size::new(u64::from(count), "runs")),

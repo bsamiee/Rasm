@@ -2,14 +2,7 @@ use clap::builder::StyledStr;
 use clap::{Args, CommandFactory as _, Parser};
 use rasm_cli::command::Augmented;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug, Args)]
-#[command(about = "Incorrect options description", long_about = "Incorrect options long description")]
-struct Options {
-    #[arg(long)]
-    verbose: bool,
-}
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[derive(Debug, Parser)]
 #[command(name = "example", about = "Short program description", long_about = "Long program description")]
@@ -18,7 +11,14 @@ struct Arguments {
     count: u32,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+#[derive(Debug, Args)]
+#[command(about = "Incorrect options description", long_about = "Incorrect options long description")]
+struct Options {
+    #[arg(long)]
+    verbose: bool,
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn augmentation_keeps_program_descriptions_and_parses_both_arg_sets() -> Result<(), clap::Error> {

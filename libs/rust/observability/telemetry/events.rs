@@ -6,7 +6,11 @@ use std::{panic, sync::Arc};
 
 use opentelemetry_semantic_conventions::attribute::{CODE_COLUMN_NUMBER, CODE_FILE_PATH, CODE_LINE_NUMBER, EXCEPTION_MESSAGE, EXCEPTION_STACKTRACE};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 pub const PANIC: &str = "panic";
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn panicked(info: &PanicHookInfo<'_>) {
     let location = info.location();
@@ -22,6 +26,8 @@ pub fn panicked(info: &PanicHookInfo<'_>) {
         "panicked"
     );
 }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 #[cfg(feature = "process")]
 pub(super) fn record_panics(flush: impl Fn() + Send + Sync + 'static) -> impl Drop {

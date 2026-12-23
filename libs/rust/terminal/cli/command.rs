@@ -30,6 +30,10 @@ use tokio::signal::windows;
 #[cfg(unix)]
 use tokio_stream::wrappers::SignalStream;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const MANUAL: &str = "manual";
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 pub trait Failure = Error + Into<sysexits::ExitCode> + 'static;
@@ -56,9 +60,6 @@ pub enum Folder {
 
 impl Folder {
     #[must_use]
-    pub fn shared(self, program: &str) -> Option<Utf8PathBuf> { self.located(program, dirs::cache_dir) }
-
-    #[must_use]
     pub fn nested(self, mut root: Utf8PathBuf) -> Utf8PathBuf {
         match self {
             Self::Output(artifact) => {
@@ -68,6 +69,9 @@ impl Folder {
             Self::Cache | Self::State | Self::Runtime => root,
         }
     }
+
+    #[must_use]
+    pub fn shared(self, program: &str) -> Option<Utf8PathBuf> { self.located(program, dirs::cache_dir) }
 
     fn located(self, program: &str, cache: impl FnOnce() -> Option<PathBuf>) -> Option<Utf8PathBuf> {
         let owned = |mut shared: PathBuf| {
@@ -89,20 +93,6 @@ impl Folder {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug, derive_more::Display)]
-pub enum Operation {
-    #[display("start async runtime")]
-    Runtime,
-    #[display("read this executable")]
-    Executable,
-    #[display("listen for shutdown signals")]
-    Signal,
-    #[display("write man pages into {_0}")]
-    Manual(Utf8PathBuf),
-}
-
 #[derive(Clone)]
 struct Manual(Arc<OnceLock<Utf8PathBuf>>);
 
@@ -115,8 +105,6 @@ impl clap::builder::TypedValueParser for Manual {
         Err(clap::Error::new(ErrorKind::DisplayHelp).with_cmd(cmd))
     }
 }
-
-const MANUAL: &str = "manual";
 
 #[derive(Args)]
 #[group(skip)]
@@ -134,6 +122,7 @@ struct Named {
     #[arg(long, global = true, add = Variable::Prefixed, value_name = "DIRECTORY", value_hint = ValueHint::DirPath, value_parser = Lenient(Utf8PathBuf::from_str))]
     #[arg(help = "Folder of sockets and locks, default the per-user runtime folder")]
     runtime_dir: Option<Result<Option<Utf8PathBuf>, Refusal>>,
+
     #[command(flatten)]
     telemetry: process::Options,
 }
@@ -193,13 +182,25 @@ pub struct Invocation<A> {
     pub executable: PathBuf,
     pub styles: Styles,
     pub folders: EnumMap<Folder, Option<Utf8PathBuf>>,
+
     pub filter: Filter,
     pub parent: opentelemetry::Context,
+
     pub settings: Vec<(OsString, OsString)>,
     pub export: Vec<(OsString, OsString)>,
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
+#[derive(Debug, derive_more::Display)]
+pub enum Operation {
+    #[display("start async runtime")]
+    Runtime,
+    #[display("read this executable")]
+    Executable,
+    #[display("listen for shutdown signals")]
+    Signal,
+    #[display("write man pages into {_0}")]
+    Manual(Utf8PathBuf),
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum InvocationError {
@@ -288,10 +289,12 @@ where
             }},
         }
     }
+
     fn status<F>(failures: NEVec<F>) -> ExitCode
     where F: Into<sysexits::ExitCode> {
         sysexits::ExitCode::report(failures.into_nonempty_iter().next().0.into())
     }
+
     let factory = || {
         fn prefixed(command: Command, prefix: &str) -> Command {
             command
@@ -310,6 +313,7 @@ where
         prefixed(command, &prefix)
     };
     CompleteEnv::with_factory(factory).complete();
+
     let manual = Arc::new(OnceLock::new());
     let mut command = factory().mut_arg(MANUAL, |arg| arg.value_parser(Manual(manual.clone())));
     let printed = |error: &clap::Error, status: sysexits::ExitCode| error.print().map_or_else(|source| sysexits::ExitCode::from(source).into(), |()| status.into());
@@ -326,12 +330,14 @@ where
         }
         .map_or_else(reported, |()| ExitCode::SUCCESS)
     };
+
     let finished = try bikeshed Result<ExitCode, ExitCode> {
         let mut matches = started.map_err(|action| action.either(written, convert::identity))?;
         let (export, settings) = environment(&command, &matches);
         let Augmented { options: Options { color, named: Named { output_dir, cache_dir, state_dir, runtime_dir, telemetry } }, args } =
             Augmented::<Options, A>::from_arg_matches_mut(&mut matches).map_err(|error| exited(&error.format(&mut command.clone())))?;
         color.write_global();
+
         let executable = env::current_exe().map_err(|source| reported(InvocationError::Io { operation: Operation::Executable, source }))?;
         let runtime = runtime(&args).enable_all().build().map_err(|source| reported(InvocationError::Io { operation: Operation::Runtime, source }))?;
         let chosen = EnumMap::<Root, _>::from_array([output_dir, cache_dir, state_dir, runtime_dir].map(|row| row.transpose().map(Option::flatten)));
@@ -339,6 +345,7 @@ where
         let folders = EnumMap::from_fn(|folder: Folder| {
             chosen[Root::from(folder)].as_ref().ok().and_then(Option::as_ref).map(|root| folder.nested(root.clone())).or_else(|| folder.located(command.get_name(), || (*cache).clone()))
         });
+
         let (log, styles) = (folders[Folder::Output(Artifact::Log)].clone(), command.get_styles().clone());
         let program = Program { refused: program.refused.into_iter().chain(chosen.into_values().filter_map(Result::err)).collect(), ..program };
         runtime.block_on(async {

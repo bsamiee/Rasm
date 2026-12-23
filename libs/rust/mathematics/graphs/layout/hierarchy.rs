@@ -15,7 +15,7 @@ use petgraph::{Direction, EdgeType};
 
 use super::{DrawingError, Extent, Node, Refusal};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 pub(super) struct Hierarchy {
     pub(super) titles: IndexMap<NodeIndex, Extent>,
@@ -37,6 +37,7 @@ impl Hierarchy {
     {
         let nodes = graph.node_references().map(|(index, weight)| (index, node(index, weight))).collect::<BTreeMap<_, _>>();
         let parents = DiGraphMap::<NodeIndex, ()>::from_edges(nodes.iter().filter_map(|(&child, &Node { parent, .. })| parent.map(|parent| (child, parent))));
+
         let missing = |member: NodeIndex| (!graph.contains_node(member)).then_some((member, Refusal::Missing));
         let refusals = parents
             .nodes()
@@ -59,6 +60,7 @@ impl Hierarchy {
                     .map(|member| (member, Refusal::Nesting)),
             )
             .collect::<BTreeSet<_>>();
+
         match NEBTreeSet::try_from_set(refusals) {
             Some(refusals) => Err(DrawingError::Refused { refusals }),
             None => {
@@ -82,12 +84,14 @@ impl Hierarchy {
         }
     }
 
-    pub(super) fn is_cluster(&self, member: NodeIndex) -> bool { self.subtrees.get(&member).is_some_and(|range| range.start() != range.end()) }
+    // --- [CLUSTERS]
 
     pub(super) fn ancestors(&self, member: NodeIndex) -> impl Iterator<Item = NodeIndex> {
         let parent = |child| self.nodes.get(&child).and_then(|node| node.parent);
         iter::successors(parent(member), move |&cluster| parent(cluster))
     }
+
+    pub(super) fn is_cluster(&self, member: NodeIndex) -> bool { self.subtrees.get(&member).is_some_and(|range| range.start() != range.end()) }
 
     pub(super) fn aggregate<V>(&self, values: impl IntoIterator<Item = (NodeIndex, V)>, join: impl Fn(&V, V) -> V) -> HashMap<NodeIndex, V>
     where V: Copy {
@@ -101,14 +105,16 @@ impl Hierarchy {
         values
     }
 
-    pub(super) fn nesting(&self, source: NodeIndex, target: NodeIndex) -> Option<Ordering> {
-        match source.cmp(&target) {
-            Ordering::Equal => Some(Ordering::Equal),
-            _ if self.contains(source, target) => Some(Ordering::Greater),
-            _ if self.contains(target, source) => Some(Ordering::Less),
-            _ => None,
-        }
+    pub(super) fn titled(&self) -> impl Iterator<Item = ((NodeIndex, Extent), (NodeIndex, Extent))> {
+        (!self.titles.is_empty())
+            .then_some(&self.nodes)
+            .into_iter()
+            .flatten()
+            .filter_map(move |(&member, &Node { extent, .. })| self.titles.get(&member).copied().or_else(|| (!self.is_cluster(member)).then_some(extent)).map(|extent| (member, extent)))
+            .flat_map(move |(member, extent)| self.ancestors(member).filter_map(move |cluster| self.titles.get(&cluster).map(|&title| ((cluster, title), (member, extent)))))
     }
+
+    // --- [EDGES]
 
     pub(super) fn linked(&self, source: NodeIndex, target: NodeIndex) -> bool {
         match self.nesting(source, target) {
@@ -118,13 +124,13 @@ impl Hierarchy {
         }
     }
 
-    pub(super) fn titled(&self) -> impl Iterator<Item = ((NodeIndex, Extent), (NodeIndex, Extent))> {
-        (!self.titles.is_empty())
-            .then_some(&self.nodes)
-            .into_iter()
-            .flatten()
-            .filter_map(move |(&member, &Node { extent, .. })| self.titles.get(&member).copied().or_else(|| (!self.is_cluster(member)).then_some(extent)).map(|extent| (member, extent)))
-            .flat_map(move |(member, extent)| self.ancestors(member).filter_map(move |cluster| self.titles.get(&cluster).map(|&title| ((cluster, title), (member, extent)))))
+    pub(super) fn nesting(&self, source: NodeIndex, target: NodeIndex) -> Option<Ordering> {
+        match source.cmp(&target) {
+            Ordering::Equal => Some(Ordering::Equal),
+            _ if self.contains(source, target) => Some(Ordering::Greater),
+            _ if self.contains(target, source) => Some(Ordering::Less),
+            _ => None,
+        }
     }
 
     pub(super) fn endpoints<N, E, Ty, I>(&self, graph: &StableGraph<N, E, Ty>, ends: I) -> impl Fn(NodeIndex) -> NodeIndex + use<N, E, Ty, I>

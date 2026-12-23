@@ -1,5 +1,7 @@
 #![feature(deref_patterns)]
 
+// --- [MODULES] -------------------------------------------------------------------------
+
 mod archive;
 mod errors;
 mod fixtures;

@@ -44,6 +44,7 @@ where D: CellType + DataType {
     (block.width() <= (right - left + 1) as usize).ok_or_else(|| refused(Refusal::Width))?;
     let bottom = top.checked_add(block.height().saturating_sub(1).saturating_cast::<u32>()).filter(|row| is_valid_row(row.cast_signed())).ok_or_else(|| refused(Refusal::Height))?.max(last_row);
     let growth = NonZero::new(bottom - last_row);
+
     let epoch = book.date1904().then(|| ExcelDateTime::from_ymd(1904, 1, 1)).transpose().map_err(|source| WorkbooksError::Write { cell: origin, source })?.map_or_default(|epoch| epoch.to_excel());
     let replacement = values(block, origin)
         .map(|placed| {

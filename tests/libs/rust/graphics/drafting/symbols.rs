@@ -16,11 +16,12 @@ use uom::si::f64::Angle;
 use crate::errors::Failure;
 use crate::fixture::{Drafting, fill_region, glyph_texts};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn symbol_definition_parses_slots_anchors_by_base_and_substitutes_on_instance() -> Result<(), Failure> {
     let mut drafting = Drafting::new()?;
+
     let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">
         <rect id="box" x="4" y="4" width="32" height="12" fill="#cccccc" stroke="#000000" stroke-width="1"/>
         <text id="code" x="20" y="13" text-anchor="middle" font-family="Libertinus Serif" font-size="8" fill="#000000">D01</text>

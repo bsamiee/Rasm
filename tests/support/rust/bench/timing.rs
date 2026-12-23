@@ -4,6 +4,8 @@ use validated::Validated;
 
 use crate::{BenchError, Case, qos};
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 pub fn timing(cases: impl IntoIterator<Item = Case>) -> Result<(), BenchError> {
     qos::raised(|| {
         let mut criterion = Criterion::default().configure_from_args();

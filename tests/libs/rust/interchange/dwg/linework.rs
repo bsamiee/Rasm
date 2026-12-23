@@ -30,7 +30,7 @@ use crate::{
     AUTHORING, Failure, PROJECTION, TOLERANCE, assert_refused, drawing, exact_count, layout_for_block, mm_doc, mm_unit, projected_elements, rect_region, srgb_pen, stroke_paths, visible_layer,
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn add_block_with_entity(doc: &mut CadDocument, name: &str, mut entity: EntityType) -> Result<(), Failure> {
     let block_handle = doc.allocate_handle();
@@ -40,212 +40,9 @@ fn add_block_with_entity(doc: &mut CadDocument, name: &str, mut entity: EntityTy
     Ok(())
 }
 
-#[test]
-#[stacksafe::stacksafe]
-fn wipeout_inside_inserted_block_clips_prior_model_space_entities() -> Result<(), Failure> {
-    let mut doc = drawing(EntityType::Line(Line::from_coords(0.0, 5.0, 0.0, 20.0, 5.0, 0.0)))?;
-    let block_name = "MASK_BLOCK";
-    let wipeout = Wipeout {
-        insertion_point: Vector3::new(5.0, 0.0, 0.0),
-        u_vector: Vector3::new(10.0, 0.0, 0.0),
-        v_vector: Vector3::new(0.0, 10.0, 0.0),
-        size: Vector2::new(1.0, 1.0),
-        clip_type: WipeoutClipType::Rectangular,
-        clip_boundary_vertices: vec![Vector2::new(-0.5, -0.5), Vector2::new(0.5, 0.5)],
-        ..Wipeout::new()
-    };
-    add_block_with_entity(&mut doc, block_name, EntityType::Wipeout(wipeout))?;
-    doc.add_entity(EntityType::Insert(Insert::new(block_name, Vector3::ZERO)))?;
-    doc.add_entity(EntityType::Line(Line::from_coords(7.0, 2.0, 0.0, 13.0, 2.0, 0.0)))?;
-    let (region, clipped, after) = match exact_count(projected_elements(&mut doc, &PROJECTION)?)? {
-        [Element::Clip { region, keep: Side::Outside, elements: clipped }, Element::Stroke { path: after, .. }] => Ok((region, clipped, after)),
-        _ => Err(Location::caller()),
-    }?;
-    assert_eq!(region.bounding_box(), Rect::new(5.0, 0.0, 15.0, 10.0));
-    assert_abs_diff_eq!(region.area(), 100.0, epsilon = 1.0e-6);
-    let before = match clipped.as_slice() {
-        [Element::Stroke { path, .. }] => Ok(path),
-        _ => Err(Location::caller()),
-    }?;
-    assert_eq!(before.bounding_box(), Rect::new(0.0, 5.0, 20.0, 5.0));
-    assert_eq!(after.bounding_box(), Rect::new(7.0, 2.0, 13.0, 2.0));
-    Ok(())
-}
+// --- [TESTS] ---------------------------------------------------------------------------
 
-#[test]
-fn block_insert_refuses_undefined_block() -> Result<(), Failure> {
-    let mut missing = drawing(EntityType::Insert(Insert::new("NO_SUCH_BLOCK", Vector3::ZERO)))?;
-    assert_refused(PROJECTION.layers(&mut missing), Refusal::Undefined);
-    Ok(())
-}
-
-#[test]
-fn block_insert_refuses_cyclic_insertion() -> Result<(), Failure> {
-    let mut cyclic = mm_doc();
-    add_block_with_entity(&mut cyclic, "LOOP_A", EntityType::Insert(Insert::new("LOOP_A", Vector3::ZERO)))?;
-    cyclic.add_entity(EntityType::Insert(Insert::new("LOOP_A", Vector3::ZERO)))?;
-    assert_refused(PROJECTION.layers(&mut cyclic), Refusal::Cycle);
-    Ok(())
-}
-
-#[test]
-fn sort_entities_table_reorders_draw_sequence() -> Result<(), Failure> {
-    let mut doc = mm_doc();
-    let h1 = doc.add_entity(EntityType::Line(Line::from_coords(0.0, 0.0, 0.0, 1.0, 0.0, 0.0)))?;
-    let h2 = doc.add_entity(EntityType::Line(Line::from_coords(10.0, 0.0, 0.0, 11.0, 0.0, 0.0)))?;
-    let mut sort = SortEntitiesTable::new();
-    sort.block_owner_handle = doc.header.model_space_block_handle;
-    sort.handle = doc.allocate_handle();
-    sort.add_entry(h1, acadrust::Handle::new(200));
-    sort.add_entry(h2, acadrust::Handle::new(100));
-    doc.objects.insert(sort.handle, ObjectType::SortEntitiesTable(sort));
-    let xs = stroke_paths(&mut doc, &PROJECTION)?.map(|path| path.bounding_box().x0).collect::<Vec<_>>();
-    assert_eq!(xs, vec![10.0, 0.0], "SortEntitiesTable lower sort handle draws first");
-    Ok(())
-}
-
-#[rstest]
-#[case::cross(2, Rect::new(3.0, 3.0, 7.0, 7.0), 8.0)]
-#[case::x_mark(3, Rect::new(3.0, 3.0, 7.0, 7.0), 8.0 * 2.0_f64.sqrt())]
-#[case::tick(4, Rect::new(5.0, 5.0, 5.0, 7.0), 2.0)]
-#[case::cross_with_circle_and_square(2 + 32 + 64, Rect::new(3.0, 3.0, 7.0, 7.0), 4.0_f64.mul_add(core::f64::consts::PI, 24.0))]
-fn pdmode_and_pdsize_render_point_markers(#[case] mode: i16, #[case] expected: Rect, #[case] length: f64) -> Result<(), Failure> {
-    let mut doc = drawing(EntityType::Point(acadrust::entities::Point::from_coords(5.0, 5.0, 0.0)))?;
-    doc.header.point_display_mode = mode;
-    doc.header.point_display_size = 4.0;
-    let [path] = exact_count(stroke_paths(&mut doc, &PROJECTION)?)?;
-    let bounds = path.bounding_box();
-    assert_abs_diff_eq!([bounds.x0, bounds.x1, bounds.y0, bounds.y1], [expected.x0, expected.x1, expected.y0, expected.y1], epsilon = 1.0e-6);
-    assert_abs_diff_eq!(path.perimeter(1.0e-5), length, epsilon = 1.0e-3);
-    Ok(())
-}
-
-#[rstest]
-#[case::ctb("custom.ctb", false, 0.5)]
-#[case::stb("custom.stb", true, 0.75)]
-fn ctb_and_stb_plot_styles_override_color_lineweight_and_screening(#[case] filename: &str, #[case] named: bool, #[case] expected_width: f64) -> Result<(), Failure> {
-    let mut doc = mm_doc();
-    let mut red_line = Line::from_coords(0.0, 0.0, 0.0, 10.0, 0.0, 0.0);
-    red_line.common.color = Color::Index(1);
-    red_line.common.layer = "PENS".to_owned();
-    let handle = doc.allocate_handle();
-    doc.layers.add_or_replace(Layer { handle, plot_style: "Specific".to_owned(), ..Layer::new("PENS") });
-    doc.add_entity(EntityType::Line(red_line))?;
-    let model = doc.header.model_space_block_handle;
-    let layout = layout_for_block(&mut doc, model).ok_or(Location::caller())?;
-    layout.plot_style_sheet = filename.to_owned();
-    let mut table = PlotStyleTable::identity(filename);
-    table.is_stb = named;
-    let entry = PlotStyleEntry { color: Some([0, 0, 0]), screening: 50, lineweight: 1, ..PlotStyleEntry::default() };
-    table.lineweights = vec![0.5];
-    if named {
-        table.scale_factor = 1.5;
-        table.apply_factor = true;
-        table.named_entries.insert("Specific".to_owned(), entry);
-    } else {
-        table.aci_entries[1] = entry;
-    }
-    let pen = projected_elements(&mut doc, &Projection { tolerance: TOLERANCE, plot_styles: vec![table], .. })?
-        .find_map(|element| match element {
-            Element::Stroke { pen, .. } => Some(pen),
-            Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
-        })
-        .ok_or(Location::caller())?;
-    assert_abs_diff_eq!(pen.width.get(), expected_width, epsilon = 1.0e-6);
-    let rgb = match pen.color {
-        rasm_drawing::Color::Srgb(rgb) => Ok(rgb),
-        rasm_drawing::Color::Cmyk(_) | rasm_drawing::Color::Spot { .. } => Err(Failure::Missing(Location::caller())),
-    }?;
-    let rgba = rgb.to_rgba8();
-    assert_eq!((rgba.r, rgba.g, rgba.b), (128, 128, 128));
-    Ok(())
-}
-
-#[rstest]
-#[case::fit_only(EntityType::Spline(Spline::from_fit_points(vec![Vector3::ZERO, Vector3::new(1.0, 1.0, 0.0)])), Refusal::Fitted)]
-#[case::unsupported_ray(EntityType::Ray(Ray::new(Vector3::ZERO, Vector3::UNIT_X)), Refusal::Unsupported)]
-fn projected_entities_refuse_unrepresentable_geometry(#[case] entity: EntityType, #[case] expected: Refusal) -> Result<(), Failure> {
-    let mut doc = mm_doc();
-    let handle = doc.add_entity(entity)?;
-    assert_matches!(
-        PROJECTION.layers(&mut doc),
-        Err(errors) if matches!(
-            errors.first(),
-            CadError::Refused { subject: rasm_dwg::Subject::Record { handle: refused, .. }, reason } if *reason == expected && *refused == handle
-        )
-    );
-    Ok(())
-}
-
-#[test]
-fn gradient_hatches_are_refused() -> Result<(), Failure> {
-    let mut hatch = Hatch::solid();
-    hatch.gradient_color.enabled = true;
-    let mut grad_doc = drawing(EntityType::Hatch(Box::new(hatch)))?;
-    assert_refused(PROJECTION.layers(&mut grad_doc), Refusal::Gradient);
-    Ok(())
-}
-
-#[test]
-fn complex_linetypes_are_refused() -> Result<(), Failure> {
-    let mut complex_lt_doc = mm_doc();
-    let name = "COMPLEX";
-    let handle = complex_lt_doc.allocate_handle();
-    complex_lt_doc.line_types.add_or_replace(LineType { handle, elements: vec![LineTypeElement { length: 1.0, complex: Some(LineTypeComplexData::default()) }], ..LineType::new(name) });
-    let mut line = Line::from_coords(0.0, 0.0, 0.0, 10.0, 0.0, 0.0);
-    line.common.linetype = name.to_owned();
-    complex_lt_doc.add_entity(EntityType::Line(line))?;
-    assert_refused(PROJECTION.layers(&mut complex_lt_doc), Refusal::Linetype);
-    Ok(())
-}
-
-#[test]
-fn authoring_refuses_device_color() -> Result<(), Failure> {
-    let cmyk_el = Element::Fill { region: rect_region(0.0, 0.0, 5.0, 5.0)?, color: rasm_drawing::Color::Cmyk(Cmyk { cyan: 0, magenta: 0, yellow: 0, black: 255 }), opacity: NormalizedF64::ONE };
-    assert_refused(AUTHORING.author_layers(vec![visible_layer("L", vec![cmyk_el])], mm_unit()?), Refusal::DeviceColor);
-    Ok(())
-}
-
-#[test]
-fn authoring_refuses_skewed_hatch_pattern() -> Result<(), Failure> {
-    let skewed_hatch = Element::Hatch {
-        region: rect_region(0.0, 0.0, 10.0, 10.0)?,
-        pattern: Pattern { families: nev![Family::try_new(Descriptor { angle: Angle::ZERO, origin: Point::ORIGIN, delta: kurbo::Vec2::new(0.0, 1.0), dashes: None })?], target: Target::Model },
-        placement: Placement::try_new(Affine::scale_non_uniform(2.0, 1.0))?,
-        pen: srgb_pen(0, 0, 0, as_const!(PositiveFinite, 0.25)),
-    };
-    assert_refused(AUTHORING.author_layers(vec![visible_layer("L", vec![skewed_hatch])], mm_unit()?), Refusal::Skew);
-    Ok(())
-}
-
-#[test]
-fn authoring_refuses_placed_external_content() -> Result<(), Failure> {
-    let placed_el = Element::Placed { content: Content::Svg(Arc::from(b"<svg/>".as_slice())), placement: Placement::default(), .. };
-    assert_refused(AUTHORING.author_layers(vec![visible_layer("L", vec![placed_el])], mm_unit()?), Refusal::Content);
-    Ok(())
-}
-
-#[test]
-fn authoring_refuses_clipped_text() -> Result<(), Failure> {
-    let clipped_text = Element::Clip {
-        region: rect_region(0.0, 0.0, 10.0, 10.0)?,
-        keep: Side::Inside,
-        elements: vec![Element::Text {
-            text: rasm_drawing::text::Text {
-                content: Arc::from("Clipped"),
-                family: FontFamily::Single(FontFamilyName::Generic(GenericFamily::SansSerif)),
-                size: as_const!(StrictlyPositiveFinite, 2.0),
-                placement: Placement::default(),
-                ..
-            },
-            color: rasm_drawing::Color::Srgb(color::OpaqueColor::BLACK),
-            opacity: NormalizedF64::ONE,
-        }]
-        .into(),
-    };
-    assert_refused(AUTHORING.author_layers(vec![visible_layer("L", vec![clipped_text])], mm_unit()?), Refusal::Clipped);
-    Ok(())
-}
+// --- [ROUNDTRIPS]
 
 #[property_test(config = proptest::test_runner::Config::with_cases(48))]
 fn linework_drawing_roundtrips_strokes_fills_hatch_text_and_dashed_periods(
@@ -292,6 +89,7 @@ fn linework_drawing_roundtrips_strokes_fills_hatch_text_and_dashed_periods(
         color: rasm_drawing::Color::Srgb(color::OpaqueColor::from_rgb8(80, 90, 100)),
         opacity: NormalizedF64::ONE,
     };
+
     let doc = AUTHORING.author_layers(vec![visible_layer("A", vec![stroke, original_fill, original_hatch, original_text])], mm_unit()?).map_err(|errors| TestCaseError::fail(format!("{errors:?}")))?;
     let mut reloaded = roundtrip(format, &doc)?;
     let (path, linetype, pen, fill, hatch, pattern, text) = match exact_count(projected_elements(&mut reloaded, &PROJECTION)?) {
@@ -299,6 +97,7 @@ fn linework_drawing_roundtrips_strokes_fills_hatch_text_and_dashed_periods(
             Ok((path, linetype, pen, fill, hatch, pattern, text)),
         _ => Err(TestCaseError::fail(format!("{format} lost or reordered the stroke, fill, hatch or text"))),
     }?;
+
     let bb = path.bounding_box();
     prop_assert!((bb.x1 - x).abs() <= 1.0e-3 && (bb.y1 - y).abs() <= 1.0e-3);
     prop_assert!(bb.x0.abs() <= 1.0e-3 && bb.y0.abs() <= 1.0e-3);
@@ -307,6 +106,7 @@ fn linework_drawing_roundtrips_strokes_fills_hatch_text_and_dashed_periods(
     let lt = linetype.as_ref().ok_or_else(|| TestCaseError::fail("missing linetype"))?;
     let period: f64 = lt.dashes.iter().sum();
     prop_assert!((period - (dash + gap)).abs() <= 1.0e-6, "period={} want={}", period, dash + gap);
+
     let expected_area = x * y;
     prop_assert!((fill.area() - expected_area).abs() <= 1.0e-2);
     prop_assert!((hatch.area() - expected_area).abs() <= 1.0e-2);
@@ -314,7 +114,223 @@ fn linework_drawing_roundtrips_strokes_fills_hatch_text_and_dashed_periods(
     let family = pattern.families.first();
     prop_assert!((family.delta.y - 2.5).abs() <= 1.0e-6);
     prop_assert_eq!(family.origin, Point::new(1.0, 2.0));
+
     prop_assert_eq!(&*text.content, "Grid A");
     prop_assert_eq!(*text.placement * Point::ORIGIN, Point::new(x, y));
     prop_assert!((text.size.get() - 3.0).abs() <= 1.0e-6);
+}
+
+// --- [BLOCKS]
+
+#[test]
+#[stacksafe::stacksafe]
+fn wipeout_inside_inserted_block_clips_prior_model_space_entities() -> Result<(), Failure> {
+    let mut doc = drawing(EntityType::Line(Line::from_coords(0.0, 5.0, 0.0, 20.0, 5.0, 0.0)))?;
+    let block_name = "MASK_BLOCK";
+    let wipeout = Wipeout {
+        insertion_point: Vector3::new(5.0, 0.0, 0.0),
+        u_vector: Vector3::new(10.0, 0.0, 0.0),
+        v_vector: Vector3::new(0.0, 10.0, 0.0),
+        size: Vector2::new(1.0, 1.0),
+        clip_type: WipeoutClipType::Rectangular,
+        clip_boundary_vertices: vec![Vector2::new(-0.5, -0.5), Vector2::new(0.5, 0.5)],
+        ..Wipeout::new()
+    };
+    add_block_with_entity(&mut doc, block_name, EntityType::Wipeout(wipeout))?;
+    doc.add_entity(EntityType::Insert(Insert::new(block_name, Vector3::ZERO)))?;
+    doc.add_entity(EntityType::Line(Line::from_coords(7.0, 2.0, 0.0, 13.0, 2.0, 0.0)))?;
+    let (region, clipped, after) = match exact_count(projected_elements(&mut doc, &PROJECTION)?)? {
+        [Element::Clip { region, keep: Side::Outside, elements: clipped }, Element::Stroke { path: after, .. }] => Ok((region, clipped, after)),
+        _ => Err(Location::caller()),
+    }?;
+    assert_eq!(region.bounding_box(), Rect::new(5.0, 0.0, 15.0, 10.0));
+    assert_abs_diff_eq!(region.area(), 100.0, epsilon = 1.0e-6);
+    let before = match clipped.as_slice() {
+        [Element::Stroke { path, .. }] => Ok(path),
+        _ => Err(Location::caller()),
+    }?;
+    assert_eq!(before.bounding_box(), Rect::new(0.0, 5.0, 20.0, 5.0));
+    assert_eq!(after.bounding_box(), Rect::new(7.0, 2.0, 13.0, 2.0));
+    Ok(())
+}
+
+#[test]
+fn block_insert_refuses_cyclic_insertion() -> Result<(), Failure> {
+    let mut cyclic = mm_doc();
+    add_block_with_entity(&mut cyclic, "LOOP_A", EntityType::Insert(Insert::new("LOOP_A", Vector3::ZERO)))?;
+    cyclic.add_entity(EntityType::Insert(Insert::new("LOOP_A", Vector3::ZERO)))?;
+    assert_refused(PROJECTION.layers(&mut cyclic), Refusal::Cycle);
+    Ok(())
+}
+
+#[test]
+fn block_insert_refuses_undefined_block() -> Result<(), Failure> {
+    let mut missing = drawing(EntityType::Insert(Insert::new("NO_SUCH_BLOCK", Vector3::ZERO)))?;
+    assert_refused(PROJECTION.layers(&mut missing), Refusal::Undefined);
+    Ok(())
+}
+
+// --- [DISPLAY]
+
+#[rstest]
+#[case::ctb("custom.ctb", false, 0.5)]
+#[case::stb("custom.stb", true, 0.75)]
+fn ctb_and_stb_plot_styles_override_color_lineweight_and_screening(#[case] filename: &str, #[case] named: bool, #[case] expected_width: f64) -> Result<(), Failure> {
+    let mut doc = mm_doc();
+    let mut red_line = Line::from_coords(0.0, 0.0, 0.0, 10.0, 0.0, 0.0);
+    red_line.common.color = Color::Index(1);
+    red_line.common.layer = "PENS".to_owned();
+    let handle = doc.allocate_handle();
+    doc.layers.add_or_replace(Layer { handle, plot_style: "Specific".to_owned(), ..Layer::new("PENS") });
+    doc.add_entity(EntityType::Line(red_line))?;
+    let model = doc.header.model_space_block_handle;
+    let layout = layout_for_block(&mut doc, model).ok_or(Location::caller())?;
+    layout.plot_style_sheet = filename.to_owned();
+    let mut table = PlotStyleTable::identity(filename);
+    table.is_stb = named;
+    let entry = PlotStyleEntry { color: Some([0, 0, 0]), screening: 50, lineweight: 1, ..PlotStyleEntry::default() };
+    table.lineweights = vec![0.5];
+    if named {
+        table.scale_factor = 1.5;
+        table.apply_factor = true;
+        table.named_entries.insert("Specific".to_owned(), entry);
+    } else {
+        table.aci_entries[1] = entry;
+    }
+    let pen = projected_elements(&mut doc, &Projection { tolerance: TOLERANCE, plot_styles: vec![table], .. })?
+        .find_map(|element| match element {
+            Element::Stroke { pen, .. } => Some(pen),
+            Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
+        })
+        .ok_or(Location::caller())?;
+    assert_abs_diff_eq!(pen.width.get(), expected_width, epsilon = 1.0e-6);
+    let rgb = match pen.color {
+        rasm_drawing::Color::Srgb(rgb) => Ok(rgb),
+        rasm_drawing::Color::Cmyk(_) | rasm_drawing::Color::Spot { .. } => Err(Failure::Missing(Location::caller())),
+    }?;
+    let rgba = rgb.to_rgba8();
+    assert_eq!((rgba.r, rgba.g, rgba.b), (128, 128, 128));
+    Ok(())
+}
+
+#[rstest]
+#[case::cross(2, Rect::new(3.0, 3.0, 7.0, 7.0), 8.0)]
+#[case::x_mark(3, Rect::new(3.0, 3.0, 7.0, 7.0), 8.0 * 2.0_f64.sqrt())]
+#[case::tick(4, Rect::new(5.0, 5.0, 5.0, 7.0), 2.0)]
+#[case::cross_with_circle_and_square(2 + 32 + 64, Rect::new(3.0, 3.0, 7.0, 7.0), 4.0_f64.mul_add(core::f64::consts::PI, 24.0))]
+fn pdmode_and_pdsize_render_point_markers(#[case] mode: i16, #[case] expected: Rect, #[case] length: f64) -> Result<(), Failure> {
+    let mut doc = drawing(EntityType::Point(acadrust::entities::Point::from_coords(5.0, 5.0, 0.0)))?;
+    doc.header.point_display_mode = mode;
+    doc.header.point_display_size = 4.0;
+    let [path] = exact_count(stroke_paths(&mut doc, &PROJECTION)?)?;
+    let bounds = path.bounding_box();
+    assert_abs_diff_eq!([bounds.x0, bounds.x1, bounds.y0, bounds.y1], [expected.x0, expected.x1, expected.y0, expected.y1], epsilon = 1.0e-6);
+    assert_abs_diff_eq!(path.perimeter(1.0e-5), length, epsilon = 1.0e-3);
+    Ok(())
+}
+
+#[test]
+fn sort_entities_table_reorders_draw_sequence() -> Result<(), Failure> {
+    let mut doc = mm_doc();
+    let h1 = doc.add_entity(EntityType::Line(Line::from_coords(0.0, 0.0, 0.0, 1.0, 0.0, 0.0)))?;
+    let h2 = doc.add_entity(EntityType::Line(Line::from_coords(10.0, 0.0, 0.0, 11.0, 0.0, 0.0)))?;
+    let mut sort = SortEntitiesTable::new();
+    sort.block_owner_handle = doc.header.model_space_block_handle;
+    sort.handle = doc.allocate_handle();
+    sort.add_entry(h1, acadrust::Handle::new(200));
+    sort.add_entry(h2, acadrust::Handle::new(100));
+    doc.objects.insert(sort.handle, ObjectType::SortEntitiesTable(sort));
+    let xs = stroke_paths(&mut doc, &PROJECTION)?.map(|path| path.bounding_box().x0).collect::<Vec<_>>();
+    assert_eq!(xs, vec![10.0, 0.0], "SortEntitiesTable lower sort handle draws first");
+    Ok(())
+}
+
+// --- [PROJECTION_ERRORS]
+
+#[test]
+fn complex_linetypes_are_refused() -> Result<(), Failure> {
+    let mut complex_lt_doc = mm_doc();
+    let name = "COMPLEX";
+    let handle = complex_lt_doc.allocate_handle();
+    complex_lt_doc.line_types.add_or_replace(LineType { handle, elements: vec![LineTypeElement { length: 1.0, complex: Some(LineTypeComplexData::default()) }], ..LineType::new(name) });
+    let mut line = Line::from_coords(0.0, 0.0, 0.0, 10.0, 0.0, 0.0);
+    line.common.linetype = name.to_owned();
+    complex_lt_doc.add_entity(EntityType::Line(line))?;
+    assert_refused(PROJECTION.layers(&mut complex_lt_doc), Refusal::Linetype);
+    Ok(())
+}
+
+#[test]
+fn gradient_hatches_are_refused() -> Result<(), Failure> {
+    let mut hatch = Hatch::solid();
+    hatch.gradient_color.enabled = true;
+    let mut grad_doc = drawing(EntityType::Hatch(Box::new(hatch)))?;
+    assert_refused(PROJECTION.layers(&mut grad_doc), Refusal::Gradient);
+    Ok(())
+}
+
+#[rstest]
+#[case::fit_only(EntityType::Spline(Spline::from_fit_points(vec![Vector3::ZERO, Vector3::new(1.0, 1.0, 0.0)])), Refusal::Fitted)]
+#[case::unsupported_ray(EntityType::Ray(Ray::new(Vector3::ZERO, Vector3::UNIT_X)), Refusal::Unsupported)]
+fn projected_entities_refuse_unrepresentable_geometry(#[case] entity: EntityType, #[case] expected: Refusal) -> Result<(), Failure> {
+    let mut doc = mm_doc();
+    let handle = doc.add_entity(entity)?;
+    assert_matches!(
+        PROJECTION.layers(&mut doc),
+        Err(errors) if matches!(
+            errors.first(),
+            CadError::Refused { subject: rasm_dwg::Subject::Record { handle: refused, .. }, reason } if *reason == expected && *refused == handle
+        )
+    );
+    Ok(())
+}
+
+// --- [AUTHORING_ERRORS]
+
+#[test]
+fn authoring_refuses_clipped_text() -> Result<(), Failure> {
+    let clipped_text = Element::Clip {
+        region: rect_region(0.0, 0.0, 10.0, 10.0)?,
+        keep: Side::Inside,
+        elements: vec![Element::Text {
+            text: rasm_drawing::text::Text {
+                content: Arc::from("Clipped"),
+                family: FontFamily::Single(FontFamilyName::Generic(GenericFamily::SansSerif)),
+                size: as_const!(StrictlyPositiveFinite, 2.0),
+                placement: Placement::default(),
+                ..
+            },
+            color: rasm_drawing::Color::Srgb(color::OpaqueColor::BLACK),
+            opacity: NormalizedF64::ONE,
+        }]
+        .into(),
+    };
+    assert_refused(AUTHORING.author_layers(vec![visible_layer("L", vec![clipped_text])], mm_unit()?), Refusal::Clipped);
+    Ok(())
+}
+
+#[test]
+fn authoring_refuses_device_color() -> Result<(), Failure> {
+    let cmyk_el = Element::Fill { region: rect_region(0.0, 0.0, 5.0, 5.0)?, color: rasm_drawing::Color::Cmyk(Cmyk { cyan: 0, magenta: 0, yellow: 0, black: 255 }), opacity: NormalizedF64::ONE };
+    assert_refused(AUTHORING.author_layers(vec![visible_layer("L", vec![cmyk_el])], mm_unit()?), Refusal::DeviceColor);
+    Ok(())
+}
+
+#[test]
+fn authoring_refuses_placed_external_content() -> Result<(), Failure> {
+    let placed_el = Element::Placed { content: Content::Svg(Arc::from(b"<svg/>".as_slice())), placement: Placement::default(), .. };
+    assert_refused(AUTHORING.author_layers(vec![visible_layer("L", vec![placed_el])], mm_unit()?), Refusal::Content);
+    Ok(())
+}
+
+#[test]
+fn authoring_refuses_skewed_hatch_pattern() -> Result<(), Failure> {
+    let skewed_hatch = Element::Hatch {
+        region: rect_region(0.0, 0.0, 10.0, 10.0)?,
+        pattern: Pattern { families: nev![Family::try_new(Descriptor { angle: Angle::ZERO, origin: Point::ORIGIN, delta: kurbo::Vec2::new(0.0, 1.0), dashes: None })?], target: Target::Model },
+        placement: Placement::try_new(Affine::scale_non_uniform(2.0, 1.0))?,
+        pen: srgb_pen(0, 0, 0, as_const!(PositiveFinite, 0.25)),
+    };
+    assert_refused(AUTHORING.author_layers(vec![visible_layer("L", vec![skewed_hatch])], mm_unit()?), Refusal::Skew);
+    Ok(())
 }

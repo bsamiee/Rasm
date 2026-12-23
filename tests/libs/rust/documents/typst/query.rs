@@ -11,7 +11,7 @@ use validated::Validated;
 use crate::errors::Failure;
 use crate::fixture::{project, project_at};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
 enum Mode {
@@ -27,19 +27,19 @@ struct Payload {
     mode: Mode,
 }
 
-#[derive(Debug, Eq, PartialEq, Deserialize)]
-struct QueriedHeading {
-    func: String,
-    depth: i64,
-}
-
 #[derive(Debug, Deserialize)]
 struct StrictNumber {
     #[serde(rename = "count")]
     _count: i64,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+#[derive(Debug, Eq, PartialEq, Deserialize)]
+struct QueriedHeading {
+    func: String,
+    depth: i64,
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::unit_variant(Mode::Draft)]
@@ -52,16 +52,6 @@ fn labelled_metadata_round_trips_input_records(#[case] mode: Mode) -> Result<(),
     let warned = compile::<PagedDocument>(&project)?;
     let items = query::<PagedDocument, Payload>(&warned.output, &selector(&project, "<payload>")?).ok()?;
     assert_eq!(items.into_iter().map(|(_, value)| value).collect::<Vec<_>>(), [payload]);
-    Ok(())
-}
-
-#[test]
-fn query_decodes_content_fields_by_name_and_retains_document_order() -> Result<(), Failure> {
-    let source = "= Section One\n== Subsection Two\n";
-    let project = project(source)?;
-    let warned = compile::<PagedDocument>(&project)?;
-    let headings = query::<PagedDocument, QueriedHeading>(&warned.output, &selector(&project, "heading")?).ok()?;
-    assert_eq!(headings.into_iter().map(|(_, value)| value).collect::<Vec<_>>(), [QueriedHeading { func: "heading".into(), depth: 1 }, QueriedHeading { func: "heading".into(), depth: 2 }]);
     Ok(())
 }
 
@@ -91,5 +81,15 @@ fn query_accumulates_decode_failures_with_element_indices_and_field_path() -> Re
             TypstError::Deserialize { element: Some(2), source: last },
         ] if first.path().to_string() == "count" && last.path().to_string() == "count")
     );
+    Ok(())
+}
+
+#[test]
+fn query_decodes_content_fields_by_name_and_retains_document_order() -> Result<(), Failure> {
+    let source = "= Section One\n== Subsection Two\n";
+    let project = project(source)?;
+    let warned = compile::<PagedDocument>(&project)?;
+    let headings = query::<PagedDocument, QueriedHeading>(&warned.output, &selector(&project, "heading")?).ok()?;
+    assert_eq!(headings.into_iter().map(|(_, value)| value).collect::<Vec<_>>(), [QueriedHeading { func: "heading".into(), depth: 1 }, QueriedHeading { func: "heading".into(), depth: 2 }]);
     Ok(())
 }

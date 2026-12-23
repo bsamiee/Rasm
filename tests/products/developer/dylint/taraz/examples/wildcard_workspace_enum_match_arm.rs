@@ -6,23 +6,13 @@ use std::collections::{HashSet, VecDeque};
 
 use itertools::Either;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Signal {
-    Start,
-    Pause,
-    Resume,
-    Stop,
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Command {
     Send { signal: Signal },
     Wait,
 }
-
-// --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 enum Fault {
@@ -36,15 +26,6 @@ enum Fault {
     Held { signal: Signal },
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const fn refined(fault: Fault) -> Fault {
-    match fault {
-        Fault::Busy => Fault::Lost,
-        other => other,
-    }
-}
-
 #[derive(Debug, thiserror::Error)]
 enum Outer {
     #[error("held")]
@@ -53,6 +34,18 @@ enum Outer {
     Fault(Fault),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Signal {
+    Start,
+    Pause,
+    Resume,
+    Stop,
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [FAULT_HANDLING]
+
 const fn enclosed(fault: Fault) -> Outer {
     match fault {
         Fault::Held { signal: _ } => Outer::Held,
@@ -60,26 +53,18 @@ const fn enclosed(fault: Fault) -> Outer {
     }
 }
 
-const fn tagged(fault: Fault) -> Option<Fault> {
-    match fault {
-        Fault::Lost => None,
-        other => Some(other), //~ wildcard_workspace_enum_match_arm
-    }
-}
-
-fn windowed(read: Result<u8, Fault>) -> Result<u8, Fault> {
-    let held = match read {
-        Err(Fault::Held { signal: Signal::Stop }) => return Ok(0),
-        other => other?,
-    };
-    Ok(held)
-}
-
 fn recovered(read: Result<u8, Fault>) -> Result<u16, Fault> {
     match read {
         Err(Fault::Held { signal: Signal::Stop }) => Ok(0),
         Err(other) => Err(other),
         Ok(value) => Ok(u16::from(value)),
+    }
+}
+
+const fn refined(fault: Fault) -> Fault {
+    match fault {
+        Fault::Busy => Fault::Lost,
+        other => other,
     }
 }
 
@@ -91,6 +76,13 @@ const fn remapped(read: Result<u8, Fault>) -> Result<u8, Outer> {
     }
 }
 
+const fn tagged(fault: Fault) -> Option<Fault> {
+    match fault {
+        Fault::Lost => None,
+        other => Some(other), //~ wildcard_workspace_enum_match_arm
+    }
+}
+
 const fn weighed(fault: Fault) -> u8 {
     match fault {
         Fault::Busy => 1,
@@ -98,24 +90,20 @@ const fn weighed(fault: Fault) -> u8 {
     }
 }
 
-const fn wildcard(signal: Signal) -> u8 {
+fn windowed(read: Result<u8, Fault>) -> Result<u8, Fault> {
+    let held = match read {
+        Err(Fault::Held { signal: Signal::Stop }) => return Ok(0),
+        other => other?,
+    };
+    Ok(held)
+}
+
+// --- [DIRECT_PATTERNS]
+
+const fn armed(signal: Signal, ready: bool) -> u8 {
     match signal {
-        Signal::Start => 0,
+        Signal::Start if ready => 0,
         _ => 1, //~ wildcard_workspace_enum_match_arm
-    }
-}
-
-const fn bound(signal: Signal) -> Signal {
-    match signal {
-        Signal::Stop => Signal::Start,
-        other => other, //~ wildcard_workspace_enum_match_arm
-    }
-}
-
-const fn hidden(signal: Signal) -> u8 {
-    match signal {
-        Signal::Start => 0,
-        Signal::Pause | _ => 2,
     }
 }
 
@@ -127,10 +115,17 @@ const fn borrowed(signal: &Signal) -> u8 {
     }
 }
 
-const fn named(signal: Signal) -> Signal {
+const fn bound(signal: Signal) -> Signal {
     match signal {
         Signal::Stop => Signal::Start,
-        other @ (Signal::Start | Signal::Pause | Signal::Resume) => other,
+        other => other, //~ wildcard_workspace_enum_match_arm
+    }
+}
+
+const fn foreign(order: Ordering) -> u8 {
+    match order {
+        Ordering::Less => 0,
+        _ => 1,
     }
 }
 
@@ -142,10 +137,104 @@ const fn guarded(signal: Signal, armed: bool) -> u8 {
     }
 }
 
-const fn armed(signal: Signal, ready: bool) -> u8 {
+const fn hidden(signal: Signal) -> u8 {
     match signal {
-        Signal::Start if ready => 0,
+        Signal::Start => 0,
+        Signal::Pause | _ => 2,
+    }
+}
+
+const fn member(reason: taraz_auxiliary::Unanswered) -> u8 {
+    match reason {
+        taraz_auxiliary::Unanswered::Declined | taraz_auxiliary::Unanswered::Cancelled | taraz_auxiliary::Unanswered::Empty | taraz_auxiliary::Unanswered::Unsupported => 0,
+        _ => 1,
+    }
+}
+
+const fn named(signal: Signal) -> Signal {
+    match signal {
+        Signal::Stop => Signal::Start,
+        other @ (Signal::Start | Signal::Pause | Signal::Resume) => other,
+    }
+}
+
+const fn stopped(signal: Signal) -> bool {
+    match signal {
+        Signal::Stop => true,
+        _ => false,
+    }
+}
+
+const fn wildcard(signal: Signal) -> u8 {
+    match signal {
+        Signal::Start => 0,
         _ => 1, //~ wildcard_workspace_enum_match_arm
+    }
+}
+
+// --- [NESTED_PATTERNS]
+
+const fn enabled(active: bool, signal: Signal) -> u8 {
+    match (active, signal) {
+        (false, _) => 0,
+        (true, Signal::Start) => 1,
+        (true, _) => 2, //~ wildcard_workspace_enum_match_arm
+    }
+}
+
+const fn nested(value: Option<Signal>) -> u8 {
+    match value {
+        Some(Signal::Start) => 0,
+        Some(_) => 1, //~ wildcard_workspace_enum_match_arm
+        None => 2,
+    }
+}
+
+const fn optional(value: Option<Signal>) -> u8 {
+    match value {
+        Some(Signal::Start) => 0,
+        _ => 1, //~ wildcard_workspace_enum_match_arm
+    }
+}
+
+const fn outcome(value: Result<Signal, Signal>) -> u8 {
+    match value {
+        Ok(Signal::Start) => 0,
+        Ok(_) | Err(_) => 1, //~ wildcard_workspace_enum_match_arm
+    }
+}
+
+const fn paired(left: Signal, right: Signal) -> u8 {
+    match (left, right) {
+        (Signal::Start, Signal::Start) => 0,
+        //~vv wildcard_workspace_enum_match_arm
+        //~v wildcard_workspace_enum_match_arm
+        (..) => 1,
+    }
+}
+
+const fn paired_count(left: Signal, count: u8) -> u8 {
+    match (left, count) {
+        (Signal::Start, 0) => 0,
+        (Signal::Pause | Signal::Resume | Signal::Stop, count) => count,
+        (Signal::Start, _) => 1,
+    }
+}
+
+const fn routed(lane: Either<(), ()>, signal: Signal) -> u8 {
+    match (lane, signal) {
+        (Either::Left(()), _) => 0,
+        (Either::Right(()), Signal::Start) => 1,
+        (Either::Right(()), _) => 2, //~ wildcard_workspace_enum_match_arm
+    }
+}
+
+const fn sequenced(index: i8, signal: Signal) -> u8 {
+    match (index, signal) {
+        (-1, Signal::Start) => 1,
+        (-1_i8, _) => 2, //~ wildcard_workspace_enum_match_arm
+        (0, _) => 3,
+        _ => 4, //~ wildcard_workspace_enum_match_arm
     }
 }
 
@@ -157,24 +246,33 @@ const fn sent(command: Command) -> u8 {
     }
 }
 
-const fn foreign(order: Ordering) -> u8 {
-    match order {
-        Ordering::Less => 0,
-        _ => 1,
+const fn settled(limit: Option<Signal>, reading: Option<u8>) -> u8 {
+    match (limit, reading) {
+        (_, None) => 0,
+        (None, Some(value)) | (Some(Signal::Start), Some(value)) => value,
+        (Some(Signal::Pause | Signal::Resume | Signal::Stop), Some(_)) => 1,
     }
 }
 
-const fn member(reason: taraz_auxiliary::Unanswered) -> u8 {
-    match reason {
-        taraz_auxiliary::Unanswered::Declined | taraz_auxiliary::Unanswered::Cancelled | taraz_auxiliary::Unanswered::Empty | taraz_auxiliary::Unanswered::Unsupported => 0,
-        _ => 1,
+const fn unsettled(limit: Option<Signal>, reading: Option<u8>) -> u8 {
+    match (limit, reading) {
+        (None, Some(_)) | (Some(Signal::Start), None) => 1,
+        (_, None) => 0, //~ wildcard_workspace_enum_match_arm
+        (Some(Signal::Start), Some(_)) => 2,
+        (Some(Signal::Pause | Signal::Resume | Signal::Stop), Some(_)) => 3,
     }
 }
 
-const fn optional(value: Option<Signal>) -> u8 {
-    match value {
-        Some(Signal::Start) => 0,
-        _ => 1, //~ wildcard_workspace_enum_match_arm
+// --- [CONDITIONAL_BINDINGS]
+
+const fn chained(signal: Signal, ready: bool) -> u8 {
+    //~v wildcard_workspace_enum_match_arm
+    if let Signal::Start = signal
+        && ready
+    {
+        0
+    } else {
+        1
     }
 }
 
@@ -197,94 +295,9 @@ const fn let_else_set(signal: Signal) -> Option<u8> {
     Some(1)
 }
 
-const fn tested(signal: Signal) -> bool { matches!(signal, Signal::Stop) }
+const fn paused(signal: Signal) -> bool { if let Signal::Pause = signal { true } else { false } }
 
-const fn tested_set(signal: Signal) -> bool { matches!(signal, Signal::Start | Signal::Resume) } //~ wildcard_workspace_enum_match_arm
-
-const fn tested_branch(signal: Signal) -> u8 { if !matches!(signal, Signal::Stop) { 0 } else { 1 } } //~ wildcard_workspace_enum_match_arm
-
-fn compared(signal: Signal) -> u8 { if signal == Signal::Resume { 0 } else { 1 } } //~ wildcard_workspace_enum_match_arm
-
-fn looped(mut signal: Signal) -> Signal {
-    while signal == Signal::Pause {
-        signal = Signal::Resume;
-    }
-    signal
-}
-
-const fn nested(value: Option<Signal>) -> u8 {
-    match value {
-        Some(Signal::Start) => 0,
-        Some(_) => 1, //~ wildcard_workspace_enum_match_arm
-        None => 2,
-    }
-}
-
-const fn paired(left: Signal, right: Signal) -> u8 {
-    match (left, right) {
-        (Signal::Start, Signal::Start) => 0,
-        //~vv wildcard_workspace_enum_match_arm
-        //~v wildcard_workspace_enum_match_arm
-        (..) => 1,
-    }
-}
-
-const fn settled(limit: Option<Signal>, reading: Option<u8>) -> u8 {
-    match (limit, reading) {
-        (_, None) => 0,
-        (None, Some(value)) | (Some(Signal::Start), Some(value)) => value,
-        (Some(Signal::Pause | Signal::Resume | Signal::Stop), Some(_)) => 1,
-    }
-}
-
-const fn unsettled(limit: Option<Signal>, reading: Option<u8>) -> u8 {
-    match (limit, reading) {
-        (None, Some(_)) | (Some(Signal::Start), None) => 1,
-        (_, None) => 0, //~ wildcard_workspace_enum_match_arm
-        (Some(Signal::Start), Some(_)) => 2,
-        (Some(Signal::Pause | Signal::Resume | Signal::Stop), Some(_)) => 3,
-    }
-}
-
-const fn paired_count(left: Signal, count: u8) -> u8 {
-    match (left, count) {
-        (Signal::Start, 0) => 0,
-        (Signal::Pause | Signal::Resume | Signal::Stop, count) => count,
-        (Signal::Start, _) => 1,
-    }
-}
-
-const fn routed(lane: Either<(), ()>, signal: Signal) -> u8 {
-    match (lane, signal) {
-        (Either::Left(()), _) => 0,
-        (Either::Right(()), Signal::Start) => 1,
-        (Either::Right(()), _) => 2, //~ wildcard_workspace_enum_match_arm
-    }
-}
-
-const fn enabled(active: bool, signal: Signal) -> u8 {
-    match (active, signal) {
-        (false, _) => 0,
-        (true, Signal::Start) => 1,
-        (true, _) => 2, //~ wildcard_workspace_enum_match_arm
-    }
-}
-
-const fn sequenced(index: i8, signal: Signal) -> u8 {
-    match (index, signal) {
-        (-1, Signal::Start) => 1,
-        (-1_i8, _) => 2, //~ wildcard_workspace_enum_match_arm
-        (0, _) => 3,
-        _ => 4, //~ wildcard_workspace_enum_match_arm
-    }
-}
-
-const fn outcome(value: Result<Signal, Signal>) -> u8 {
-    match value {
-        Ok(Signal::Start) => 0,
-        Ok(_) | Err(_) => 1, //~ wildcard_workspace_enum_match_arm
-    }
-}
+// --- [MACRO_EXPANSION]
 
 macro_rules! classified {
     ($signal:expr) => {
@@ -295,28 +308,51 @@ macro_rules! classified {
     };
 }
 
+const fn every(signal: Signal) -> bool { matches!(signal, Signal::Start | Signal::Pause | Signal::Resume | Signal::Stop) }
+
 const fn expanded(signal: Signal) -> u8 { classified!(signal) }
 
-fn listed(left: Signal, right: Signal) -> u8 { if [left, right].contains(&Signal::Stop) { 0 } else { 1 } } //~ wildcard_workspace_enum_match_arm
+const fn tested(signal: Signal) -> bool { matches!(signal, Signal::Stop) }
+
+const fn tested_branch(signal: Signal) -> u8 { if !matches!(signal, Signal::Stop) { 0 } else { 1 } } //~ wildcard_workspace_enum_match_arm
+
+const fn tested_constants(signal: Signal) -> bool {
+    const REST: Signal = Signal::Stop;
+    matches!(signal, Signal::Start | Signal::Pause | Signal::Resume | REST)
+}
+
+const fn tested_nested(command: Command) -> bool { matches!(command, Command::Send { signal: Signal::Start | Signal::Pause }) } //~ wildcard_workspace_enum_match_arm
+
+const fn tested_set(signal: Signal) -> bool { matches!(signal, Signal::Start | Signal::Resume) } //~ wildcard_workspace_enum_match_arm
+
+// --- [PREDICATES]
+
+fn compared(signal: Signal) -> u8 { if signal == Signal::Resume { 0 } else { 1 } } //~ wildcard_workspace_enum_match_arm
 
 fn either(left: Signal, right: Signal) -> u8 { if left == Signal::Stop || right == Signal::Pause { 0 } else { 1 } } //~ wildcard_workspace_enum_match_arm
 
-const fn chained(signal: Signal, ready: bool) -> u8 {
-    //~v wildcard_workspace_enum_match_arm
-    if let Signal::Start = signal
-        && ready
-    {
-        0
-    } else {
-        1
+fn looped(mut signal: Signal) -> Signal {
+    while signal == Signal::Pause {
+        signal = Signal::Resume;
     }
+    signal
 }
 
-fn queued(signals: &VecDeque<Signal>) -> u8 { if signals.contains(&Signal::Resume) { 0 } else { 1 } } //~ wildcard_workspace_enum_match_arm
+fn negated(signal: Signal) -> u8 { if signal != Signal::Stop { 0 } else { 1 } } //~ wildcard_workspace_enum_match_arm
+
+fn wrapped(command: Command) -> u8 { if command == (Command::Send { signal: Signal::Stop }) { 0 } else { 1 } } //~ wildcard_workspace_enum_match_arm
+
+fn hashed(signals: &HashSet<Signal>) -> u8 { if signals.contains(&Signal::Stop) { 0 } else { 1 } } //~ wildcard_workspace_enum_match_arm
 
 fn held(codes: &[u8]) -> u8 { if codes.contains(&3) { 0 } else { 1 } }
 
+fn listed(left: Signal, right: Signal) -> u8 { if [left, right].contains(&Signal::Stop) { 0 } else { 1 } } //~ wildcard_workspace_enum_match_arm
+
+fn membered(signal: Signal) -> u8 { if [Signal::Start, Signal::Pause].contains(&signal) { 0 } else { 1 } } //~ wildcard_workspace_enum_match_arm
+
 fn ordered(orders: &[Ordering]) -> u8 { if orders.contains(&Ordering::Less) { 0 } else { 1 } }
+
+fn queued(signals: &VecDeque<Signal>) -> u8 { if signals.contains(&Signal::Resume) { 0 } else { 1 } } //~ wildcard_workspace_enum_match_arm
 
 fn swept(signals: &[Signal]) -> u8 {
     if signals.iter().any(|signal| match signal {
@@ -329,33 +365,7 @@ fn swept(signals: &[Signal]) -> u8 {
     }
 }
 
-fn membered(signal: Signal) -> u8 { if [Signal::Start, Signal::Pause].contains(&signal) { 0 } else { 1 } } //~ wildcard_workspace_enum_match_arm
-
-fn hashed(signals: &HashSet<Signal>) -> u8 { if signals.contains(&Signal::Stop) { 0 } else { 1 } } //~ wildcard_workspace_enum_match_arm
-
-fn wrapped(command: Command) -> u8 { if command == (Command::Send { signal: Signal::Stop }) { 0 } else { 1 } } //~ wildcard_workspace_enum_match_arm
-
-fn negated(signal: Signal) -> u8 { if signal != Signal::Stop { 0 } else { 1 } } //~ wildcard_workspace_enum_match_arm
-
-const fn every(signal: Signal) -> bool { matches!(signal, Signal::Start | Signal::Pause | Signal::Resume | Signal::Stop) }
-
-const fn stopped(signal: Signal) -> bool {
-    match signal {
-        Signal::Stop => true,
-        _ => false,
-    }
-}
-
-const fn paused(signal: Signal) -> bool { if let Signal::Pause = signal { true } else { false } }
-
-const fn tested_nested(command: Command) -> bool { matches!(command, Command::Send { signal: Signal::Start | Signal::Pause }) } //~ wildcard_workspace_enum_match_arm
-
-const fn tested_constants(signal: Signal) -> bool {
-    const REST: Signal = Signal::Stop;
-    matches!(signal, Signal::Start | Signal::Pause | Signal::Resume | REST)
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     black_box(&(

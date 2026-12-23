@@ -19,6 +19,18 @@ use umya_spreadsheet::helper::address::join_address;
 use umya_spreadsheet::helper::coordinate::coordinate_from_index_with_lock;
 use umya_spreadsheet::{CellRawValue, DefinedName};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const CELLS: [u32; 2] = [2_000, 200_000];
+const COLUMNS: usize = 10;
+const SEED: u64 = 11;
+
+const RATES: u32 = 97;
+const TOLERANCE: f64 = 1.0e-9;
+
+const TEMPLATE: &str = "Openings";
+const TEMPLATE_HEADERS: [&str; 5] = ["Mark", "Width", "Height", "Sill", "Head"];
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 trait Generated: Sized {
@@ -29,25 +41,6 @@ trait Generated: Sized {
 
     fn cells(self) -> [Data; COLUMNS];
 }
-
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Formula {
-    Sum,
-    Lookup,
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const CELLS: [u32; 2] = [2_000, 200_000];
-const COLUMNS: usize = 10;
-const RATES: u32 = 97;
-const TEMPLATE: &str = "Openings";
-const TEMPLATE_HEADERS: [&str; 5] = ["Mark", "Width", "Height", "Sill", "Head"];
-const SEED: u64 = 11;
-const TOLERANCE: f64 = 1.0e-9;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 struct Measure {
@@ -127,6 +120,43 @@ impl Generated for Opening {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn encoded(datum: &Data) -> Cow<'_, [u8]> {
+    match datum {
+        Data::String(text) | Data::DateTimeIso(text) | Data::DurationIso(text) => Cow::Borrowed(text.as_bytes()),
+        datum => Cow::Owned(datum.to_string().into_bytes()),
+    }
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [CELL_RANGES]
+
+fn generated<R>(count: u32) -> impl ExactSizeIterator<Item = R>
+where R: Generated {
+    let mut generator = ChaCha8Rng::seed_from_u64(SEED);
+    (0..count / must(u32::try_from(COLUMNS))).map(move |row| R::generated(&mut generator, row))
+}
+
+fn tabulated<const WIDTH: usize>(headers: Option<[&str; WIDTH]>, records: impl ExactSizeIterator<Item = [Data; WIDTH]>) -> Range<Data> {
+    let height = must(u32::try_from(records.len())) + u32::from(headers.is_some());
+    let mut range = Range::new((0, 0), (height - 1, must(u32::try_from(WIDTH)) - 1));
+    iter::chain(headers.map(|names| names.map(|name| Data::String(name.to_owned()))), records).enumerate().for_each(|(row, cells)| {
+        iter::zip(&mut range[row], cells).for_each(|(target, datum)| *target = datum);
+    });
+    range
+}
+
+// --- [RECALCULATION]
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Formula {
+    Sum,
+    Lookup,
+}
+
 struct Schedule {
     book: umya_spreadsheet::Workbook,
     expected: Vec<[f64; 6]>,
@@ -186,30 +216,9 @@ impl Schedule {
     }
 }
 
-struct Rows<R> {
-    digest: u64,
-    range: Range<Data>,
-    expected: Vec<R>,
-}
+const fn rate(key: f64) -> f64 { key * 1.5 }
 
-impl<R> Rows<R>
-where R: Generated + Clone + DeserializeOwned + PartialEq + 'static
-{
-    fn cases() -> impl Iterator<Item = Case> {
-        Case::per_call(
-            CELLS,
-            |count| Id::new("workbook-records", R::KIND, Size::new(u64::from(count), "cells")),
-            |count| {
-                let expected = generated::<R>(count).collect::<Vec<_>>();
-                let range = tabulated(Some(R::HEADERS), expected.iter().cloned().map(R::cells));
-                Self { digest: digest(range.used_cells().map(|(_, _, datum)| encoded(datum))), range, expected }
-            },
-            |rows| rows.range.clone(),
-            |_, range| records::<R, _>(range, Headers::Selected(&R::HEADERS))?.map_ok(|(_, record)| record).collect::<Result<Vec<_>, _>>(),
-            |rows, decoded| Refused::unless(*decoded.as_ref().or_refuse("records")? == rows.expected, "records equal the generated ones").map(|()| rows.digest),
-        )
-    }
-}
+// --- [TEMPLATES]
 
 struct Template {
     book: umya_spreadsheet::Workbook,
@@ -243,68 +252,12 @@ impl Template {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const fn rate(key: f64) -> f64 { key * 1.5 }
-
-fn generated<R>(count: u32) -> impl ExactSizeIterator<Item = R>
-where R: Generated {
-    let mut generator = ChaCha8Rng::seed_from_u64(SEED);
-    (0..count / must(u32::try_from(COLUMNS))).map(move |row| R::generated(&mut generator, row))
-}
-
-fn tabulated<const WIDTH: usize>(headers: Option<[&str; WIDTH]>, records: impl ExactSizeIterator<Item = [Data; WIDTH]>) -> Range<Data> {
-    let height = must(u32::try_from(records.len())) + u32::from(headers.is_some());
-    let mut range = Range::new((0, 0), (height - 1, must(u32::try_from(WIDTH)) - 1));
-    iter::chain(headers.map(|names| names.map(|name| Data::String(name.to_owned()))), records).enumerate().for_each(|(row, cells)| {
-        iter::zip(&mut range[row], cells).for_each(|(target, datum)| *target = datum);
-    });
-    range
-}
-
 fn template_address(sheet: &str, width: u32, bottom: u32) -> String {
     let [first, last] = [(1, 2), (width, bottom)].map(|(column, row)| coordinate_from_index_with_lock(column, row, true, true));
     join_address(sheet, &format!("{first}:{last}"))
 }
 
-fn encoded(datum: &Data) -> Cow<'_, [u8]> {
-    match datum {
-        Data::String(text) | Data::DateTimeIso(text) | Data::DurationIso(text) => Cow::Borrowed(text.as_bytes()),
-        datum => Cow::Owned(datum.to_string().into_bytes()),
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-fn written<R>() -> impl Iterator<Item = Case>
-where R: Generated {
-    Case::consumed_per_call(
-        CELLS,
-        |count| Id::new("workbook-write", R::KIND, Size::new(u64::from(count), "cells")),
-        |count| tabulated(None, generated::<R>(count).map(R::cells)),
-        |_| rust_xlsxwriter::Worksheet::new(),
-        |block, mut sheet| {
-            let written = writing::block(&mut sheet, (0, 0), block);
-            (sheet, written)
-        },
-        |block, (sheet, written)| {
-            written.or_refuse("worksheet block")?;
-            let mut book = rust_xlsxwriter::Workbook::new();
-            book.push_worksheet(sheet);
-            let bytes = book.save_to_buffer().or_refuse("workbook save")?;
-            let range = open(bytes, None).or_refuse("calamine open")?.worksheet_range_at(0).or_refuse("written sheet")?.or_refuse("written range")?;
-            Refused::unless(range.start() == block.start() && range.end() == block.end(), "calamine read-back keeps the written range")?;
-            iter::zip(range.cells(), block.cells())
-                .map(|((_, _, actual), (_, _, expected))| {
-                    let actual_bytes = encoded(actual);
-                    let compatible =
-                        matches!((actual, expected), (Data::Float(_), Data::Int(_)) | (Data::Int(_), Data::Float(_))) || core::mem::discriminant(actual) == core::mem::discriminant(expected);
-                    Refused::unless(compatible && actual_bytes == encoded(expected), "calamine read-back equals the written block").map(|()| actual_bytes)
-                })
-                .process_results(|cells| digest(cells))
-        },
-    )
-}
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::per_call(
@@ -364,4 +317,59 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
             Refused::unless(sheet.cell((1, height + 2)).is_some_and(|cell| cell.value() == "Total"), "rows below the template shift down").map(|()| actual)
         },
     ))
+}
+
+struct Rows<R> {
+    digest: u64,
+    range: Range<Data>,
+    expected: Vec<R>,
+}
+
+impl<R> Rows<R>
+where R: Generated + Clone + DeserializeOwned + PartialEq + 'static
+{
+    fn cases() -> impl Iterator<Item = Case> {
+        Case::per_call(
+            CELLS,
+            |count| Id::new("workbook-records", R::KIND, Size::new(u64::from(count), "cells")),
+            |count| {
+                let expected = generated::<R>(count).collect::<Vec<_>>();
+                let range = tabulated(Some(R::HEADERS), expected.iter().cloned().map(R::cells));
+                Self { digest: digest(range.used_cells().map(|(_, _, datum)| encoded(datum))), range, expected }
+            },
+            |rows| rows.range.clone(),
+            |_, range| records::<R, _>(range, Headers::Selected(&R::HEADERS))?.map_ok(|(_, record)| record).collect::<Result<Vec<_>, _>>(),
+            |rows, decoded| Refused::unless(*decoded.as_ref().or_refuse("records")? == rows.expected, "records equal the generated ones").map(|()| rows.digest),
+        )
+    }
+}
+
+fn written<R>() -> impl Iterator<Item = Case>
+where R: Generated {
+    Case::consumed_per_call(
+        CELLS,
+        |count| Id::new("workbook-write", R::KIND, Size::new(u64::from(count), "cells")),
+        |count| tabulated(None, generated::<R>(count).map(R::cells)),
+        |_| rust_xlsxwriter::Worksheet::new(),
+        |block, mut sheet| {
+            let written = writing::block(&mut sheet, (0, 0), block);
+            (sheet, written)
+        },
+        |block, (sheet, written)| {
+            written.or_refuse("worksheet block")?;
+            let mut book = rust_xlsxwriter::Workbook::new();
+            book.push_worksheet(sheet);
+            let bytes = book.save_to_buffer().or_refuse("workbook save")?;
+            let range = open(bytes, None).or_refuse("calamine open")?.worksheet_range_at(0).or_refuse("written sheet")?.or_refuse("written range")?;
+            Refused::unless(range.start() == block.start() && range.end() == block.end(), "calamine read-back keeps the written range")?;
+            iter::zip(range.cells(), block.cells())
+                .map(|((_, _, actual), (_, _, expected))| {
+                    let actual_bytes = encoded(actual);
+                    let compatible =
+                        matches!((actual, expected), (Data::Float(_), Data::Int(_)) | (Data::Int(_), Data::Float(_))) || core::mem::discriminant(actual) == core::mem::discriminant(expected);
+                    Refused::unless(compatible && actual_bytes == encoded(expected), "calamine read-back equals the written block").map(|()| actual_bytes)
+                })
+                .process_results(|cells| digest(cells))
+        },
+    )
 }

@@ -34,19 +34,13 @@ use crate::errors::refused;
 use crate::series::{measure, positive};
 use crate::{Hour, Hours, Refusal, WeatherError};
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Standard {
-    Ashrae,
-    En,
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LOWEST: f64 = -100.0;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [CONDITIONS]
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Conditions {
@@ -77,6 +71,14 @@ pub struct Psychrometrics {
     pub dew_point: Option<ThermodynamicTemperature>,
     pub enthalpy: AvailableEnergy,
     pub specific_volume: SpecificVolume,
+}
+
+// --- [INDICES]
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standard {
+    Ashrae,
+    En,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -110,7 +112,7 @@ pub enum Index {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [PSYCHROMETRICS]
+// --- [CONDITIONS]
 
 pub fn psychrometrics(dry_bulb: ThermodynamicTemperature, relative_humidity: Ratio, pressure: Pressure) -> Result<Option<Psychrometrics>, WeatherError> {
     const DRY_AIR_HEAT: f64 = 1.006;
@@ -127,6 +129,7 @@ pub fn psychrometrics(dry_bulb: ThermodynamicTemperature, relative_humidity: Rat
     let hr = humidity_ratio(vapour);
     let inside = air > LOWEST && positive(pressure) && (0.0..=1.0).contains(&share) && (0.0..f64::INFINITY).contains(&hr);
     refused((!inside).then_some(Refusal::Psychrometric { dry_bulb, relative_humidity, pressure }))?;
+
     let balance = |wet_bulb: f64| {
         let (latent, recovered, condensate): (f64, f64, f64) = match wet_bulb {
             0.0.. => (LATENT_HEAT, 2.326, 4.186),
@@ -171,8 +174,6 @@ where F: Fn(f64) -> f64 {
         Err(source) => Err(WeatherError::Root(source)),
     }
 }
-
-// --- [OUTDOOR]
 
 pub fn outdoor(hours: &Hours<Sun>, mut exposure: impl FnMut(&Hour, SolarPosition) -> Exposure) -> impl Iterator<Item = Result<(&Hour, Option<Conditions>), WeatherError>> {
     let conditions = |hour: &Hour, sun: SolarPosition, Exposure { facing, transmittance, sky_view, sunlit, surfaces, air_speed, options }: Exposure| -> Option<Conditions> {
@@ -220,40 +221,6 @@ pub fn outdoor(hours: &Hours<Sun>, mut exposure: impl FnMut(&Hour, SolarPosition
 // --- [INDICES]
 
 #[must_use]
-pub fn utci(conditions: Conditions, wind: Velocity) -> Option<(ThermodynamicTemperature, StressCategory)> {
-    let (tdb, tr, _, rh) = environment(conditions);
-    let UtciResult { utci, stress_category } =
-        utci::utci(UtciInputs { tdb, tr, v: Speed::from_meters_per_second(wind.get::<meter_per_second>()), rh }, UtciOptions { round_output: false, ..UtciOptions::default() });
-    stress_category.map(|category| (quantity(utci), category))
-}
-
-#[must_use]
-pub fn pmv(conditions: Conditions, met: MetabolicRate, clo: ClothingInsulation, options: Either<PmvPpdIsoOptions, PmvPpdAshraeOptions>) -> Option<PmvPpdResult> {
-    let (tdb, tr, speed, rh) = environment(conditions);
-    let inputs = |dynamic: ClothingInsulation| PmvPpdInputs { tdb, tr, vr: v_relative(speed, met), rh, met, clo: dynamic };
-    Some(options.either(
-        |options| pmv_ppd_iso(inputs(clo_dynamic_iso(clo, met, speed, CloDynamicIsoOptions::default())), options),
-        |options| pmv_ppd_ashrae(inputs(clo_dynamic_ashrae(clo, met, CloDynamicAshraeOptions::default())), options),
-    ))
-    .filter(|result| result.pmv.is_finite())
-}
-
-#[must_use]
-pub fn equivalent(conditions: Conditions, index: Index) -> Option<ThermodynamicTemperature> {
-    let (tdb, tr, speed, rh) = environment(conditions);
-    let p_atm = |stated: thermalcomfort::Pressure| conditions.pressure.map_or(stated, |value| thermalcomfort::Pressure::from_pascals(value.get::<pascal>()));
-    let equivalent = match index {
-        Index::Set { met, clo, options } => set_tmp(SetInputs { tdb, tr, v: speed, rh, met, clo }, SetOptions { p_atm: p_atm(options.p_atm), ..options }),
-        Index::Pet { met, clo, options } => pet_steady(PetInputs { tdb, tr, v: speed, rh, met, clo }, PetOptions { p_atm: p_atm(options.p_atm), ..options }).pet,
-        Index::Heat(options) => heat_index_rothfusz(tdb, rh, options).hi,
-        Index::Humidex(options) => Temperature::from_celsius(humidex(tdb, rh, options).humidex),
-        Index::Apparent(options) => at(tdb, rh, speed, options),
-        Index::WindChill(options) => wind_chill_temperature(tdb, speed, options),
-    };
-    equivalent.as_kelvin().is_finite().then(|| quantity(equivalent))
-}
-
-#[must_use]
 pub fn adaptive(conditions: Conditions, running_mean: ThermodynamicTemperature, standard: Standard, options: AdaptiveOptions) -> Option<Adaptive> {
     let (tdb, tr, speed, _) = environment(conditions);
     let inputs = AdaptiveInputs { tdb, tr, t_running_mean: temperature(running_mean), v: speed };
@@ -279,13 +246,49 @@ pub fn adaptive(conditions: Conditions, running_mean: ThermodynamicTemperature, 
     })
 }
 
+#[must_use]
+pub fn equivalent(conditions: Conditions, index: Index) -> Option<ThermodynamicTemperature> {
+    let (tdb, tr, speed, rh) = environment(conditions);
+    let p_atm = |stated: thermalcomfort::Pressure| conditions.pressure.map_or(stated, |value| thermalcomfort::Pressure::from_pascals(value.get::<pascal>()));
+    let equivalent = match index {
+        Index::Set { met, clo, options } => set_tmp(SetInputs { tdb, tr, v: speed, rh, met, clo }, SetOptions { p_atm: p_atm(options.p_atm), ..options }),
+        Index::Pet { met, clo, options } => pet_steady(PetInputs { tdb, tr, v: speed, rh, met, clo }, PetOptions { p_atm: p_atm(options.p_atm), ..options }).pet,
+        Index::Heat(options) => heat_index_rothfusz(tdb, rh, options).hi,
+        Index::Humidex(options) => Temperature::from_celsius(humidex(tdb, rh, options).humidex),
+        Index::Apparent(options) => at(tdb, rh, speed, options),
+        Index::WindChill(options) => wind_chill_temperature(tdb, speed, options),
+    };
+    equivalent.as_kelvin().is_finite().then(|| quantity(equivalent))
+}
+
+#[must_use]
+pub fn pmv(conditions: Conditions, met: MetabolicRate, clo: ClothingInsulation, options: Either<PmvPpdIsoOptions, PmvPpdAshraeOptions>) -> Option<PmvPpdResult> {
+    let (tdb, tr, speed, rh) = environment(conditions);
+    let inputs = |dynamic: ClothingInsulation| PmvPpdInputs { tdb, tr, vr: v_relative(speed, met), rh, met, clo: dynamic };
+    Some(options.either(
+        |options| pmv_ppd_iso(inputs(clo_dynamic_iso(clo, met, speed, CloDynamicIsoOptions::default())), options),
+        |options| pmv_ppd_ashrae(inputs(clo_dynamic_ashrae(clo, met, CloDynamicAshraeOptions::default())), options),
+    ))
+    .filter(|result| result.pmv.is_finite())
+}
+
+#[must_use]
+pub fn utci(conditions: Conditions, wind: Velocity) -> Option<(ThermodynamicTemperature, StressCategory)> {
+    let (tdb, tr, _, rh) = environment(conditions);
+    let UtciResult { utci, stress_category } =
+        utci::utci(UtciInputs { tdb, tr, v: Speed::from_meters_per_second(wind.get::<meter_per_second>()), rh }, UtciOptions { round_output: false, ..UtciOptions::default() });
+    stress_category.map(|category| (quantity(utci), category))
+}
+
+// --- [CONVERSIONS]
+
+pub(crate) fn quantity(value: Temperature) -> ThermodynamicTemperature { ThermodynamicTemperature::new::<kelvin>(value.as_kelvin()) }
+
 fn environment(conditions: Conditions) -> (Temperature, Temperature, Speed, Humidity) {
     let Conditions { dry_bulb, mean_radiant, air_speed, relative_humidity, .. } = conditions;
     (temperature(dry_bulb), temperature(mean_radiant), Speed::from_meters_per_second(air_speed.get::<meter_per_second>()), humidity(relative_humidity))
 }
 
-fn temperature(value: ThermodynamicTemperature) -> Temperature { Temperature::from_kelvin(value.get::<kelvin>()) }
-
-pub(crate) fn quantity(value: Temperature) -> ThermodynamicTemperature { ThermodynamicTemperature::new::<kelvin>(value.as_kelvin()) }
-
 fn humidity(value: Ratio) -> Humidity { Humidity::from_ratio(value.get::<ratio>()) }
+
+fn temperature(value: ThermodynamicTemperature) -> Temperature { Temperature::from_kelvin(value.get::<kelvin>()) }

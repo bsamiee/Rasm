@@ -22,9 +22,11 @@ use rustc_span::{DesugaringKind, Span};
 use crate::definitions::associated_trait;
 use crate::types::{is_text, signature};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 pub(crate) const NESTING_LIMIT: usize = 3;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 pub(crate) enum Nesting {
     Traversal,
@@ -34,16 +36,7 @@ pub(crate) enum Nesting {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn levels(tcx: TyCtxt<'_>, root: HirId, node: HirId) -> Option<usize> {
-    let path = iter::once(node).chain(tcx.hir_parent_id_iter(node)).tuple_windows();
-    (node == root).then_some(0).or_else(|| {
-        path.scan(0, |depth, (child, parent)| {
-            *depth += usize::from(nesting(tcx, child, parent).is_some());
-            Some((parent, *depth))
-        })
-        .find_map(|(parent, depth)| (parent == root).then_some(depth))
-    })
-}
+// --- [NESTING]
 
 pub(crate) fn deepest(tcx: TyCtxt<'_>, function: LocalDefId) -> Option<(usize, &Expr<'_>)> {
     let body = tcx.hir_maybe_body_owned_by(function)?;
@@ -53,6 +46,7 @@ pub(crate) fn deepest(tcx: TyCtxt<'_>, function: LocalDefId) -> Option<(usize, &
     depths[ItemLocalId::ZERO] = Some(None);
     depths[root] = Some(Some(0));
     let mut pending = SmallVec::<[_; 16]>::new();
+
     nodes
         .iter()
         .filter_map(|parented| match parented.node {
@@ -78,6 +72,17 @@ pub(crate) fn deepest(tcx: TyCtxt<'_>, function: LocalDefId) -> Option<(usize, &
         .max_by_key(|&(levels, expr)| (levels, !expr.span.from_expansion()))
 }
 
+pub(crate) fn levels(tcx: TyCtxt<'_>, root: HirId, node: HirId) -> Option<usize> {
+    let path = iter::once(node).chain(tcx.hir_parent_id_iter(node)).tuple_windows();
+    (node == root).then_some(0).or_else(|| {
+        path.scan(0, |depth, (child, parent)| {
+            *depth += usize::from(nesting(tcx, child, parent).is_some());
+            Some((parent, *depth))
+        })
+        .find_map(|(parent, depth)| (parent == root).then_some(depth))
+    })
+}
+
 pub(crate) fn nesting(tcx: TyCtxt<'_>, child: HirId, parent: HirId) -> Option<Nesting> {
     match tcx.hir_node(parent) {
         Node::Expr(&Expr { kind: ExprKind::If(_, then, _), span, .. }) if span.is_desugaring(DesugaringKind::WhileLoop) =>
@@ -99,38 +104,7 @@ pub(crate) fn nesting(tcx: TyCtxt<'_>, child: HirId, parent: HirId) -> Option<Ne
     }
 }
 
-pub(crate) fn constructed<'tcx>(typeck: &TypeckResults<'tcx>, expr: &'tcx Expr<'tcx>) -> Option<(&'tcx VariantDef, impl ExactSizeIterator<Item = (&'tcx FieldDef, &'tcx Expr<'tcx>)> + Clone)> {
-    let (variant, fields) = match expr.kind {
-        ExprKind::Struct(qpath, fields, _) => {
-            let variant = typeck.expr_ty(expr).ty_adt_def()?.variant_of_res(typeck.qpath_res(qpath, expr.hir_id));
-            Some((variant, Either::Left(fields)))
-        }
-        ExprKind::Call(&Expr { kind: ExprKind::Path(qpath), hir_id, .. }, arguments) if let ctor @ (Res::Def(DefKind::Ctor(..), _) | Res::SelfCtor(_)) = typeck.qpath_res(&qpath, hir_id) => {
-            let variant = typeck.expr_ty(expr).ty_adt_def()?.variant_of_res(ctor);
-            Some((variant, Either::Right(arguments)))
-        }
-        ExprKind::Path(qpath)
-            if let ctor @ (Res::Def(DefKind::Ctor(_, CtorKind::Const), _) | Res::SelfCtor(_)) = typeck.qpath_res(&qpath, expr.hir_id)
-                && let ty::Adt(adt, _) = typeck.expr_ty(expr).kind() =>
-            Some((adt.variant_of_res(ctor), Either::Right(&[][..]))),
-        _ => None,
-    }?;
-    Some((variant, fields.map_either(|fields| fields.iter().map(move |field| (&variant.fields[typeck.field_index(field.hir_id)], field.expr)), |arguments| iter::zip(&variant.fields, arguments))))
-}
-
-pub(crate) const fn receiver_and_arguments<'hir>(call: &'hir Expr<'hir>) -> Option<(Span, &'hir Expr<'hir>, &'hir [Expr<'hir>])> {
-    match call.kind {
-        ExprKind::MethodCall(segment, receiver, arguments, _) => Some((segment.ident.span, receiver, arguments)),
-        ExprKind::Call(callee, [receiver, arguments @ ..]) => Some((callee.span, receiver, arguments)),
-        _ => None,
-    }
-}
-
-pub(crate) fn literal_or_const(typeck: &TypeckResults<'_>, expr: &Expr<'_>) -> bool {
-    matches!(expr.kind, ExprKind::Lit(_))
-        || matches!(expr.kind, ExprKind::Unary(UnOp::Neg, operand) if matches!(operand.kind, ExprKind::Lit(_)))
-        || matches!(expr.kind, ExprKind::Path(qpath) if matches!(typeck.qpath_res(&qpath, expr.hir_id), Res::Def(DefKind::Const | DefKind::AssocConst | DefKind::Ctor(_, CtorKind::Const), _)))
-}
+// --- [CALLS_AND_PARAMETERS]
 
 pub(crate) fn fn_item_value(cx: &LateContext<'_>, expr: &Expr<'_>) -> Option<DefId> {
     match &expr.kind {
@@ -163,6 +137,7 @@ pub(crate) fn parameters_match<'tcx>(tcx: TyCtxt<'tcx>, locals: &mut HirIdMap<Hi
     let [left_typeck, right_typeck] = [left_id, right_id].map(|body| tcx.typeck_body(body));
     let [left_eval, right_eval] =
         [(left_id, left_typeck), (right_id, right_typeck)].map(|(body, typeck)| ConstEvalCtxt::with_env(tcx, TypingEnv::non_body_analysis(tcx, tcx.hir_body_owner_def_id(body)), typeck));
+
     let equal_constant = |left: Option<&'tcx PatExpr<'tcx>>, right: Option<&'tcx PatExpr<'tcx>>| match (left, right) {
         (None, None) => true,
         (Some(left), Some(right)) => left_eval.eval_pat_expr(left).zip(right_eval.eval_pat_expr(right)).is_some_and(|(left_value, right_value)| left_value == right_value),
@@ -172,6 +147,7 @@ pub(crate) fn parameters_match<'tcx>(tcx: TyCtxt<'tcx>, locals: &mut HirIdMap<Hi
         PatKind::TupleStruct(path, ..) | PatKind::Struct(path, ..) => Some(typeck.qpath_res(&path, pat.hir_id)),
         _ => None,
     };
+
     let mut pending = iter::zip(left_body.params, right_body.params).map(|(left, right)| (left.pat, right.pat)).collect::<SmallVec<[_; 4]>>();
     left_body.params.len() == right_body.params.len()
         && iter::from_fn(|| {
@@ -235,6 +211,41 @@ pub(crate) fn parameters_match<'tcx>(tcx: TyCtxt<'tcx>, locals: &mut HirIdMap<Hi
         .all(core::convert::identity)
 }
 
+pub(crate) const fn receiver_and_arguments<'hir>(call: &'hir Expr<'hir>) -> Option<(Span, &'hir Expr<'hir>, &'hir [Expr<'hir>])> {
+    match call.kind {
+        ExprKind::MethodCall(segment, receiver, arguments, _) => Some((segment.ident.span, receiver, arguments)),
+        ExprKind::Call(callee, [receiver, arguments @ ..]) => Some((callee.span, receiver, arguments)),
+        _ => None,
+    }
+}
+
+// --- [EXPRESSION_VALUES]
+
+pub(crate) fn constructed<'tcx>(typeck: &TypeckResults<'tcx>, expr: &'tcx Expr<'tcx>) -> Option<(&'tcx VariantDef, impl ExactSizeIterator<Item = (&'tcx FieldDef, &'tcx Expr<'tcx>)> + Clone)> {
+    let (variant, fields) = match expr.kind {
+        ExprKind::Struct(qpath, fields, _) => {
+            let variant = typeck.expr_ty(expr).ty_adt_def()?.variant_of_res(typeck.qpath_res(qpath, expr.hir_id));
+            Some((variant, Either::Left(fields)))
+        }
+        ExprKind::Call(&Expr { kind: ExprKind::Path(qpath), hir_id, .. }, arguments) if let ctor @ (Res::Def(DefKind::Ctor(..), _) | Res::SelfCtor(_)) = typeck.qpath_res(&qpath, hir_id) => {
+            let variant = typeck.expr_ty(expr).ty_adt_def()?.variant_of_res(ctor);
+            Some((variant, Either::Right(arguments)))
+        }
+        ExprKind::Path(qpath)
+            if let ctor @ (Res::Def(DefKind::Ctor(_, CtorKind::Const), _) | Res::SelfCtor(_)) = typeck.qpath_res(&qpath, expr.hir_id)
+                && let ty::Adt(adt, _) = typeck.expr_ty(expr).kind() =>
+            Some((adt.variant_of_res(ctor), Either::Right(&[][..]))),
+        _ => None,
+    }?;
+    Some((variant, fields.map_either(|fields| fields.iter().map(move |field| (&variant.fields[typeck.field_index(field.hir_id)], field.expr)), |arguments| iter::zip(&variant.fields, arguments))))
+}
+
+pub(crate) fn literal_or_const(typeck: &TypeckResults<'_>, expr: &Expr<'_>) -> bool {
+    matches!(expr.kind, ExprKind::Lit(_))
+        || matches!(expr.kind, ExprKind::Unary(UnOp::Neg, operand) if matches!(operand.kind, ExprKind::Lit(_)))
+        || matches!(expr.kind, ExprKind::Path(qpath) if matches!(typeck.qpath_res(&qpath, expr.hir_id), Res::Def(DefKind::Const | DefKind::AssocConst | DefKind::Ctor(_, CtorKind::Const), _)))
+}
+
 pub(crate) fn repeatable<'tcx>(cx: &LateContext<'tcx>, value: &'tcx Expr<'tcx>) -> bool {
     for_each_expr_without_closures(value, |expression| match expression.kind {
         ExprKind::MethodCall(_, receiver, ..) | ExprKind::Call(_, [receiver, ..])
@@ -243,7 +254,7 @@ pub(crate) fn repeatable<'tcx>(cx: &LateContext<'tcx>, value: &'tcx Expr<'tcx>) 
                     || !(matches!(held.kind(), ty::Str | ty::Slice(_) | ty::Array(..))
                         || held.is_diag_item(cx, sym::Vec)
                         || held.is_diag_item(cx, sym::VecDeque)
-                        || held.is_lang_item(cx, LangItem::String))) =>
+                        || held.is_lang_item(cx.tcx, LangItem::String))) =>
             ControlFlow::Break(()),
         ExprKind::Call(_, []) => ControlFlow::Break(()),
         _ => ControlFlow::Continue(()),

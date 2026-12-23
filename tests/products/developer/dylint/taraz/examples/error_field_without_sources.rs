@@ -8,7 +8,7 @@ use std::error::Report;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use tracing::field::{Empty, display};
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 #[error("cannot read port {text}")]
@@ -44,6 +44,6 @@ fn recorded(text: &str) -> Result<u16, Unread> {
 
 fn reported(text: &str) -> Result<u16, Unread> { parsed(text).inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), "port unread")) }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() { black_box(&(displayed, debugged, erased, sourced, spanned, recorded, reported)); }

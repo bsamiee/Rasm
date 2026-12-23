@@ -21,17 +21,7 @@ use crate::json;
 #[cfg(unix)]
 use crate::process::signal;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const PATIENCE: Duration = Duration::from_secs(10);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn command(folder: &TempDir) -> io::Result<Command> {
-    let mut command = isolated(env!("CARGO_BIN_EXE_cli-fixture"), folder.path())?;
-    command.env("CLI_FIXTURE_LOG_TARGET", "stderr");
-    Ok(command)
-}
 
 async fn invoked(command: &mut Command) -> Result<Report, Failure> {
     match timeout(PATIENCE, command.output()).await?? {
@@ -39,6 +29,20 @@ async fn invoked(command: &mut Command) -> Result<Report, Failure> {
         refused => Err(Failure::Exited(refused)),
     }
 }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const PATIENCE: Duration = Duration::from_secs(10);
+
+fn command(folder: &TempDir) -> io::Result<Command> {
+    let mut command = isolated(env!("CARGO_BIN_EXE_cli-fixture"), folder.path())?;
+    command.env("CLI_FIXTURE_LOG_TARGET", "stderr");
+    Ok(command)
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [ARGUMENTS]
 
 #[tokio::test]
 async fn missing_required_argument_is_usage_error() -> Result<(), Failure> {
@@ -79,6 +83,8 @@ async fn completion_registers_the_program_without_invoking_work() -> Result<(), 
     assert_eq!(output.stderr, b"");
     Ok(())
 }
+
+// --- [INVOCATION]
 
 #[tokio::test]
 async fn prefixed_settings_override_unqualified_environment() -> Result<(), Failure> {
@@ -128,6 +134,8 @@ async fn explicit_folder_roots_are_resolved_by_artifact_kind() -> Result<(), Fai
     assert_eq!([actual.log, actual.image, actual.cache, actual.state, actual.runtime], ["out/log", "out/image", "cache", "state", "run"].map(|path| Some(Utf8PathBuf::from(path))));
     Ok(())
 }
+
+// --- [SHUTDOWN]
 
 #[cfg(unix)]
 #[rstest]

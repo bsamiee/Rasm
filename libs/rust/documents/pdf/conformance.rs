@@ -18,12 +18,12 @@ use xot::{Element, Xot};
 use crate::objects::{entry, nested, stream_content};
 use crate::{Document, PdfError, Subject};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-pub(crate) const PDFXID_NAMESPACE: &str = "http://www.npes.org/pdfx/ns/id/";
 pub(crate) const GTS_PDFX_VERSION: &str = "GTS_PDFXVersion";
+pub(crate) const PDFXID_NAMESPACE: &str = "http://www.npes.org/pdfx/ns/id/";
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub struct OutputIntent {
@@ -65,6 +65,7 @@ pub fn claims(document: &Document) -> Result<Vec<Standard>, PdfError> {
 pub(crate) fn declared(structure: &lopdf::Document) -> Result<(Vec<Standard>, Vec<PdfError>), PdfError> {
     const PDFAID_NAMESPACE: &str = "http://www.aiim.org/pdfa/ns/id/";
     const PDFUAID_NAMESPACE: &str = "http://www.aiim.org/pdfua/ns/id/";
+
     let packet = entry(structure, structure.catalog()?, METADATA)?.map(|metadata| metadata.as_stream().and_then(stream_content)).transpose()?;
     let mut xot = Xot::new();
     let root = packet.as_deref().map(|bytes| -> Result<_, PdfError> { Ok(xot.parse(str::from_utf8(bytes)?).map_err(xot::Error::from)?) }).transpose()?;
@@ -84,6 +85,7 @@ pub(crate) fn declared(structure: &lopdf::Document) -> Result<(Vec<Standard>, Ve
             _ => ControlFlow::Continue(found),
         }
     });
+
     let [archival, conformance, accessibility, press] = found;
     let press = match press {
         Some(version) => Some(version.to_owned()),
@@ -92,6 +94,7 @@ pub(crate) fn declared(structure: &lopdf::Document) -> Result<(Vec<Standard>, Ve
             .map(|version| version.and_then(decode_text_string))
             .transpose()?,
     };
+
     let unsupported = |family: Family, claim: String| PdfError::Claim { family, claim: Arc::from(claim) };
     Ok([
         archival

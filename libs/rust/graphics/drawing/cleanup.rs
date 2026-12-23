@@ -19,22 +19,13 @@ use validated::Validated;
 use crate::regions::{LinearRegion, Region};
 use crate::{Element, LineworkError, Path, Side, paths, regions};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#[stacksafe::stacksafe]
-pub fn clip(elements: impl Into<StackSafe<Vec<Element>>>, region: &Region, keep: Side, tolerance: StrictlyPositiveFinite) -> Result<Vec<Element>, NEVec<LineworkError>> {
-    let elements = elements.into();
-    match (region.contours.as_ref(), keep) {
-        ([], Side::Inside) => Ok(Vec::new()),
-        ([], Side::Outside) => Ok(elements.into_inner()),
-        ([_, ..], Side::Inside | Side::Outside) => Mask { region, keep, tolerance, bounds: region.bounding_box(), linear: OnceLock::new() }.paint(elements, false),
-    }
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Mask<'region> {
     region: &'region Region,
     keep: Side,
     tolerance: StrictlyPositiveFinite,
+
     bounds: Rect,
     linear: OnceLock<LinearRegion>,
 }
@@ -120,6 +111,18 @@ impl Mask<'_> {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#[stacksafe::stacksafe]
+pub fn clip(elements: impl Into<StackSafe<Vec<Element>>>, region: &Region, keep: Side, tolerance: StrictlyPositiveFinite) -> Result<Vec<Element>, NEVec<LineworkError>> {
+    let elements = elements.into();
+    match (region.contours.as_ref(), keep) {
+        ([], Side::Inside) => Ok(Vec::new()),
+        ([], Side::Outside) => Ok(elements.into_inner()),
+        ([_, ..], Side::Inside | Side::Outside) => Mask { region, keep, tolerance, bounds: region.bounding_box(), linear: OnceLock::new() }.paint(elements, false),
+    }
+}
+
 #[stacksafe::stacksafe]
 pub fn coincident<K>(elements: Vec<Element>, priority: impl Fn(&Element) -> K + Sync, tolerance: StrictlyPositiveFinite) -> Result<Vec<Element>, NEVec<LineworkError>>
 where K: Ord + Send {
@@ -131,6 +134,7 @@ where K: Ord + Send {
             Some(Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. }) => &[],
         }
     }
+
     #[stacksafe::stacksafe]
     fn pruned(elements: StackSafe<Vec<Element>>, reworked: &mut impl FnMut(Path) -> Result<Option<Path>, LineworkError>) -> Result<Vec<Element>, NEVec<LineworkError>> {
         elements
@@ -148,6 +152,7 @@ where K: Ord + Send {
             .collect::<Validated<Vec<_>, _>>()
             .ok()
     }
+
     let grid = tolerance.get();
     let (lines, ranks): (Vec<_>, Vec<_>) = walk_tree_prefix(None::<&Element>, |&element| children(&elements, element).iter().map(Some))
         .filter_map(|element| match element? {
@@ -156,6 +161,7 @@ where K: Ord + Send {
         })
         .map(|(element, path)| (path.subpaths().map(|subpath| paths::polyline(subpath, tolerance)).collect::<Vec<_>>(), priority(element)))
         .unzip();
+
     let overlap = |upper: Line, lower: Line| {
         let [start, end] = [upper.p0, upper.p1].map(|point| lower.nearest(point, 0.0).t);
         let span @ [start, end] = cmp::minmax_by(start, end, f64::total_cmp);
@@ -204,6 +210,7 @@ where K: Ord + Send {
             (!covered.is_empty()).then_some((key, covered))
         })
         .collect::<BTreeMap<_, _>>();
+
     let touched = |stroke: usize, subpaths: RangeInclusive<usize>| removed.range([stroke, *subpaths.start(), 0]..=[stroke, *subpaths.end(), usize::MAX]).next();
     let kept = |stroke: usize, subpath: usize, polyline: &[[f64; 2]]| {
         rebuilt(
@@ -256,6 +263,7 @@ where M: Copy {
         segments.iter().enumerate().flat_map(|(index, &(segment, ..))| [GeomWithData::new(vertex(segment.start()), (index, 0)), GeomWithData::new(vertex(segment.end()), (index, 1))]).collect(),
     );
     let reach = tolerance.get().powi(2);
+
     let free = vec![Cell::new(true); segments.len()];
     let oriented = |(index, direction): (usize, usize)| {
         let (segment, (start, end), value) = segments[index];
@@ -272,6 +280,7 @@ where M: Copy {
             .inspect(|(_, hit)| free[hit.data.0].set(false))
             .map(|(_, hit)| hit.data)
     };
+
     (0..segments.len())
         .filter(|&seed| free[seed].replace(false))
         .map(|seed| {
@@ -287,8 +296,8 @@ where M: Copy {
         .collect()
 }
 
-fn line_between([[x0, y0], [x1, y1]]: [[f64; 2]; 2]) -> Line { Line::new(Point::new(x0, y0), Point::new(x1, y1)) }
-
 fn rebuilt(lines: impl IntoIterator<Item = Line>, tolerance: StrictlyPositiveFinite) -> BezPath {
     chain(lines.into_iter().map(PathSeg::Line), tolerance).into_iter().filter(|path| path.perimeter(tolerance.get()) > tolerance.get()).flatten().collect()
 }
+
+fn line_between([[x0, y0], [x1, y1]]: [[f64; 2]; 2]) -> Line { Line::new(Point::new(x0, y0), Point::new(x1, y1)) }

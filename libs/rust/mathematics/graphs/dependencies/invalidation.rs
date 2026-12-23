@@ -18,8 +18,6 @@ pub enum Outcome {
     Failed,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Debug)]
 pub struct Ready<'id> {
     pub mut(self) node: NodeIndex,
@@ -36,14 +34,14 @@ pub struct Propagation<'graph, 'id, N, E> {
 }
 
 impl<'id, N, E> Propagation<'_, 'id, N, E> {
+    pub fn dirty(&self) -> impl Iterator<Item = NodeIndex> { self.dirty.iter().copied() }
+
+    pub fn outstanding(&self) -> impl Iterator<Item = (NodeIndex, Outcome)> { self.pending.iter().map(|(&node, &(_, outcome))| (node, outcome)) }
+
     pub fn finish(&mut self, Ready { node, .. }: Ready<'id>, outcome: Outcome) -> Vec<Ready<'id>> {
         self.settle(node, outcome);
         self.advance()
     }
-
-    pub fn outstanding(&self) -> impl Iterator<Item = (NodeIndex, Outcome)> { self.pending.iter().map(|(&node, &(_, outcome))| (node, outcome)) }
-
-    pub fn dirty(&self) -> impl Iterator<Item = NodeIndex> { self.dirty.iter().copied() }
 
     fn settle(&mut self, node: NodeIndex, outcome: Outcome) {
         match outcome {
@@ -80,6 +78,8 @@ impl<'id, N, E> Propagation<'_, 'id, N, E> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [REACHABILITY]
+
 pub fn reach<N, E>(evaluation: &Acyclic<StableDiGraph<N, E>>, nodes: impl IntoIterator<Item = NodeIndex>, direction: Direction) -> Result<Acyclic<StableDiGraph<&N, &E>>, DependencyError> {
     let NodeFiltered(graph, includes) = reachable(evaluation, nodes, direction)?;
     Ok(acyclic(graph.filter_map(|node, weight| includes(node).then_some(weight), |_, weight| Some(weight))))
@@ -96,6 +96,17 @@ pub fn reachable<N, E>(
     Ok(NodeFiltered::from_fn(evaluation.inner(), move |node| discovered.contains(&node)))
 }
 
+fn walk<N, E>(graph: &StableDiGraph<N, E>, nodes: impl IntoIterator<Item = NodeIndex>, direction: Direction) -> HashSet<NodeIndex> {
+    let mut search = Dfs::from_parts(nodes.into_iter().collect(), HashSet::new());
+    match direction {
+        Direction::Outgoing => iter::from_fn(|| search.next(graph)).for_each(drop),
+        Direction::Incoming => iter::from_fn(|| search.next(Reversed(graph))).for_each(drop),
+    }
+    search.discovered
+}
+
+// --- [PROPAGATION]
+
 pub fn propagate<'graph, N, E, R>(
     evaluation: &'graph Acyclic<StableDiGraph<N, E>>,
     dirty: impl IntoIterator<Item = NodeIndex>,
@@ -107,6 +118,7 @@ pub fn propagate<'graph, N, E, R>(
     let downstream = walk(evaluation, dirty.iter().copied(), Direction::Outgoing);
     let upstream = requested.map(|outputs| walk(evaluation, outputs.iter().copied(), Direction::Incoming));
     let member = |node: NodeIndex| downstream.contains(&node) && upstream.as_ref().is_none_or(|upstream| upstream.contains(&node));
+
     let pending = downstream
         .iter()
         .copied()
@@ -122,13 +134,4 @@ pub fn propagate<'graph, N, E, R>(
     let mut propagation = Propagation { graph: evaluation.inner(), pending, dirty: deferred, released, brand: PhantomData };
     let ready = propagation.advance();
     Ok(run(propagation, ready))
-}
-
-fn walk<N, E>(graph: &StableDiGraph<N, E>, nodes: impl IntoIterator<Item = NodeIndex>, direction: Direction) -> HashSet<NodeIndex> {
-    let mut search = Dfs::from_parts(nodes.into_iter().collect(), HashSet::new());
-    match direction {
-        Direction::Outgoing => iter::from_fn(|| search.next(graph)).for_each(drop),
-        Direction::Incoming => iter::from_fn(|| search.next(Reversed(graph))).for_each(drop),
-    }
-    search.discovered
 }

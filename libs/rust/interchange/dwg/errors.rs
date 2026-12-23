@@ -12,7 +12,7 @@ use rasm_drawing::{LineworkError, PositiveLengthError};
 
 use crate::Format;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -34,6 +34,7 @@ pub enum CadError {
     Audit { issues: NEVec<AuditIssue> },
     #[error("DXF save drops architecture records{}", fmt::from_fn(|formatter| .records.iter().try_for_each(|record| write!(formatter, "\n{} {}: {}", record.name, record.handle, record.reason))))]
     Omitted { records: NEVec<DxfOmission> },
+
     #[cfg(feature = "drawing")]
     #[error("{subject} {reason}")]
     Refused { subject: Subject, reason: Refusal },

@@ -16,7 +16,7 @@ use tokio::time::timeout;
 use super::{BOUND, GRACE, peer, ready_reader};
 use crate::errors::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::completed_reader(Some("finished"))]

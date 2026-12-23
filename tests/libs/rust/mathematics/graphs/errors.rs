@@ -6,6 +6,8 @@ use rasm_graphs::layout::DrawingError;
 use rasm_graphs::networks::NetworkError;
 use typed_floats::InvalidNumber;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
 pub(crate) enum Failure {
     Dependency(DependencyError),
@@ -16,6 +18,7 @@ pub(crate) enum Failure {
     Xml(roxmltree::Error),
     Parse(core::num::ParseFloatError),
     Svg(kurbo::SvgParseError),
+
     #[display("missing expected value at {_0}")]
     Missing(#[error(not(source))] &'static Location<'static>),
 }

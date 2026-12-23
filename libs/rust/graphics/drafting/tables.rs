@@ -25,16 +25,6 @@ use crate::{Content, DraftingError, Graphics};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, enum_map::Enum)]
-pub enum Rule {
-    Border,
-    Header,
-    Rows,
-    Columns,
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Column {
     pub width: Option<PositiveFinite> = None,
@@ -45,11 +35,22 @@ pub struct Column {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cell {
     pub content: Content,
+
     pub columns: NonZero<u16> = NonZero::<u16>::MIN,
     pub rows: NonZero<u16> = NonZero::<u16>::MIN,
+
     pub anchor: Option<Anchor> = None,
     pub vertical: Option<Anchor> = None,
+
     pub fill: Vec<Swatch> = Vec::new(),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, enum_map::Enum)]
+pub enum Rule {
+    Border,
+    Header,
+    Rows,
+    Columns,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -57,12 +58,15 @@ pub struct Table {
     pub at: Point,
     pub columns: NEVec<Column>,
     pub rows: NEVec<Vec<Cell>>,
+
     pub header: usize = 0,
     pub rules: EnumMap<Rule, Option<Pen>>,
     pub height: Option<PositiveFinite> = None,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [LAYOUT]
 
 pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement: Placement, table: &Table) -> Result<Graphics, NEVec<DraftingError>> {
     fn spread(sizes: &mut [f64], span: Range<usize>, open: impl Fn(usize) -> bool, need: f64) {
@@ -106,6 +110,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             .collect::<Validated<Vec<_>, _>>()
             .ok()?
     };
+
     let open = |index: usize| columns[index].width.is_none();
     let mut set = |cell: &Cell, lead: Column, max_advance: Option<PositiveFinite>| {
         let anchor = cell.anchor.unwrap_or(lead.anchor);
@@ -148,6 +153,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     let across = edges(widths).collect::<Vec<_>>();
     let width = across[columns.len().get()];
     let tops = edges(heights.iter().copied()).collect::<Vec<_>>();
+
     let room = height.map_or(f64::INFINITY, |bound| bound.get() - tops[header]);
     let cell_at = |row| placed.partition_point(|&(rows, ..)| rows.start < row);
     let headers = cell_at(header);
@@ -168,6 +174,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     let segments = iter::successors(Some(Range::from(header..page_end(header))), |page| (page.end < depth).then(|| Range::from(page.end..page_end(page.end))));
     let mut sets = sets.into_iter();
     let headings = sets.by_ref().take(headers).collect::<Vec<_>>();
+
     let mut segment = |offset: f64, body: Range<usize>| -> Result<Graphics, NEVec<DraftingError>> {
         let down = edges((0..header).chain(body).map(|row| heights[row])).collect::<Vec<_>>();
         let basis = Affine::translate((origin.x + offset, origin.y));
@@ -180,6 +187,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
         };
         let row_breaks = LazyCell::new(|| interrupted_rules(grid().map(|(rows, span, ..)| (rows, span))));
         let column_breaks = LazyCell::new(|| interrupted_rules(grid().map(|(rows, span, ..)| (span, rows))));
+
         let contents = iter::zip(grid(), headings.iter().cloned().chain(sets.by_ref().take(end - start)))
             .map(|((rows, span, cell, lead), (graphics, extent))| {
                 let ([left, right], [top, bottom]) = ([span.start, span.end].map(|index| across[index]), [rows.start, rows.end].map(|index| down[index]));
@@ -192,6 +200,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 ))
             })
             .collect::<Validated<Graphics, _>>();
+
         let border = Rect::new(0.0, 0.0, width, down[down.len() - 1]);
         let strokes = rules
             .iter()
@@ -213,6 +222,8 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     let offsets = edges(iter::repeat(width + gap));
     iter::zip(offsets, segments).map(|(offset, body)| validated(segment(offset, body))).collect::<Validated<Graphics, _>>().ok()
 }
+
+// --- [GRIDLINES]
 
 fn visible_rules<'grid>(
     axis: Axis,

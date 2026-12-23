@@ -16,12 +16,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::{Failure, layer};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn layer_bytes(id: &str, imports: Vec<Import>) -> Result<Vec<u8>, Failure> {
-    let document = Layer { imports, ..layer(id, IndexMap::new(), Vec::new()) };
-    Ok(serde_json::to_vec(&document)?)
-}
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 async fn resolve(fetch: Fetch, (main, body): (Url, Vec<u8>), documents: impl IntoIterator<Item = (Url, Vec<u8>)>) -> (Result<NEVec<(Import, Layer)>, NEVec<IfcError>>, usize) {
     let documents = iter::once((main.clone(), body)).chain(documents).collect::<HashMap<_, _>>();
@@ -39,6 +34,11 @@ async fn resolve(fetch: Fetch, (main, body): (Url, Vec<u8>), documents: impl Int
     (result, reads.get())
 }
 
+fn layer_bytes(id: &str, imports: Vec<Import>) -> Result<Vec<u8>, Failure> {
+    let document = Layer { imports, ..layer(id, IndexMap::new(), Vec::new()) };
+    Ok(serde_json::to_vec(&document)?)
+}
+
 fn sri_tag(alg: Sri, bytes: &[u8], encoding: &Encoding) -> String {
     let digest = match alg {
         Sri::Sha256 => Sha256::digest(bytes).to_vec(),
@@ -47,6 +47,60 @@ fn sri_tag(alg: Sri, bytes: &[u8], encoding: &Encoding) -> String {
     };
     format!("{alg}-{}", encoding.encode(&digest))
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [DEPENDENCIES]
+
+#[tokio::test]
+async fn closure_orders_diamond_dependencies_after_all_importers_without_duplicate_loads() -> Result<(), Failure> {
+    let main = Url::parse("https://example.com/main.ifcx")?;
+    let left = main.join("left.ifcx")?;
+    let right = main.join("right.ifcx")?;
+    let base = main.join("base.ifcx")?;
+    let imp = |uri: &str| Import { uri: uri.into(), integrity: None };
+    let head = (main, layer_bytes("main", vec![imp("left.ifcx"), imp("right.ifcx")])?);
+    let documents = [(left, layer_bytes("left", vec![imp("base.ifcx")])?), (right, layer_bytes("right", vec![imp("base.ifcx")])?), (base, layer_bytes("base", Vec::new())?)];
+    let (got, calls) = resolve(Fetch { .. }, head, documents).await;
+    let got = got?;
+    let mut ids = got.iter().map(|(_, layer)| &*layer.header.id);
+    assert_eq!(calls, 4);
+    assert_eq!((ids.next(), ids.next_back(), ids.collect::<BTreeSet<_>>()), (Some("main"), Some("base"), BTreeSet::from(["left", "right"])));
+    Ok(())
+}
+
+#[tokio::test]
+async fn closure_reports_the_members_of_a_cyclic_import_dependency() -> Result<(), Failure> {
+    let main = Url::parse("https://example.com/main.ifcx")?;
+    let child = main.join("child.ifcx")?;
+    let main_bytes = layer_bytes("main", vec![Import { uri: "child.ifcx".into(), integrity: None }])?;
+    let child_bytes = layer_bytes("child", vec![Import { uri: "main.ifcx".into(), integrity: None }])?;
+    let (got, _) = resolve(Fetch { .. }, (main.clone(), main_bytes), [(child.clone(), child_bytes)]).await;
+    let errors = got.err().ok_or(core::panic::Location::caller())?;
+    let cycles = errors
+        .iter()
+        .filter_map(|error| match error {
+            IfcError::Refused { url, reason: Refusal::Cycle } => Some(url),
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>();
+    assert_eq!(cycles, BTreeSet::from([&main, &child]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn closure_refuses_unsupported_non_network_import_before_loading() -> Result<(), Failure> {
+    let main = Url::parse("https://example.com/main.ifcx")?;
+    let refused = Url::parse("urn:ifcx:fixture")?;
+    let bytes = layer_bytes("main", vec![Import { uri: refused.as_str().into(), integrity: None }])?;
+    let fixture = layer_bytes("fixture", Vec::new())?;
+    let (got, calls) = resolve(Fetch { .. }, (main, bytes), [(refused.clone(), fixture)]).await;
+    assert_eq!(calls, 1);
+    assert_matches!(got, Err(errors) if matches!(errors.first(), IfcError::Refused { url, reason: Refusal::Scheme } if *url == refused));
+    Ok(())
+}
+
+// --- [INTEGRITY]
 
 #[rstest]
 #[case::sha256_valid(Sri::Sha256, BASE64, None)]
@@ -88,53 +142,7 @@ async fn closure_enforces_strongest_sri_algorithm() -> Result<(), Failure> {
     Ok(())
 }
 
-#[tokio::test]
-async fn closure_refuses_unsupported_non_network_import_before_loading() -> Result<(), Failure> {
-    let main = Url::parse("https://example.com/main.ifcx")?;
-    let refused = Url::parse("urn:ifcx:fixture")?;
-    let bytes = layer_bytes("main", vec![Import { uri: refused.as_str().into(), integrity: None }])?;
-    let fixture = layer_bytes("fixture", Vec::new())?;
-    let (got, calls) = resolve(Fetch { .. }, (main, bytes), [(refused.clone(), fixture)]).await;
-    assert_eq!(calls, 1);
-    assert_matches!(got, Err(errors) if matches!(errors.first(), IfcError::Refused { url, reason: Refusal::Scheme } if *url == refused));
-    Ok(())
-}
-
-#[tokio::test]
-async fn closure_orders_diamond_dependencies_after_all_importers_without_duplicate_loads() -> Result<(), Failure> {
-    let main = Url::parse("https://example.com/main.ifcx")?;
-    let left = main.join("left.ifcx")?;
-    let right = main.join("right.ifcx")?;
-    let base = main.join("base.ifcx")?;
-    let imp = |uri: &str| Import { uri: uri.into(), integrity: None };
-    let head = (main, layer_bytes("main", vec![imp("left.ifcx"), imp("right.ifcx")])?);
-    let documents = [(left, layer_bytes("left", vec![imp("base.ifcx")])?), (right, layer_bytes("right", vec![imp("base.ifcx")])?), (base, layer_bytes("base", Vec::new())?)];
-    let (got, calls) = resolve(Fetch { .. }, head, documents).await;
-    let got = got?;
-    let mut ids = got.iter().map(|(_, layer)| &*layer.header.id);
-    assert_eq!(calls, 4);
-    assert_eq!((ids.next(), ids.next_back(), ids.collect::<BTreeSet<_>>()), (Some("main"), Some("base"), BTreeSet::from(["left", "right"])));
-    Ok(())
-}
-
-#[tokio::test]
-async fn closure_reports_the_members_of_a_cyclic_import_dependency() -> Result<(), Failure> {
-    let main = Url::parse("https://example.com/main.ifcx")?;
-    let child = main.join("child.ifcx")?;
-    let main_bytes = layer_bytes("main", vec![Import { uri: "child.ifcx".into(), integrity: None }])?;
-    let child_bytes = layer_bytes("child", vec![Import { uri: "main.ifcx".into(), integrity: None }])?;
-    let (got, _) = resolve(Fetch { .. }, (main.clone(), main_bytes), [(child.clone(), child_bytes)]).await;
-    let errors = got.err().ok_or(core::panic::Location::caller())?;
-    let cycles = errors
-        .iter()
-        .filter_map(|error| match error {
-            IfcError::Refused { url, reason: Refusal::Cycle } => Some(url),
-            _ => None,
-        })
-        .collect::<BTreeSet<_>>();
-    assert_eq!(cycles, BTreeSet::from([&main, &child]));
-    Ok(())
-}
+// --- [MIRRORS]
 
 #[tokio::test]
 async fn stack_mirror_without_trailing_slash_preserves_final_path_segment() -> Result<(), Failure> {

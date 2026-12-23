@@ -21,7 +21,7 @@ use crate::origins::{expanded_externally, generated};
 use crate::report::{emit, suggest};
 use crate::types::signature;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
 enum Domain {
@@ -29,12 +29,13 @@ enum Domain {
     Convention(DefId),
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, shared| {
     let visible = |module| path(tcx, PathNS::Type, module).filter(|module| tcx.extern_crate(module.krate).is_some_and(ExternCrate::is_direct));
 } Pass {
     environment: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["std::env::var", "std::env::var_os", "std::env::set_var", "std::env::remove_var"]),
+
     attributes: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["opentelemetry::Key::new", "opentelemetry::Key::from_static_str", "opentelemetry::KeyValue::new"]),
     key_view: Option<DefId> = path(tcx, PathNS::Value, "opentelemetry::Key::as_str"),
     meter: Option<DefId> = path(tcx, PathNS::Type, "opentelemetry::metrics::Meter"),
@@ -45,7 +46,9 @@ lint!(|tcx, shared| {
     ),
     attribute_names: Option<DefId> = visible("opentelemetry_semantic_conventions::attribute"),
     metric_names: Option<DefId> = visible("opentelemetry_semantic_conventions::metric"),
+
     inferred_length: Gate = Gate::language(tcx, shared.msrv, sym::generic_arg_infer),
+
     variables: OnceCell<FxHashMap<Symbol, Vec<DefId>>> = OnceCell::new(),
     values: FxHashMap<DefId, Option<Symbol>> = FxHashMap::default(),
 }; RESTATED_CONSTANT: "a literal that repeats a dependency constant or the length of an array initializer");
@@ -78,6 +81,7 @@ impl Pass {
                 }))
             }
         };
+
         let matched = candidates.filter(|&constant| {
             *self.values.entry(constant).or_insert_with(|| {
                 let held = tcx.type_of(constant).instantiate_identity().skip_normalization();
@@ -92,6 +96,7 @@ impl Pass {
                 }
             }) == Some(text)
         });
+
         if !expanded_externally(cx, span)
             && !generated(cx, node)
             && (!matches!(domain, Domain::Environment) || variable(text))
@@ -104,8 +109,6 @@ impl Pass {
         }
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_local(&mut self, cx: &LateContext<'tcx>, local: &'tcx LetStmt<'tcx>) {

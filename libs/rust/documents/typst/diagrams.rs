@@ -19,7 +19,7 @@ use typst_kit::fonts::FontStore;
 use crate::files::Files;
 use crate::{Project, TypstError};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 pub struct Compilation<T> {
@@ -29,6 +29,31 @@ pub struct Compilation<T> {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [SOURCES]
+
+#[must_use]
+pub fn blocks(source: &Source) -> Vec<(FileId, String)> {
+    walk_tree_prefix(source.root(), |node| node.children())
+        .filter_map(SyntaxNode::cast::<Raw<'_>>)
+        .filter(|raw| raw.lang().is_some_and(|lang| lang.get() == "mermaid"))
+        .map(|raw| block(source.id(), raw.lines().map(Text::get).join("\n")))
+        .collect()
+}
+
+fn block(source: FileId, text: String) -> (FileId, String) {
+    (RootedPath::new(VirtualRoot::Project, source.vpath().with_extension(&format!("{:032x}.svg", hash128(&(source.get(), &text))))).intern(), text)
+}
+
+fn present(files: &FileStore<Files>, main: FileId, id: FileId) -> Result<Vec<(FileId, String)>, FileError> {
+    match id.vpath().extension() {
+        Some("mmd") => files.file(id).and_then(|bytes| Ok(vec![block(id, bytes.as_str()?.to_owned())])),
+        extension if id == main || extension == Some("typ") => files.source(id).map(|source| blocks(&source)),
+        _ => Ok(Vec::new()),
+    }
+}
+
+// --- [RENDERING]
 
 pub fn svg_request<'family, I>(fonts: &FontStore, families: I, request: SvgRequest, limits: NativeFontLimits, control: &OperationControl) -> Result<SvgRequest, TypstError>
 where I: IntoIterator<Item = &'family str> {
@@ -49,15 +74,6 @@ where I: IntoIterator<Item = &'family str> {
 }
 
 #[must_use]
-pub fn blocks(source: &Source) -> Vec<(FileId, String)> {
-    walk_tree_prefix(source.root(), |node| node.children())
-        .filter_map(SyntaxNode::cast::<Raw<'_>>)
-        .filter(|raw| raw.lang().is_some_and(|lang| lang.get() == "mermaid"))
-        .map(|raw| block(source.id(), raw.lines().map(Text::get).join("\n")))
-        .collect()
-}
-
-#[must_use]
 pub fn svg<D, S>(renderer: &Renderer, request: &SvgRequest, control: &OperationControl, sources: D) -> impl ParallelIterator<Item = (FileId, Result<SvgOutput, RenderError>)>
 where
     D: IntoParallelIterator<Item = (FileId, S)>,
@@ -65,6 +81,18 @@ where
 {
     sources.into_par_iter().map(move |(id, source)| (id, render(renderer, request, control, source.as_ref())))
 }
+
+fn render(renderer: &Renderer, request: &SvgRequest, control: &OperationControl, source: &str) -> Result<SvgOutput, RenderError> {
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    renderer.render_svg_with(source, request.clone(), control.child())
+}
+
+fn render_bytes(renderer: &Renderer, request: &SvgRequest, control: &OperationControl, source: &str) -> Result<(Bytes, RenderEvidence), Arc<RenderError>> {
+    let (svg, evidence) = render(renderer, request, control, source).map_err(Arc::new)?.into_parts();
+    Ok((Bytes::from_string(svg), evidence))
+}
+
+// --- [COMPILATION]
 
 pub fn compile<T, F>(project: &mut Project<F>, renderer: &Renderer, request: &SvgRequest, control: &OperationControl) -> Compilation<T>
 where
@@ -77,12 +105,14 @@ where
             ControlFlow::Continue(()) => become resolve(pass),
         }
     }
+
     let module = project.main.get().map(|path| path.with_extension("mermaid.typ")).intern();
     let mut visited = HashSet::from([module]);
     project.files.loader_mut().diagrams.clear();
     let mut diagrams_by_text = BTreeMap::<String, (FileId, OnceLock<Result<(Bytes, RenderEvidence), Arc<RenderError>>>)>::new();
     let mut evidence = Vec::new();
     let mut errors = Vec::new();
+
     let output = resolve(&mut || {
         let rows = diagrams_by_text.iter().filter_map(|(text, (id, outcome))| match outcome.get() {
             Some(Ok(_)) => Some((text.as_str(), id.vpath().get_with_slash())),
@@ -92,6 +122,7 @@ where
             files.diagrams.insert(module, module_source(rows));
         });
         let output = crate::compilation::compile::<T>(project);
+
         let sources = project.files.dependencies().1.filter(|&id| visited.insert(id)).collect::<Vec<_>>();
         let pending = sources
             .into_iter()
@@ -108,6 +139,7 @@ where
         pending.iter().for_each(|(id, text)| {
             diagrams_by_text.entry(text.clone()).or_insert_with(|| (*id, OnceLock::new()));
         });
+
         let before = evidence.len();
         let diagrams = &mut project.files.loader_mut().diagrams;
         pending
@@ -125,6 +157,7 @@ where
                 }
                 Err(source) => errors.push(TypstError::Diagram { path: id.vpath().clone(), source: source.clone() }),
             });
+
         match evidence.len().cmp(&before) {
             core::cmp::Ordering::Greater => ControlFlow::Continue(()),
             _ => ControlFlow::Break(output),
@@ -142,26 +175,4 @@ fn module_source<'source>(rows: impl Iterator<Item = (&'source str, &'source str
          body\n\
          }}\n"
     ))
-}
-
-fn block(source: FileId, text: String) -> (FileId, String) {
-    (RootedPath::new(VirtualRoot::Project, source.vpath().with_extension(&format!("{:032x}.svg", hash128(&(source.get(), &text))))).intern(), text)
-}
-
-fn present(files: &FileStore<Files>, main: FileId, id: FileId) -> Result<Vec<(FileId, String)>, FileError> {
-    match id.vpath().extension() {
-        Some("mmd") => files.file(id).and_then(|bytes| Ok(vec![block(id, bytes.as_str()?.to_owned())])),
-        extension if id == main || extension == Some("typ") => files.source(id).map(|source| blocks(&source)),
-        _ => Ok(Vec::new()),
-    }
-}
-
-fn render(renderer: &Renderer, request: &SvgRequest, control: &OperationControl, source: &str) -> Result<SvgOutput, RenderError> {
-    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-    renderer.render_svg_with(source, request.clone(), control.child())
-}
-
-fn render_bytes(renderer: &Renderer, request: &SvgRequest, control: &OperationControl, source: &str) -> Result<(Bytes, RenderEvidence), Arc<RenderError>> {
-    let (svg, evidence) = render(renderer, request, control, source).map_err(Arc::new)?.into_parts();
-    Ok((Bytes::from_string(svg), evidence))
 }

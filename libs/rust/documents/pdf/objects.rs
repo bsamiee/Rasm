@@ -6,6 +6,13 @@ use lopdf::{Dictionary, Object, ObjectId, Stream};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+pub(crate) fn references(items: &[Object]) -> impl Iterator<Item = ObjectId> {
+    items.iter().filter_map(|object| match object {
+        Object::Reference(id) => Some(*id),
+        _ => None,
+    })
+}
+
 pub(crate) fn resolved<'held>(structure: &'held lopdf::Document, object: &'held Object) -> Result<&'held Object, lopdf::Error> { structure.dereference(object).map(|(_, target)| target) }
 
 pub(crate) fn entry<'held>(structure: &'held lopdf::Document, holder: &'held Dictionary, key: impl AsRef<[u8]>) -> Result<Option<&'held Object>, lopdf::Error> {
@@ -16,12 +23,15 @@ pub(crate) fn nested<'held>(structure: &'held lopdf::Document, holder: &'held Di
     path.iter().try_fold(Some(holder), |found, key| found.map(|parent| entry(structure, parent, key)?.map(Object::as_dict).transpose()).transpose().map(Option::flatten))
 }
 
-pub(crate) fn stream_content(stream: &Stream) -> Result<Cow<'_, [u8]>, lopdf::Error> {
-    match stream.dict.get(FILTER) {
-        Err(lopdf::Error::DictKey(_)) | Ok(Object::Null) => Ok(Cow::Borrowed(&stream.content)),
-        Ok(_) => stream.filters().and_then(|_| stream.decompressed_content()).map(Cow::Owned),
-        Err(error) => Err(error),
+pub(crate) fn place(dictionary: &mut Dictionary, key: &[u8], value: Option<Object>) {
+    match value {
+        Some(value) => dictionary.set(key, value),
+        None => drop(dictionary.remove(key)),
     }
+}
+
+pub(crate) fn present<const N: usize>(fields: [(&[u8], Option<Object>); N]) -> impl Iterator<Item = (Vec<u8>, Object)> {
+    fields.into_iter().filter_map(|(key, value)| value.map(|value| (key.to_vec(), value)))
 }
 
 pub(crate) fn page_content(structure: &lopdf::Document, page: ObjectId) -> Result<Option<Cow<'_, [u8]>>, lopdf::Error> {
@@ -42,22 +52,12 @@ pub(crate) fn page_content(structure: &lopdf::Document, page: ObjectId) -> Resul
         .transpose()
 }
 
-pub(crate) fn place(dictionary: &mut Dictionary, key: &[u8], value: Option<Object>) {
-    match value {
-        Some(value) => dictionary.set(key, value),
-        None => drop(dictionary.remove(key)),
+pub(crate) fn stream_content(stream: &Stream) -> Result<Cow<'_, [u8]>, lopdf::Error> {
+    match stream.dict.get(FILTER) {
+        Err(lopdf::Error::DictKey(_)) | Ok(Object::Null) => Ok(Cow::Borrowed(&stream.content)),
+        Ok(_) => stream.filters().and_then(|_| stream.decompressed_content()).map(Cow::Owned),
+        Err(error) => Err(error),
     }
-}
-
-pub(crate) fn present<const N: usize>(fields: [(&[u8], Option<Object>); N]) -> impl Iterator<Item = (Vec<u8>, Object)> {
-    fields.into_iter().filter_map(|(key, value)| value.map(|value| (key.to_vec(), value)))
-}
-
-pub(crate) fn references(items: &[Object]) -> impl Iterator<Item = ObjectId> {
-    items.iter().filter_map(|object| match object {
-        Object::Reference(id) => Some(*id),
-        _ => None,
-    })
 }
 
 pub(crate) fn explicit<'held>(structure: &'held lopdf::Document, value: &'held Object) -> Result<Option<&'held [Object]>, lopdf::Error> {
@@ -87,6 +87,7 @@ where F: Fn(&'held Object, &'held Object) -> Result<T, lopdf::Error> {
             Ok(())
         })
     }
+
     let mut leaves = Vec::new();
     walked(structure, root, list, pair, &mut HashSet::new(), &mut leaves).map(|()| leaves)
 }

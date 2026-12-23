@@ -6,7 +6,7 @@ use core::num::ParseIntError;
 
 use futures::executor::block_on;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone)]
 struct Lease(String);
@@ -27,8 +27,6 @@ impl Clone for ObservedClone<'_> {
     }
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
 #[derive(Debug, thiserror::Error)]
 #[error("cannot read a port from {path}")]
 struct ReadError {
@@ -38,29 +36,20 @@ struct ReadError {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [ERROR_CONTEXT]
+
+fn borrowed(path: &String, text: &str) -> Result<u16, ReadError> { text.parse().map_err(|source| ReadError { path: path.clone(), source }) }
+
 fn mapped(path: String, text: &str) -> Result<u16, ReadError> { text.parse().map_err(|source| ReadError { path: path.clone(), source }) } //~ redundant_clone_in_closure
 
-fn fallback(name: String, given: Option<String>) -> Option<String> { given.or_else(|| Some(name.clone())) } //~ redundant_clone_in_closure
-
-fn deferred(name: String) -> String { block_on(async { name.clone() }) } //~ redundant_clone_in_closure
-
-fn owned(name: String, given: Option<String>) -> Option<String> { given.or_else(|| Some(name.to_owned())) } //~ redundant_clone_in_closure
-
-//~v qualified_clone
-fn called(name: String, given: Option<String>) -> Option<String> { given.or_else(|| Some(Clone::clone(&name))) } //~ redundant_clone_in_closure
-
-async fn awaited(name: String, given: Option<String>) -> Option<String> { given.or_else(|| Some(name.clone())) }
-
-fn copied(port: u16, given: Option<u16>) -> Option<u16> { given.or_else(|| Some(port.clone())) }
-
-fn leased(lease: Lease, given: Option<Lease>) -> Lease { given.unwrap_or_else(|| lease.clone()) }
-
-fn observed<'a>(value: ObservedClone<'a>, given: Option<ObservedClone<'a>>) -> ObservedClone<'a> { given.unwrap_or_else(|| value.clone()) }
+fn moved(path: String, text: &str) -> Result<u16, ReadError> { text.parse().map_err(move |source| ReadError { path: path.clone(), source }) }
 
 fn reused(path: String, text: &str) -> (Result<u16, ReadError>, usize) {
     let parsed = text.parse().map_err(|source| ReadError { path: path.clone(), source });
     (parsed, path.len())
 }
+
+// --- [FALLBACK_VALUES]
 
 fn aliased(name: String, given: Option<String>) -> (Option<String>, usize) {
     let alias = name.as_str();
@@ -68,14 +57,24 @@ fn aliased(name: String, given: Option<String>) -> (Option<String>, usize) {
     (result, alias.len())
 }
 
-fn repeated(name: &str, items: &[u8]) -> Vec<String> {
-    let owned = name.to_owned();
-    items.iter().map(|_| owned.clone()).collect()
-}
+//~v qualified_clone
+fn called(name: String, given: Option<String>) -> Option<String> { given.or_else(|| Some(Clone::clone(&name))) } //~ redundant_clone_in_closure
 
-fn moved(path: String, text: &str) -> Result<u16, ReadError> { text.parse().map_err(move |source| ReadError { path: path.clone(), source }) }
+fn copied(port: u16, given: Option<u16>) -> Option<u16> { given.or_else(|| Some(port.clone())) }
 
-fn borrowed(path: &String, text: &str) -> Result<u16, ReadError> { text.parse().map_err(|source| ReadError { path: path.clone(), source }) }
+fn fallback(name: String, given: Option<String>) -> Option<String> { given.or_else(|| Some(name.clone())) } //~ redundant_clone_in_closure
+
+fn leased(lease: Lease, given: Option<Lease>) -> Lease { given.unwrap_or_else(|| lease.clone()) }
+
+fn observed<'a>(value: ObservedClone<'a>, given: Option<ObservedClone<'a>>) -> ObservedClone<'a> { given.unwrap_or_else(|| value.clone()) }
+
+fn owned(name: String, given: Option<String>) -> Option<String> { given.or_else(|| Some(name.to_owned())) } //~ redundant_clone_in_closure
+
+// --- [CLOSURE_EXECUTION]
+
+async fn awaited(name: String, given: Option<String>) -> Option<String> { given.or_else(|| Some(name.clone())) }
+
+fn deferred(name: String) -> String { block_on(async { name.clone() }) } //~ redundant_clone_in_closure
 
 fn looped(name: String, givens: Vec<Option<String>>) -> Vec<Option<String>> {
     let mut found = Vec::new();
@@ -85,7 +84,12 @@ fn looped(name: String, givens: Vec<Option<String>>) -> Vec<Option<String>> {
     found
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+fn repeated(name: &str, items: &[u8]) -> Vec<String> {
+    let owned = name.to_owned();
+    items.iter().map(|_| owned.clone()).collect()
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let path = String::from("ports.txt");

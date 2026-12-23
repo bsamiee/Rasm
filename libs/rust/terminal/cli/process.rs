@@ -39,35 +39,17 @@ use tokio::process::Command;
 use tokio::time::error::Elapsed;
 use tokio::time::timeout;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
+
+pub mod environment;
+#[cfg(any(target_vendor = "apple", target_os = "linux", windows))]
+mod watch;
+
+// --- [VALUES] --------------------------------------------------------------------------
 
 pub const TARGET: &str = module_path!();
 
-#[cfg(unix)]
-#[expect(unsafe_code, reason = "Initializer section entry runs before main and _exit ends there, so an executable its owner starts as a process group leader serves that role in place of its program")]
-#[used]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__mod_init_func,mod_init_funcs"))]
-#[cfg_attr(not(target_vendor = "apple"), unsafe(link_section = ".init_array"))]
-static LEADER: extern "C" fn() = {
-    extern "C" fn lead() {
-        env::var_os(TARGET).into_iter().for_each(|grace| {
-            let pause = match (grace.to_str().map(str::parse::<u64>), io::copy(&mut io::stdin(), &mut io::sink())) {
-                (Some(Ok(nanos)), Ok(_)) => Duration::from_nanos(nanos),
-                (Some(Err(_)) | None, _) | (_, Err(_)) => Duration::ZERO,
-            };
-            let signal = |signal| {
-                thread::sleep(pause);
-                rustix::process::kill_current_process_group(signal)
-            };
-            let terminated = signal(rustix::process::Signal::TERM);
-            let status = signal(rustix::process::Signal::KILL).and(terminated).err().map_or(rustix::process::EXIT_SUCCESS, rustix::io::Errno::raw_os_error);
-            unsafe { nix::libc::_exit(status) }
-        });
-    }
-    lead
-};
-
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Error)]
 #[error("{} failed", program.display())]
@@ -76,34 +58,12 @@ pub struct ProgramError {
     pub source: io::Error,
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 #[derive(Debug)]
 pub struct Group {
     #[cfg(unix)]
     inner: OwnedGroup,
     #[cfg(windows)]
     inner: Box<dyn ChildWrapper>,
-}
-
-impl Deref for Group {
-    type Target = dyn ChildWrapper;
-
-    fn deref(&self) -> &Self::Target {
-        cfg_select! {
-            unix => &self.inner,
-            windows => self.inner.as_ref(),
-        }
-    }
-}
-
-impl DerefMut for Group {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        cfg_select! {
-            unix => &mut self.inner,
-            windows => self.inner.as_mut(),
-        }
-    }
 }
 
 impl Group {
@@ -204,6 +164,7 @@ impl Group {
                 windows => status.await,
             }
         });
+
         let (status, read) = tokio::select! {
             status = &mut ended => (status, timeout(grace, reading).await.ok()),
             read = &mut reading => (ended.await, Some(read)),
@@ -212,11 +173,29 @@ impl Group {
     }
 }
 
+impl Deref for Group {
+    type Target = dyn ChildWrapper;
+
+    fn deref(&self) -> &Self::Target {
+        cfg_select! {
+            unix => &self.inner,
+            windows => self.inner.as_ref(),
+        }
+    }
+}
+
+impl DerefMut for Group {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        cfg_select! {
+            unix => &mut self.inner,
+            windows => self.inner.as_mut(),
+        }
+    }
+}
+
 impl Drop for Group {
     fn drop(&mut self) { reported(self.start_kill()); }
 }
-
-fn reported(outcome: io::Result<()>) { outcome.unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "cannot release process group")); }
 
 #[cfg(unix)]
 #[derive(Debug)]
@@ -235,11 +214,6 @@ impl ChildWrapper for OwnedGroup {
 
     fn wait(&mut self) -> Pin<Box<dyn Future<Output = io::Result<ExitStatus>> + Send + '_>> { Box::pin(self.child.wait()) }
 
-    fn into_inner(mut self: Box<Self>) -> Box<dyn ChildWrapper> {
-        reported(self.start_kill());
-        Box::new(self.child)
-    }
-
     fn start_kill(&mut self) -> io::Result<()> {
         match self.parent.take() {
             Some(_parent) => killpg(self.group, Signal::SIGKILL).map_err(io::Error::from),
@@ -248,6 +222,11 @@ impl ChildWrapper for OwnedGroup {
     }
 
     fn signal(&self, sig: i32) -> io::Result<()> { killpg(self.group, Signal::try_from(sig)?).map_err(io::Error::from) }
+
+    fn into_inner(mut self: Box<Self>) -> Box<dyn ChildWrapper> {
+        reported(self.start_kill());
+        Box::new(self.child)
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -283,6 +262,7 @@ pub async fn visit_lines<B>(input: impl AsyncRead + Unpin, limit: u64, mut each:
             each(text.split_at(text.floor_char_boundary(budget)).0)
         }
     };
+
     stream::poll_fn(|context| match ready!(Pin::new(&mut reader).poll_fill_buf(context)) {
         Err(source) => Poll::Ready(Some(Err(source))),
         Ok([]) => Poll::Ready(emit(&carried).break_value().map(|value| Ok(Some(value)))),
@@ -318,11 +298,33 @@ fn scan_chunk<B>(chunk: &[u8], kept: usize, carried: &mut Vec<u8>, mut emit: imp
     })
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+fn reported(outcome: io::Result<()>) { outcome.unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "cannot release process group")); }
 
-pub mod environment;
-#[cfg(any(target_vendor = "apple", target_os = "linux", windows))]
-mod watch;
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+#[cfg(unix)]
+#[expect(unsafe_code, reason = "Initializer section entry runs before main and _exit ends there, so an executable its owner starts as a process group leader serves that role in place of its program")]
+#[used]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__mod_init_func,mod_init_funcs"))]
+#[cfg_attr(not(target_vendor = "apple"), unsafe(link_section = ".init_array"))]
+static LEADER: extern "C" fn() = {
+    extern "C" fn lead() {
+        env::var_os(TARGET).into_iter().for_each(|grace| {
+            let pause = match (grace.to_str().map(str::parse::<u64>), io::copy(&mut io::stdin(), &mut io::sink())) {
+                (Some(Ok(nanos)), Ok(_)) => Duration::from_nanos(nanos),
+                (Some(Err(_)) | None, _) | (_, Err(_)) => Duration::ZERO,
+            };
+            let signal = |signal| {
+                thread::sleep(pause);
+                rustix::process::kill_current_process_group(signal)
+            };
+            let terminated = signal(rustix::process::Signal::TERM);
+            let status = signal(rustix::process::Signal::KILL).and(terminated).err().map_or(rustix::process::EXIT_SUCCESS, rustix::io::Errno::raw_os_error);
+            unsafe { nix::libc::_exit(status) }
+        });
+    }
+    lead
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

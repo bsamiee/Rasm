@@ -12,11 +12,11 @@ trait Scale {
     fn clamp(&self, limit: u32) -> u32;
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-struct Gauge(u32);
-
-struct Meter(u32);
+macro_rules! offset {
+    () => {
+        fn shift(&self, delta: u32) -> u32 { self.0 + delta } //~ renamed_function_params_in_macro
+    };
+}
 
 macro_rules! scaled {
     ($($method:ident($argument:ident) => $body:expr;)*) => {$(
@@ -24,11 +24,7 @@ macro_rules! scaled {
     )*};
 }
 
-macro_rules! offset {
-    () => {
-        fn shift(&self, delta: u32) -> u32 { self.0 + delta } //~ renamed_function_params_in_macro
-    };
-}
+struct Gauge(u32);
 
 impl Scale for Gauge {
     scaled! {
@@ -39,6 +35,8 @@ impl Scale for Gauge {
     offset!();
 }
 
+struct Meter(u32);
+
 impl Scale for Meter {
     scaled! {
         scale(factor) => u32::wrapping_mul;
@@ -47,7 +45,7 @@ impl Scale for Meter {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() {
     let (gauge, meter) = (Gauge(1), Meter(2));

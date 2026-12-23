@@ -8,7 +8,7 @@ use thiserror::Error;
 
 use super::Failure;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, derive_more::Display)]
 #[display("target {target:?}, expectation {claim:?}")]
@@ -50,6 +50,7 @@ impl<'source> Annotation<'source> {
                         _ => None,
                     };
                     let aimed = aimed.filter(|_| declared.contains(lint) && target != Some("")).ok_or_else(|| invalid(None))?;
+
                     let wording = message.trim_start().strip_prefix(lint).map(str::trim).filter(|text| !text.is_empty());
                     let edit = match wording.and_then(|text| text.split_once(' ')) {
                         Some(("fix", edit)) if edit.starts_with('[') => Some((Applicability::MachineApplicable, edit)),
@@ -78,8 +79,6 @@ pub(super) enum Claim<'source> {
     Wording(&'source str),
     Edit { applicability: Applicability, original: String, replacement: String },
 }
-
-// --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, Error)]
 pub(super) enum EditError {
