@@ -74,7 +74,7 @@ internal sealed record EffectParameters(Option<DarkroomState> Room) : EffectRead
         Seq<Row<Effect>> rows = derived.Bind(static group => group.Rows).Strict();
         Seq<Group<Effect>> groups = bloom
             ? [new Group<Effect>(bloomSettings.Choose(key => rows.Find(row => row.Key == Some(key)))
-                .Bind(row => row.Key == Some(s_threshold.Key) ? Seq<Row<Effect>>(AllLight(), row) : Seq(row)))]
+                .Bind(row => row.Key == Some(s_threshold.Key) ? Seq(AllLight(), row) : Seq(row)))]
             : derived;
         Seq<Row<Effect>> rest = bloom ? rows.Filter(row => !row.Key.Exists(key => bloomSettings.Exists(setting => setting == key))) : [];
         Seq<Group<Effect>> advanced = rest.IsEmpty ? [] : [new Group<Effect>(rest) { Name = DarkroomWords.Write(LocalText.Culture, "Picture.Advanced"), Folded = true }];

@@ -111,7 +111,7 @@ internal static class WallOpening {
 
     public static CommandDefinition Definition { get; } = new(CommandName, new CommandInput.Document(static run =>
         (PickWall(run) with {
-            Options = PromptOptions.Choose<IO<Unit>>([
+            Options = PromptOptions.Choose([
                 (nameof(Arch), _ =>
                     from id in PickId(run.Document)
                     from owner in Target(run.Document, id)
@@ -154,8 +154,8 @@ internal static class WallOpening {
         => wall.Attributes.AttachedDictionary.Find<Guid>(ParentKey).ToOption().Bind(identity);
 
     private static Fin<RhinoObject> Original(RhinoDoc doc, RhinoObject wall)
-        => Parent(wall).Match<Fin<RhinoObject>>(
-            Some: id => Live(doc, id).Match<Fin<RhinoObject>>(
+        => Parent(wall).Match(
+            Some: id => Live(doc, id).Match(
                 Some: source => Opening.Read(source).Map(link => link.Exists(active => active.Result == wall.Id) ? source : wall),
                 None: () => wall.HistoryParents().Contains(id) ? Fault.Of(RhinoReason.Missing, id) : wall),
             None: () => wall);
@@ -164,7 +164,7 @@ internal static class WallOpening {
         Seq<Guid> sources = arch.OpeningSources.IsEmpty ? arch.Wall.Map(static wall => wall.Source).ToSeq() : arch.OpeningSources;
         Lazy<HashSet<Guid>> children = new(() => Live(doc, owner).Map(static parent => toHashSet(parent.HistoryChildren())).IfNone([]));
         return sources.Distinct().Choose(id => Live(doc, id)).Map(source => (source.Id,
-            Opening.Read(source).Map(opening => opening.Match<Option<WallCut>>(
+            Opening.Read(source).Map(opening => opening.Match(
                 Some: link => Conversions.Present<WallCut>(link.Owners.Exists(owner.Equals), new WallCut.Recorded(source, link)),
                 None: () => {
                     Seq<RhinoObject> pieces = toSeq(source.HistoryChildren()).Filter(children.Value.Contains).Choose(id => Live(doc, id)).Strict();

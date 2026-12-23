@@ -25,7 +25,7 @@ internal static class WallFit {
     public static Fin<Either<Interior.Solid, Extrusion>> Material(RhinoObject found)
         => Fault.Unless(!found.IsDeleted && found is not ArchBrepObject && ArchObjects.Definition.OwnerOf(found).IsNone,
                    RhinoReason.Unsupported, found.ObjectType)
-               .Bind<Either<Interior.Solid, Extrusion>>(_ => found.Geometry switch {
+               .Bind(_ => found.Geometry switch {
                    Brep { IsSolid: true, IsValid: true } wall => Interior.Solid.Validated(wall).Map(static solid => Left<Interior.Solid, Extrusion>(solid)),
                    Extrusion { IsSolid: true, IsValid: true } wall => Right<Interior.Solid, Extrusion>(wall),
                    _ => Fault.Of(RhinoReason.Unsupported, found.ObjectType),

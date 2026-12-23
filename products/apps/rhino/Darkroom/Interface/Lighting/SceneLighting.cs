@@ -120,7 +120,7 @@ internal static class SceneLighting {
             Wacton.Unicolour.Temperature current = Correlated(light.Diffuse);
             Wacton.Unicolour.Temperature adjusted = new(kelvin, current.IsValid ? current.Duv : 0d);
             Rgb255 emission = Lights.Peaked(new Unicolour(Configuration.Default, adjusted)).Rgb.Byte255.Clipped;
-            light.Diffuse = System.Drawing.Color.FromArgb(emission.R, emission.G, emission.B);
+            light.Diffuse = Color.FromArgb(emission.R, emission.G, emission.B);
         }));
 
     internal static IO<Unit> Rename(DarkroomState room, LightState lamp)
@@ -154,7 +154,7 @@ internal static class SceneLighting {
                          from focused in Focus(room.Document, Some(created.Value))
                          select unit);
 
-    internal static Color Hue(LightState lamp) => lamp.Spec.Color is Color diffuse ? diffuse : System.Drawing.Color.White;
+    internal static Color Hue(LightState lamp) => lamp.Spec.Color is Color diffuse ? diffuse : Color.White;
 
     private static IO<Unit> Committed<T>(RhinoDoc doc, string label, IO<T> work)
         => Commits.Commit(doc, Word(LocalText.Culture, label), work, new Redraw.AllViews()).Map(unit);
@@ -256,12 +256,12 @@ internal static class SceneLighting {
                 target => Fault.Unless(target.DistanceTo(source) > tolerance, RhinoReason.Invalid, target)
                     .Map<LightShape>(_ => defaults is LightShape.SpotLight spot
                         ? spot with { Location = source, Direction = target - source }
-                        : new LightShape.DirectionalLight(source, target - source))) { SnapToSurface = true }, None, System.Drawing.Color.White),
+                        : new LightShape.DirectionalLight(source, target - source))) { SnapToSurface = true }, None, Color.White),
             LightShape.LinearLight or LightShape.RectangularLight =>
                 from end in PickPoint(doc, "PickLength", new PointRequest { Base = Some(source) })
                 let along = end - source
                 from valid in IO.lift(Fault.Unless(along.Length > tolerance, RhinoReason.Invalid, end))
-                from shape in Pick(doc, "PickWidth", new LightPlacement(source, at => Area(defaults.Style, source, along, at, tolerance)), None, System.Drawing.Color.White)
+                from shape in Pick(doc, "PickWidth", new LightPlacement(source, at => Area(defaults.Style, source, along, at, tolerance)), None, Color.White)
                 select shape,
             LightShape.AmbientLight => IO.fail<LightShape>(Fault.Of(RhinoReason.Unsupported, defaults.Style)),
         };

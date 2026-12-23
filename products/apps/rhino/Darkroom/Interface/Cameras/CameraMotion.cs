@@ -95,9 +95,9 @@ internal static class CameraMotion {
             .Map(static option => option.Work);
 
     private static IO<AnimationPath> Rail(RhinoDoc doc, bool target)
-        => Offered<Unit, AnimationPath>(doc, target ? "Camera.TargetPath" : "Camera.EyePath", [
+        => Offered(doc, target ? "Camera.TargetPath" : "Camera.EyePath", [
                ("Camera.DrawPath", _ => Prompt.Of(DarkroomWords.Write(LocalText.Culture, target ? "Camera.DrawAimRail" : "Camera.DrawEyeRail"),
-                   new PolylineRequest { MinimumPoints = Some(2) }, polyline => Viewports.With(doc, new ViewportTarget.Active(), row => IO.lift<AnimationPath>(() =>
+                   new PolylineRequest { MinimumPoints = Some(2) }, polyline => Viewports.With(doc, new ViewportTarget.Active(), row => IO.lift(() =>
                        Fault.Unless(Viewports.SpaceIn(row.Viewport).Equals(Space.Model) && polyline.IsValid, RhinoReason.Invalid, DarkroomWords.Write(LocalText.Culture, "Camera.ModelPath"))
                            .Map<AnimationPath>(_ => new AnimationPath.FromPoints(toSeq(polyline.IsClosed ? polyline.Take(polyline.Count - 1) : polyline)) { Smooth = true, Closed = polyline.IsClosed })))).Ask(doc)),
                ("Camera.LinkCurve", _ => Prompt.Of(DarkroomWords.Write(LocalText.Culture, target ? "Camera.ChooseAimRail" : "Camera.ChooseRail"),
@@ -268,7 +268,7 @@ internal static class CameraMotion {
                     AnimationPath.FromSamples => [],
                 },
             ]) { Gap = Gap.Inner },
-            .. path is AnimationPath.FromPoints { Points.Count: > 1 } drawn ? Seq<View>(
+            .. path is AnimationPath.FromPoints { Points.Count: > 1 } drawn ? Seq(
                 PanelLayout.Setting(DarkroomWords.Write(LocalText.Culture, "Camera.Interpolation"), drawn.Smooth, [false, true],
                     smooth => DarkroomWords.Write(LocalText.Culture, smooth ? "Camera.PathSmooth" : "Camera.PathStraight"), smooth => Changed(drawn with { Smooth = smooth })),
                 Points(room, entry, drawn, target, Changed)) : [],

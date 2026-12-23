@@ -118,7 +118,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     private Fin<Seq<Arch>> Resolved(Option<Seq<ArchSpan>> fitted = default)
         => Row is { Bays: 1, Rail.IsNone: true } ? Seq(this)
-            : s_bays.GetValue(this, arch => new(() => fitted.Match<Fin<Seq<ArchSpan>>>(
+            : s_bays.GetValue(this, arch => new(() => fitted.Match(
                 Some: spans => spans,
                 None: () => arch.Row.Spans(arch)).Map(spans => spans.Map((span, index) =>
                 arch with { Span = span, Row = new(), Wall = arch.Wall.Bind(wall => wall.AtBay(index)) }).Strict()))).Value;
@@ -178,7 +178,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
         Arch next = this with { Row = row };
         return from count in Fault.Unless(row.Bays > 0, ArchReason.NoArch, row.Bays)
                from capacity in Fault.Unless(row.Bays <= next.RowCapacity, ArchReason.TooManyBays, row.Bays)
-               from fitted in row.Rail.Match<Fin<Arch>>(
+               from fitted in row.Rail.Match(
                    Some: rail => from chords in rail.Bays(next.Pier, row.Bays)
                                  from lead in chords.Head.ToFin(Fault.Of(ArchReason.NoArch, row.Bays))
                                  from first in Span.Along(lead)

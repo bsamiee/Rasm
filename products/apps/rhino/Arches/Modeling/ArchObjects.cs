@@ -20,7 +20,7 @@ internal static class ArchObjects {
             _ => Fault.Of(RhinoReason.Unsupported, geometry.ObjectType),
         },
         Accept = Some<Func<Conditions, Arch, Fin<Arch>>>(static (conditions, arch) => arch.Accepted(conditions.Tolerances.Absolute)),
-        Parts = Some<Func<Conditions, Arch, IO<Seq<GeometryBase>>>>(ArchGeometry.Parts),
+        Parts = Some(ArchGeometry.Parts),
         Description = ("arch", "arches"),
     };
 }
