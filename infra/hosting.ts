@@ -1,4 +1,4 @@
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DEFAULT_WORKER_DIRECTORY_NAME } from '@cloudflare/build-output-utils';
 import { getOutputsForTargetAndConfiguration, readCachedProjectGraph, workspaceRoot } from '@nx/devkit';
@@ -60,9 +60,10 @@ class Hosting extends Data.Class<{ readonly root: string; readonly app: App }> {
             const { app, root } = this;
             const name = app.resourceName('preview');
             const program = Effect.gen(function* () {
-                const bundle = yield* Record.findFirst(readCachedProjectGraph().nodes, ({ data }) => resolve(workspaceRoot, data.root) === root).pipe(
-                    Option.flatMap(([project, node]) => Array.head(getOutputsForTargetAndConfiguration({ project, target: `build--${App.bundle.environment}` }, {}, node))),
-                    Effect.fromOption(() => new Cause.NoSuchElementError(`${app.name} declares no ${App.bundle.environment} build`)),
+                const graph = yield* Effect.try({ try: () => readCachedProjectGraph(), catch: (cause) => new Cause.UnknownError(cause, `${name} reads the outputs of its build from the project graph Nx caches when it runs this stack`) });
+                const bundle = yield* Record.findFirst(graph.nodes, ({ data }) => resolve(workspaceRoot, data.root) === root).pipe(
+                    Option.flatMap(([project, node]) => Array.findFirst(getOutputsForTargetAndConfiguration({ project, target: 'build' }, {}, node), (folder) => basename(folder) === App.bundle.environment)),
+                    Effect.fromOption(() => new Cause.NoSuchElementError(`${app.name} builds no ${App.bundle.environment} server`)),
                 );
                 const { image, env, readiness, volumes, buckets } = yield* planContainer({ app, environment: 'preview', storage: site.stackName.replaceAll('.', '-'), port: PORT, bundle: resolve(workspaceRoot, bundle) });
                 const dockerHost = yield* DockerHost.fromStackReference(site);
