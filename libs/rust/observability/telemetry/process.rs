@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::nonpoison::Mutex;
 use std::thread::{self, JoinHandle};
-use std::{io, panic, process};
+use std::{env, io, panic, process};
 
 use anstream::{AutoStream, ColorChoice};
 use bytesize::ByteSize;
@@ -28,6 +28,7 @@ use nonempty_collections::NEVec;
 use opentelemetry::context::FutureExt as _;
 use opentelemetry::propagation::{Extractor, TextMapCompositePropagator, TextMapPropagator};
 use opentelemetry::{Context, KeyValue, global};
+use opentelemetry_otlp::{OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, OTEL_EXPORTER_OTLP_METRICS_ENDPOINT, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT};
 use opentelemetry_sdk::propagation::{BaggagePropagator, TraceContextPropagator};
 use opentelemetry_semantic_conventions::attribute::{EXCEPTION_MESSAGE, EXCEPTION_STACKTRACE, EXCEPTION_TYPE, SERVICE_NAME, SERVICE_VERSION};
 use tokio::task;
@@ -39,7 +40,7 @@ use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::{EnvFilter, Registry, fmt, reload};
 
 use crate::events::{PANIC, record_panics};
-use crate::export::{self, Providers};
+use crate::export::{self, Providers, Signal};
 use crate::logs::Json;
 use crate::rotation::{Age, RotatingFile, Rotation};
 use crate::{ObservabilityError, metrics};
@@ -134,9 +135,8 @@ enum Exporter {
     Otlp,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 enum Target {
-    #[default]
     File,
     Stderr,
 }
@@ -160,7 +160,7 @@ pub struct Options {
     #[arg(help = "Tracing filter directives over the program level, every scope outside the program at warn when unset")]
     log_filter: Vec<Result<Option<Directive>, Refusal>>,
     #[arg(long, global = true, add = Variable::Prefixed, value_name = "TARGET", value_parser = Lenient(value_parser!(Target)))]
-    #[arg(help = "Records to a rotating file with warnings as text on standard error, or to standard error alone, default file")]
+    #[arg(help = "Records to a rotating file with warnings as text on standard error, or to standard error alone, default file where no exporter receives them")]
     log_target: Option<Result<Option<Target>, Refusal>>,
     #[arg(long, global = true, add = Variable::Prefixed, value_name = "SIZE", value_parser = Lenient(TypedValueParser::try_map(ByteSize::from_str, |size| NonZero::try_from(size.as_u64()))))]
     #[arg(help = format!("Bytes at which the log file rotates, default {}", ByteSize(Rotation { .. }.bytes.get())))]
@@ -179,13 +179,13 @@ pub struct Options {
     #[arg(help = "Propagators injecting and extracting context, W3C trace context and baggage when unset")]
     propagators: Vec<Result<Option<Propagator>, Refusal>>,
     #[arg(long, global = true, add = Variable::Standard, env = "OTEL_TRACES_EXPORTER", value_name = "EXPORTER", value_parser = Lenient(value_parser!(Exporter)))]
-    #[arg(help = "Exporter receiving spans, none when unset")]
+    #[arg(help = "Exporter receiving spans, otlp when unset beside an OTLP endpoint")]
     traces_exporter: Option<Result<Option<Exporter>, Refusal>>,
     #[arg(long, global = true, add = Variable::Standard, env = "OTEL_METRICS_EXPORTER", value_name = "EXPORTER", value_parser = Lenient(value_parser!(Exporter)))]
-    #[arg(help = "Exporter receiving metrics, none when unset")]
+    #[arg(help = "Exporter receiving metrics, otlp when unset beside an OTLP endpoint")]
     metrics_exporter: Option<Result<Option<Exporter>, Refusal>>,
     #[arg(long, global = true, add = Variable::Standard, env = "OTEL_LOGS_EXPORTER", value_name = "EXPORTER", value_parser = Lenient(value_parser!(Exporter)))]
-    #[arg(help = "Exporter receiving log records, none when unset")]
+    #[arg(help = "Exporter receiving log records, otlp when unset beside an OTLP endpoint")]
     logs_exporter: Option<Result<Option<Exporter>, Refusal>>,
     #[arg(long, global = true, add = Variable::Standard, env = "OTEL_SDK_DISABLED", value_name = "BOOL", value_parser = Lenient(|text: &str| text.to_ascii_lowercase().parse::<bool>()))]
     #[arg(help = "Disable every signal's exporter")]
@@ -223,17 +223,20 @@ impl Options {
             }
         }
 
-        fn written<S, W>(json: &Json, file: Option<&Arc<Appender>>, stderr: W) -> impl layer::Layer<S> + Send + Sync + 'static
+        fn written<S, W>(json: &Json, target: Option<Target>, file: Option<&Arc<Appender>>, stderr: W) -> impl layer::Layer<S> + Send + Sync + 'static
         where
             S: Subscriber + for<'span> LookupSpan<'span>,
             W: MakeWriter,
         {
             let shown = filter_fn(|metadata| *metadata.level() <= Level::WARN && metadata.name() != PANIC);
-            let text = file.map(|_| layer::Layer::with_filter(fmt::layer().without_time().with_ansi(AutoStream::choice(&io::stderr()) != ColorChoice::Never).with_writer(stderr.clone()), shown));
+            let text = (target.is_none() || file.is_some())
+                .then(|| layer::Layer::with_filter(fmt::layer().without_time().with_ansi(AutoStream::choice(&io::stderr()) != ColorChoice::Never).with_writer(stderr.clone()), shown));
             let file = file.cloned();
-            let records = json.writing(move |metadata, line| match file.as_deref() {
-                Some(file) => file.append(mem::take(line)),
-                None => stderr.make_writer_for(metadata).write_all(line),
+            let records = target.map(|_| {
+                json.writing(move |metadata, line| match file.as_deref() {
+                    Some(file) => file.append(mem::take(line)),
+                    None => stderr.make_writer_for(metadata).write_all(line),
+                })
             });
             layer::Layer::with_filter(layer::Layer::and_then(records, text), export::diagnostics())
         }
@@ -247,8 +250,10 @@ impl Options {
         }
 
         fn stopped((providers, local): (Providers, Dispatch)) {
-            const LIMIT: Duration = Duration::from_millis(900);
-            providers.shutdown(LIMIT).unwrap_or_else(|errors| dispatcher::with_default(&local, || reported(&errors)));
+            const LIMIT: Duration = Duration::from_millis(500);
+            providers.shutdown(LIMIT).unwrap_or_else(|errors| {
+                dispatcher::with_default(&local, || errors.iter().for_each(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), "telemetry not delivered")));
+            });
         }
 
         let (Program { scopes, level, attributes, mut refused }, bounds) = (program, Rotation { .. });
@@ -275,28 +280,33 @@ impl Options {
             })
             .collect();
         let enabled = stated(self.sdk_disabled, &mut refused) != Some(true);
-        let exported = EnumMap::from_array([self.traces_exporter, self.metrics_exporter, self.logs_exporter].map(|exporter| stated(exporter, &mut refused) == Some(Exporter::Otlp) && enabled));
+        let signals =
+            [(self.traces_exporter, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT), (self.metrics_exporter, OTEL_EXPORTER_OTLP_METRICS_ENDPOINT), (self.logs_exporter, OTEL_EXPORTER_OTLP_LOGS_ENDPOINT)];
+        let exported = EnumMap::from_array(signals.map(|(exporter, endpoint)| {
+            let addressed = || [endpoint, OTEL_EXPORTER_OTLP_ENDPOINT].into_iter().filter_map(env::var_os).any(|url| !url.is_empty());
+            stated(exporter, &mut refused).map_or_else(addressed, |exporter| exporter == Exporter::Otlp) && enabled
+        }));
         let described = [KeyValue::new(SERVICE_NAME, command.get_name().to_owned())];
         let versioned = command.get_version().map(|version| KeyValue::new(SERVICE_VERSION, version.to_owned()));
         let resource = export::resource(exported, iter::chain(described, versioned).chain(attributes)).with_attributes(self.service_name.map(|name| KeyValue::new(SERVICE_NAME, name))).build();
 
         let json = Json::new(|key| resource.get(key));
-        let target = stated(self.log_target, &mut refused).unwrap_or_default();
-        let file = directory.filter(|_| target == Target::File).map(|directory| {
+        let target = stated(self.log_target, &mut refused).or_else(|| (!exported[Signal::Logs]).then_some(Target::File));
+        let file = directory.filter(|_| target == Some(Target::File)).map(|directory| {
             let writer = Writer::Pending { directory, program: command.get_name().to_owned(), rotation };
             DropGuard::new(Arc::new(Appender(Mutex::new(writer))), Appender::flushed)
         });
-        let local = Dispatch::new(tracing_subscriber::registry().with(LevelFilter::WARN).with(written(&json, file.as_deref(), stderr.clone())));
+        let local = Dispatch::new(tracing_subscriber::registry().with(LevelFilter::WARN).with(written(&json, target, file.as_deref(), stderr.clone())));
         let scoped = dispatcher::set_default(&local);
 
         let started = (try bikeshed Result<_, NEVec<ObservabilityError>> {
-            (target == Target::Stderr || file.is_some()).ok_or(ObservabilityError::Folder)?;
+            (target != Some(Target::File) || file.is_some()).ok_or(ObservabilityError::Folder)?;
             let settings = FilterSettings { scopes, directives, level: Mutex::new(level) };
             let (filtered, handle) = reload::Layer::new(settings.directed(level)?);
             let filter = Filter { handle, settings: Arc::new(settings) };
             let providers = Providers::otlp(exported, &resource)?;
             let exporting = exported.values().any(|&signal| signal).then(|| DropGuard::new((providers.clone(), local.clone()), stopped as fn(_)));
-            let records = tracing_subscriber::registry().with(filtered).with(layer).with(written(&json, file.as_deref(), stderr)).with(providers.layer());
+            let records = tracing_subscriber::registry().with(filtered).with(layer).with(written(&json, target, file.as_deref(), stderr)).with(providers.layer());
             subscriber::set_global_default(records).map_err(ObservabilityError::Dispatch)?;
             LogTracer::init().map_err(ObservabilityError::Forward)?;
             global::set_tracer_provider(providers.tracer.clone());

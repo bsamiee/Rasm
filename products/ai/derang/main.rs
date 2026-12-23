@@ -28,7 +28,7 @@ mod uxp;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Parser)]
-#[command(about)]
+#[command(about, version)]
 struct Arguments {
     #[arg(long, default_value = ".", value_parser = |given: &str| Utf8Path::new(given).canonicalize_utf8(), value_hint = clap::ValueHint::DirPath)]
     #[arg(help = "Folder whose project environment resolves adapters")]
@@ -39,7 +39,7 @@ struct Arguments {
 
 fn main() -> ExitCode {
     rasm_cli::command::run(
-        Program { scopes: vec![(env!("CARGO_CRATE_NAME"), None)], .. },
+        Program { scopes: Vec::from([env!("CARGO_CRATE_NAME"), rasm_mcp::telemetry::TARGET].map(|scope| (scope, None))), .. },
         io::stderr,
         Identity::new(),
         |_: &Arguments| Builder::new_current_thread(),

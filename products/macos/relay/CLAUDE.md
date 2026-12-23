@@ -195,7 +195,7 @@ Relay logs through swift-log to `~/Library/Logs/app.rasm.relay/Relay.log`, or `<
 - `defaults write app.rasm.relay <key> <value>` sets a key, or environment variable `RELAY_<KEY>` (`RELAY_LOG_LEVEL`) sets it
 - `log.size`, `log.age`, and `log.backups` values take `-int`, and `log.filter` values take `-array`
 - `log.level` and `log.filter` apply while Relay runs
-- `OTEL_LOGS_EXPORTER`, `OTEL_METRICS_EXPORTER`, and `OTEL_TRACES_EXPORTER` in the environment or defaults each start one signal's OTLP export
-- Defaults also set `OTEL_SDK_DISABLED`, `OTEL_EXPORTER_OTLP_ENDPOINT` and its per-signal endpoints, and `OTEL_METRIC_EXPORT_INTERVAL`
+- `OTEL_EXPORTER_OTLP_ENDPOINT` in the environment or defaults starts the OTLP export of each signal, and `OTEL_<SIGNAL>_EXPORTER` set to `none` leaves one out
+- Defaults also set `OTEL_SDK_DISABLED`, the per-signal endpoints, and `OTEL_METRIC_EXPORT_INTERVAL`
 - swift-otel's backend builders read every other `OTEL_*` key from the process environment alone, so launch warns for each one set in defaults alone
 - Quitting cancels and awaits account tasks and shuts down Codex with a 5-second timeout, saves accounts, and gracefully shuts down telemetry services

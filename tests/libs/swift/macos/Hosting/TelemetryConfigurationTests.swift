@@ -23,13 +23,14 @@ struct TelemetryConfigurationTests {
         expectNoDifference([disabled.logs.enabled, disabled.metrics.enabled, disabled.traces.enabled], [false, false, false])
 
         let enabled = Telemetry.makeOTelConfiguration(
-            from: ["OTEL_LOGS_EXPORTER": "otlp", "OTEL_METRICS_EXPORTER": "none", "OTEL_METRIC_EXPORT_INTERVAL": "15000"], serviceName: "example.test", serviceVersion: "1.0",
+            from: ["OTEL_METRICS_EXPORTER": "none", "OTEL_RESOURCE_ATTRIBUTES": "host.name=studio,team=imaging", "OTEL_METRIC_EXPORT_INTERVAL": "15000"], serviceName: "example.test", serviceVersion: "1.0",
             preferences: ["OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost:4319"])
-        expectNoDifference([enabled.logs.enabled, enabled.metrics.enabled, enabled.traces.enabled], [true, false, false])
+        expectNoDifference([enabled.logs.enabled, enabled.metrics.enabled, enabled.traces.enabled], [true, false, true])
         expectNoDifference(enabled.serviceName, "example.test")
         expectNoDifference(enabled.logs.otlpExporter.endpoint, "http://localhost:4319/v1/logs")
         expectNoDifference(enabled.metrics.exportInterval, .milliseconds(15_000))
         expectNoDifference(enabled.resourceAttributes["service.version"], "1.0")
+        expectNoDifference(enabled.resourceAttributes["host.name"], nil)
     }
 
     @Test func parsesLogFilterRulesAndReportsUnrecognizedLevels() {
