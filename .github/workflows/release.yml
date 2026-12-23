@@ -392,7 +392,6 @@ jobs:
             credentials:
                 username: ${{ github.repository_owner }}
                 password: ${{ secrets.GH_PROJECTS_TOKEN }}
-            options: --memory=20g
             volumes:
                 - /nix:/nix:ro
                 - ${{ fromJSON(vars.UNREAL_RUNNER).root }}:${{ fromJSON(vars.UNREAL_RUNNER).root }}
