@@ -1,1 +1,0 @@
-{ "extends": ["../../../../../tsconfig.base.json", "@rasm/uxp/tsconfig.base.json"], "compilerOptions": { "emitDeclarationOnly": true }, "references": [{ "path": "../../platform/uxp" }, { "path": "../../platform/object-model" }] }

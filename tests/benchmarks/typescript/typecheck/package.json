@@ -1,12 +1,11 @@
 {
     "name": "@rasm/bench-typecheck",
     "private": true,
-    "description": "Exact type-check counts of every TypeScript library program through native tsc with a fresh build info file",
+    "description": "Exact type-check counts of every TypeScript library under each runtime listing its files",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/bench": "workspace:*",
-        "@rasm/process": "workspace:*",
         "@types/node": "catalog:",
         "@typescript/native": "catalog:",
         "effect": "catalog:",
@@ -16,12 +15,11 @@
         "targets": {
             "bench": {
                 "dependsOn": [
-                    "^build",
                     {
                         "projects": [
                             "directory:libs/typescript/**"
                         ],
-                        "target": "build"
+                        "target": "codegen"
                     }
                 ]
             }

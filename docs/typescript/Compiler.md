@@ -21,7 +21,7 @@ Coupling and configuration constraints:
 - `@rasm/nx-typescript` `supported` reads those releases from `components` of `lib/upstream.json` in `@effect/tsgo-<platform>`, keyed by registry name
 - Root `prepare` runs `effect-tsgo patch --typescript --oxlint --tsrs`
 - `npm:@effect/tsgo/replacements` holds a digest of the installed files that patch replaces, and tasks naming a patched tool hash it
-- `.config/tsconfig.effect.json` sets `"diagnostics": false` on `@effect/language-service` so `tsc` serves LSP inlays while Oxlint owns Effect lints
+- `.config/tsconfig.base.json` sets `"diagnostics": false` on `@effect/language-service` so `tsc` serves LSP inlays while Oxlint owns Effect lints
 - Native `tsc` rejects removed options: `baseUrl`, `outFile`, `importsNotUsedAsValues`, `preserveValueImports`, `suppressImplicitAnyIndexErrors`
 
 ## [02]-[PARALLEL_FLAGS]
@@ -39,10 +39,15 @@ Native Go compiler flags control parallel checking, project reference builds, an
 
 Flag behavior in workspace builds:
 - `--checkers 1` or `--singleThreaded` isolates nondeterministic cache contention during profiling
-- Nx targets run `tsc -p` per program in reference order, as `--build` also builds referenced projects inside the task
-- `--build` skips a program whose sources predate its build information, though a dependency changed
-- Build targets keep build information outside `outDir` while the files it describes are intact, and remove files only an earlier build emitted
-- Nx targets pass `--singleThreaded`, as each checker checks shared declarations again (one thread takes 26 to 60% less CPU for one program)
+- Nx targets compile through `@typescript/native/async` in one process, where programs share the syntax trees of open snapshots
+- One checker per program takes the least CPU, as each checker checks shared declarations again
+- Programs diagnose the files they are asked for. `tsc -p` also checks every workspace source its files import
+- `getGlobalDiagnostics` alone reports a missing global type (TS2318), and declaration emit returns its own diagnostics
+- In-memory programs resolve `projectReferences` to sources unless `disableSourceOfProjectReferenceRedirect` sends them to declarations
+- Snapshots take configs from a file system layer, so a package needs no config on disk to be referenced
+- TS6307 marks an import of a file no referenced config lists. Files a reference lists count as checked there
+- Parsed options restate `@effect/language-service` settings under `Effect`, which reports its rules unless a program drops the key
+- Closing one snapshot can break another reading a config whose base extends a further one, so configs of a layer extend nothing
 - `--pprofDir` writes profiles inspectable with `go tool pprof` without recompiling `tsc`
 - `rewriteRelativeImportExtensions` stays unset, as it rejects `#/` specifiers (TS2877), so `--disableDynamicImportExtensionRewriting` acts on nothing
 

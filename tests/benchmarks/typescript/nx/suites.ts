@@ -24,8 +24,10 @@ const CACHED = /instead of running the command for (?<count>\d+) out of \k<count
 const EDIT_SCRIPT = 'fs.writeFileSync(process.argv[1], `${fs.readFileSync(process.argv[2], "utf8")}\n${process.argv[3].replace("{nonce}", `${Date.now()}-${process.pid}`)}\n`)';
 const RM_SCRIPT = 'fs.rmSync(process.argv[1], { recursive: true, force: true })';
 const CLONE_EXCLUDES = ['!**/{.git,.artifacts,.build,.cache,.nx,.venv,.swiftpm,.vscode,node_modules,target,dist,bin,obj}/**'];
-const BATCHED = { '@rasm/nx-rust:cargo': { target: 'check', limit: 20 }, '@rasm/nx-dotnet:build': { target: 'build', limit: 20 }, '@rasm/nx-vitest:test': { target: 'test', limit: 12 } } as const;
-const TARGETS = `--targets=${Record.values(BATCHED).map(Struct.get('target')).toSorted(Order.String).join(',')}`;
+const BATCHED = { '@rasm/nx-typescript:build': { target: 'build', limit: 20 }, '@rasm/nx-rust:cargo': { target: 'check', limit: 20 }, '@rasm/nx-dotnet:build': { target: 'build', limit: 20 }, '@rasm/nx-vitest:test': { target: 'test', limit: 12 } } as const;
+const TARGETS = `--targets=${Array.dedupe(Record.values(BATCHED).map(Struct.get('target')))
+    .toSorted(Order.String)
+    .join(',')}`;
 const SOURCES = {
     typescript: { ext: 'ts', comment: '// bench-edit:{nonce}' },
     rust: { ext: 'rs', comment: '// bench-edit:{nonce}' },
@@ -36,7 +38,7 @@ const SOURCES = {
 } as const;
 const NON_SOURCE = /(?:^|\/)(?:benches|fixtures|tests)\/|(?:^|\/)(?:(?:bench|case|test|ui)_[^\/]+|Package|build|conftest|setup)\.\w+$|(?:Benchmarks?|Tests?|_test|\.(?:bench|config|fuzz|media|spec|test))\.\w+$/v;
 const HK_LANES = [
-    { lane: 'lint', flags: [], patterns: ['tests/benchmarks/typescript/nx/package.json', 'tests/benchmarks/typescript/nx/tsconfig.json', 'libs/typescript/developer/benchmark/package.json'], limit: 3 },
+    { lane: 'lint', flags: [], patterns: ['tests/benchmarks/typescript/nx/package.json', 'tests/benchmarks/typescript/typecheck/package.json', 'libs/typescript/developer/benchmark/package.json'], limit: 3 },
     { lane: 'typescript', flags: ['-S', 'oxfmt'], patterns: ['libs/typescript/developer/benchmark/errors.ts', 'libs/typescript/developer/benchmark/sample.ts'], limit: 2 },
     { lane: 'rust', flags: [], patterns: ['libs/rust/**/*.rs'], limit: 2 },
     { lane: 'python', flags: [], patterns: ['libs/python/**/*.py'], limit: 2 },

@@ -1,6 +1,0 @@
-{
-    "extends": "../../../../tsconfig.base.json",
-    "compilerOptions": { "lib": ["esnext", "webworker"] },
-    "files": ["worker/runner.worker.ts"],
-    "references": [{ "path": "../../graphics/vector" }, { "path": "../../typography/typesetting/tsconfig.lib.json" }, { "path": "../../data/format" }, { "path": "../../data/errors" }, { "path": "../../web/ui/tsconfig.lib.json" }, { "path": "../../developer/vite" }, { "path": "./tsconfig.lib.json" }]
-}

@@ -1,7 +1,0 @@
-{
-    "extends": ["../../../../../tsconfig.base.json", "@rasm/uxp/tsconfig.base.json"],
-    "compilerOptions": { "emitDeclarationOnly": true },
-    "exclude": ["dist", "**/*.node.ts"],
-    "references": [{ "path": "../../platform/uxp/tsconfig.lib.json" }, { "path": "../../../data/search" }, { "path": "../../platform/object-model/tsconfig.lib.json" }, { "path": "../../../macos/automation/tsconfig.lib.json" }],
-    "nx": { "sync": { "ignoredDependencies": ["@rasm/adobe-installation"] } }
-}

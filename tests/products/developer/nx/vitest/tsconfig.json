@@ -1,4 +1,0 @@
-{
-    "extends": "../../../../tsconfig.base.json",
-    "references": [{ "path": "../../../../../libs/typescript/developer/benchmark" }, { "path": "../../../../../libs/typescript/developer/nx" }, { "path": "../../../../support/typescript/bench" }, { "path": "../../../../support/typescript/nx" }, { "path": "../../../../../products/developer/nx/vitest" }]
-}

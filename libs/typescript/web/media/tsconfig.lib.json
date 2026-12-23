@@ -1,1 +1,0 @@
-{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "lib": ["esnext", "dom"] }, "exclude": ["dist", "**/*.node.ts", "**/*.worker.ts"], "references": [{ "path": "../../data/errors" }, { "path": "../ui/tsconfig.lib.json" }, { "path": "../../developer/vite" }, { "path": "../../graphics/color" }] }

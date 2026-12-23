@@ -1,1 +1,0 @@
-{ "extends": "../../../../tsconfig.base.json", "exclude": ["**/*.workers.test.ts", "**/*.worker.ts"], "references": [{ "path": "../../../../support/typescript/testing/tsconfig.node.json" }, { "path": "../../../../../libs/typescript/data/database" }] }

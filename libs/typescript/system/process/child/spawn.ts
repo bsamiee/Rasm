@@ -4,7 +4,8 @@ import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/proc
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isatty = (fd: number) => typeof process !== 'undefined' && process.getBuiltinModule('node:tty').isatty(fd);
+const node = Option.liftPredicate(globalThis, (host: object): host is { readonly process: { readonly getBuiltinModule: (id: 'node:tty') => { readonly isatty: (fd: number) => boolean } } } => Predicate.hasProperty(host, 'process'));
+const isatty = (fd: number) => Option.exists(node, ({ process }) => process.getBuiltinModule('node:tty').isatty(fd));
 const hasExternalAncestor = (span: Tracer.AnySpan): boolean => span._tag === 'ExternalSpan' || Option.exists(span.parent, hasExternalAncestor);
 
 const traceEnv = Effect.all({ parent: Effect.serviceOption(Tracer.ParentSpan), tracer: Tracer.Tracer, baggage: HttpTraceContext.CurrentBaggage }).pipe(

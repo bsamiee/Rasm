@@ -1,4 +1,0 @@
-{
-    "extends": "../../../../../tsconfig.base.json",
-    "references": [{ "path": "../../../../../support/typescript/testing" }, { "path": "../../../../../../libs/typescript/data/search" }, { "path": "../../../../../../libs/typescript/adobe/platform/object-model" }, { "path": "../../../../../../libs/typescript/adobe/platform/extendscript" }]
-}

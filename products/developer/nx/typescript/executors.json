@@ -1,7 +1,13 @@
 {
     "executors": {
         "bench": { "implementation": "./dist/executors/bench/executor#bench", "schema": "./executors/bench/schema.json", "description": "Runs a benchmark harness against a checkout of the merge base, or alone under one of its profiles" },
-        "build": { "implementation": "./dist/executors/build/executor#build", "schema": "./executors/build/schema.json", "description": "Compiles TypeScript programs on one thread each from their build information, then removes each file only an earlier build emitted" },
+        "build": {
+            "implementation": "./dist/executors/build/executor#build",
+            "batchImplementation": "./dist/executors/build/executor#build",
+            "preferBatch": true,
+            "schema": "./executors/build/schema.json",
+            "description": "Checks the files of each batched project under every runtime whose config lists them, in one compiler process reading the declarations of its dependencies, and restores a project from the cache where those stay the same"
+        },
         "pack": { "implementation": "./dist/executors/pack/executor#pack", "schema": "./executors/pack/schema.json", "description": "Packs a workspace package into a tarball using the workspace package manager" },
         "upgrade": {
             "implementation": "./dist/executors/upgrade/executor#upgrade",

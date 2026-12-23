@@ -1,6 +1,0 @@
-{
-    "extends": "../../../../tsconfig.base.json",
-    "compilerOptions": { "lib": ["esnext", "dom"], "module": "preserve", "types": ["vite/client"] },
-    "include": ["**/*.browser.test.ts"],
-    "references": [{ "path": "../../../../../libs/typescript/web/media/tsconfig.lib.json" }, { "path": "../../../../support/typescript/testing/tsconfig.browser.json" }]
-}

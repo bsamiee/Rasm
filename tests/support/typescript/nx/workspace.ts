@@ -7,10 +7,11 @@ import process, { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, readTargetOptions, type Target, type TaskGraphExecutor, type Tree, workspaceRoot } from '@nx/devkit';
 import { type FileMapCache, getExecutorNameForTask, getLastValueFromAsyncIterableIterator, readNxJsonFromDisk, resetWorkspaceContext, setWorkspaceRoot } from '@nx/devkit/internal';
+import { Reach } from '@rasm/nx/reach';
 import { Release } from '@rasm/nx/release';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { ExitError } from '@rasm/process/errors';
-import { Array, Cause, DateTime, Duration, Effect, Formatter, Option, Predicate, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, DateTime, Duration, Effect, Formatter, Option, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Zip } from 'effect/encoding';
 import type { VersionActions } from 'nx/release';
 import { daemonClient } from 'nx/src/daemon/client/client';
@@ -24,7 +25,7 @@ import { buildProjectGraphUsingProjectFileMap } from 'nx/src/project-graph/build
 import { createProjectRootMappings } from 'nx/src/project-graph/utils/find-project-for-path';
 import { retrieveWorkspaceFiles } from 'nx/src/project-graph/utils/retrieve-workspace-files';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
-import { removeTasksFromTaskGraph } from 'nx/src/tasks-runner/utils';
+import { calculateReverseDeps, removeTasksFromTaskGraph } from 'nx/src/tasks-runner/utils';
 import { getMetadataFromPackageJson } from 'nx/src/utils/package-json';
 import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 import { type RunnerTestCase, test, TestRunner, vi } from 'vitest';
@@ -278,15 +279,18 @@ class Workspace {
         });
         return Promise.all(running).then((ended) => ended.find((each) => Predicate.hasProperty(each, 'success') && !each.success) ?? Array.lastNonEmpty(ended));
     }
-    batch<R>(executor: (...args: Parameters<TaskGraphExecutor<object>>) => AsyncIterable<{ readonly task: string; readonly result: R }>, { graph, projects, target }: { readonly graph: ProjectGraph; readonly projects: Array.NonEmptyReadonlyArray<string>; readonly target: string }, overrides: object = {}) {
+    batch<R extends { readonly success: boolean }>(
+        executor: (...args: Parameters<TaskGraphExecutor<object>>) => AsyncIterable<{ readonly task: string; readonly result: R }>,
+        { graph, projects, target }: { readonly graph: ProjectGraph; readonly projects: Array.NonEmptyReadonlyArray<string>; readonly target: string },
+        overrides: object = {},
+    ) {
         const context = Struct.omit(this.context({ graph, project: Array.headNonEmpty(projects), target }), ['projectName', 'targetName']);
         const run = async (tasks: ReturnType<typeof createTaskGraph>): Promise<readonly (readonly [string, R])[]> => {
             const options = Record.map(tasks.tasks, (each) => ({ ...readTargetOptions<object>(each.target, { ...context, projectName: each.target.project }), ...overrides }));
             const results = await globalThis.Array.fromAsync(executor(tasks, options, {}, context), ({ task, result }): readonly [string, R] => [task, result]);
-            const left = removeTasksFromTaskGraph(
-                tasks,
-                results.map(([task]) => task),
-            );
+            const [passed, failed] = Array.partition(results, ([task, { success }]) => (success ? Result.succeed(task) : Result.fail(task)));
+            const dependents = calculateReverseDeps(tasks);
+            const left = removeTasksFromTaskGraph(tasks, [...passed, ...Reach.from(failed, (task) => dependents[task] ?? [])]);
             return results.length === 0 || Record.isEmptyRecord(left.tasks) ? results : [...results, ...(await run(left))];
         };
         return run(createTaskGraph(graph, {}, [...projects], [target], undefined, {})).then(Record.fromEntries);

@@ -11,10 +11,10 @@ Workspace configuration and operations for Nx plugins.
 - `variant` separates rows of one tool on different systems or programs
 - `@rasm/nx:run` rows holding one plain command become `nx:run-commands`, which Nx runs in its own process with no module of ours in the key
 - Set `merge` where another tool can contribute, as a second executor under one name replaces the first. Other rows are the operation itself
-- Tasks reading another task's files depend on the row writing them (`targetName('build', 'typescript')`), as a join writes nothing
+- Tasks reading another task's files depend on the row writing them, as a join writes nothing
 - Rows of suites, benchmarks and stated `channels` name `@rasm/nx/launch` in `metadata.launch`, which prepares their home, channels and seed and leaves out the host's `OTEL_*`
 - `hk check` runs file checks. Nx runs TypeScript programs and project checkers
-- TypeScript projects type-check through their emit, which runs apart from the bundle of a project with a Vite config
+- One batch compiles every TypeScript project of a run. Its executor hashes a member after its dependencies are written and restores it from the cache where their declarations stayed the same
 - Editor suggestions require the TypeScript language service
 - Nx resolves workspace-plugin executors from source outside `node_modules`, so `executors.json` keeps published `./dist` paths with no setup build
 - Nx's `package-json` plugin adds `@nx/js:release-publish` to non-private manifests, and a row naming another executor replaces the inferred target
@@ -43,7 +43,7 @@ Workspace configuration and operations for Nx plugins.
 - Use JSON field inputs for commands that read specific manifest fields
 - `.nxignore` names `nx.json`, `.gitignore` and itself, as Nx hashes all three into every task it finds them for
 - Tasks reading one of those files state it with `includeIgnored: true`. Target configuration and named inputs are in each key already
-- Nx hashes `tsconfig.base.json` into every task of every language
+- Nx hashes the root `tsconfig.json` into every task of every language, which holds references alone
 - Use `^` or `{ input, projects }` when the task reads a dependency or an explicit group of projects
 - Declare external dependencies and hash tool identities such as compiler versions or SDK builds
 - `Plugin` adds modules and packages an executor loads to its inputs. Manifest targets take them through `"..."` among their inputs

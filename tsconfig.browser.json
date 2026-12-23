@@ -1,0 +1,15 @@
+{
+    "extends": "./.config/tsconfig.base.json",
+    "compilerOptions": { "types": ["web"] },
+    "include": [
+        "libs/typescript/observability/telemetry/sdk/browser.ts",
+        "libs/typescript/web/hosting/html/hydrate.ts",
+        "libs/typescript/web/media/ingest/capture-model.ts",
+        "libs/typescript/web/media/view",
+        "libs/typescript/web/ui",
+        "tests/support/typescript/testing/web/accessibility.ts",
+        "tests/support/typescript/testing/web/attach-element.ts"
+    ],
+    "exclude": ["**/*.config.ts", "**/*.node.ts", "**/codegen.ts", "**/dist"],
+    "references": [{ "path": "./tsconfig.universal.json" }]
+}

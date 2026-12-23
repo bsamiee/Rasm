@@ -2,7 +2,13 @@ diff --git c/index.d.ts i/index.d.ts
 index c13ffe4..5b540c7 100644
 --- c/index.d.ts
 +++ i/index.d.ts
-@@ -17,6 +17,8 @@ export class Font {
+@@ -1,5 +1,3 @@
+-/// <reference lib="dom" />
+-
+ export as namespace opentype;
+ 
+ /******************************************
+@@ -17,6 +15,8 @@ export class Font {
      glyphs: GlyphSet;
      encoding: Encoding;
      substitution: Substitution;
@@ -11,7 +17,7 @@ index c13ffe4..5b540c7 100644
  
      readonly defaultRenderOptions: RenderOptions;
  
-@@ -296,6 +298,7 @@ export class Path {
+@@ -296,6 +296,7 @@ export class Path {
      toPathData(decimalPlaces: number): string;
      toSVG(decimalPlaces: number): string;
      unitsPerEm: number;
@@ -19,7 +25,7 @@ index c13ffe4..5b540c7 100644
  }
  
  export type PathCommand =
-@@ -353,8 +356,39 @@ export interface Encoding {
+@@ -353,8 +354,39 @@ export interface Encoding {
      font: Font;
  }
  

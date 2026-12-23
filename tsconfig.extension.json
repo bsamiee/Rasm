@@ -1,0 +1,7 @@
+{
+    "extends": "./.config/tsconfig.base.json",
+    "compilerOptions": { "types": ["chrome", "vite/client", "web"] },
+    "include": ["libs/typescript/web/extension", "products/apps/chrome"],
+    "exclude": ["**/*.config.ts", "**/*.node.ts", "**/codegen.ts", "**/dist"],
+    "references": [{ "path": "./tsconfig.browser.json" }, { "path": "./tsconfig.universal.json" }]
+}

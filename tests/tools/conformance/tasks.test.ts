@@ -242,7 +242,7 @@ describe('tasks', () => {
     it('refuses an ignored file another task writes unless that task runs first', async ({ workspace }) => {
         const inputs = [{ fileset: '{workspaceRoot}/.artifacts/api/**/*', includeIgnored: true }];
         const violations = await runRule(workspace, tasksRule, undefined, {
-            files: { ...FILES, 'libs/lib/tsconfig.json': '{}', 'libs/lib/entry.ts': "import './dist/client.js';\n", 'libs/lib/dist/client.js': '' },
+            files: { ...FILES, 'libs/lib/entry.ts': "import './dist/client.js';\n", 'libs/lib/dist/client.js': '' },
             projects: {
                 lib: {
                     targets: {

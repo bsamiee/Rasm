@@ -1,6 +1,0 @@
-{
-    "extends": "../../../../tsconfig.base.json",
-    "compilerOptions": { "lib": ["esnext", "dom"] },
-    "exclude": ["dist", "**/*.node.ts"],
-    "references": [{ "path": "../../observability/telemetry/tsconfig.lib.json" }, { "path": "../../data/search" }, { "path": "../../network/rpc" }, { "path": "../../observability/metrics/tsconfig.lib.json" }, { "path": "../../network/http/tsconfig.lib.json" }, { "path": "../../data/database" }]
-}

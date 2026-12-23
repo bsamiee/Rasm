@@ -958,6 +958,9 @@ catalogs:
       specifier: 3.0.0-2
       version: 3.0.0-2
   peers:
+    '@cloudflare/workers-types':
+      specifier: ^5.20261217.1
+      version: 5.20261217.1
     '@nx/js':
       specifier: ~24.2.0-0
       version: 24.2.0-beta.8
@@ -967,6 +970,9 @@ catalogs:
     '@playwright/test':
       specifier: ^1.67.0-0
       version: 1.67.0-alpha-2026-12-22
+    '@types/chrome':
+      specifier: ^0.3.10
+      version: 0.3.10
     knip:
       specifier: ^6.57.0
       version: 6.57.0
@@ -1010,13 +1016,14 @@ patchedDependencies:
   '@cloudflare/vite-plugin@2.2.3': ea4cf41976478059a85e0015b013b54b5f083a6d3a9dcd83ca4b85daabad4154
   '@effect/platform-node-shared@4.2.1': 130d0f3ab22280a9f20109e97961101fcc2ac5e06ef8749cc150a30125c11c91
   '@google/model-viewer@4.4.0': 2331fb541ffa0d5bf09f803aa0d20e7831e68612fd63879bf7c07eb3b48e46ae
+  '@grpc/proto-loader@0.8.1': 23d0a999c659608088cb342a741625aaf8ddbb6cf6e4c6e0475f2ce733f4757c
   '@libpdf/core@0.5.4': e95a65c57e13050d91b92427b9aa046d71673b5b5504584ca18799b59b3e371c
   '@projectwallace/stylelint-plugin@1.1.1': 7ab6bf084479a6b0beceff76b4a0ab3a8c9b0c01af3aa8b4baf6c54a6d6d9d26
   '@types/node@26.6.12': e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854
-  '@types/opentype.js@1.3.10': 0783f4d2d32c8aad9b2613867e8406c5258f11b82568021209091ced0f78fb2b
+  '@types/opentype.js@1.3.10': d395f22cf6e2a0400b4c6812cf0cc9b1438c73874d2ccc1ac4c008dc27cd8e1a
   '@vitest/browser@5.2.0-beta.3': 8a7d2a3c4e8962d245e6d35e35083062ac8cdfdfd96e043ee1fbe552e1760c71
   clipper2-ts@3.0.1: fb1f2efa26018323252be519fbfe6f521272fab6f04ba1d3ee8b1dba348cf6dd
-  colorjs.io@0.7.1: af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9
+  colorjs.io@0.7.1: 52f7df22057c4e340fe1cae66ef4decf85ec909a55ad455461a5b0206486805d
   effect@4.2.1: 74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907
   jscolorengine@1.7.3: 1531d7a13cfcd8e625b5b153c09cea1ba36ac955c1d7b36148cecd20ab8f0b54
   kura-pdf-wasm@1.4.1: 5feea3475166eb00bbdf98beb184edb2a0e3dc706cbf27a28b06f6a46712a5b5
@@ -1032,9 +1039,18 @@ importers:
 
   .:
     devDependencies:
+      '@adobe-uxp-types/uxp':
+        specifier: 'catalog:'
+        version: 0.1.4
       '@adobe/eslint-plugin-premierepro':
         specifier: 'catalog:'
         version: 27.1.0-beta.68(@adobe/premierepro@27.1.0-beta.68)(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@7.2.0-dev.20261217.1)
+      '@cloudflare/vitest-plugin':
+        specifier: 'catalog:'
+        version: 1.13.2(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(vitest@5.2.0-beta.3)
+      '@cloudflare/workers-types':
+        specifier: 'catalog:'
+        version: 5.20261217.1
       '@csstools/css-syntax-patches-for-csstree':
         specifier: 'catalog:'
         version: 1.1.17(css-tree@3.2.1)
@@ -1161,12 +1177,18 @@ importers:
       '@rasm/web-ui':
         specifier: workspace:*
         version: link:libs/typescript/web/ui
+      '@types/chrome':
+        specifier: 'catalog:'
+        version: 0.3.10
       '@types/css-tree':
         specifier: 'catalog:'
         version: 3.2.0
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      '@types/web':
+        specifier: 'catalog:'
+        version: 0.0.369
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.2.0-dev.20261217.1
@@ -1640,7 +1662,7 @@ importers:
         version: link:../../../developer/vite
       colorjs.io:
         specifier: 0.7.1
-        version: 0.7.1(patch_hash=af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9)
+        version: 0.7.1(patch_hash=52f7df22057c4e340fe1cae66ef4decf85ec909a55ad455461a5b0206486805d)
       core-js:
         specifier: 'catalog:'
         version: 3.52.0
@@ -1832,6 +1854,9 @@ importers:
 
   libs/typescript/data/object-storage:
     dependencies:
+      '@cloudflare/workers-types':
+        specifier: catalog:peers
+        version: 5.20261217.1
       aws4fetch:
         specifier: 'catalog:'
         version: 1.0.20
@@ -1848,9 +1873,6 @@ importers:
       '@azure/storage-blob':
         specifier: 'catalog:'
         version: 12.35.0-beta.1(supports-color@10.2.2)
-      '@cloudflare/workers-types':
-        specifier: 'catalog:'
-        version: 5.20261217.1
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907))(redis@6.3.1(@opentelemetry/api@1.10.0))
@@ -2120,7 +2142,7 @@ importers:
         version: 3.6.0
       colorjs.io:
         specifier: 0.7.1
-        version: 0.7.1(patch_hash=af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9)
+        version: 0.7.1(patch_hash=52f7df22057c4e340fe1cae66ef4decf85ec909a55ad455461a5b0206486805d)
       culori:
         specifier: 'catalog:'
         version: 4.0.2
@@ -2191,7 +2213,7 @@ importers:
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       '@types/opentype.js':
         specifier: 'catalog:'
-        version: 1.3.10(patch_hash=0783f4d2d32c8aad9b2613867e8406c5258f11b82568021209091ced0f78fb2b)
+        version: 1.3.10(patch_hash=d395f22cf6e2a0400b4c6812cf0cc9b1438c73874d2ccc1ac4c008dc27cd8e1a)
       '@types/whatwg-mimetype':
         specifier: 'catalog:'
         version: 5.0.0
@@ -2690,6 +2712,9 @@ importers:
       '@rasm/errors':
         specifier: workspace:*
         version: link:../../data/errors
+      '@types/chrome':
+        specifier: catalog:peers
+        version: 0.3.10
     devDependencies:
       '@effect/platform-node':
         specifier: 'catalog:'
@@ -2703,9 +2728,6 @@ importers:
       '@rasm/vite':
         specifier: workspace:*
         version: link:../../developer/vite
-      '@types/chrome':
-        specifier: 'catalog:'
-        version: 0.3.10
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -2880,9 +2902,6 @@ importers:
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
-      '@types/web':
-        specifier: 'catalog:'
-        version: 0.0.369
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907)
@@ -3203,9 +3222,6 @@ importers:
       '@types/chrome':
         specifier: 'catalog:'
         version: 0.3.10
-      '@types/web':
-        specifier: 'catalog:'
-        version: 0.0.369
       vite:
         specifier: 'catalog:'
         version: 8.4.5(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
@@ -3243,9 +3259,6 @@ importers:
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
-      '@types/web':
-        specifier: 'catalog:'
-        version: 0.0.369
       vite:
         specifier: 'catalog:'
         version: 8.4.5(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
@@ -3665,9 +3678,6 @@ importers:
       npm-package-arg:
         specifier: 'catalog:'
         version: 14.0.0
-      npm-run-path:
-        specifier: 'catalog:'
-        version: 6.0.0
       oxlint:
         specifier: catalog:peers
         version: 1.98.0
@@ -3680,9 +3690,6 @@ importers:
       tsrs:
         specifier: catalog:peers
         version: 7.1.0
-      typescript:
-        specifier: 'catalog:'
-        version: '@typescript/typescript6@6.0.2'
       yaml:
         specifier: 'catalog:'
         version: 3.0.0-2
@@ -4317,7 +4324,7 @@ importers:
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       colorjs.io:
         specifier: 0.7.1
-        version: 0.7.1(patch_hash=af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9)
+        version: 0.7.1(patch_hash=52f7df22057c4e340fe1cae66ef4decf85ec909a55ad455461a5b0206486805d)
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907)
@@ -4630,9 +4637,6 @@ importers:
       '@rasm/bench':
         specifier: workspace:*
         version: link:../../../support/typescript/bench
-      '@rasm/process':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/system/process
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -4735,9 +4739,6 @@ importers:
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../../support/typescript/testing
-      '@rasm/uxp':
-        specifier: workspace:*
-        version: link:../../../../../../libs/typescript/adobe/platform/uxp
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -4777,9 +4778,6 @@ importers:
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../../support/typescript/testing
-      '@rasm/uxp':
-        specifier: workspace:*
-        version: link:../../../../../../libs/typescript/adobe/platform/uxp
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -4831,9 +4829,6 @@ importers:
 
   tests/libs/typescript/adobe/applications/mediaencoder:
     devDependencies:
-      '@adobe-uxp-types/uxp':
-        specifier: 'catalog:'
-        version: 0.1.4
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907))(vitest@5.2.0-beta.3)
@@ -4846,9 +4841,6 @@ importers:
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../../support/typescript/testing
-      '@rasm/uxp':
-        specifier: workspace:*
-        version: link:../../../../../../libs/typescript/adobe/platform/uxp
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -4885,9 +4877,6 @@ importers:
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../../support/typescript/testing
-      '@rasm/uxp':
-        specifier: workspace:*
-        version: link:../../../../../../libs/typescript/adobe/platform/uxp
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -4924,9 +4913,6 @@ importers:
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../../support/typescript/testing
-      '@rasm/uxp':
-        specifier: workspace:*
-        version: link:../../../../../../libs/typescript/adobe/platform/uxp
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -5155,9 +5141,6 @@ importers:
       '@cloudflare/vitest-plugin':
         specifier: 'catalog:'
         version: 1.13.2(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(vitest@5.1.2)
-      '@cloudflare/workers-types':
-        specifier: 'catalog:'
-        version: 5.20261217.1
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907))(redis@6.3.1(@opentelemetry/api@1.10.0))
@@ -5487,7 +5470,7 @@ importers:
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       colorjs.io:
         specifier: 0.7.1
-        version: 0.7.1(patch_hash=af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9)
+        version: 0.7.1(patch_hash=52f7df22057c4e340fe1cae66ef4decf85ec909a55ad455461a5b0206486805d)
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907)
@@ -5520,7 +5503,7 @@ importers:
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       '@types/opentype.js':
         specifier: 'catalog:'
-        version: 1.3.10(patch_hash=0783f4d2d32c8aad9b2613867e8406c5258f11b82568021209091ced0f78fb2b)
+        version: 1.3.10(patch_hash=d395f22cf6e2a0400b4c6812cf0cc9b1438c73874d2ccc1ac4c008dc27cd8e1a)
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907)
@@ -5734,9 +5717,6 @@ importers:
       '@cloudflare/vitest-plugin':
         specifier: 'catalog:'
         version: 1.13.2(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(vitest@5.1.2)
-      '@cloudflare/workers-types':
-        specifier: 'catalog:'
-        version: 5.20261217.1
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907))(redis@6.3.1(@opentelemetry/api@1.10.0))
@@ -6196,9 +6176,6 @@ importers:
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../support/typescript/testing
-      '@types/chrome':
-        specifier: 'catalog:'
-        version: 0.3.10
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -6229,9 +6206,6 @@ importers:
       '@rasm/varaq':
         specifier: workspace:*
         version: link:../../../../../products/apps/chrome/varaq
-      '@types/chrome':
-        specifier: 'catalog:'
-        version: 0.3.10
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -6982,15 +6956,12 @@ importers:
       '@playwright/test':
         specifier: 'catalog:'
         version: 1.67.0-alpha-2026-12-22
-      '@types/chrome':
-        specifier: 'catalog:'
-        version: 0.3.10
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       '@types/opentype.js':
         specifier: 'catalog:'
-        version: 1.3.10(patch_hash=0783f4d2d32c8aad9b2613867e8406c5258f11b82568021209091ced0f78fb2b)
+        version: 1.3.10(patch_hash=d395f22cf6e2a0400b4c6812cf0cc9b1438c73874d2ccc1ac4c008dc27cd8e1a)
       '@vitest/browser-playwright':
         specifier: 'catalog:'
         version: 5.2.0-beta.3(playwright@1.67.0-alpha-2026-12-22)(vite@8.4.5)(vitest@5.2.0-beta.3)
@@ -17048,6 +17019,19 @@ snapshots:
       - kerberos
       - utf-8-validate
 
+  '@cloudflare/vitest-plugin@1.13.2(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(vitest@5.2.0-beta.3)':
+    dependencies:
+      cjs-module-lexer: 1.2.3
+      esbuild: 0.28.2
+      miniflare: 5.20261217.1(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))
+      vitest: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.4.5)
+      zod: 4.6.6
+    transitivePeerDependencies:
+      - '@types/node'
+      - bufferutil
+      - kerberos
+      - utf-8-validate
+
   '@cloudflare/workerd-darwin-64@1.20261217.1':
     optional: true
 
@@ -17695,7 +17679,7 @@ snapshots:
 
   '@grpc/grpc-js@1.14.7':
     dependencies:
-      '@grpc/proto-loader': 0.8.1
+      '@grpc/proto-loader': 0.8.1(patch_hash=23d0a999c659608088cb342a741625aaf8ddbb6cf6e4c6e0475f2ce733f4757c)
       '@js-sdsl/ordered-map': 4.4.2
 
   '@grpc/proto-loader@0.7.15':
@@ -17705,7 +17689,7 @@ snapshots:
       protobufjs: 7.6.6
       yargs: 17.7.3
 
-  '@grpc/proto-loader@0.8.1':
+  '@grpc/proto-loader@0.8.1(patch_hash=23d0a999c659608088cb342a741625aaf8ddbb6cf6e4c6e0475f2ce733f4757c)':
     dependencies:
       lodash.camelcase: 4.3.0
       long: 5.3.2
@@ -20653,7 +20637,7 @@ snapshots:
 
   '@types/npm-package-arg@6.1.4': {}
 
-  '@types/opentype.js@1.3.10(patch_hash=0783f4d2d32c8aad9b2613867e8406c5258f11b82568021209091ced0f78fb2b)': {}
+  '@types/opentype.js@1.3.10(patch_hash=d395f22cf6e2a0400b4c6812cf0cc9b1438c73874d2ccc1ac4c008dc27cd8e1a)': {}
 
   '@types/parse-json@4.0.2': {}
 
@@ -21425,7 +21409,7 @@ snapshots:
 
   colord@2.14.0: {}
 
-  colorjs.io@0.7.1(patch_hash=af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9): {}
+  colorjs.io@0.7.1(patch_hash=52f7df22057c4e340fe1cae66ef4decf85ec909a55ad455461a5b0206486805d): {}
 
   columnify@1.6.0:
     dependencies:
@@ -22287,7 +22271,7 @@ snapshots:
   google-gax@5.0.8(supports-color@10.2.2):
     dependencies:
       '@grpc/grpc-js': 1.14.7
-      '@grpc/proto-loader': 0.8.1
+      '@grpc/proto-loader': 0.8.1(patch_hash=23d0a999c659608088cb342a741625aaf8ddbb6cf6e4c6e0475f2ce733f4757c)
       duplexify: 4.1.3
       google-auth-library: 10.5.0(supports-color@10.2.2)
       google-logging-utils: 1.1.3
@@ -24011,7 +23995,7 @@ snapshots:
 
   stylelint-gamut@2.0.2(stylelint@18.2.0):
     dependencies:
-      colorjs.io: 0.7.1(patch_hash=af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9)
+      colorjs.io: 0.7.1(patch_hash=52f7df22057c4e340fe1cae66ef4decf85ec909a55ad455461a5b0206486805d)
       stylelint: 18.2.0
 
   stylelint-high-performance-animation@2.1.0(stylelint@18.2.0):

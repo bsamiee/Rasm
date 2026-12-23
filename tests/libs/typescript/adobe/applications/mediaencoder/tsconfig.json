@@ -1,4 +1,0 @@
-{
-    "extends": ["../../../../../tsconfig.base.json", "@rasm/uxp/tsconfig.base.json"],
-    "references": [{ "path": "../../../../../../libs/typescript/adobe/platform/uxp" }, { "path": "../../../../../support/typescript/testing" }, { "path": "../../../../../../libs/typescript/adobe/platform/object-model" }, { "path": "../../../../../../libs/typescript/adobe/applications/mediaencoder" }]
-}

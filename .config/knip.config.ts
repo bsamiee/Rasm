@@ -1,6 +1,6 @@
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
-import { getOutputsForTargetAndConfiguration, readCachedProjectGraph, type TargetConfiguration } from '@nx/devkit';
+import { readCachedProjectGraph, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, globWithWorkspaceContext, readNxJsonFromDisk } from '@nx/devkit/internal';
 import { Mod } from '@rasm/claude-harness/plugin/mod';
 import { claudeCodePlugin } from '@rasm/claude-harness/plugin/vite.node';
@@ -17,7 +17,6 @@ import ts from 'typescript';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BUILTIN_IGNORED = new Set(['@types/node', 'knip', 'nx', 'typescript']);
-const DECLARATION = /\.d\.[cm]?ts$/v;
 const PACKAGE = /^(?!node:)(?<name>(?:@[^\/]+\/)?[^#.\/][^\/]*)/v;
 const SCRIPT = /\.[cm]?ts$/v;
 
@@ -25,9 +24,8 @@ const SCRIPT = /\.[cm]?ts$/v;
 
 const decodePackageManifest = Schema.decodeEffect(Schema.fromJsonString(WorkspaceDependencies));
 const decodePnpmWorkspace = Schema.decodeUnknownEffect(Schema.Struct({ pnpmfile: Schema.optionalKey(Schema.String) }));
-const Emitted = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)));
-const decodeEmitted = Schema.decodeUnknownOption(Schema.Struct({ emitted: Schema.String }));
-const decodeTypescriptOptions = Schema.decodeUnknownEffect(Schema.UndefinedOr(Schema.Struct(Struct.Record(['compiler', 'oxlintConfig', 'stylelintConfig'], Schema.optionalKey(Schema.String)))));
+const decodePublished = Schema.decodeUnknownOption(Schema.Struct({ outDir: Schema.String, emitDeclarationOnly: Schema.optionalKey(Schema.Literal(false)) }));
+const decodeTypescriptOptions = Schema.decodeUnknownEffect(Schema.UndefinedOr(Schema.Struct(Struct.Record(['oxlintConfig', 'stylelintConfig'], Schema.optionalKey(Schema.String)))));
 
 const hashedPackages = (targets: readonly TargetConfiguration[]) => new Set(targets.flatMap(({ inputs = [] }) => inputs.flatMap((input) => (Predicate.isString(input) || !('externalDependencies' in input) ? [] : input.externalDependencies))));
 const scripts = (held: unknown): string[] => (Predicate.isObjectOrArray(held) ? [...(Array.isArray(held) && held[0] === 'node' ? held.filter(Predicate.isString).filter((word) => SCRIPT.test(word)) : []), ...Record.values<string, unknown>({ ...held }).flatMap(scripts)] : []);
@@ -45,7 +43,7 @@ const configuration = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const workspaceRoot = dirname(import.meta.dirname);
     const [packageFile, pnpmWorkspaceFile] = NxWorkspace.MANIFESTS;
-    const suffixes = { chromeManifests: Manifest.file, claudeManifests: Mod.manifest, generators: Generator.file, hostingConfigs: 'hosting.config.ts', packageDeclarations: 'package.d.json.ts', packageManifests: packageFile, tsconfigs: 'tsconfig.json', vitestConfigs: 'vitest.config.ts' };
+    const suffixes = { chromeManifests: Manifest.file, claudeManifests: Mod.manifest, generators: Generator.file, hostingConfigs: 'hosting.config.ts', packageDeclarations: 'package.d.json.ts', packageManifests: packageFile, vitestConfigs: 'vitest.config.ts' };
     const [nxConfig, { pnpmfile }, paths] = yield* Effect.all(
         [
             Effect.sync(() => readNxJsonFromDisk(workspaceRoot)),
@@ -62,11 +60,10 @@ const configuration = Effect.gen(function* () {
         ],
         { concurrency: 'unbounded' },
     );
-    const { chromeManifests, claudeManifests, generators, hostingConfigs, packageDeclarations, packageManifests, tsconfigs, vitestConfigs } = Record.map(suffixes, (suffix) => paths.filter((file) => file === suffix || file.endsWith(`/${suffix}`)));
+    const { chromeManifests, claudeManifests, generators, hostingConfigs, packageDeclarations, packageManifests, vitestConfigs } = Record.map(suffixes, (suffix) => paths.filter((file) => file === suffix || file.endsWith(`/${suffix}`)));
     const workspaces = new Map(packageManifests.map(dirname).map((root) => [root, root]));
-    const tsconfigRoots = new Set(tsconfigs.map(dirname));
     const workspaceOf = (root: string) => findProjectForPath(root, workspaces) ?? '.';
-    const { compiler, oxlintConfig, stylelintConfig } = (yield* decodeTypescriptOptions(Array.findFirst(nxConfig.plugins ?? [], (plugin) => (Predicate.isObject(plugin) && plugin.plugin === '@rasm/nx-typescript' ? Option.fromUndefinedOr(plugin.options) : Option.none())).pipe(Option.getOrUndefined))) ?? {};
+    const { oxlintConfig, stylelintConfig } = (yield* decodeTypescriptOptions(Array.findFirst(nxConfig.plugins ?? [], (plugin) => (Predicate.isObject(plugin) && plugin.plugin === '@rasm/nx-typescript' ? Option.fromUndefinedOr(plugin.options) : Option.none())).pipe(Option.getOrUndefined))) ?? {};
 
     // --- [SOURCES]
 
@@ -120,14 +117,17 @@ const configuration = Effect.gen(function* () {
     const dependencyIgnores = yield* Effect.filterMapEffect(
         Record.toEntries(Array.groupBy(projects, ({ data }) => workspaceOf(data.root))),
         ([workspace, nodes]) => {
-            const [compiled, plain] = Array.partition(nodes, (node) => (tsconfigRoots.has(node.data.root) ? Result.succeed(node) : Result.fail(node)));
+            const [compiled, plain] = Array.partition(nodes, (node) => (node.data.metadata?.technologies?.includes('typescript') === true ? Result.succeed(node) : Result.fail(node)));
             const consumed = hashedPackages(plain.flatMap(({ data }) => Record.values(data.targets ?? {})));
             const generating = hashedPackages(compiled.flatMap(({ data }) => (generators.includes(join(data.root, Generator.file)) ? Array.fromNullishOr(data.targets?.['codegen']) : [])));
-            const written = compiled.flatMap((node) => Record.keys(node.data.targets ?? {}).flatMap((target) => getOutputsForTargetAndConfiguration({ project: node.name, target }, {}, node))).filter((file) => !NxWorkspace.isContained(relative(workspace, file)));
-            const records = compiled.flatMap(({ data }) => Record.values(data.targets ?? {}).flatMap(({ options }) => Option.toArray(decodeEmitted(options))));
-            const emitted = Effect.forEach(records, ({ emitted: record }) => NxWorkspace.decodeOptionalFile(Emitted, record, { root: workspaceRoot }), { concurrency: 'unbounded' });
+            const emitted = compiled.flatMap(({ data }) => Record.values(data.targets ?? {}).flatMap(({ options }) => Option.toArray(decodePublished(options)).map(({ outDir }) => join(workspaceRoot, outDir))));
             return Effect.all({
-                named: Effect.flatMap(emitted, (files) => importedPackages([...Array.getSomes(files).flatMap(Record.values).flatMap(Record.keys), ...written].filter((file) => DECLARATION.test(file)))),
+                named: Effect.forEach(emitted, (folder) =>
+                    Effect.map(
+                        fs.glob('**/*.d.ts', { root: folder }),
+                        Array.map((file) => join(folder, file)),
+                    ),
+                ).pipe(Effect.map(Array.flatten), Effect.flatMap(importedPackages)),
                 imported: importedPackages(sources[workspace] ?? []),
                 manifest: fs.readFileString(join(workspaceRoot, workspace, packageFile)).pipe(Effect.flatMap(decodePackageManifest)),
             }).pipe(
@@ -172,8 +172,11 @@ const configuration = Effect.gen(function* () {
 
         workspaces: Record.union(
             {
-                '.': { entry: vitestConfigs.filter((file) => !workspaces.has(dirname(file))), ignoreDependencies: ['@rasm/extendscript', 'dprint', 'dprint-plugin-malva', 'dprint-plugin-markup', 'oxfmt', ...Array.fromNullishOr(compiler), ...(nxConfig.conformance === undefined ? [] : ['@nx/conformance'])], project: [] },
+                '.': { entry: vitestConfigs.filter((file) => !workspaces.has(dirname(file))), ignoreDependencies: ['@adobe-uxp-types/uxp', '@rasm/extendscript', 'dprint', 'dprint-plugin-malva', 'dprint-plugin-markup', 'oxfmt', ...(nxConfig.conformance === undefined ? [] : ['@nx/conformance'])], project: [] },
+                'libs/typescript/documents/pdf': { ignoreDependencies: ['@typescript/native'] },
+                'libs/typescript/typography/harfbuzz': { entry: ['emscripten.d.ts'] },
                 'products/apps/adobe/atelier/server': { ignoreDependencies: ['es5-shim'] },
+                'tests/libs/typescript/adobe/platform/object-model': { entry: ['press/index.d.ts'] },
                 'tests/support/typescript/bench': { entry: ['browser-provider.ts', 'provider.config.ts'] },
             },
             Record.map(

@@ -1,1 +1,0 @@
-{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "lib": ["esnext", "dom"] }, "exclude": ["**/*.browser.test.ts"], "references": [{ "path": "../../../../../libs/typescript/web/media/tsconfig.node.json" }, { "path": "../../../../support/typescript/testing/tsconfig.node.json" }] }

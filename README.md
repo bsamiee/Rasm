@@ -125,7 +125,7 @@ Projects inherit versions and settings from their ecosystem root:
 
 | [INDEX] | [ECOSYSTEM] | [VERSIONS]                                                 | [SETTINGS]                                               |
 | :-----: | :---------- | :--------------------------------------------------------- | :------------------------------------------------------- |
-|  [01]   | TypeScript  | `pnpm-workspace.yaml` `catalog`, manifests name `catalog:` | `tsconfig.base.json`, project `types` and `lib`          |
+|  [01]   | TypeScript  | `pnpm-workspace.yaml` `catalog`, manifests name `catalog:` | `.config/tsconfig.base.json`, `tsconfig.<runtime>.json`  |
 |  [02]   | Python      | `requires-python`, root group catalog, member lower bounds | Root `[tool.*]`, `[tool.uv]` and `[tool.ty]` per uv root |
 |  [03]   | .NET        | Forge SDK, root `Directory.*.props`                        | Root and folder `Directory.Build.props`, name sets kind  |
 |  [04]   | Rust        | `rust-toolchain.toml`, `[workspace.dependencies]`          | `Cargo.toml` `[workspace.*]`, `.cargo/config.toml`       |
@@ -164,7 +164,7 @@ Nx plugins infer every target from project manifests, projects hold no `project.
 - `clean` removes declared outputs, `-c cache` also tool caches of the project, and on root `rasm` the checkout's Nx graph data
 
 Root workspace commands:
-- `nx sync` -> updates executor schemas, plugin marketplaces, tsconfig `references`, and on macOS Xcode package schemes (never `--skip-sync`)
+- `nx sync` -> updates executor schemas, plugin marketplaces, and on macOS Xcode package schemes (never `--skip-sync`)
 - `nx conformance:check` -> checks graph and workspace rules in `tools/conformance/`
 - `nx upgrade` -> moves package, infrastructure, Forge, and GitHub Action pins
 - `nx migrate <version>`, `nx migrate --run-migrations`, `pnpm dedupe` -> applies a new Nx release
@@ -217,7 +217,7 @@ Tagged distribution takes two commands on any system, which the [Release workflo
 
 Owners publish each first release under `<project>@<version>`. Replace source references with that version in one change. Tests and benchmarks keep building source.
 
-Pin `oxlint-plugin-taraz` and `stylelint-taraz` in the `pnpm-workspace.yaml` catalog. Replace `workspace:*` with `catalog:` in the root `package.json`. Remove each released plugin's project reference from `tsconfig.node.json`.
+Pin `oxlint-plugin-taraz` and `stylelint-taraz` in the `pnpm-workspace.yaml` catalog. Replace `workspace:*` with `catalog:` in the root `package.json`.
 
 Pin NuGet versions in `Directory.Packages.props`. Keep the analyzer suite and Roslyn components outside the package references.
 - `Taraz.CSharp` uses a `GlobalPackageReference` for general rules, code fixes and banned APIs. Remove their references and the targets import

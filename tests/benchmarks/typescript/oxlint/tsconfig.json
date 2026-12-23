@@ -1,1 +1,0 @@
-{ "extends": "../../../tsconfig.base.json", "exclude": ["fixtures"], "references": [{ "path": "../../../support/typescript/bench" }, { "path": "../../../../products/developer/oxlint/taraz" }] }

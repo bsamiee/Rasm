@@ -1,13 +1,29 @@
+import type { InferEnv, UnwrapConfig } from '@cloudflare/config/public';
 import { assert, expect, layer } from '@effect/vitest';
 import { R2 } from '@rasm/object-storage/providers/r2';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { env } from 'cloudflare:workers';
 import { Effect, Stream } from 'effect';
+import type config from '#/cloudflare.config';
 import { storageCases } from '#/storage-cases';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const { BUCKET } = env;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+declare global {
+    namespace Cloudflare {
+        interface Env {
+            readonly BUCKET: InferEnv<UnwrapConfig<UnwrapConfig<typeof config>['worker']>>['BUCKET'];
+        }
+    }
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(R2.layer({ bucket: env.BUCKET, name: 'objects' }), { excludeTestServices: true })('R2', (it) => {
+layer(R2.layer({ bucket: BUCKET, name: 'objects' }), { excludeTestServices: true })('R2', (it) => {
     storageCases(it);
 
     it.effect.each([0, 5 * 1024 * 1024])(
@@ -16,7 +32,7 @@ layer(R2.layer({ bucket: env.BUCKET, name: 'objects' }), { excludeTestServices: 
             const storage = yield* ObjectStorage;
             const expected = new Uint8Array(size).fill(42);
             yield* storage.put('boundary', Stream.make(expected));
-            const object = yield* Effect.promise(() => env.BUCKET.get('boundary')).pipe(Effect.flatMap(Effect.fromNullishOr));
+            const object = yield* Effect.promise(() => BUCKET.get('boundary')).pipe(Effect.flatMap(Effect.fromNullishOr));
             const stored = yield* Effect.promise(() => object.arrayBuffer());
             assert.deepStrictEqual([object.size, stored.byteLength, new Uint8Array(stored).findIndex((byte) => byte !== 42)], [size, size, -1]);
         }),
@@ -40,7 +56,7 @@ layer(R2.layer({ bucket: env.BUCKET, name: 'objects' }), { excludeTestServices: 
     it.effect(
         'drops an open multipart upload, after which it cannot complete',
         Effect.fnUntraced(function* () {
-            const upload = yield* Effect.promise(() => env.BUCKET.createMultipartUpload('abandoned'));
+            const upload = yield* Effect.promise(() => BUCKET.createMultipartUpload('abandoned'));
             const part = yield* Effect.promise(() => upload.uploadPart(1, 'part'));
             yield* ObjectStorage.use((storage) => storage.abortUpload('abandoned', upload.uploadId));
             yield* Effect.promise(() => expect(upload.complete([part])).rejects.toThrow('The specified multipart upload does not exist.'));

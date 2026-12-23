@@ -63,7 +63,6 @@
         "@rasm/color": "workspace:*",
         "@rasm/typography": "workspace:*",
         "@types/node": "catalog:",
-        "@types/web": "catalog:",
         "effect": "catalog:",
         "lucide": "catalog:",
         "vite": "catalog:"

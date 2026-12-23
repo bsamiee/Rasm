@@ -1,3 +1,4 @@
+import type { CDPSession } from '@vitest/browser-playwright';
 import { Effect, Formatter, Record, Schema, Struct } from 'effect';
 import type { BenchmarkProvider } from 'vitest';
 import { cdp } from 'vitest/browser';
@@ -20,7 +21,7 @@ const provider: BenchmarkProvider = {
             probe: async ({ time, read }) => {
                 const { result } = await time();
                 const durations = await read(async (work) => {
-                    const session = cdp();
+                    const session: CDPSession = cdp();
                     const seconds = () => session.send('Performance.getMetrics').then(({ metrics }) => decodeSeconds(Record.fromIterableWith(metrics, ({ name, value }) => [name, value])));
                     await session.send('Performance.enable');
                     await using measurement = new AsyncDisposableStack();

@@ -1,6 +1,0 @@
-{
-    "extends": ["../../../../../tsconfig.base.json", "@rasm/uxp/tsconfig.base.json"],
-    "compilerOptions": { "emitDeclarationOnly": true },
-    "exclude": ["dist", "**/*.node.ts"],
-    "references": [{ "path": "../../platform/uxp/tsconfig.lib.json" }, { "path": "../../../data/search" }, { "path": "../../../system/process" }, { "path": "../../platform/object-model/tsconfig.lib.json" }]
-}

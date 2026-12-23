@@ -73,11 +73,7 @@
         "@nx/js:release-publish": { "executor": "@rasm/nx:release-publish", "dependsOn": ["..."] },
         "upgrade": [{ "filter": { "projects": ["rasm"] }, "dependsOn": ["...", { "projects": "*", "target": "upgrade", "params": "forward" }] }]
     },
-    "sync": {
-        "applyChanges": true,
-        "generatorOptions": { "@nx/js:typescript-sync": { "runtimeTsConfigFileNames": ["tsconfig.app.json", "tsconfig.lib.json", "tsconfig.node.json", "tsconfig.worker.json", "tsconfig.browser.json", "tsconfig.extendscript.json"] } },
-        "globalGenerators": ["@rasm/nx:executor-schemas", "@rasm/nx-claude-code:marketplaces"]
-    },
+    "sync": { "applyChanges": true, "globalGenerators": ["@rasm/nx:executor-schemas", "@rasm/nx-claude-code:marketplaces"] },
     "release": {
         "projects": ["tag:release"],
         "projectsRelationship": "independent",

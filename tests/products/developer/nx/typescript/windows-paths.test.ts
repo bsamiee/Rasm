@@ -19,15 +19,20 @@ it('keeps forward slashes in the roots, inputs, outputs, and working folders Nx 
         .write({
             'package.json': '{"name":"root","workspaces":["libs/*"]}',
             'package-lock.json': '',
-            'tsconfig.base.json': '{"compilerOptions":{"strict":true}}',
-            'libs/shared/units.ts': 'export {};',
-            'libs/other/tsconfig.json': '{"files":[],"compilerOptions":{"composite":true}}',
+            'tsconfig.json': '{ "files": [], "references": [{ "path": "./tsconfig.node.json" }] }',
+            'tsconfig.node.json': '{ "extends": "./shared/tsconfig.base.json", "include": ["**/*.ts"] }',
+            'shared/tsconfig.base.json': '{ "compilerOptions": { "composite": true } }',
             'libs/lib/package.json': '{"name":"lib","version":"1.0.0"}',
-            'libs/lib/tsconfig.json': '{"extends":"../../tsconfig.base.json","files":[],"references":[{"path":"./tsconfig.lib.json"},{"path":"../other"}]}',
-            'libs/lib/tsconfig.lib.json': '{"include":["src/**/*.ts","../shared/*.ts"],"compilerOptions":{"composite":true,"rootDir":"..","outDir":"../../dist/lib","declarationDir":"types"}}',
-            'libs/lib/src/nested/index.ts': 'export {};',
+            'libs/lib/concept/index.ts': 'export {};',
         })
         .graph(plugin, { outputPath: '.artifacts/npm/{projectName}' });
 
-    expect([graph.nodes['lib']?.data.targets?.['build']?.inputs?.includes('{workspaceRoot}/libs/shared/*.ts'), 'pack' in (graph.nodes['lib']?.data.targets ?? {}), Workspace.unportable(graph)]).toStrictEqual([true, true, []]);
+    const { build, pack } = graph.nodes['lib']?.data.targets ?? {};
+
+    expect([build?.inputs, Workspace.outputs({ graph, project: 'lib', target: 'build' }), pack?.outputs, Workspace.unportable(graph)]).toStrictEqual([
+        expect.arrayContaining([expect.objectContaining({ json: '{workspaceRoot}/shared/tsconfig.base.json' })]),
+        ['libs/lib/dist'],
+        ['{workspaceRoot}/.artifacts/npm/lib/lib.tgz'],
+        [],
+    ]);
 });

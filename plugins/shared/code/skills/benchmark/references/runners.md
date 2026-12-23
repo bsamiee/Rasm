@@ -43,7 +43,7 @@ Vitest hands cases to tinybench, which calls one function per sample:
 - Node reuses compiled code from disk once a program enables its compile cache, and `NODE_DISABLE_COMPILE_CACHE` makes each start cold
 - V8 joins strings as a tree and copies on first read, so a case building text reads one character of its result
 - Instruction counts from a CPU simulator run V8 with its optimizing compilers off, so they rank code production never runs
-- Type-check counts from `tsc --extendedDiagnostics` are exact over a fresh `--tsBuildInfoFile`, as an incremental run skips unchanged files
+- Type-check counts from `getStatistics` of `@typescript/native` are exact on one checker, read after the program's semantic diagnostics
 - Browser clocks are coarsened, so samples there need batches of milliseconds
 
 Probes below are distinct keys in shuffled order, half of them absent, and each tinybench sample reports time per lookup:

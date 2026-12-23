@@ -9,7 +9,6 @@
     "devDependencies": {
         "@cloudflare/config": "catalog:",
         "@cloudflare/vitest-plugin": "catalog:",
-        "@cloudflare/workers-types": "catalog:",
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/http": "workspace:*",
