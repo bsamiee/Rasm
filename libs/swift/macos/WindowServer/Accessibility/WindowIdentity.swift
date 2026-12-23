@@ -4,7 +4,6 @@ internal import CasePaths
 internal import CasePathsCore
 internal import Concurrency
 public import CoreGraphics
-internal import Encoding
 public import Foundation
 public import Processes
 internal import System

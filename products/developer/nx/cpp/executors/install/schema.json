@@ -1,0 +1,20 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "tree": { "type": "string", "description": "Folder of the presets file, relative to the workspace root" },
+        "preset": {
+            "type": "object",
+            "properties": { "configure": { "type": "string", "description": "Configure preset run first" }, "build": { "type": "array", "minItems": 1, "description": "cmake --build preset or folder for the targets of the project", "items": { "type": "string" } } },
+            "required": ["configure"],
+            "additionalProperties": true,
+            "description": "Configure preset (and optional cmake --build arguments) installed from"
+        },
+        "directory": { "type": "string", "minLength": 1, "description": "Configured build subdirectory with the install rules of the package" },
+        "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
+    },
+    "required": ["tree", "preset", "directory"],
+    "additionalProperties": true,
+    "description": "Installs a configured CMake build subdirectory, replacing each installed file whole"
+}

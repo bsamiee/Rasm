@@ -1,129 +1,54 @@
-diff --git a/src/embeddedProfile.d.ts b/src/embeddedProfile.d.ts
+diff --git c/src/embeddedProfile.d.ts i/src/embeddedProfile.d.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..fdc1be2ddb27ef86c50980a11139d7e63ef165b9
+index 0000000..375b3dd
 --- /dev/null
-+++ b/src/embeddedProfile.d.ts
-@@ -0,0 +1,36 @@
-+/**
-+ * Type definitions for the embedded-profile reader `Profile.loadBinary`
-+ * runs when `searchForProfile` is true. Each function reads untrusted bytes
-+ * and returns null or false in place of throwing.
-+ */
-+
-+declare namespace embeddedProfile {
-+
-+    /**
-+     * The profile a JPEG, PNG or TIFF file holds, reassembled from APP2
-+     * segments, read from tag 34675, or inflated from the iCCP chunk.
-+     * @returns null if the container is not recognised or carries no
-+     *   complete profile
-+     */
-+    function extractEmbeddedProfile(bytes: Uint8Array): Uint8Array | null;
-+
-+    /**
-+     * Tells "not an image read here" from "an image with no profile".
-+     * @returns the container the bytes start like, or false
-+     */
-+    function embeddedContainerType(bytes: Uint8Array): 'JPEG' | 'PNG' | 'TIFF' | false;
-+
-+    /**
-+     * For bytes that are not one of the containers above: the profile itself,
-+     * or one held whole and uncompressed inside them (a PSD or a WebP).
-+     */
-+    function findProfileInBytes(bytes: Uint8Array): Uint8Array | null;
-+
-+    /**
-+     * Decompress the zlib stream from `start` to one past `end`.
-+     * @returns null if the stream is damaged, truncated or over `maxOutput`
-+     */
-+    function inflateZlib(bytes: Uint8Array, start: number, end: number, maxOutput: number): Uint8Array | null;
-+}
-+
-+export = embeddedProfile;
-diff --git a/src/main.d.ts b/src/main.d.ts
-index b3bd78eb40d57c7fc9e3d408219fc6e0ea5b6421..0bfe55be543107383694b6948adfc783428ff4c5 100644
---- a/src/main.d.ts
-+++ b/src/main.d.ts
-@@ -814,13 +814,81 @@ declare namespace jsColorEngine {
++++ i/src/embeddedProfile.d.ts
+@@ -0,0 +1,3 @@
++export declare function extractEmbeddedProfile(bytes: Uint8Array): Uint8Array | null;
++export declare function embeddedContainerType(bytes: Uint8Array): 'JPEG' | 'PNG' | 'TIFF' | false;
++export declare function findProfileInBytes(bytes: Uint8Array): Uint8Array | null;
+diff --git c/src/main.d.ts i/src/main.d.ts
+index b3bd78e..17bcc5a 100644
+--- c/src/main.d.ts
++++ i/src/main.d.ts
+@@ -814,13 +814,40 @@ declare namespace jsColorEngine {
      // Spectral
      // ---------------------------------------------------------------------
  
--    /** Spectral data and calculations. Loosely typed. */
-+    /** The CIE standard illuminants `Spectral` tabulates. */
-+    type SpectralIlluminantName = 'A' | 'C' | 'D50' | 'D55' | 'D65';
-+
-+    /** The CIE standard observers: `'2'` is CIE 1931 2°, `'10'` is CIE 1964 10°. */
-+    type SpectralObserverName = '2' | '10';
-+
-+    /** Samples on a regular wavelength grid, as `toSpectral` wraps them. */
-+    interface SpectralData {
-+        /** First wavelength in `data`, in nm. */
++    interface SpectralGrid {
 +        startnm: number;
-+        /** Last wavelength in `data`, in nm. */
 +        endnm: number;
-+        /** Spacing between consecutive `data` values, in nm. */
 +        step: number;
-+        /** Reflectance, transmittance, or SPD samples. */
++    }
++
++    interface SpectralData extends SpectralGrid {
 +        data: readonly number[];
 +    }
 +
-+    /** A relative spectral power distribution, about 100 at 560 nm. */
 +    interface SpectralIlluminant extends SpectralData {
-+        name: SpectralIlluminantName;
-+        description: string;
-+        /** Set on D50 alone. */
-+        isDefault?: boolean;
-+        /** Legacy scale denominator; `calculateXYZ` does not read it. */
-+        range: number;
-+        /** Correlated colour temperature, in kelvin. */
-+        temp: number;
-+        /** The tabulated 2° whitepoint `calculateXYZ` attaches to its result. */
++        name: 'A' | 'C' | 'D50' | 'D55' | 'D65';
 +        whitePoint: WhitePoint;
 +    }
 +
-+    /** The colour-matching functions x̄, ȳ, z̄ of one observer, on one grid. */
-+    interface SpectralObserver {
-+        name: SpectralObserverName;
-+        description: string;
-+        /** Set on `'2'` alone. */
-+        isDefault?: boolean;
-+        startnm: number;
-+        endnm: number;
-+        step: number;
-+        /** Legacy scale denominator; `calculateXYZ` does not read it. */
-+        range: number;
++    interface SpectralObserver extends SpectralGrid {
++        name: '2' | '10';
 +        X: readonly number[];
 +        Y: readonly number[];
 +        Z: readonly number[];
 +    }
 +
-+    /** Spectral data and reflectance to XYZ integration. Stateless. */
+     /** Spectral data and calculations. Loosely typed. */
      class Spectral {
          constructor();
          version: string;
          name: string;
          description: string;
 -        [key: string]: any;
-+        /** The shared illuminant table. Treat as read-only. */
 +        getIlluminants(): readonly SpectralIlluminant[];
-+        /** An illuminant by its case-sensitive name, or false for a name the table lacks. */
-+        getIlluminant(name: SpectralIlluminantName): SpectralIlluminant;
-+        getIlluminant(name: string): SpectralIlluminant | false;
-+        /** The shared observer table. Treat as read-only. */
++        getIlluminant(name: SpectralIlluminant['name']): SpectralIlluminant;
 +        getObservers(): readonly SpectralObserver[];
-+        /** An observer by name, or false for a name the table lacks. */
-+        getObserver(name: SpectralObserverName): SpectralObserver;
-+        getObserver(name: string): SpectralObserver | false;
-+        /** Wraps samples; a missing `nmStep` spreads the span over `data.length - 1`. */
++        getObserver(name: SpectralObserver['name']): SpectralObserver;
 +        toSpectral(startnm: number, endnm: number, data: readonly number[], nmStep?: number): SpectralData;
-+        /**
-+         * CIE tristimulus integration over the spectrum's own grid, with the
-+         * illuminant and observer interpolated linearly onto it. The range
-+         * clamps to the narrowest coverage of the three inputs, so a spectrum
-+         * starting below that coverage must sit on a grid reaching its start.
-+         * @returns X, Y, Z with Y = 1 for a perfect diffuser, carrying
-+         *   `illuminant.whitePoint`
-+         */
 +        calculateXYZ(spectrum: SpectralData, illuminant: SpectralIlluminant, observer: SpectralObserver): XYZColor;
      }
  }

@@ -15,12 +15,12 @@
                 "CMAKE_C_STANDARD": "23",
                 "CMAKE_CXX_SCAN_FOR_MODULES": false,
                 "CMAKE_CXX_STANDARD": "26",
-                "CMAKE_ARCHIVE_OUTPUT_DIRECTORY": "$env{PRESET_OUTPUT_DIR}/lib",
+                "CMAKE_ARCHIVE_OUTPUT_DIRECTORY": "$env{PRESET_OUTPUT_DIR}",
                 "CMAKE_EXPORT_COMPILE_COMMANDS": true,
                 "CMAKE_JOB_POOL_LINK": "link",
                 "CMAKE_JOB_POOLS": "link=4;tidy=4",
-                "CMAKE_LIBRARY_OUTPUT_DIRECTORY": "$env{PRESET_OUTPUT_DIR}/lib",
-                "CMAKE_RUNTIME_OUTPUT_DIRECTORY": "$env{PRESET_OUTPUT_DIR}/bin",
+                "CMAKE_LIBRARY_OUTPUT_DIRECTORY": "$env{PRESET_OUTPUT_DIR}",
+                "CMAKE_RUNTIME_OUTPUT_DIRECTORY": "$env{PRESET_OUTPUT_DIR}",
                 "VCPKG_INSTALL_OPTIONS": "--no-print-usage;--clean-buildtrees-after-build;--clean-packages-after-build;--x-buildtrees-root=${sourceDir}/.cache/.build/vcpkg/$env{PRESET_DIRECTORY}/buildtrees;--x-packages-root=${sourceDir}/.cache/.build/vcpkg/$env{PRESET_DIRECTORY}/packages"
             }
         },
@@ -119,5 +119,8 @@
         { "name": "xcode-asan", "inherits": "sanitizers", "configurePreset": "xcode-asan" },
         { "name": "xcode-tsan", "inherits": "tsan", "configurePreset": "xcode-tsan" }
     ],
-    "packagePresets": [{ "name": "xcode", "configurePreset": "xcode" }]
+    "packagePresets": [
+        { "name": "release", "configurePreset": "release" },
+        { "name": "xcode", "configurePreset": "xcode" }
+    ]
 }

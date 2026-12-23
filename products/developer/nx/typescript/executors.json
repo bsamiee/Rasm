@@ -1,5 +1,6 @@
 {
     "executors": {
+        "bench": { "implementation": "./dist/executors/bench/executor#bench", "schema": "./executors/bench/schema.json", "description": "Runs a benchmark harness against a checkout of the merge base, or alone under one of its profiles" },
         "build": {
             "implementation": "./dist/executors/build/executor#build",
             "batchImplementation": "./dist/executors/build/executor#build",

@@ -43,7 +43,7 @@ tests/
     ├── provider.ts                      # nodeProvider: heap counters, host record, optional counter probe
     ├── provider.config.ts               # Portable Node provider
     ├── browser-provider.ts              # Chromium provider reading layout, style, script durations over CDP
-    ├── runner.ts                        # runBenchmarks: merge-base comparison of harnesses outside Vitest
+    ├── runner.ts                        # runBenchmarks: comparison of two checkouts by harnesses outside Vitest
     └── subprocess.ts                    # measureCommands: hyperfine rows over a scratch folder and fixed environment
 ```
 
@@ -157,10 +157,10 @@ Measurement rules:
 |  [02]   | `nx bench <project> --base=<ref>` | Merge base of `HEAD` and `<ref>` in place of `nx.json` `defaultBase`   | `head`, `base`, and rows |
 |  [03]   | `nx bench <project> -- <filter>`  | Vitest filter both sides run alike, so the comparison covers its cases | As its run               |
 
-Harness targets run `node cli.ts` through `@rasm/nx:run`, and `runBenchmarks` reads these flags:
+`@rasm/nx-typescript:bench` runs `node cli.ts` of a harness, and `runBenchmarks` reads these flags:
 - `--suite` selects one suite, every suite running by default
-- `--mode` takes `compare` by default or an exported profile mode, and modes other than `compare` run once with no verdict
-- `--base` names the ref whose merge base with `HEAD` the comparison measures, `nx.json` `defaultBase` by default
+- `--mode` names an exported profile mode, which runs each suite once with no verdict
+- `--base` names the checkout to compare with, which the executor fills with the merge base. Without one each suite runs once
 - `nx` and `commands` export `profile`, writing Nx task profiles or Python import times under `.artifacts/bench/<ecosystem>/profiles`
 
 Raw samples reach the gate through one path:
@@ -173,7 +173,6 @@ Raw samples reach the gate through one path:
 - Harnesses outside Vitest hand `runBenchmarks` one function per suite returning `Suite` rows, which the gate merges by round
 
 Merge-base side:
-- Harnesses outside Vitest build the base task graph from Nx's `NX_TASK_TARGET_*` variables
 - Base checkouts install their own `node_modules`, as pnpm's relative workspace links in head's resolve back into head sources
 - One round is one fresh Vitest process per side over the project's cases, each case's value the median of its tinybench samples
 - Pairs with differing case lists, iteration counts, or batch size `k` are refused

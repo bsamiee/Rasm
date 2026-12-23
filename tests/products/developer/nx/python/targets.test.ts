@@ -88,9 +88,9 @@ test('fails the root ty check for a type error in a member with no check target 
 
     write({ 'proj/application/src/application/result.py': 'def label() -> str:\n    return 12\n' });
 
-    const subject: unknown = expect.stringContaining('ty check');
+    const message: unknown = expect.stringContaining('ty check');
 
-    await expect(workspace.execute(runCommands, task)).rejects.toMatchObject({ errors: [{ subject, reason: { _tag: 'Exited', code: 1 } }] });
+    await expect(workspace.execute(runCommands, task)).rejects.toMatchObject({ ...EXITED, message });
 });
 
 test('checks shared sources in the uv workspace typeCheckFiles names for them', async ({ workspace, write, lock, root }) => {
@@ -239,9 +239,8 @@ test('passes mypy the lowest Python minor each requires-python range admits', as
 
     const passed = await Promise.all(
         names.map(async ([project, range]) => {
-            const { commands } = await workspace.targetOptions(Schema.Struct({ commands: Schema.Array(Schema.Struct({ command: Schema.Array(Schema.String) })) }), { graph, project, target: 'check' });
-            const words = commands[0]?.command ?? [];
-            return [range, words[words.indexOf('--python-version') + 1]] as const;
+            const { command } = await workspace.targetOptions(Schema.Struct({ command: Schema.String }), { graph, project, target: 'check' });
+            return [range, /--python-version (?<version>\S+)/v.exec(command)?.groups?.['version']] as const;
         }),
     );
 

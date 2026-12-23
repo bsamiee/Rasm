@@ -1,19 +1,45 @@
 import colorSpace from 'color-space';
-import { fromHellwig2022, toHellwig2022 } from 'color-space/hellwig2022';
 import { type Methods, spaces } from 'colorjs.io/fn';
-import { type Cam16Environment, type Cam16Input, type Cam16Object, environment, fromCam16, toCam16 } from 'colorjs.io/src/spaces/cam16.js';
+import { constrain } from 'colorjs.io/src/angles.js';
+import { type Cam16Environment, type Cam16Input, type Cam16Object, M as MATRICES, adapt, environment, fromCam16, hueQuadrature, invHueQuadrature, toCam16, unadapt } from 'colorjs.io/src/spaces/cam16.js';
+import { multiplyMatrices, spow } from 'colorjs.io/src/util.js';
 import { Array, Function, Match, Number, Option, Record, Schema, Struct, pipe } from 'effect';
 import { Color } from '#/color';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const { cat16, cat16Inv, m1 } = Schema.decodeUnknownSync(Schema.Struct(Struct.Record(['cat16', 'cat16Inv', 'm1'], Schema.Finite.pipe(Schema.Array, Schema.mutable, Schema.Array, Schema.mutable))))(MATRICES);
+
+const ECCENTRICITY = [
+    [-0.0582, -0.1475],
+    [-0.0258, -0.0308],
+    [-0.1347, 0.0385],
+    [0.0289, 0.0096],
+] as const;
+
 const MODELS = {
     Cam16: { forward: toCam16, inverse: fromCam16 },
     Hellwig2022: {
-        forward: ([x, y, z], env) => toHellwig2022([x * 100, y * 100, z * 100], env),
-        inverse: (correlates, env) => {
-            const [x, y, z] = fromHellwig2022(correlates, env);
-            return [x / 100, y / 100, z / 100];
+        forward: (xyz, env) => {
+            const white = achromatic(coneResponse(env.refWhite, env));
+            const response = coneResponse(xyz, env);
+            const [r, g, b] = response;
+            const redGreen = r - (12 * g) / 11 + b / 11;
+            const yellowBlue = (r + g - 2 * b) / 9;
+            const angle = Math.atan2(yellowBlue, redGreen);
+            const J = 100 * spow(achromatic(response) / white, env.c * env.z);
+            const M = colorfulnessScale(angle, env) * Math.hypot(redGreen, yellowBlue);
+            const Q = (J * white) / (50 * env.c);
+            const h = constrain((angle * 180) / Math.PI);
+            return { J, C: (35 * M) / white, h, s: Option.getOrElse(Number.divide(100 * M, Q), () => 0), Q, M, H: hueQuadrature(h) };
+        },
+        inverse: ({ J, Q, C, M, s, h, H }, env) => {
+            const white = achromatic(coneResponse(env.refWhite, env));
+            const brightness = Q ?? (J * white) / (50 * env.c);
+            const angle = ((h ?? invHueQuadrature(H)) * Math.PI) / 180;
+            const radius = (M ?? (C === undefined ? (s * brightness) / 100 : (C * white) / 35)) / colorfulnessScale(angle, env);
+            const response = multiplyMatrices(m1, [white * spow((brightness * env.c) / (2 * white), 1 / (env.c * env.z)), radius * Math.cos(angle), radius * Math.sin(angle)]).map((channel) => channel / 1403);
+            return triple(multiplyMatrices(cat16Inv, Array.zipWith(unadapt(triple(response), env.fl), env.dRgbInv, Number.multiply)).map((channel) => channel / 100));
         },
     },
 } as const satisfies Record<string, { forward(xyz: [number, number, number], env: Cam16Environment): Cam16Object; inverse(correlates: Cam16Input, env: Cam16Environment): [number, number, number] }>;
@@ -131,6 +157,27 @@ const viewingEnvironment = Function.memoize((conditions: ViewingConditions): Cam
     const white = tristimulus(conditions.white);
     return environment(white, conditions.adapting, conditions.background * white[1] * 100, category(conditions.surround), ViewingConditions.fields.adaptation.guards.Discounted(conditions.adaptation));
 });
+
+const triple = ([first = 0, second = 0, third = 0]: readonly number[]): [number, number, number] => [first, second, third];
+
+const coneResponse = (xyz: readonly number[], { dRgb, fl }: Cam16Environment) =>
+    adapt(
+        triple(
+            Array.zipWith(
+                multiplyMatrices(
+                    cat16,
+                    xyz.map((coord) => coord * 100),
+                ),
+                dRgb,
+                Number.multiply,
+            ),
+        ),
+        fl,
+    );
+
+const achromatic = ([r, g, b]: readonly [number, number, number]) => 2 * r + g + 0.05 * b;
+
+const colorfulnessScale = (angle: number, { nc }: Cam16Environment) => 43 * nc * (1 + Number.sumAll(ECCENTRICITY.map(([cosine, sine], index) => cosine * Math.cos((index + 1) * angle) + sine * Math.sin((index + 1) * angle))));
 
 const category = Match.type<number>().pipe(
     Match.when(0, () => 'dark' as const),

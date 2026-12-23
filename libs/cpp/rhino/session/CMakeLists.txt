@@ -27,7 +27,6 @@ foreach(subsystem IN LISTS subsystems)
     list(APPEND public_headers ${headers})
     target_sources(rasm-rhino-objects INTERFACE $<TARGET_OBJECTS:${subsystem}>)
 endforeach()
-target_compile_definitions(rasm-rhino-objects PRIVATE "$<TARGET_PROPERTY:rasm-rhino,INTERFACE_COMPILE_DEFINITIONS>")
 target_link_libraries(
     rasm-rhino-objects
     PRIVATE ${subsystems} rasm-rhino-abi rhino_sdk_cpp::RhCommon rhino_sdk_cpp::RhMaterialEditor magic_enum::magic_enum Boost::scope unordered_dense::unordered_dense

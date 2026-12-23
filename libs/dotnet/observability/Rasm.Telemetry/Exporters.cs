@@ -49,16 +49,18 @@ public static class Exporters {
             return new(disabled, propagator, [], [], [], rejections.Strict());
 
         Seq<SignalExporter> available = [.. exporters];
-        (Seq<Action<TracerProviderBuilder>> traces, Seq<SettingRejection> traceRejections) = Read("OTEL_TRACES_EXPORTER", static item => item.Traces);
-        (Seq<Action<MeterProviderBuilder>> metrics, Seq<SettingRejection> metricRejections) = Read("OTEL_METRICS_EXPORTER", static item => item.Metrics);
-        (Seq<Action<LoggerProviderBuilder>> logs, Seq<SettingRejection> logRejections) = Read("OTEL_LOGS_EXPORTER", static item => item.Logs);
+        (Seq<Action<TracerProviderBuilder>> traces, Seq<SettingRejection> traceRejections) = Read("TRACES", static item => item.Traces);
+        (Seq<Action<MeterProviderBuilder>> metrics, Seq<SettingRejection> metricRejections) = Read("METRICS", static item => item.Metrics);
+        (Seq<Action<LoggerProviderBuilder>> logs, Seq<SettingRejection> logRejections) = Read("LOGS", static item => item.Logs);
         return new(disabled, propagator, traces, metrics, logs, (rejections + traceRejections + metricRejections + logRejections).Strict());
 
-        (Seq<Action<T>> Chosen, Seq<SettingRejection> Rejected) Read<T>(string setting, Func<SignalExporter, Option<Action<T>>> registration) {
-            (Seq<Option<Action<T>>> selected, Seq<SettingRejection> rejected) = Select(configuration, setting,
+        (Seq<Action<T>> Chosen, Seq<SettingRejection> Rejected) Read<T>(string signal, Func<SignalExporter, Option<Action<T>>> registration) {
+            Option<string> unset = (Stated(configuration, $"OTEL_EXPORTER_OTLP_{signal}_ENDPOINT") | Stated(configuration, "OTEL_EXPORTER_OTLP_ENDPOINT"))
+                .Bind(_ => available.Find(static exporter => exporter == OtlpExporter)).Map(static exporter => exporter.Name);
+            (Seq<Option<Action<T>>> selected, Seq<SettingRejection> rejected) = Select(configuration, $"OTEL_{signal}_EXPORTER",
                 () => HashMap<EqStringOrdinalIgnoreCase, string, Option<Action<T>>>()
                     .AddOrUpdateRange(available.Choose(exporter => registration(exporter).Map(apply => (exporter.Name, Some(apply)))))
-                    .AddOrUpdate("none", None));
+                    .AddOrUpdate("none", None), unset);
             return (selected.Exists(static exporter => exporter.IsNone) ? [] : selected.Somes().Strict(), rejected);
         }
     }
@@ -88,9 +90,14 @@ public static class Exporters {
         }
     }
 
+    private static Option<string> Stated(IConfiguration configuration, string variable)
+        => Optional(configuration[variable]).Filter(static text => !string.IsNullOrWhiteSpace(text));
+
     private static (Seq<T> Chosen, Seq<SettingRejection> Rejected) Select<T>(
-        IConfiguration configuration, string variable, Func<HashMap<EqStringOrdinalIgnoreCase, string, T>> available) {
-        if (configuration[variable]?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) is not { Length: > 0 } names)
+        IConfiguration configuration, string variable, Func<HashMap<EqStringOrdinalIgnoreCase, string, T>> available, Option<string> unset = default) {
+        string[] names = (Stated(configuration, variable) | unset)
+            .Map(static text => text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)).IfNone([]);
+        if (names.Length is 0)
             return ([], []);
 
         HashMap<EqStringOrdinalIgnoreCase, string, T> choices = available();

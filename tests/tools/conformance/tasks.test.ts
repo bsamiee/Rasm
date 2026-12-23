@@ -127,8 +127,8 @@ describe('tasks', () => {
         assert.sameDeepMembers(
             violations,
             [
-                'lib:escaped writes ../../escaped outside the workspace, write it under an ignored folder inside',
-                'lib:parent writes ../one outside the workspace, write it under an ignored folder inside',
+                'lib:escaped writes ../escaped outside the workspace, write it under an ignored folder inside',
+                'lib:parent writes one, which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder',
                 'lib:absolute writes / outside the workspace, write it under an ignored folder inside',
                 'lib:hashing hashes ../shared/** outside the workspace, move it inside',
                 String.raw`lib:hashing hashes D:\external\** outside the workspace, move it inside`,

@@ -96,7 +96,7 @@ private:
         }
     }
 
-    test::metal::Compute_harness harness_ = test::metal::checked(test::metal::Compute_harness::open(TEST_METALLIB));
+    test::metal::Compute_harness harness_ = test::metal::checked(test::metal::Compute_harness::open());
 };
 
 }

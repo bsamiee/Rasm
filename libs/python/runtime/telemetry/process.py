@@ -62,7 +62,8 @@ def instrumented(
     level, named overrides take precedence, and the remaining loggers inherit `WARNING`.
 
     OpenTelemetry's configurator reads `OTEL_*` settings, including declarative configuration,
-    and attaches trace context from the environment. Configured processors and exporters share
+    and attaches trace context from the environment. A stated OTLP endpoint exports each signal
+    without a variable or processor choosing its exporter. Configured processors and exporters share
     the resource. Processes using the same folder keep crash dumps up to `settings.files`.
     SDKs installed by the scope shut down concurrently within the shared `release` budget.
 
@@ -76,7 +77,14 @@ def instrumented(
         diagnostic = logging.getLogger(_SDK_NAMESPACE)
         level = diagnostic.level
         try:
-            OpenTelemetryConfigurator().configure(resource_attributes=dict(detected(service, version).attributes), span_processors=span_processors, log_record_processors=log_record_processors)
+            OpenTelemetryConfigurator().configure(
+                trace_exporter_names=[] if span_processors else _addressed("TRACES"),
+                metric_exporter_names=_addressed("METRICS"),
+                log_exporter_names=[] if log_record_processors else _addressed("LOGS"),
+                resource_attributes=dict(detected(service, version).attributes),
+                span_processors=span_processors,
+                log_record_processors=log_record_processors,
+            )
         finally:
             if propagate.get_global_textmap() is not propagator:
                 stack.callback(propagate.set_global_textmap, propagator)
@@ -104,6 +112,14 @@ def instrumented(
         stack.callback(context.detach, context.attach(propagate.extract(os.environ, context.get_current(), getter=EnvironmentGetter())))
         stack.enter_context(unhandled(logger(service)))
         yield reload
+
+
+def _addressed(signal: str, /) -> list[str]:
+    stated = os.environ.get
+    if stated(f"OTEL_{signal}_EXPORTER") or not (stated(f"OTEL_EXPORTER_OTLP_{signal}_ENDPOINT") or stated("OTEL_EXPORTER_OTLP_ENDPOINT")):
+        return []
+    name = "otlp_proto_grpc" if (stated(f"OTEL_EXPORTER_OTLP_{signal}_PROTOCOL") or stated("OTEL_EXPORTER_OTLP_PROTOCOL")) == "grpc" else "otlp_proto_http"
+    return [point.name for point in entry_points(group=f"opentelemetry_{signal.lower()}_exporter", name=name)]
 
 
 def _shutdown(release: timedelta, /, *shutdowns: Callable[[], None]) -> None:

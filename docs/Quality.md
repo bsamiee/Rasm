@@ -116,12 +116,12 @@ New rules go to the first owner of their language able to express them, and each
 |  [05]   | Python     | `[tool.ty]`, `[tool.mypy]`    | `[tool.ruff.lint]`             | Refurb plugin product, `ast-grep` | `[tool.ruff]`         |
 |  [06]   | Swift      | `swiftSettings`               | `.config/swiftlint.yml`        | `ast-grep`                        | `.swift-format`       |
 |  [07]   | C++        | `.config/cmake/package.cmake` | `.clang-tidy`                  | `CustomChecks`, `ast-grep`        | `.clang-format`       |
-|  [08]   | Java       | `javac` step of `hk`          | `.config/pmd.xml`              | PMD `XPathRule`                   | `google-java-format`  |
+|  [08]   | Java       | `java` step of `hk`           | `.config/pmd.xml`              | PMD `XPathRule`                   | `google-java-format`  |
 |  [09]   | Shell      | None                          | `shellcheck`                   | `ast-grep`                        | `shfmt`               |
 |  [10]   | Metal      | `.config/metal.cfg`           | Metal static analyzer          | `ast-grep`                        | `.clang-format`       |
 
 Settings with an owner outside their linter:
-- `.editorconfig` states charset, line ending, and indentation, and `editorconfig-checker` reports breaks in files no formatter owns
+- `.editorconfig` states charset, line ending, and indentation for editors and the formatters that read it
 - Lint levels sit in the manifest table their tool reads, and settings a tool reads from its own file alone sit in `.config/` (`clippy.toml`)
 - Members banned by name go to restriction rows: `no-restricted-imports`, Ruff `banned-api`, Clippy `disallowed-*`, `BannedSymbols` files
 
@@ -178,7 +178,7 @@ Owners in order: `ty`, `mypy`, Ruff, refurb plugin, `ast-grep`, review. Checkers
 
 Owners in order: compiler, swift-format, SwiftLint, `ast-grep`, review:
 - `swift-format` owns trailing commas through `multilineTrailingCommaBehavior`
-- `hk` runs `swiftlint lint` on changed files, and Nx `check` runs analyzer rules through `swiftlint analyze` over the build's compiler log
+- `hk` runs `swiftlint lint` on changed files, and Nx `check` runs analyzer rules through `swiftlint analyze` over the build's compiler invocations
 - `plutil` checks property lists and entitlements, and `xcprojformatter` formats Xcode project files
 
 ### [04.7]-[CPP]
@@ -192,7 +192,8 @@ Owners in order: compiler warnings of `.config/cmake/package.cmake`, clang-tidy 
 ### [04.8]-[CROSS_LANGUAGE]
 
 Checkers reading every language own facts no one file shows:
-- `jscpd` compares syntax trees with local names and literals normalized
+- `jscpd` compares syntax trees of functions outside test files, with local names and literals normalized
+- `minTokens` in `.config/jscpd.json` stays above any function, as `jscpd` files a verbatim copy past it as `exact`, a kind `ast` leaves out
 - `nx conformance:check` reports dependency, target, and package export defects from the project graph
 - Ruff, rustc, and Clippy keep the invisible code points they report in their own language (zero width space, bidirectional controls)
 
@@ -209,8 +210,6 @@ File tools share responsibility for structured data and text.
 |  [05]   | Pkl             | `pkl-format`                       | None                           |
 |  [06]   | Workflows       | `arbitre`                          | `.github/arbitre.yaml`         |
 |  [07]   | Nix             | `nixfmt`                           | None                           |
-|  [08]   | Paths and modes | `hk` builtins                      | `.config/hk.pkl`               |
-|  [09]   | Other text      | `editorconfig-checker`             | `.editorconfig`                |
 
 Clangd reads its own configuration. The editor uses `.config/clangd.schema.json` to accept compilation database directories and the keywords `None` and `Ancestors`. Arbitre reads GitHub workflows, actions and Dependabot settings.
 
@@ -224,16 +223,14 @@ Clangd reads its own configuration. The editor uses `.config/clangd.schema.json`
 
 `hk` steps share one form:
 - Import `hk:/Config.pkl` and `hk:/Builtins.pkl`, which the installed `hk` serves. Evaluation by `pkl` takes `--external-module-reader hk='hk read'`
-- Set `cache = true` where the contents of the selected files alone decide the result (`check-merge-conflict`)
-- Leave `cache` off for a check that reads configuration, definitions, an environment, a file mode or the Git index, as tools keep their own caches
+- Leave `cache` off for a check that reads configuration, definitions, an environment or the Git index, as tools keep their own caches
 - Omit `cache_inputs`, which replaces the selected files in the key and hashes every match in the repository for each selection
 - Use `hk check --all` to include unchanged files after configuration changes
 - Declare `effect = "write"` for a check that writes a cache or folder, as `--sandbox` blocks writes of a `read` check
-- `javac` compiles once per run for `pmd`, and `pmd` compiles its own classes when it runs without `javac` (`hk check --step pmd`)
-- Class folders are named by process ID and start time of their `hk` run, as a later process can take the same ID
-- `javac` fails on any output in place of `-Werror`, which stops class files after one warning and leaves `pmd` rules without types
+- `java` compiles into a temporary folder it removes, and `pmd` reads types from those classes once the sources compile
+- `java` fails on any compiler output in place of `-Werror`, which stops class files after one warning and leaves `pmd` rules without types
 - `uv-lock-scripts` checks script locks, and `mypy`, `refurb`, and `ty` read each environment frozen, as `ty` otherwise rewrites a stale lock
-- `depends` orders fixers and names `javac` for `pmd`, as a check-only step waits for each fixer of its files without it
+- `depends` orders fixers alone, as a check-only step waits for each fixer of its files without it
 - Formatters depend on each step whose fix writes their files (`ruff-format` on `ruff` and `ast-grep`), so `hk fix` formats last
 - Tools skip paths their own configuration ignores, and a step derives an `exclude` only where a tool fails a run whose files it all ignores
 - `diagnostic_format` prefers SARIF, then the builtin's format, then `gcc` where the tool writes a trailing rule id

@@ -239,7 +239,7 @@ auto make_primitives(const vector_tile_uniforms& uniforms, std::uint32_t frame) 
 auto register_benchmarks() -> void {
     @autoreleasepool {
         record_gpu_context();
-        const auto context = open_context(VECTOR_METALLIB, std::ref(std::chrono::steady_clock::now));
+        const auto context = open_context(std::ref(std::chrono::steady_clock::now));
         const auto register_case =
             [&](const std::string& name, Vector_path path, Commit_mode mode, std::span<const Extent> sizes, std::span<const std::int64_t> paths, std::span<const std::int64_t> tiles) {
                 sized(*benchmark::RegisterBenchmark(name, rasterize, context, path, mode), sizes, Parameter{.name = "paths", .values = paths}, Parameter{.name = "tile_size", .values = tiles});

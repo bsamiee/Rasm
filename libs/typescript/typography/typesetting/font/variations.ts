@@ -1,11 +1,11 @@
 import { Array, Equivalence, Function, Match, Number, Option, Order, Record, Result, Struct } from 'effect';
-import { StyleTag, tagFromString, tagToString } from 'harfbuzzjs/constants';
+import { Font } from 'harfbuzzjs/font';
 import type { Face } from '#/font/face';
 import { CharacterStyle } from '#/style/character';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const registered = Record.map({ weight: StyleTag.WEIGHT, width: StyleTag.WIDTH, italic: StyleTag.ITALIC, slant: StyleTag.SLANT_ANGLE, size: StyleTag.OPTICAL_SIZE }, tagToString);
+const registered: Record.ReadonlyRecord<'weight' | 'width' | 'italic' | 'slant' | 'size', string> = { weight: Font.StyleTag.WEIGHT, width: Font.StyleTag.WIDTH, italic: Font.StyleTag.ITALIC, slant: Font.StyleTag.SLANT_ANGLE, size: Font.StyleTag.OPTICAL_SIZE };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,7 +37,7 @@ const Variations = {
         return { font, unitsPerEm: face.unitsPerEm, em: (units: number) => face.em(units), metrics: face.metrics.at(font), layout: face.layout };
     },
     name: (face: Face, coordinates: Coordinates): Option.Option<string> => {
-        const at = (axis: string) => Option.getOrElse(Record.get(coordinates, axis), () => face.font.style(tagFromString(axis)));
+        const at = (axis: string) => Option.getOrElse(Record.get(coordinates, axis), () => face.font.style(axis));
         const stated = face.stat.values.filter((named) => !named.olderSibling).map((named) => ({ named, spans: Record.map(named.values, (location) => Match.valueTags(location, { Point: ({ value }) => ({ min: value, nominal: value, max: value }), Range: (range) => range })) }));
         const [combined, single] = Array.partition(
             stated.filter(({ spans }) => Record.every(spans, ({ min, max }, axis) => Number.between(at(axis), { minimum: min, maximum: max }) || same(min, at(axis)) || same(max, at(axis)))),

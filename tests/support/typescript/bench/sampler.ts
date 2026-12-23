@@ -120,7 +120,7 @@ const sample = async (
                     const floor = await meter(() => repeat(first.empty, ops));
                     const { promise, resolve } = Promise.withResolvers<typeof floor>();
                     await run(ONCE, async () => resolve(await meter(() => repeat(fn, ops))));
-                    return Record.map(await promise, (value, counter) => Math.max(value - floor[counter], 0) / ops);
+                    return Record.map(await promise, (value, counter) => Math.max(value - Math.max(floor[counter], 0), 0) / ops);
                 },
             });
             return { key, batch, result, digest: first.digest, metrics };

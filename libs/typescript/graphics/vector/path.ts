@@ -1,6 +1,7 @@
 import { Array, Data, Effect, Equal, Iterable, Match, Number, Option, Predicate, pipe, Result, Schema, SchemaIssue, SchemaTransformation, String, Struct, Tuple } from 'effect';
-import { area, closestPointOnBezier, evalDeCasteljau, fromTo, hausdorffDistanceOneSidedBounds, splitByDeviationFromStraightLine } from 'flo-bezier3';
+import { area, closestPointOnBezier, evalDeCasteljau, fromTo, hausdorffDistanceOneSidedBounds } from 'flo-bezier3';
 import { grahamScan } from 'flo-graham-scan';
+import { squaredDistanceBetweenPointAndLineSegment } from 'flo-vector2d';
 import type { EqualizeOptions, NormalSegment, PathArray, PathSegment } from 'svg-path-commander';
 import { arcTools, equalize, normalizePath, parsePathString, pathToString, resamplePath, reversePath, shapeToPathArray } from 'svg-path-commander/util';
 import { VectorError } from '#/errors';
@@ -12,6 +13,8 @@ import type { Transform } from '#/primitives/transform';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const DEGREE = Math.PI / 180;
+
+const CLOSING = /z[\sz]*(?<drawn>[achlqstv]?)/giv;
 
 const ROUND_TRIP_DIGITS = Math.ceil(1 + Math.log10(2 / Number.Number.EPSILON));
 
@@ -66,7 +69,8 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         Schema.decodeTo(
             Path,
             SchemaTransformation.transformEffect({
-                decode: (data, options) => Result.try({ try: () => ({ contours: fromPathArray(parsePathString(data)).contours }), catch: () => new SchemaIssue.InvalidValue({ expected: 'SVG path data grammar' }, data, options) }).pipe(Effect.fromResult),
+                decode: (data, options) =>
+                    Result.try({ try: () => ({ contours: fromPathArray(parsePathString(data.replaceAll(CLOSING, (_, drawn: string) => (drawn === '' ? 'z' : `zm0 0${drawn}`)))).contours }), catch: () => new SchemaIssue.InvalidValue({ expected: 'SVG path data grammar' }, data, options) }).pipe(Effect.fromResult),
                 encode: (encoded) => Effect.succeed(pathToString(toPathArray(encoded), 'off')),
             }),
         ),
@@ -256,10 +260,16 @@ const curveToSegment = (points: readonly Point[]) =>
         Option.getOrElse(() => Command.Line({ to: points.at(-1) ?? Point.zero })),
     );
 
-const samples = (curve: number[][], tolerance: number) =>
-    splitByDeviationFromStraightLine(curve, tolerance)
-        .slice(1)
-        .map((t) => ({ t, point: Point.fromTuple(evalDeCasteljau(curve, t)) }));
+const samples = (curve: number[][], tolerance: number) => {
+    const reach = (tolerance / (1 - 2 ** (2 - curve.length))) ** 2;
+    const split = (from: number, to: number): number[] => {
+        const piece = fromTo(curve, from, to);
+        const chord = [...piece.slice(0, 1), ...piece.slice(-1)];
+        const middle = (from + to) / 2;
+        return middle === from || middle === to || piece.slice(1, -1).every((control) => squaredDistanceBetweenPointAndLineSegment(control, chord) <= reach) ? [to] : [...split(from, middle), ...split(middle, to)];
+    };
+    return split(0, 1).map((t) => ({ t, point: Point.fromTuple(evalDeCasteljau(curve, t)) }));
+};
 
 const contourCurves = ({ start, segments, closed }: typeof Contour.Type): number[][][] => {
     const [end, curves] = Array.mapAccum(segments, start, (from, segment) => [segment.to, segmentCurve(from, segment)]);

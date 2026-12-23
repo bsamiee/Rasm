@@ -3,12 +3,11 @@ import { arch, platform } from 'node:process';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
 import { Suite } from '@rasm/benchmark/suite';
+import { checkouts } from '@rasm/nx/checkouts';
 import { executor } from '@rasm/nx/executor';
-import { restore } from '@rasm/nx/restore';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Match, Number, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
-import { getBaseRef } from 'nx/src/utils/command-line-utils';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -72,11 +71,11 @@ const bench = Object.assign(
             targets: Schema.NonEmptyArray(Schema.Struct({ name: Schema.NonEmptyString.check(Schema.isPattern(/^(?!\.{1,2}$)[^\/\\]+$/v)), profile: Harness })).annotate({ description: 'Benchmark targets with the harness profile each one runs' }),
             outputDir: Schema.NonEmptyString.annotate({ description: 'Directory relative to the workspace root where each suite report is written' }),
             profile: Schema.optionalKey(Harness).annotate({ description: 'Harness profile run alone; absent runs paired timing and the counter profile of the host platform' }),
-            base: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Ref whose merge base with HEAD the run measures against, defaulting to the nx.json base' }),
+            ...checkouts.options,
             ...BenchGate.options({ alpha: 0.01, minDeltaRatio: 0.05, instructionMinDeltaRatio: 0.01, noiseFloorNs: 1, tailRatio: 0.1 }),
         }).annotate({ description: 'Runs Criterion, counter, and Callgrind benchmarks in each of the merge-base and head trees and compares the two sides with @rasm/benchmark statistics' }),
         function* ({ cwd, package: pkg, targets, outputDir, profile, base, __unparsed__, ...gating }, context) {
-            const { root, project, nxJsonConfiguration } = context;
+            const { root, project } = context;
             const directory = resolve(root, cwd);
             const fs = yield* FileSystem.FileSystem;
             const reports = resolve(root, outputDir);
@@ -92,18 +91,16 @@ const bench = Object.assign(
                     return { name, targetProfile, suite, folder: join(scratch, name), gate: yield* BenchGate.open({ ecosystem: 'rust', suite, toolchain, artifact: join(reports, `${name}.json`), ...gating }) };
                 }),
             );
-            const mergeBase = yield* Effect.cached(
-                Effect.all([BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), prepare: restore(context) }), run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: directory }).pipe(Effect.flatMap(({ stdout }) => BenchmarkError.decode(CargoMetadata, directory)(stdout)))]).pipe(
-                    Effect.flatMap(([{ sha, tree }, { build_directory }]) => fs.realPath(tree).pipe(Effect.map((realTree) => ({ sha, cwd: resolve(tree, cwd), env: { CARGO_BUILD_BUILD_DIR: build_directory, ...NxWorkspace.sccacheBasedirs(tree, realTree) } })))),
-                ),
-            );
+            const { build_directory } = yield* run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: directory }).pipe(Effect.flatMap(({ stdout }) => BenchmarkError.decode(CargoMetadata, directory)(stdout)));
+            const { base: prior, head } = yield* checkouts(context, { base });
+            const sides = { base: { ...prior, environment: { ...prior.environment, CARGO_BUILD_BUILD_DIR: build_directory, ...NxWorkspace.sccacheBasedirs(prior.root) } }, head };
             yield* fs.remove(reports, { recursive: true, force: true });
 
             const runSuite = Effect.fnUntraced(function* ({ name, targetProfile, suite, folder, gate }: (typeof suites)[number]) {
                 const command = ['cargo', 'bench', '--locked', '--package', pkg, '--bench', name] as const;
-                const measured = (benchmarks: Suite['benchmarks'], commit?: string) => BenchmarkError.decode(Suite, folder)({ ecosystem: 'rust', suite, benchmarks, host: { platform, arch, ...(commit !== undefined && { commit }) } });
-                const buildBinary = (at: string, env?: Record.ReadonlyRecord<string, string>) =>
-                    run([...command, '--no-run', '--message-format=json'], { cwd: at, stderr: 'inherit', ...(env !== undefined && { env }) }).pipe(
+                const measured = (benchmarks: Suite['benchmarks']) => BenchmarkError.decode(Suite, folder)({ ecosystem: 'rust', suite, benchmarks, host: { platform, arch } });
+                const built = <S extends (typeof sides)['head']>(side: S) =>
+                    run([...command, '--no-run', '--message-format=json'], { cwd: resolve(side.root, cwd), stderr: 'inherit', env: side.environment }).pipe(
                         Effect.flatMap(({ stdout }) =>
                             Effect.fromOption(
                                 Array.findFirst(stdout.split('\n'), (line) =>
@@ -112,24 +109,20 @@ const bench = Object.assign(
                                         Option.map(Struct.get('executable')),
                                     ),
                                 ),
-                                () => BenchmarkError.of({ _tag: 'Missing', expected: 'Cargo benchmark executable' }, at),
+                                () => BenchmarkError.of({ _tag: 'Missing', expected: 'Cargo benchmark executable' }, side.root),
                             ),
                         ),
+                        Effect.map((binary) => ({ ...side, binary })),
                     );
-                const sides = Effect.fnUntraced(function* () {
-                    const held = yield* mergeBase;
-                    const [baseBinary, headBinary] = yield* Effect.all([buildBinary(held.cwd, held.env), buildBinary(directory)]);
-                    return { sha: held.sha, base: { binary: baseBinary, cwd: held.cwd, label: 'base' }, head: { binary: headBinary, cwd: directory, label: 'head' } };
-                });
+                const binaries = Effect.all({ base: built(sides.base), head: built(sides.head) });
                 yield* fs.makeDirectory(folder, { recursive: true });
 
                 const runCriterion = Effect.fnUntraced(function* () {
-                    const { sha, base: prior, head } = yield* sides();
-                    const round =
-                        ({ binary, cwd: at, label }: typeof head) =>
-                        (index: number) => {
-                            const home = join(folder, `${label}-${index}`);
-                            return run([binary, '--bench', ...__unparsed__], { cwd: at, env: { CRITERION_HOME: home }, stdout: 'inherit', stderr: 'inherit' }).pipe(
+                    yield* gate.paired({
+                        ...(yield* binaries),
+                        measure: ({ root: at, environment, binary }, label) => {
+                            const home = join(folder, label);
+                            return run([binary, '--bench', ...__unparsed__], { cwd: resolve(at, cwd), env: { ...environment, CRITERION_HOME: home }, stdout: 'inherit', stderr: 'inherit' }).pipe(
                                 Effect.andThen(globFiles('**/new/sample.json', home)),
                                 Effect.flatMap(
                                     Effect.forEach((file) =>
@@ -142,18 +135,21 @@ const bench = Object.assign(
                                 ),
                                 Effect.flatMap(measured),
                             );
-                        };
-                    yield* gate.paired({ baseCommit: sha, base: round(prior), head: round(head) });
+                        },
+                    });
                 });
 
                 const runInstructions = Effect.fnUntraced(function* () {
-                    const held = yield* mergeBase;
-                    const measure = Effect.fnUntraced(function* (at: string, label: string, env?: Record.ReadonlyRecord<string, string>, commit?: string) {
+                    const measure = Effect.fnUntraced(function* ({ root: tree, environment }: (typeof sides)['head'], label: string) {
+                        const at = resolve(tree, cwd);
                         const home = join(folder, label);
-                        const ids = yield* run(['cargo', 'bench', '--locked', '--package', pkg, '--bench', 'timing', '--', '--list'], { cwd: at, stderr: 'inherit', ...(env !== undefined && { env }) }).pipe(
+                        const runner = join(build_directory, 'gungraun');
+                        const { stdout: locked } = yield* run(['cargo', 'pkgid', '--locked', 'gungraun-runner'], { cwd: at });
+                        yield* run(['cargo', 'install', '--locked', '--root', runner, locked.trim().replace(/^[^#]*#/v, '')], { cwd: at, stderr: 'inherit' });
+                        const ids = yield* run(['cargo', 'bench', '--locked', '--package', pkg, '--bench', 'timing', '--', '--list'], { cwd: at, stderr: 'inherit', env: environment }).pipe(
                             Effect.map(({ stdout }) => Array.filterMap(stdout.split(/\r?\n/v), (line) => Result.fromNullishOr(/^(?<id>.+): benchmark$/v.exec(line)?.groups?.['id'], () => undefined))),
                         );
-                        yield* run([...command, '--', ...__unparsed__], { cwd: at, stdout: 'inherit', stderr: 'inherit', env: { ...env, GUNGRAUN_HOME: home, GUNGRAUN_SAVE_SUMMARY: 'json' } });
+                        yield* run([...command, '--', ...__unparsed__], { cwd: at, stdout: 'inherit', stderr: 'inherit', env: { ...environment, GUNGRAUN_RUNNER: join(runner, 'bin', 'gungraun-runner'), GUNGRAUN_HOME: home, GUNGRAUN_SAVE_SUMMARY: 'json' } });
                         const decodeSummary = Effect.fnUntraced(function* (file: string) {
                             const { id, profiles } = yield* readJson(CallgrindSummary, file);
                             const entry = yield* Effect.fromOption(Array.get(ids, globalThis.Number(CALLGRIND_CASE.exec(id)?.groups?.['index'])), () => BenchmarkError.of({ _tag: 'Missing', expected: `timing case at ${id}` }, file));
@@ -163,22 +159,18 @@ const bench = Object.assign(
                             );
                             return { name: entry, metrics: { instructions: { samples: [callgrind.data.total.metrics.Ir.values.new], polarity: 'lower', budget: 'instructions', sampling: 'exact' } } } satisfies Suite['benchmarks'][number];
                         });
-                        return yield* measured(yield* Effect.forEach(yield* globFiles('**/summary.json', home), decodeSummary), commit);
+                        return yield* measured(yield* Effect.forEach(yield* globFiles('**/summary.json', home), decodeSummary));
                     });
-                    yield* gate.compare(yield* measure(held.cwd, 'base', held.env, held.sha), yield* measure(directory, 'head'));
-                });
-
-                const native = Effect.fnUntraced(function* (binary: string, at: string, json: string) {
-                    yield* run([binary, '--output', json, ...__unparsed__], { cwd: at, stdout: 'inherit', stderr: 'inherit' });
-                    return yield* readJson(NativeRows, json);
+                    yield* gate.paired({ ...sides, measure });
                 });
 
                 const runCounters = Effect.fnUntraced(function* () {
-                    const { sha, base: prior, head } = yield* sides();
-                    const round = ({ binary, cwd: at, label }: typeof head) =>
-                        Effect.fnUntraced(function* (index: number) {
-                            const json = join(folder, `${label}-${index}.json`);
-                            const decoded = (yield* native(binary, at, json)).map(({ name: entry, digest, threads, ...values }) => ({
+                    yield* gate.paired({
+                        ...(yield* binaries),
+                        measure: Effect.fnUntraced(function* ({ root: at, environment, binary }, label) {
+                            const json = join(folder, `${label}.json`);
+                            yield* run([binary, '--output', json, ...__unparsed__], { cwd: resolve(at, cwd), env: environment, stdout: 'inherit', stderr: 'inherit' });
+                            const decoded = (yield* readJson(NativeRows, json)).map(({ name: entry, digest, threads, ...values }) => ({
                                 entry,
                                 digest,
                                 threads,
@@ -200,8 +192,8 @@ const bench = Object.assign(
                                     ]),
                                 })),
                             );
-                        });
-                    yield* gate.paired({ baseCommit: sha, base: round(prior), head: round(head) });
+                        }),
+                    });
                 });
 
                 yield* Match.value(targetProfile).pipe(Match.when('timing', runCriterion), Match.when('instructions', runInstructions), Match.when('counters', runCounters), Match.exhaustive);

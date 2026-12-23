@@ -578,7 +578,7 @@ const Structure = {
         const { ContentStreamParser, PdfDict, PdfNumber, ops } = yield* Libpdf.engine;
         const recognizer = yield* Recognizer;
         const roots = yield* read(document);
-        const opener = (tag: string, mcid: number): Uint8Array => ops.beginMarkedContentProps(tag, PdfDict.of({ MCID: PdfNumber.of(mcid) })).toBytes();
+        const opener = (tag: string, mcid: number): Uint8Array => ops.beginMarkedContentProps(`/${tag}`, PdfDict.of({ MCID: PdfNumber.of(mcid) })).toBytes();
         const parse = Effect.fnUntraced(function* (index: number) {
             const subject = `page ${index + 1} marked content`;
             const buffer = yield* Document.acquire(() => new mupdf.Buffer(), subject);
@@ -774,7 +774,7 @@ const Structure = {
                 return mark(
                     document,
                     target,
-                    target.spans.map((span, local) => ({ span, open: openers.get(local) ?? ops.beginMarkedContent('Artifact').toBytes() })),
+                    target.spans.map((span, local) => ({ span, open: openers.get(local) ?? ops.beginMarkedContent('/Artifact').toBytes() })),
                 );
             },
             { discard: true },

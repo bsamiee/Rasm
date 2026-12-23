@@ -93,6 +93,7 @@ typedef struct rhino_captive_change {
 typedef struct rhino_captive_link {
     rhino_uuid id;
     bool live;
+    uint8_t reserved[3];
 } rhino_captive_link;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

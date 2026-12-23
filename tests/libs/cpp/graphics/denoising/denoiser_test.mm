@@ -33,6 +33,7 @@
 #include "catch2/string_makers.hpp"
 #include "catch2/tolerance.hpp"
 #include "graphics/denoising/denoiser.h"
+#include "graphics/denoising/interface_digest.h"
 #include "metal/compute_harness.hpp"
 
 namespace {
@@ -195,7 +196,7 @@ struct Denoiser {
     Denoiser() {
         checked(supporting(device, "OpenImageDenoise Metal devices", oidn::isMetalDeviceSupported(device)));
         REQUIRE(queue != nil);
-        require_done(call<metal_denoiser_create>(DENOISING_INTERFACE_DIGEST, (__bridge void*)queue, std::out_ptr(denoiser)));
+        require_done(call<metal_denoiser_create>(denoising_interface_digest, (__bridge void*)queue, std::out_ptr(denoiser)));
         REQUIRE(denoiser != nullptr);
     }
 
@@ -208,7 +209,7 @@ struct Denoiser {
 
     auto request(const Request_shape& shape, id<MTLBuffer> image, id<MTLBuffer> output = nil) const -> metal_denoise_request {
         const auto plane = [](id<MTLBuffer> _Nullable held, metal_pixel_format format) static {
-            return metal_denoise_plane{.buffer = (__bridge void*)held, .byte_offset = 0U, .row_bytes = 0U, .format = format};
+            return metal_denoise_plane{.buffer = (__bridge void*)held, .byte_offset = 0U, .row_bytes = 0U, .format = format, .reserved = 0U};
         };
         return {
             .image = plane(image, shape.format),
@@ -271,7 +272,7 @@ auto reference_denoise(oidn::DeviceRef& device, const Denoiser& fixture, const m
         std::pair{input, request.image},
         std::pair{std::string{"albedo"}, request.albedo},
         std::pair{std::string{"normal"}, request.normal},
-        std::pair{std::string{"output"}, metal_denoise_plane{.buffer = (__bridge void*)output, .byte_offset = 0U, .row_bytes = 0U, .format = format}}
+        std::pair{std::string{"output"}, metal_denoise_plane{.buffer = (__bridge void*)output, .byte_offset = 0U, .row_bytes = 0U, .format = format, .reserved = 0U}}
     };
     std::ranges::for_each(images | std::views::filter([](const auto& entry) static { return entry.second.buffer != nullptr; }), [&](const auto& entry) {
         const auto& [name, plane] = entry;
@@ -306,7 +307,7 @@ auto reference_denoise(oidn::DeviceRef& device, const Denoiser& fixture, const m
 TEST_CASE("Denoiser creation refuses a missing queue, handle slot, or foreign digest and clears the caller's handle", "[abi]") {
     @autoreleasepool {
         const auto [queued, digest, stored, reason] = GENERATE(table<bool, std::uint64_t, bool, std::string_view>(
-            {{false, DENOISING_INTERFACE_DIGEST, true, "queue"}, {true, DENOISING_INTERFACE_DIGEST ^ 1ULL, true, "interface"}, {true, DENOISING_INTERFACE_DIGEST, false, "output"}}));
+            {{false, denoising_interface_digest, true, "queue"}, {true, denoising_interface_digest ^ 1ULL, true, "interface"}, {true, denoising_interface_digest, false, "output"}}));
         CAPTURE(queued, digest, stored);
         const Denoiser fixture;
         metal_denoiser* handle = fixture.denoiser.get();
@@ -374,7 +375,7 @@ TEST_CASE("Each supplied image and guide must span the full RGBA extent", "[abi]
         filled.resize(static_cast<std::size_t>(std::ssize(bytes) + delta), std::byte{0xA5});
         const auto candidate = fixture.buffer(filled);
         auto request = fixture.request({.albedo = true, .normal = true}, image);
-        request.*member = {.buffer = (__bridge void*)candidate, .byte_offset = sizeof(sample), .row_bytes = row_stride * sizeof(sample), .format = metal_pixel_format_float4};
+        request.*member = {.buffer = (__bridge void*)candidate, .byte_offset = sizeof(sample), .row_bytes = row_stride * sizeof(sample), .format = metal_pixel_format_float4, .reserved = 0U};
         const auto outcome = fixture.execute(request);
         REQUIRE(outcome.status == (delta < 0 ? metal_status_invalid : metal_status_done));
         CHECK(outcome.message().contains("smaller") == (delta < 0));

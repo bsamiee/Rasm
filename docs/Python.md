@@ -67,7 +67,7 @@ Sources of each tool and variable:
 |  [06]   | Flake slice `native-build` | CMake, Ninja, and pkg-config for sdists with C or C++ sources                                   |
 |  [07]   | Flake slice `fonts`        | `FONTCONFIG_FILE`                                                                               |
 |  [08]   | Flake slice `base`         | `CACHE_DIR`, `ARTIFACTS_DIR`, `TOMBI_CACHE_HOME`, `HYPOTHESIS_STORAGE_DIRECTORY`                |
-|  [09]   | Forge `mkPython`           | `UV_PYTHON_PREFERENCE`, `UV_PYTHON_DOWNLOADS`, `UV_CACHE_DIR`, `VIRTUAL_ENV`, unset `UV_PYTHON` |
+|  [09]   | Forge `mkPython`           | `UV_PYTHON_PREFERENCE`, `UV_CACHE_DIR`, `VIRTUAL_ENV`, unset `UV_PYTHON`                        |
 |  [10]   | `editorTools` of `default` | Nix `ruff` and `ty` discover each workspace’s environment through `uv` and its project files    |
 
 Python slices per shell, each shell holding `native-build` beside them:

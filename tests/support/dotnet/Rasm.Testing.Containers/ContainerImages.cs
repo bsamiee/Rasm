@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text.Json;
 
-namespace Rasm.Testing;
+namespace Rasm.Testing.Containers;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

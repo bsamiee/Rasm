@@ -1,8 +1,9 @@
 import { assert, it } from '@effect/vitest';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Array, Option, Record } from 'effect';
-import { Blob, Buffer, Face, Font, shape } from 'harfbuzzjs';
-import { MathConstant } from 'harfbuzzjs/constants';
+import { Blob, Buffer, shape } from 'harfbuzzjs';
+import { Face } from 'harfbuzzjs/face';
+import { Font } from 'harfbuzzjs/font';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -77,7 +78,7 @@ it.each([
 ])('reads MATH script percent scale down and axis height at 2000 units per em as $constants', ({ tables, math, constants }) => {
     const font = new Font(openFace({}, { tables }));
     font.setScale(2000, 2000);
-    assert.deepStrictEqual([font.face.hasMath(), [MathConstant.SCRIPT_PERCENT_SCALE_DOWN, MathConstant.AXIS_HEIGHT].map((constant) => font.mathConstant(constant))], [math, constants]);
+    assert.deepStrictEqual([font.face.hasMath(), [Font.MathConstant.SCRIPT_PERCENT_SCALE_DOWN, Font.MathConstant.AXIS_HEIGHT].map((constant) => font.mathConstant(constant))], [math, constants]);
 });
 
 it.each([ENCODER.encode('<svg xmlns="http://www.w3.org/2000/svg" id="glyph1"/>'), undefined])('reads only the SVG document of glyph 1, case %#', (bytes) => {

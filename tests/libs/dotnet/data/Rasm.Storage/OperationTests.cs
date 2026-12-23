@@ -13,6 +13,8 @@ using Rasm.Testing;
 using Rasm.Traversals;
 using Xunit;
 
+[assembly: AssemblyFixture(typeof(Fixtures))]
+
 namespace Rasm.Storage.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------

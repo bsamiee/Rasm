@@ -33,6 +33,7 @@ TestResults/
 dist/
 infra/sdks/
 libs/typescript/ai/claude-harness/claude-code/
+libs/typescript/typography/harfbuzz/engine/
 libs/typescript/typography/typesetting/hyphenation/
 libs/typescript/typography/typesetting/composition/operator-dictionary.ts
 libs/typescript/typography/typesetting/font/mac-encodings.ts

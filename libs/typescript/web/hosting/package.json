@@ -22,6 +22,7 @@
         "./cloudflare/workers-kv": "./cloudflare/workers-kv.ts",
         "./deploy/cloudflare.node": "./deploy/cloudflare.node.ts",
         "./deploy/container.node": "./deploy/container.node.ts",
+        "./deploy/docker.node": "./deploy/docker.node.ts",
         "./deploy/r2-bucket-rules.node": "./deploy/r2-bucket-rules.node.ts",
         "./deploy/r2-credentials.node": "./deploy/r2-credentials.node.ts",
         "./errors": "./errors.ts",
@@ -50,6 +51,8 @@
         "@effect/platform-cloudflare": "catalog:",
         "@effect/platform-node": "catalog:",
         "@pulumi/cloudflare": "catalog:",
+        "@pulumi/docker": "catalog:",
+        "@pulumi/docker-build": "catalog:",
         "@pulumi/pulumi": "catalog:",
         "@rasm/color": "workspace:*",
         "@rasm/database": "workspace:*",
@@ -68,6 +71,8 @@
         "@effect/platform-cloudflare": "catalog:peers",
         "@effect/platform-node": "catalog:peers",
         "@pulumi/cloudflare": "catalog:peers",
+        "@pulumi/docker": "catalog:peers",
+        "@pulumi/docker-build": "catalog:peers",
         "@pulumi/pulumi": "catalog:peers",
         "@rasm/color": "workspace:^",
         "@rasm/database": "workspace:^",
@@ -95,6 +100,12 @@
             "optional": true
         },
         "@pulumi/cloudflare": {
+            "optional": true
+        },
+        "@pulumi/docker": {
+            "optional": true
+        },
+        "@pulumi/docker-build": {
             "optional": true
         },
         "@pulumi/pulumi": {

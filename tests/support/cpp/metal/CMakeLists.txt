@@ -41,5 +41,5 @@ target_link_libraries(rasm-test-metal INTERFACE rasm-test-metal-compute rasm-tes
 
 add_executable(rasm-test-metal-tests compute_test.mm)
 target_link_libraries(rasm-test-metal-tests PRIVATE rasm-test-metal)
-target_metallib(rasm-test-metal-tests DEFINITION TEST_METALLIB SOURCES compute_probe.metal)
+target_metallib(rasm-test-metal-tests SOURCES compute_probe.metal)
 catch2_suite(rasm-test-metal-tests GPU TIMEOUT 60)

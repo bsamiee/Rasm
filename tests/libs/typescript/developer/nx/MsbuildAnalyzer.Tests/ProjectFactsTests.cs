@@ -110,7 +110,7 @@ public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFi
         Assert.Equal("library", node.ProjectType);
         Assert.Contains("HOST_INSTALLER", node.Environment, StringComparer.Ordinal);
         Assert.Equal(["Installer", "Shell"], node.TestPackages);
-        Assert.Equal(["Host"], node.Implicit);
+        Assert.Equal([new Implicit("Host", Linked: true, Copied: true)], node.Implicit);
         Assert.Equal(["Linux", "Windows", "macOS"], node.Platforms);
     }
 

@@ -23,7 +23,7 @@ async fn immediately_exiting_children_can_join_owned_groups() -> Result<(), Fail
     stream::iter(0..50)
         .map(Ok)
         .try_for_each(async |attempt| {
-            let mut command = isolated("/usr/bin/true", directory)?;
+            let mut command = isolated("true", directory)?;
             command.stdout(Stdio::null()).stderr(Stdio::null());
             let mut child = Group::spawn(command, GRACE)?;
             assert_eq!(timeout(BOUND, child.wait()).await??.code(), Some(0), "fast child {attempt}");

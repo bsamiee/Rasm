@@ -38,6 +38,7 @@
 #include "bench/metric.hpp"
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
+#include "graphics/denoising/interface_digest.h"
 #include "metal/buffer.hpp"
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
@@ -320,7 +321,7 @@ auto scene_of(id<MTLDevice> _Nonnull device, Extent extent, Fixture_spec spec) -
             });
         });
         const auto plane = [format = spec.format](
-                               id<MTLBuffer> _Nullable buffer) { return metal_denoise_plane{.buffer = (__bridge void*)buffer, .byte_offset = 0U, .row_bytes = 0U, .format = format}; };
+                               id<MTLBuffer> _Nullable buffer) { return metal_denoise_plane{.buffer = (__bridge void*)buffer, .byte_offset = 0U, .row_bytes = 0U, .format = format, .reserved = 0U}; };
         const auto frame = [&](id<MTLBuffer> color, const Exposure& exposure) {
             const metal_denoise_request request{
                 .image = plane(color),
@@ -348,7 +349,7 @@ auto session_of(id<MTLDevice> _Nonnull device) -> std::expected<Session, std::st
         const id<MTLCommandQueue> queue = [device newCommandQueue];
         const auto open = [&] {
             Session session{.queue = [[DNOCapturingQueue alloc] initWithQueue:static_cast<id<MTLCommandQueue> _Nonnull>(queue)]};
-            const auto created = call<metal_denoiser_create>("metal_denoiser_create failed", DENOISING_INTERFACE_DIGEST, (__bridge void*)session.queue, std::out_ptr(session.denoiser));
+            const auto created = call<metal_denoiser_create>("metal_denoiser_create failed", denoising_interface_digest, (__bridge void*)session.queue, std::out_ptr(session.denoiser));
             return created.transform([&] { return std::move(session); });
         };
         return queue != nil ? open() : std::unexpected{std::string{"Cannot create a Metal command queue for OIDN"}};

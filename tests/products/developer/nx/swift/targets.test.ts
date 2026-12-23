@@ -6,10 +6,9 @@ import { bench } from '@rasm/nx-swift/executors/bench/executor';
 import { install } from '@rasm/nx-swift/executors/install/executor';
 import { pack } from '@rasm/nx-swift/executors/pack/executor';
 import { run } from '@rasm/nx-swift/executors/run/executor';
-import { ExecutorStep } from '@rasm/nx/command';
 import { upgrade } from '@rasm/nx/executors/upgrade/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Array, Formatter, Record, Schema } from 'effect';
+import { Array, Formatter, Record, Schema, Struct } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { collectEnabledTaskSyncGeneratorsFromTaskGraph } from 'nx/src/utils/sync-generators';
@@ -19,10 +18,6 @@ import { test } from '#/xcode-workspace';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Settings = Schema.Struct({ buildSettings: Schema.Struct({ DSTROOT: Schema.String, TARGET_BUILD_DIR: Schema.String, WRAPPER_NAME: Schema.String }) }).pipe(Schema.Array, Schema.fromJsonString);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodeEntries = Schema.decodeUnknownSync(Schema.Array(ExecutorStep.Entry));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -110,13 +105,13 @@ describe('targets of Xcode applications', () => {
     });
 
     it.for([
-        { case: 'compiles a native source', files: { 'apps/Viewer/Sources/Bridge.c': 'int bridge(void) { return 1; }\n' }, analyzed: [['xcodebuild', 'clean', 'analyze']] },
+        { case: 'compiles a native source', files: { 'apps/Viewer/Sources/Bridge.c': 'int bridge(void) { return 1; }\n' }, analyzed: [['xcodebuild', 'analyze']] },
         { case: 'compiles Swift alone', files: {}, analyzed: undefined },
     ])('runs Xcode analysis for an application only where it $case', async ({ files, analyzed }, { workspace, xcode }) => {
         const graph = await workspace.write({ ...xcode, ...files }).graph(swiftPlugin);
         const check = graph.nodes['Viewer']?.data.targets?.['check--xcode'] === undefined ? undefined : await workspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'check--xcode' });
 
-        expect(check?.runs.map(([tool, ...words]) => [tool, ...words.filter((word) => word === 'clean' || word === 'analyze')])).toStrictEqual(analyzed);
+        expect(check?.runs.map((argv) => argv.slice(0, 2))).toStrictEqual(analyzed);
     });
 
     it.for([
@@ -134,20 +129,26 @@ describe('targets of Xcode applications', () => {
             pack: Workspace.outputs({ graph, project: 'Viewer', target: 'pack', configuration: 'release' }),
             archive: Workspace.outputs({ graph, project: 'Viewer', target: 'archive' }),
             build: Workspace.outputs({ graph, project: 'Viewer', target: 'build', configuration: 'release' }),
-        }).toStrictEqual({ tasks: ['Viewer:archive', 'Viewer:attach:release', 'Viewer:pack:release'], pack: ['dist/packages/Viewer/*.dmg'], archive: ['dist/archives/Viewer/Viewer.xcarchive'], build: [] });
+        }).toStrictEqual({
+            tasks: ['Viewer:archive', 'Viewer:attach:release', 'Viewer:pack:release'],
+            pack: ['dist/packages/Viewer/*.dmg'],
+            archive: ['dist/archives/Viewer/Viewer.xcarchive'],
+            build: ['Probe', 'Probe.dSYM', '*.bundle', '*.framework'].map((product) => `.cache/swiftpm/apps/Viewer/.build/out/Products/Release/${product}`),
+        });
     });
 });
 
 describe('targets of a package a workspace scheme builds', () => {
     it('lets Xcode build and test a package directly through its workspace scheme', async ({ graph, fileWorkspace }) => {
-        const [built, tested] = await Promise.all([fileWorkspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target: 'build' }), fileWorkspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target: 'test' })]);
+        const stated = await Promise.all(['build', 'build-for-testing', 'test'].map((target) => fileWorkspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target })));
 
-        expect({ actions: [...built.runs, ...tested.runs].map(([tool, action]) => [tool, action]), dependencies: createTaskGraph(graph, {}, ['Fixture-Package'], ['test'], undefined, {}).dependencies['Fixture-Package:test'] }).toStrictEqual({
+        expect({ actions: stated.flatMap(({ runs, checks = [] }) => [...runs, ...checks]).map((argv) => argv.slice(0, 2)), dependencies: createTaskGraph(graph, {}, ['Fixture-Package'], ['test'], undefined, {}).dependencies['Fixture-Package:test']?.map(({ id }) => id) }).toStrictEqual({
             actions: [
                 ['xcodebuild', 'build'],
-                ['xcodebuild', 'test'],
+                ['xcodebuild', 'build-for-testing'],
+                ['xcodebuild', 'test-without-building'],
             ],
-            dependencies: [],
+            dependencies: ['Fixture-Package:build-for-testing'],
         });
     });
 
@@ -159,31 +160,31 @@ describe('targets of a package a workspace scheme builds', () => {
         expect([...collectEnabledTaskSyncGeneratorsFromTaskGraph(createTaskGraph(graph, {}, [project], [target], undefined, {}), graph, readNxJson(fileWorkspace.root))]).toStrictEqual(generators);
     });
 
-    it('upgrades the package and the application resolving through it in one target of the scheme, then cleans the package and the workspace once', async ({ graph, fileWorkspace }) => {
-        const [{ commands, cacheCommands = [] }, viewer] = await Promise.all([fileWorkspace.targetOptions(upgrade.options, { graph, project: 'Fixture-Package', target: 'upgrade' }), fileWorkspace.targetOptions(upgrade.options, { graph, project: 'Viewer', target: 'upgrade' })]);
+    it('upgrades the package and the application resolving through it in one target of the scheme, leaving every build in place', async ({ graph, fileWorkspace }) => {
+        const [{ commands, cacheCommands }, viewer] = await Promise.all([fileWorkspace.targetOptions(upgrade.options, { graph, project: 'Fixture-Package', target: 'upgrade' }), fileWorkspace.targetOptions(upgrade.options, { graph, project: 'Viewer', target: 'upgrade' })]);
 
-        expect({ viewer: viewer.commands, dependsOn: graph.nodes['Fixture-Package']?.data.targets?.['upgrade']?.dependsOn ?? [], commands, cleans: decodeEntries(cacheCommands).map((entry) => ('command' in entry ? entry.command.slice(0, 2) : [entry.executor])) }).toMatchObject({
+        expect({ viewer: viewer.commands, dependsOn: graph.nodes['Fixture-Package']?.data.targets?.['upgrade']?.dependsOn ?? [], commands, cacheCommands }).toMatchObject({
             viewer: [{ executor: '@rasm/nx-swift:upgrade', options: { packages: ['apps/Viewer'], requirements: [] } }],
             dependsOn: [],
             commands: [
                 { executor: '@rasm/nx-swift:upgrade', options: { packages: ['.'], requirements: [] } },
                 { executor: '@rasm/nx-swift:upgrade', options: { containers: [{ seed: 'Package.resolved' }] } },
             ],
-            cleans: [
-                ['swift', 'package'],
-                ['xcodebuild', 'clean'],
-            ],
+            cacheCommands: [],
         });
     });
 
     it.for([
-        { configuration: 'asan', runs: [['test', 'Fixture', '-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES']], results: ['dist/results/Fixture-Package-Fixture-asan.xcresult'] },
-        { configuration: 'tsan', runs: [['test', 'Fixture', '-enableThreadSanitizer', 'YES']], results: ['dist/results/Fixture-Package-Fixture-tsan.xcresult'] },
-        { configuration: 'performance', runs: [['test', 'Performance']], results: ['dist/results/Fixture-Package-Performance.xcresult'] },
-    ])('tests the $configuration configuration through its own plan and sanitizers into its own result bundle', async ({ configuration, runs, results }, { planned: { graph, workspace } }) => {
-        const options = await workspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target: 'test', configuration });
+        { configuration: 'asan', built: ['Fixture-Package-asan.xctestproducts', '-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES'], tested: ['Fixture-Package-asan.xctestproducts', '-testPlan', 'Fixture'], results: ['dist/results/Fixture-Package-Fixture-asan.xcresult'] },
+        { configuration: 'tsan', built: ['Fixture-Package-tsan.xctestproducts', '-enableThreadSanitizer', 'YES'], tested: ['Fixture-Package-tsan.xctestproducts', '-testPlan', 'Fixture'], results: ['dist/results/Fixture-Package-Fixture-tsan.xcresult'] },
+        { configuration: 'performance', built: ['Fixture-Package.xctestproducts'], tested: ['Fixture-Package.xctestproducts', '-testPlan', 'Performance'], results: ['dist/results/Fixture-Package-Performance.xcresult'] },
+    ])('tests the $configuration configuration through its own plan and sanitizers from the products its instrumentation built into its own result bundle', async ({ configuration, built, tested, results }, { planned: { graph, workspace } }) => {
+        const selected = Record.values(createTaskGraph(graph, {}, ['Fixture-Package'], ['test'], configuration, {}).tasks).map(Struct.get('target'));
+        const [building, options] = await Promise.all(['build-for-testing', 'test'].map((target) => workspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target, configuration: selected.find((task) => task.target === target)?.configuration })));
 
-        expect({ runs: options.runs.map((words) => [words[1], ...words.slice(words.indexOf('-testPlan') + 1)]), results: options.results }).toStrictEqual({ runs, results });
+        const [products, plans] = [building?.runs ?? [], options?.checks ?? []].map((rows) => rows.map((words) => words.slice(words.indexOf('-testProductsPath') + 1).map((word, index) => (index === 0 ? basename(word) : word))));
+
+        expect({ products, plans, results: options?.results }).toStrictEqual({ products: [built], plans: [tested], results });
     });
 });
 

@@ -35,6 +35,7 @@
 #include "rhino/render/holds.hpp"
 #include "rhino/session/display.h"
 #include "rhino/session/interface.h"
+#include "rhino/session/interface_digest.h"
 #include "rhino/session/session.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
@@ -182,7 +183,7 @@ auto entry(std::optional<std::uintptr_t> key, std::optional<Out&> out, Work&& wo
 
 // --- [INTERFACE]
 
-extern "C" rhino_status rhino_interface_verify(uint64_t digest) noexcept { return values::status_of(values::require(digest == RHINO_INTERFACE_DIGEST, values::Rhino_error::unsupported)); }
+extern "C" rhino_status rhino_interface_verify(uint64_t digest) noexcept { return values::status_of(values::require(digest == rhino_interface_digest, values::Rhino_error::unsupported)); }
 
 // --- [SESSIONS]
 

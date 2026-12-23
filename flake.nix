@@ -47,7 +47,6 @@
           repository = "Rasm";
           grammars = ./tools/ast-grep/grammars;
           routes.blender = [ blenderProject ];
-          watch = [ ./Cargo.lock ];
         };
 
         perSystem =
@@ -63,7 +62,6 @@
             # --- [TOOLCHAINS]
 
             inherit (config.devShells.default) versions;
-            javaJdk = pkgs.jdk25;
 
             sysroot = pkgs.local.llvm23-sysroot;
             inherit (sysroot) llvmPackages;
@@ -81,20 +79,16 @@
 
             # --- [PRODUCTS]
 
+            product = lib.callPackageWith (
+              pkgs
+              // wasmTools
+              // {
+                fetchFromGitHub = pkgs.fetchFromGitHub.override {
+                  repoRevToNameMaybe = lib.repoRevToName "full";
+                };
+              }
+            );
             wasmTools = rec {
-              binaryen = pkgs.binaryen.overrideAttrs (
-                final: previous: {
-                  version = "132";
-                  src = previous.src.override {
-                    rev = "version_${final.version}";
-                    hash = "sha256-di/M4QidDwa1doomy79yfN7chCng9VcDB2KgmaEunDc=";
-                  };
-                }
-              );
-              emscripten = pkgs.emscripten.override {
-                inherit binaryen;
-                jre = javaJdk;
-              };
               rust = (inputs.platform.inputs.rust-overlay.lib.mkRustBin { } pkgs).fromRustupToolchain {
                 inherit ((lib.importTOML ./rust-toolchain.toml).toolchain) channel;
                 profile = "minimal";
@@ -112,15 +106,6 @@
                   postBuild = "${lib.getExe pkgs.lndir} -silent ${rust}/lib/rustlib/src/rust/library/vendor $out/source-registry-0";
                 };
             };
-            product = lib.callPackageWith (
-              pkgs
-              // wasmTools
-              // {
-                fetchFromGitHub = pkgs.fetchFromGitHub.override {
-                  repoRevToNameMaybe = lib.repoRevToName "full";
-                };
-              }
-            );
           in
           {
 
@@ -154,7 +139,9 @@
                   FOUNDRY_OUTPUT_DIR = "@root@/.artifacts/foundry";
                   HK_CACHE_DIR = "@root@/.cache/.build/hk";
                   HYPOTHESIS_STORAGE_DIRECTORY = "@root@/.cache/.build/hypothesis";
+                  NODE_OPTIONS = "--disable-warning=ExperimentalWarning";
                   NX_ISOLATE_PLUGINS = "false";
+                  NX_PARALLEL = "50%";
                   SHELLCHECK_OPTS = "--enable=all --exclude=SC2249 --external-sources --shell=bash";
                   SWIFT_BACKTRACE = "enable=yes,interactive=no,warnings=suppressed";
                   TOMBI_CACHE_HOME = "@cache@/tombi";
@@ -189,7 +176,6 @@
                 packages = [
                   pkgs.local.jscpd
                   pkgs.local.pkl
-                  pkgs.editorconfig-checker
                   (pkgs.callPackage inputs.arbitre-recipe.outPath { })
                   pkgs.gh-actions-lock
                   pkgs.nixfmt
@@ -236,9 +222,9 @@
               java = {
                 requires = [ "base" ];
                 java = {
-                  jdk = javaJdk;
+                  jdk = pkgs.jdk25;
                   tools = [
-                    (pkgs.pmd.override { jdk8.jre = javaJdk; })
+                    pkgs.pmd
                     pkgs.google-java-format
                   ];
                 };
@@ -272,6 +258,7 @@
                     PKG_CONFIG_PATH = lib.makeSearchPathOutput "dev" "lib/pkgconfig" (
                       [ pkgs.proj ] ++ lib.optional isLinux pkgs.openblasCompat ++ lib.optional isDarwin openpbr
                     );
+                    TOOLCHAIN_LTO_CACHE_DIR = "@cache@/llvm/lto";
                   }
                   // lib.optionalAttrs isDarwin {
                     XCODE_XCCONFIG_FILE = "@root@/.config/xcode/xcode.xcconfig";
@@ -279,10 +266,6 @@
                 };
 
               cpp-format = {
-                cpp = {
-                  vcpkg = false;
-                  environmentPackages = [ pkgs.local.clang-tools ];
-                };
                 packages = [ pkgs.gersemi ];
                 variables.CATCH2_CMAKE = "${pkgs.catch2_3.src}/extras/Catch.cmake";
               };
@@ -297,7 +280,6 @@
                     pkgs.sqlite
                   ];
                 };
-                variables.CLANG_NO_DEFAULT_CONFIG = "1";
               };
 
               cpp = {
@@ -323,13 +305,6 @@
                   CLANG_PATH = lib.getExe' sysroot "clang";
                   DYLINT_HOME = "@cache@/dylint";
                   LIBCLANG_PATH = "${sysroot}/lib";
-                }
-                // lib.optionalAttrs isLinux { GUNGRAUN_RUNNER = "@cache@/gungraun/bin/gungraun-runner"; };
-                setup = lib.optionalAttrs isLinux {
-                  gungraun = ''
-                    locked=$(cargo pkgid gungraun-runner)
-                    cargo install --locked --root "''${GUNGRAUN_RUNNER%/bin/*}" "''${locked##*#}"
-                  '';
                 };
               };
 
@@ -342,23 +317,7 @@
 
               dotnet = {
                 requires = [ "fonts" ];
-                dotnet = lib.optionalAttrs isLinux {
-                  sdk = pkgs.local.dotnet-sdk.override (previous: {
-                    buildEnv =
-                      args:
-                      previous.buildEnv (
-                        args
-                        // {
-                          postBuild = args.postBuild + ''
-                            chmod u+w "$out/share/dotnet/dotnet"
-                            ${lib.getExe pkgs.patchelf} --force-rpath --add-rpath ${
-                              lib.makeLibraryPath [ pkgs.fontconfig ]
-                            } "$out/share/dotnet/dotnet"
-                          '';
-                        }
-                      );
-                  });
-                };
+                dotnet = { };
                 packages = [
                   pkgs.local.yak
                   pkgs.local.svg_to_ico
@@ -371,7 +330,7 @@
                   NUGET_FALLBACK_PACKAGES = NUGET_LOCAL_SOURCE;
                   NUGET_LOCAL_SOURCE = "${config.packages.nuget-local}";
                   NX_DOTNET_REQUIRE_PROJECT_GRAPH = "true";
-                  RhinoMacAssemblies = "${config.packages.rhino-mac-assemblies}";
+                  RhinoMacAssemblies = "${pkgs.local.rhino-sdk-dotnet.macAssemblies}";
                 };
                 setup = lib.optionalAttrs isDarwin {
                   workloads = ''
@@ -403,31 +362,16 @@
 
               # --- [APPLE]
 
-              swift =
-                let
-                  inherit (config.devShells.default.languages.node.package) version;
-                  release = "node-v${version}-darwin-arm64";
-                  nodeSea =
-                    pkgs.runCommand "node-sea-${version}"
-                      {
-                        src = pkgs.fetchurl {
-                          url = "https://nodejs.org/dist/v${version}/${release}.tar.gz";
-                          hash = "sha256-+vcg1/P4Ad3P5gQY1lNMJfrf2Pyrj8S1+E4rOQiwNbw=";
-                        };
-                      }
-                      ''
-                        mkdir -p "$out"
-                        tar -xzf "$src" -C "$out" --strip-components=1 ${release}/bin/node
-                      '';
-                in
-                {
-                  requires = [ "base" ];
-                  swift = { };
-                  variables = {
-                    NX_SWIFT_REQUIRE_PROJECT_GRAPH = "true";
-                  }
-                  // lib.optionalAttrs isDarwin { NODE_SEA_EXECUTABLE = "${nodeSea}/bin/node"; };
+              swift = {
+                requires = [ "base" ];
+                swift = { };
+                variables = {
+                  NX_SWIFT_REQUIRE_PROJECT_GRAPH = "true";
+                }
+                // lib.optionalAttrs isDarwin {
+                  NODE_SEA_EXECUTABLE = lib.getExe pkgs.local.nodejs-standalone;
                 };
+              };
 
               apple = {
                 requires = [
@@ -438,6 +382,8 @@
                 packages = lib.optionals isDarwin [
                   pkgs.local.swiftlint
                   pkgs.local.app-store-connect
+                  pkgs.local.rclone
+                  pkgs.local.sparkle-tools
                 ];
               };
 
@@ -494,6 +440,7 @@
                         binary=$(type -P "''${BLENDER_BIN:-blender}") || binary=${lib.escapeShellArg applications.blender}
                         [[ -x ''${binary} && $("''${binary}" --version 2>/dev/null) =~ build[[:space:]]+hash:[[:space:]]*([[:alnum:]]+) ]] && printf '%s' "''${BASH_REMATCH[1]}"
                       '';
+                      files = [ applications.blender ];
                     }
                   else
                     pkgs.local.blender-daily-linux.buildHash or null;
@@ -549,17 +496,12 @@
                 ];
               };
 
-              release = {
-                requires = [
-                  "python"
-                  "blender-ext"
-                  "dotnet"
-                  "cpp"
-                ];
-                packages = lib.optional isDarwin pkgs.local.sparkle-tools;
-              };
-
-              publish.packages = [ pkgs.local.rclone ];
+              release.requires = [
+                "python"
+                "blender-ext"
+                "dotnet"
+                "cpp"
+              ];
 
               # --- [DEBUGGING]
 
@@ -611,10 +553,6 @@
                 "interactive"
                 "blender"
               ];
-              ci-release = [
-                "release"
-                "publish"
-              ];
               metal = [
                 "dotnet"
                 "dotnet-diagnostics"
@@ -635,6 +573,7 @@
               nuget-local = pkgs.symlinkJoin {
                 name = "nuget-local";
                 paths = [
+                  pkgs.local.clangsharp.feed
                   pkgs.local.language-ext
                   pkgs.local.rhino-sdk-dotnet
                 ];
@@ -642,31 +581,19 @@
               mono-windows-forms = pkgs.runCommand "mono-windows-forms-${pkgs.mono.version}" { } ''
                 install -D -m 444 -t "$out" ${pkgs.mono}/lib/mono/gac/System.Windows.Forms/*/System.Windows.Forms.dll
               '';
-              rhino-mac-assemblies =
-                let
-                  inherit (lib.importJSON "${inputs.platform}/modules/packages/pins.json") rhino-mac;
-                in
-                pkgs.runCommand "rhino-mac-assemblies-${rhino-mac.version}" { nativeBuildInputs = [ pkgs._7zz ]; }
-                  ''
-                    7zz e -bso0 -o"$out" ${pkgs.fetchurl { inherit (rhino-mac) url hash; }} \
-                      '*/Rhino ${lib.versions.major rhino-mac.version}.app/Contents/Frameworks/RhCore.framework/Versions/A/Resources/System.Drawing.Common.dll'
-                  '';
               rustc-source = inputs.platform.lib.envs.fetchRustcSource pkgs {
                 toolchain = ./rust-toolchain.toml;
                 hash = "sha256-TSjsDysM35eCnMcddOQunzxeZDrGzdF+tYB1ZOmIdRE=";
               };
               inherit (pkgs) claude-code;
-              carapace-exports = product ./libs/typescript/system/shell/programs/carapace.nix {
-                specs = {
-                  google = { };
-                  redeploy = { };
-                };
-              };
+              carapace-exports = product ./libs/typescript/system/shell/programs/carapace.nix { };
               typography-data = product ./libs/typescript/typography/typesetting/typography-data.nix { };
             }
             // lib.optionalAttrs linuxX64 {
               harfbuzz = product ./libs/typescript/typography/harfbuzz/harfbuzz.nix { };
-              icu4x = product ./libs/typescript/typography/icu/icu4x.nix { inherit (pkgs.local) icu4x-datagen; };
+              icu4x = product ./libs/typescript/typography/icu/icu4x.nix {
+                icu4x-datagen = pkgs.callPackage ./libs/typescript/typography/icu/icu4x-datagen.nix { };
+              };
               page-validation = product ./libs/typescript/documents/pdf/page-validation.nix { };
             };
 

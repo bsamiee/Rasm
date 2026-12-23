@@ -3,7 +3,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
-        <Description>xUnit v3 test fixtures with resource lifetimes and shared container image pins</Description>
+        <Description>xUnit v3 test fixtures with resource lifetimes, expectations, and pixel samples</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -17,9 +17,5 @@
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
-    </ItemGroup>
-
-    <ItemGroup Label="Container Images">
-        <EmbeddedResource Include="../../typescript/testing/package.json" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
     </ItemGroup>
 </Project>

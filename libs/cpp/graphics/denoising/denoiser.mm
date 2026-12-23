@@ -30,6 +30,7 @@
 #include <utility>
 
 #include "graphics/denoising/errors.hpp"
+#include "graphics/denoising/interface_digest.h"
 
 namespace {
 
@@ -516,7 +517,7 @@ auto open_device(id<MTLCommandQueue> queue) -> std::expected<std::unique_ptr<met
 
 }
 
-extern "C" uint64_t metal_denoiser_interface_digest() noexcept { return DENOISING_INTERFACE_DIGEST; }
+extern "C" uint64_t metal_denoiser_interface_digest() noexcept { return denoising_interface_digest; }
 
 extern "C" const char* metal_error_message_read(const metal_error* _Nullable error) noexcept { return error != nullptr ? error->message.c_str() : ""; }
 
@@ -530,7 +531,7 @@ extern "C" metal_status metal_denoiser_create(
         std::ranges::fill(graphics::denoising::borrowed(denoiser), nullptr);
         return denoiser == nullptr                              ? invalid("missing denoiser output")
                : command_queue == nullptr                       ? invalid("missing Metal command queue")
-               : interface_digest != DENOISING_INTERFACE_DIGEST ? invalid("denoiser interface mismatch")
+               : interface_digest != denoising_interface_digest ? invalid("denoiser interface mismatch")
                                                                 : open_device((__bridge id<MTLCommandQueue>)command_queue).transform([&](auto owner) { *denoiser = owner.release(); });
     }).error_or(metal_status_done);
 }

@@ -1,14 +1,13 @@
-import { rmSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { type } from 'node:os';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { chdir, cwd, platform } from 'node:process';
 import cpp from '@rasm/nx-cpp';
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
-import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Formatter, Order, Record, Struct } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '#/configured-tree';
+import { test } from '#/tree';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -22,57 +21,56 @@ const TREE = {
     'examples/CMakeLists.txt': 'project(examples LANGUAGES CXX)\nadd_executable(example main.cpp)\n',
     'examples/main.cpp': 'int main() { return 0; }\n',
 };
-const ROOTS = { kit: '.', core: 'libs/core', tool: 'libs/tool' };
+const ROOTS = { kit: '.', core: 'libs/core', tool: 'libs/tool', examples: 'examples' };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('projects', () => {
     test.for([
-        { case: 'a file that ${fileDir} includes', files: { 'CMakePresets.json': Formatter.formatJson({ version: 10, include: ['${fileDir}/cmake/presets.json'] }), 'cmake/presets.json': Formatter.formatJson({ version: 10, configurePresets: [{ name: 'default', ...BINARY }] }) }, roots: ROOTS },
-        {
-            case: 'a configure preset no workflow runs beside two workflows of another',
-            files: {
-                'CMakePresets.json': Formatter.formatJson({
-                    version: 10,
-                    configurePresets: [
-                        { name: 'default', ...BINARY },
-                        { name: 'examples', ...BINARY, cacheVariables: { EXAMPLES: true } },
-                    ],
-                    workflowPresets: [
-                        { name: 'verify', displayName: 'Verify', steps: [{ type: 'configure', name: 'default' }] },
-                        { name: 'default-workflow', steps: [{ type: 'configure', name: 'default' }] },
-                    ],
-                }),
-            },
-            roots: { ...ROOTS, examples: 'examples' },
-        },
-        { case: 'a gitignored CMakeUserPresets.json', files: { '.gitignore': 'CMakeUserPresets.json\n', 'CMakeUserPresets.json': Formatter.formatJson({ version: 10, configurePresets: [{ name: 'examples', ...BINARY, cacheVariables: { EXAMPLES: true } }] }) }, roots: { ...ROOTS, examples: 'examples' } },
-    ])('infers, at its folder, each project() call that owns a target under the presets of $case', async ({ files, roots }, { configured }) => {
-        await configured(TREE);
+        { case: 'a file that ${fileDir} includes', files: { 'CMakePresets.json': Formatter.formatJson({ version: 10, include: ['${fileDir}/cmake/presets.json'] }), 'cmake/presets.json': Formatter.formatJson({ version: 10, configurePresets: [{ name: 'default', ...BINARY }] }) } },
+        { case: 'a gitignored CMakeUserPresets.json', files: { '.gitignore': 'CMakeUserPresets.json\n', 'CMakeUserPresets.json': Formatter.formatJson({ version: 10, configurePresets: [{ name: 'examples', ...BINARY, cacheVariables: { EXAMPLES: true } }] }) } },
+    ])('infers, at its folder, each project() call the list files reach under the presets of $case, one a preset leaves out included', async ({ files }, { graphed }) => {
+        const { nodes } = await graphed({ ...TREE, ...files });
 
-        const { nodes } = await configured({ ...TREE, ...files });
-
-        expect(Record.map(nodes, ({ data }) => data.root)).toStrictEqual(roots);
+        expect(Record.map(nodes, ({ data }) => data.root)).toStrictEqual(ROOTS);
     });
 
-    test('names a tree no configure has read by its folder where its project() call takes a variable', async ({ workspace }) => {
-        const { nodes } = await workspace.write({ 'nested/CMakePresets.json': Formatter.formatJson({ version: 10, configurePresets: [{ name: 'default', ...BINARY }] }), 'nested/CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nset(named kit)\nproject(${named} LANGUAGES CXX)\n' }).graph(cpp);
+    test('holds the same projects, targets and edges before a configure, after it and with no cmake on PATH', async ({ workspace, graphed }) => {
+        const before = await graphed(TREE);
+        await workspace.execute(runCmake, { graph: before, project: 'kit', target: 'configure' });
+        const after = await workspace.graph(cpp);
+        workspace.commands({}, { path: '' });
 
-        expect(Record.keys(nodes)).toStrictEqual(['nested']);
+        const served = await workspace.graph(cpp);
+
+        expect(existsSync(join(workspace.root, 'build/default/build.ninja'))).toBe(true);
+        expect([after, served].map(({ nodes, dependencies }) => [nodes, dependencies])).toStrictEqual(globalThis.Array.from({ length: 2 }, () => [before.nodes, before.dependencies]));
     });
 
-    test('infers no project where no CMakeLists.txt stands beside the presets', async ({ configured }) => {
-        const { nodes } = await configured(Struct.omit(TREE, ['CMakeLists.txt']));
+    test.for([
+        { stated: 'a value the list file sets', named: 'set(named kit)\nproject(${named} LANGUAGES CXX)\n', project: 'kit' },
+        { stated: 'a value no list file sets', named: 'project(${named} LANGUAGES CXX)\n', project: 'nested' },
+    ])('names a tree $project where its project() call takes $stated', async ({ named, project }, { workspace }) => {
+        const { nodes } = await workspace.write({ 'nested/CMakePresets.json': Formatter.formatJson({ version: 10, configurePresets: [{ name: 'default', ...BINARY }] }), 'nested/CMakeLists.txt': `cmake_minimum_required(VERSION 4.5)\n${named}` }).graph(cpp);
+
+        expect(Record.keys(nodes)).toStrictEqual([project]);
+    });
+
+    test('infers no project where no CMakeLists.txt stands beside the presets', async ({ graphed }) => {
+        const { nodes } = await graphed(Struct.omit(TREE, ['CMakeLists.txt']));
 
         expect(nodes).toStrictEqual({});
     });
 
-    test('keeps the tree project that configures again after cmake refuses a list file', async ({ workspace, configured }) => {
-        await expect(configured({ ...TREE, 'libs/tool/CMakeLists.txt': 'message(FATAL_ERROR "refused")\n' })).rejects.toSatisfy(matchError(/cmake --preset default .*exited/v));
+    test('keeps every project after cmake refuses a list file', async ({ workspace, graphed }) => {
+        const graph = await graphed({ ...TREE, 'libs/tool/CMakeLists.txt': `${TREE['libs/tool/CMakeLists.txt']}message(FATAL_ERROR "refused")\n` });
+        const { success, result } = await workspace.execute(runCmake, { graph, project: 'core', target: 'build' });
 
         const { nodes } = await workspace.graph(cpp);
 
-        expect(Record.keys(nodes)).toStrictEqual(['examples', 'kit']);
+        expect(success).toBe(false);
+        expect(result.terminalOutput).toMatch(/cmake --preset default .*exited/v);
+        expect(Record.keys(nodes).toSorted()).toStrictEqual(Record.keys(ROOTS).toSorted());
     });
 
     test('refuses presets files that include each other', async ({ workspace }) => {
@@ -83,22 +81,23 @@ describe('projects', () => {
 });
 
 describe('platforms', () => {
-    test.for([
-        { condition: { type: 'inList', string: '${hostSystemName}', list: [type().replace(/^Windows_NT$/v, 'Windows')] }, platforms: [platform] },
-        { condition: { type: 'notEquals', lhs: '${hostSystemName}', rhs: 'SunOS' }, platforms: undefined },
-        { condition: true, platforms: undefined },
-    ])('limits a project to $platforms where every preset adding it states $condition, and never the tree that configures all', async ({ condition, platforms }, { workspace }) => {
-        const configurePresets = [
-            { name: 'portable', ...BINARY },
-            { name: 'conditioned', ...BINARY, condition, cacheVariables: { EXAMPLES: true } },
-        ];
-        const unread = await workspace.write({ ...TREE, 'CMakePresets.json': Formatter.formatJson({ version: 10, configurePresets }) }).graph(cpp);
-        const configured = await workspace.execute(runCmake, { graph: unread, project: 'kit', target: 'configure', configuration: 'conditioned' });
-        const { nodes } = await workspace.graph(cpp);
+    const limited = { type: 'inList', string: '${hostSystemName}', list: [type().replace(/^Windows_NT$/v, 'Windows')] };
 
-        expect(configured.success).toBe(true);
-        expect(nodes['examples']).toBeDefined();
-        expect(['kit', 'examples'].map((name): unknown => nodes[name]?.data.metadata?.['platforms'])).toStrictEqual([undefined, platforms]);
+    test.for([
+        { case: 'every preset states one', configurePresets: [{ name: 'conditioned', ...BINARY, condition: limited }], platforms: [platform] },
+        { case: 'a preset runs on every other system too', configurePresets: [{ name: 'conditioned', ...BINARY, condition: { type: 'notEquals', lhs: '${hostSystemName}', rhs: 'SunOS' } }], platforms: undefined },
+        {
+            case: 'a portable preset stands beside one',
+            configurePresets: [
+                { name: 'portable', ...BINARY },
+                { name: 'conditioned', ...BINARY, condition: limited },
+            ],
+            platforms: undefined,
+        },
+    ])('limits a project to $platforms where $case', async ({ configurePresets, platforms }, { graphed }) => {
+        const { nodes } = await graphed(TREE, { stated: { configurePresets, buildPresets: [], testPresets: [], workflowPresets: [] } });
+
+        expect(nodes['core']?.data.metadata?.['platforms']).toStrictEqual(platforms);
     });
 });
 
@@ -129,16 +128,16 @@ describe('dependencies', () => {
                 { target: 'core', type: 'static' },
             ],
         },
-    ])('links a project to the owner of $link', async ({ files, source, edges }, { configured }) => {
-        const { dependencies } = await configured({ ...members, ...files });
+    ])('links a project to the owner of $link', async ({ files, source, edges }, { graphed }) => {
+        const { dependencies } = await graphed({ ...members, ...files });
 
         expect(Array.sortWith(dependencies[source] ?? [], Struct.get('target'), Order.String)).toStrictEqual(edges.map((edge) => ({ source, ...edge })));
     });
 
-    test('infers no project and no edge from list files the workspace ignores, which no task can hash', async ({ configured }) => {
+    test('infers no project and no edge from list files the workspace ignores, which no task can hash', async ({ graphed }) => {
         const { 'CMakeLists.txt': root, 'cmake/fuzz.cmake': functions, ...ignored } = members;
 
-        const { nodes, dependencies } = await configured({ '.gitignore': '.vendor\n', 'CMakeLists.txt': root.replaceAll('add_subdirectory(', 'add_subdirectory(.vendor/'), 'cmake/fuzz.cmake': functions, ...Record.mapKeys(ignored, (file) => `.vendor/${file}`) });
+        const { nodes, dependencies } = await graphed({ '.gitignore': '.vendor\n', 'CMakeLists.txt': root.replaceAll('add_subdirectory(', 'add_subdirectory(.vendor/'), 'cmake/fuzz.cmake': functions, ...Record.mapKeys(ignored, (file) => `.vendor/${file}`) });
 
         expect([Record.keys(nodes), dependencies]).toStrictEqual([['kit'], { kit: [] }]);
     });
@@ -155,10 +154,10 @@ describe('vcpkg overlay ports', () => {
         { stated: 'the vcpkg-configuration of the manifest', cacheVariables: {}, manifest: { 'vcpkg-configuration': { 'overlay-ports': ['ports'] } }, environment: false },
         { stated: 'the cache variable VCPKG_OVERLAY_PORTS', cacheVariables: { VCPKG_OVERLAY_PORTS: '${sourceDir}/ports' }, manifest: {}, environment: false },
         { stated: 'the environment variable VCPKG_OVERLAY_PORTS', cacheVariables: {}, manifest: {}, environment: true },
-    ])('are projects, stated by $stated, that own the files vcpkg installs for them and the targets others link', async ({ cacheVariables, manifest, environment }, { workspace, configured }) => {
+    ])('are projects, stated by $stated, that own the files vcpkg installs for them and the targets others link', async ({ cacheVariables, manifest, environment }, { workspace, graphed }) => {
         vi.stubEnv('VCPKG_OVERLAY_PORTS', environment ? join(workspace.root, 'ports') : undefined);
 
-        const graph = await configured(
+        const graph = await graphed(
             {
                 'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\nadd_subdirectory(app)\n',
                 'app/CMakeLists.txt': 'project(app LANGUAGES CXX)\nfind_package(one-port CONFIG REQUIRED)\nadd_executable(app main.cpp)\ntarget_link_libraries(app PRIVATE one::port)\n',
@@ -173,66 +172,66 @@ describe('vcpkg overlay ports', () => {
             { stated: { configurePresets: [{ name: 'default', ...BINARY, toolchainFile: '$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake', cacheVariables: { VCPKG_INSTALL_OPTIONS: '--x-buildtrees-root=${sourceDir}/build/vcpkg/trees;--x-packages-root=${sourceDir}/build/vcpkg/packages', ...cacheVariables } }] } },
         );
 
+        const { success } = await workspace.execute(runCmake, { graph, project: 'app', target: 'build' });
+
         expect(graph.nodes['one-port']?.data.root).toBe('ports/one-port');
         expect(graph.dependencies['app']).toStrictEqual([{ source: 'app', target: 'one-port', type: 'static' }]);
-        expect([...workspace.cached({ graph, project: 'one-port', target: 'build' })].map((file) => file.split('/').slice(-2).join('/'))).toStrictEqual(expect.arrayContaining(['include/one.h', 'one-port/copyright']));
+        expect(success).toBe(true);
+    });
+
+    test('answer with the platform of a dependency vcpkg leaves out', async ({ workspace, graphed }) => {
+        const elsewhere = platform === 'win32' ? 'linux' : 'windows';
+        const graph = await graphed(
+            {
+                'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\n',
+                'vcpkg.json': Formatter.formatJson({ name: 'kit', dependencies: [{ name: 'one-port', platform: elsewhere }], configuration: { 'overlay-ports': ['ports'] } }),
+                'ports/one-port/vcpkg.json': '{ "name": "one-port", "version": "1.0.0" }',
+                'ports/one-port/portfile.cmake': '',
+            },
+            { stated: { configurePresets: [{ name: 'default', ...BINARY, toolchainFile: '$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake' }] } },
+        );
+
+        const { success, result } = await workspace.execute(runCmake, { graph, project: 'one-port', target: 'build' });
+
+        expect([success, result.terminalOutput]).toStrictEqual([true, `one-port: configure preset default leaves it out, as vcpkg.json states platform "${elsewhere}"`]);
     });
 });
 
-describe('recorded configures', () => {
-    test('serve the same graph with no cmake on PATH, and the targets of the next configure once a list file changes', async ({ workspace, configured }) => {
-        const before = await configured(TREE);
-        workspace.commands({}, { path: '' });
-        const served = await workspace.graph(cpp);
-        vi.unstubAllEnvs();
-
-        const after = await configured({ 'libs/core/CMakeLists.txt': `${TREE['libs/core/CMakeLists.txt']}add_library(extra STATIC core.cpp)\n` });
-
-        expect([served.nodes, served.dependencies]).toStrictEqual([before.nodes, before.dependencies]);
-        expect(
-            [before, after].map((graph) =>
-                Workspace.outputs({ graph, project: 'core', target: 'build' })
-                    .map((file) => basename(file).replace(/^(?:lib)?(?<stem>.+)\.(?:a|lib)$/v, '$<stem>'))
-                    .toSorted(),
-            ),
-        ).toStrictEqual([['core'], ['core', 'extra']]);
-    });
-
-    test('serve each value of a variable the binary folder takes, until the folder of a dropped preset is gone', async ({ workspace, configured }) => {
+describe('build folders', () => {
+    test('take each value of a variable, and go with a preset no presets file states any more', async ({ workspace, graphed }) => {
         const variant = { name: 'variant', generator: 'Ninja', binaryDir: '${sourceDir}/build/$env{VARIANT}' };
-        const served = async () => Workspace.outputs({ graph: await workspace.graph(cpp), project: 'tool', target: 'build' });
-        vi.stubEnv('VARIANT', 'one');
-        await configured(TREE, { stated: { configurePresets: [variant, { name: 'dropped', ...BINARY }], buildPresets: [], testPresets: [], workflowPresets: [] } });
-        vi.stubEnv('VARIANT', 'two');
-        await configured(TREE, { stated: { configurePresets: [variant], buildPresets: [], testPresets: [], workflowPresets: [] } });
+        const built = async (value: string, configurePresets: readonly object[]) => {
+            vi.stubEnv('VARIANT', value);
+            await workspace.execute(runCmake, { graph: await graphed(TREE, { stated: { configurePresets, buildPresets: [], testPresets: [], workflowPresets: [] } }), project: 'kit', target: 'configure' });
+            return readdirSync(join(workspace.root, 'build')).toSorted();
+        };
 
-        const second = await served();
-        vi.stubEnv('VARIANT', 'one');
-        const first = await served();
+        const first = await built('one', [variant, { name: 'dropped', ...BINARY }]);
+        const second = await built('two', [variant]);
 
-        expect([first, second]).toStrictEqual([['build/one/libs/tool/tool'], ['build/two/libs/tool/tool']]);
-        await expect(workspace.graph(cpp)).resolves.toHaveProperty('nodes.kit.data.targets.clean.options.patterns', expect.arrayContaining(['build/dropped']));
-
-        rmSync(join(workspace.root, 'build/dropped'), { recursive: true });
-
-        await expect(workspace.graph(cpp)).resolves.not.toHaveProperty('nodes.kit.data.targets.clean.options.patterns', expect.arrayContaining(['build/dropped']));
+        expect([first, second]).toStrictEqual([
+            ['dropped', 'one'],
+            ['one', 'two'],
+        ]);
     });
+});
 
-    test('lose the project and edges of a list file deleted since', async ({ workspace, configured }) => {
-        await configured(TREE);
+describe('list files', () => {
+    test('lose the project and edges of one deleted since', async ({ workspace, graphed }) => {
+        await graphed(TREE);
 
         const { nodes, dependencies } = await workspace.write({ 'libs/tool/CMakeLists.txt': null }).graph(cpp);
 
-        expect([Record.keys(nodes).toSorted(), dependencies]).toStrictEqual([['core', 'kit'], { core: [], kit: [] }]);
+        expect([Record.keys(nodes).toSorted(), dependencies]).toStrictEqual([['core', 'examples', 'kit'], { core: [], examples: [], kit: [] }]);
     });
 
-    test('are found from a subfolder of the workspace', async ({ workspace, configured, onTestFinished }) => {
+    test('are found from a subfolder of the workspace', async ({ workspace, graphed, onTestFinished }) => {
         const previous = cwd();
         onTestFinished(() => chdir(previous));
         workspace.write(TREE);
         chdir(join(workspace.root, 'libs'));
 
-        const { nodes } = await configured(TREE);
+        const { nodes } = await graphed(TREE);
 
         expect(Record.map(nodes, ({ data }) => data.root)).toStrictEqual(ROOTS);
     });

@@ -10,6 +10,8 @@
 #include <print>
 #include <utility>
 
+#include "graphics/denoising/interface_digest.h"
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
@@ -23,10 +25,10 @@ auto fail(std::format_string<Args...> message, Args&&... args) -> int {
 auto open_device(id<MTLCommandQueue> queue) -> int {
     std::unique_ptr<metal_denoiser, std::constant_wrapper<metal_denoiser_destroy>> denoiser;
     std::unique_ptr<const metal_error, std::constant_wrapper<metal_error_destroy>> error;
-    const auto opened = metal_denoiser_create(DENOISING_INTERFACE_DIGEST, (__bridge void*)queue, std::out_ptr(denoiser), std::out_ptr(error));
+    const auto opened = metal_denoiser_create(denoising_interface_digest, (__bridge void*)queue, std::out_ptr(denoiser), std::out_ptr(error));
     const auto digest = metal_denoiser_interface_digest();
     const bool loaded = opened == metal_status_done ? denoiser != nullptr && error == nullptr : opened == metal_status_unsupported && denoiser == nullptr && error != nullptr;
-    return digest != DENOISING_INTERFACE_DIGEST ? fail("Installed library digest {:#x} differs from the imported definition {:#x}", digest, DENOISING_INTERFACE_DIGEST)
+    return digest != denoising_interface_digest ? fail("Installed library digest {:#x} differs from the imported definition {:#x}", digest, denoising_interface_digest)
            : loaded                             ? EXIT_SUCCESS
                                                 : fail("Installed OIDN on {} returned {} {}", queue.device.name.UTF8String, std::to_underlying(opened), metal_error_message_read(error.get()));
 }
