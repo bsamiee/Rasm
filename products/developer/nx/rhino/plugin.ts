@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
-import { Array, Effect, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Effect, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 

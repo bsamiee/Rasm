@@ -51,16 +51,7 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
 
     // --- [IDENTITIES]
 
-    const workloadIdentityFederation = createWorkloadIdentityFederation({
-        ...origin,
-        project,
-        provider,
-        repository,
-        environments: {
-            release: { ...environments.release, variables: { CHROME_WEB_STORE_PUBLISHER: inventory.chromeWebStore.publisherId } },
-            deploy: { ...environments.deploy, variables: {} },
-        },
-    });
+    const workloadIdentityFederation = createWorkloadIdentityFederation({ ...origin, project, provider, repository, environments: { release: { ...environments.release, variables: { CHROME_WEB_STORE_PUBLISHER: inventory.chromeWebStore.publisherId } }, deploy: { ...environments.deploy, variables: {} } } });
     const organization = getZeroTrustOrganizationOutput({ accountId });
 
     // --- [CERTIFICATES]

@@ -478,7 +478,11 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
             target: { executor: `${pluginName}:install`, dependsOn: [...dependsOn], inputs: [{ dependentTasksOutputFiles: '**/*' }], parallelism: false, ...row },
         }),
         publish: (
-            row: Described & Pick<TargetConfiguration, 'weight'> & { readonly dependsOn?: readonly string[]; readonly files?: readonly string[] } & ({ readonly executor?: never; readonly options: (typeof releasePublish)['options']['Encoded'] } | { readonly executor: string; readonly options: object; readonly credentials: readonly string[] }),
+            row: Described &
+                Pick<TargetConfiguration, 'weight'> & { readonly dependsOn?: readonly string[]; readonly files?: readonly string[] } & (
+                    | { readonly executor?: never; readonly options: (typeof releasePublish)['options']['Encoded'] }
+                    | { readonly executor: string; readonly options: object; readonly credentials: readonly string[] }
+                ),
         ): TargetRow => ({
             ...Struct.pick(row, ['technology']),
             name: RELEASE_PUBLISH,

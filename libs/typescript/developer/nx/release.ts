@@ -1,4 +1,4 @@
-import type { ExecutorContext, ProjectGraph, Task, Tree } from '@nx/devkit';
+import type { ExecutorContext, ProjectGraph, Tree } from '@nx/devkit';
 import { run } from '@rasm/process/child/run';
 import { Array, DateTime, Effect, Function, Option, Order, Predicate, Record, Schema, SemVer, Struct } from 'effect';
 import type { VersionActions } from 'nx/release';
@@ -50,13 +50,11 @@ const Release = {
         const { tasks, dependencies } = createTaskGraph(projectGraph, {}, [...projects], [...DELIVERY], 'release', {});
         const cycle = findCycle({ dependencies });
         yield* cycle === null ? Effect.void : NxError.of({ _tag: 'Refused', detail: `delivery tasks wait on each other: ${cycle.join(' -> ')}` }, projects.join(', '));
-        const awaited = ({ id }: Task) => (dependencies[id] ?? []).flatMap((dependency) => Array.fromNullishOr(tasks[dependency.id]));
-        const publishes = ({ target }: Task) => target.target === DELIVERY[1];
         return yield* Effect.forEach(
             projects,
             Effect.fnUntraced(function* (project) {
                 const own = Record.values(tasks).filter(({ target }) => target.project === project && DELIVERY.some((name) => name === target.target));
-                const reached = Reach.from(own, (task) => awaited(task).filter((next) => next.target.project === project || !publishes(next)));
+                const reached = Reach.from(own, ({ id }) => (dependencies[id] ?? []).flatMap((dependency) => Array.fromNullishOr(tasks[dependency.id])).filter(({ target }) => target.project === project || target.target !== DELIVERY[1]));
                 const needs = yield* Effect.forEach(reached, ({ id, target }) => NxWorkspace.decode(Needs, id)(projectGraph.nodes[target.project]?.data.targets?.[target.target]?.metadata ?? {}));
                 return {
                     project,

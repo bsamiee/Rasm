@@ -110,31 +110,12 @@ const tagRelease = Effect.fnUntraced(function* ({ nxJsonConfiguration, projectGr
 });
 
 const ensureDraft = Effect.fnUntraced(function* ({ tag, prerelease, contents }: Note) {
-    const { release: existing } = readDraft(
+    const { release } = readDraft(
         yield* command('gh', ['api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `tag=${tag}`, '-f', `query=query($owner: String!, $name: String!, $tag: String!) { repository(owner: $owner, name: $name) { release(tagName: $tag) { ${Struct.keys(Draft.fields).join(' ')} } } }`]),
     ).data.repository;
-    assert.ok(existing === null || existing.tagName === tag, `GitHub returned a different release for ${tag}`);
-    return yield* Option.fromNullishOr(existing).pipe(Option.match({ onSome: ({ isDraft }) => Effect.succeed(isDraft), onNone: () => command('gh', ['release', 'create', '--verify-tag', '--draft', `--prerelease=${prerelease}`, '--title', tag, '--notes-file=-', '--', tag], contents).pipe(Effect.as(true)) }));
+    assert.ok(release === null || release.tagName === tag, `GitHub returned a different release for ${tag}`);
+    return yield* Option.fromNullishOr(release).pipe(Option.match({ onSome: ({ isDraft }) => Effect.succeed(isDraft), onNone: () => command('gh', ['release', 'create', '--verify-tag', '--draft', `--prerelease=${prerelease}`, '--title', tag, '--notes-file=-', '--', tag], contents).pipe(Effect.as(true)) }));
 });
-
-// --- [DELIVERY]
-
-const planJobs = ({ projectGraph }: Context, deliveries: readonly Delivery[], drafts: readonly Note[]) => {
-    const rows = drafts.flatMap(({ project, tag }) => deliveries.filter((delivery) => delivery.project === project).map((delivery) => ({ ...delivery, tag, ...readEngines(projectGraph.nodes[project]?.data.metadata ?? {}) })));
-    const [plugins, packages] = Array.partition(rows, (row) => Result.liftPredicate(row, ({ engines }) => engines.length > 0, () => row));
-    const list = (members: readonly Pick<Delivery, 'project'>[]) => members.map(Struct.get('project')).join(',');
-    const engines = Array.groupBy(
-        plugins.flatMap(({ engines: named, project }) => named.map((engine) => ({ engine, project }))),
-        Struct.get('engine'),
-    );
-    return {
-        ...(packages.some(({ targets }) => targets.length > 0) && {
-            deliver: { ...Record.map({ attach: 'attach', publish: 'nx-release-publish' }, (target) => list(packages.filter(({ targets }) => targets.includes(target)))), credentials: Array.dedupe(packages.flatMap(Struct.get('credentials'))), technologies: Array.dedupe(packages.flatMap(Struct.get('technologies'))) },
-        }),
-        ...(plugins.length > 0 && { unreal: Record.collect(engines, (engine, members) => ({ engine, projects: list(members) })) }),
-        ...(rows.length > 0 && { releases: rows.map(({ project, tag, targets, engines: named }) => ({ project, tag, targets, job: named.length > 0 ? 'unreal' : 'deliver' })) }),
-    };
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -149,12 +130,32 @@ const preview = Effect.fnUntraced(function* (client: ReleaseClient, { GITHUB_OUT
 const publish = Effect.fnUntraced(function* (client: ReleaseClient, context: Context, deliveries: readonly Delivery[], dispatch: Dispatch) {
     const resumed = Option.liftPredicate(yield* git('rev-parse', 'HEAD'), (head) => head !== dispatch.GITHUB_SHA);
     const notes = yield* resumed.pipe(Option.match({ onNone: () => version(client), onSome: (commit) => recover(commit, dispatch) }));
-    yield* Array.match(notes, {
-        onEmpty: () => Effect.void,
-        onNonEmpty: Effect.fnUntraced(function* (changed) {
-            const commit = yield* resumed.pipe(Option.match({ onSome: Effect.succeed, onNone: () => tagRelease(context, changed, dispatch) }));
-            yield* output(dispatch.GITHUB_OUTPUT, { commit, ...planJobs(context, deliveries, yield* Effect.filter(changed, ensureDraft, { concurrency: 4 })) });
+    const commit = yield* resumed.pipe(Option.match({ onSome: Effect.succeed, onNone: () => Array.match(notes, { onEmpty: () => Effect.succeed(dispatch.GITHUB_SHA), onNonEmpty: (changed) => tagRelease(context, changed, dispatch) }) }));
+    const drafts = yield* Effect.filter(notes, ensureDraft, { concurrency: 4 });
+    const releases = drafts.flatMap(({ project, tag }) => deliveries.filter((delivery) => delivery.project === project).map((delivery) => ({ ...delivery, tag, ...readEngines(context.projectGraph.nodes[project]?.data.metadata ?? {}) })));
+    const [plugins, packages] = Array.partition(releases, (row) =>
+        Result.liftPredicate(
+            row,
+            ({ engines }) => engines.length > 0,
+            () => row,
+        ),
+    );
+    const list = (members: readonly Pick<Delivery, 'project'>[]) => members.map(Struct.get('project')).join(',');
+    yield* output(dispatch.GITHUB_OUTPUT, {
+        ...(notes.length > 0 && { commit }),
+        ...(packages.some(({ targets }) => targets.length > 0) && {
+            deliver: { ...Record.map({ attach: 'attach', publish: 'nx-release-publish' }, (target) => list(packages.filter(({ targets }) => targets.includes(target)))), credentials: Array.dedupe(packages.flatMap(Struct.get('credentials'))), technologies: Array.dedupe(packages.flatMap(Struct.get('technologies'))) },
         }),
+        ...(plugins.length > 0 && {
+            unreal: Record.collect(
+                Array.groupBy(
+                    plugins.flatMap(({ engines, project }) => engines.map((engine) => ({ engine, project }))),
+                    Struct.get('engine'),
+                ),
+                (engine, members) => ({ engine, projects: list(members) }),
+            ),
+        }),
+        ...(releases.length > 0 && { releases: releases.map(({ project, tag, targets, engines }) => ({ project, tag, targets, job: engines.length > 0 ? 'unreal' : 'deliver' })) }),
     });
 });
 
