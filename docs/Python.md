@@ -228,7 +228,7 @@ Tool behavior that decides where each setting sits:
 
 | [INDEX] | [TARGET]             | [PROJECTS]                            | [RUNS]                                                        |
 | :-----: | :------------------- | :------------------------------------ | :------------------------------------------------------------ |
-|  [01]   | `check--python`      | Root `rasm`                           | `uv lock --check`, `ty check` over the root workspace         |
+|  [01]   | `check -c python`    | Root `rasm`                           | `uv lock --check`, `ty check` over the root workspace         |
 |  [02]   | `check`              | `rasm-blender-workspace`              | `uv lock --check`, `ty check` over the Blender workspace      |
 |  [03]   | `check`              | Member holding Python files           | `mypy`, `refurb`, `vulture`                                   |
 |  [04]   | `upgrade`            | Each uv root project                  | `uv lock --upgrade` of the root and each script lock under it |
@@ -272,7 +272,7 @@ Diagnostic coverage:
 - Run both workspace checks and each member check for project diagnostics. An affected run can skip unchanged projects
 
 Commands:
-- `nx check <member>` / `nx run rasm:check--python` / `nx check rasm-blender-workspace` -> runs member checkers, or lock check and ty over one root
+- `nx check <member>` / `nx check rasm -c python` / `nx check rasm-blender-workspace` -> runs member checkers, or lock check and ty over one root
 - `nx test <suite>` / `nx test-host <suite> -c ui` -> runs a portable suite, or a hosted suite in a visible Blender window
 - `nx build <member>` / `nx pack <extension>` -> writes a wheel and sdist, or extension archives
 - `nx upgrade rasm` / `nx upgrade rasm-blender-workspace` -> moves every version of the root or Blender lock and the script locks under it forward
@@ -363,7 +363,7 @@ Upgrade:
 5. For a new Blender Python minor, move Blender root `requires-python` and Ruff `per-file-target-version`
 6. In the same change, move shared lower bounds, the `rasm-testing` `ocio` extra marker, and both locks
 7. For a new root Python minor, move root `requires-python`, script headers, and every lock
-8. Run `nx upgrade rasm -- platform` to move uv, Ruff, ty, `blender_ext.py`, and CPython with the Forge revision
+8. Run `nx upgrade rasm` to move uv, Ruff, ty, `blender_ext.py`, and CPython with the Forge revision
 
 ## [09]-[TRAPS]
 

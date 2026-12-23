@@ -7,7 +7,7 @@
         "workspace": { "type": "string", "minLength": 1, "description": "Workspace-relative path to the owning uv.lock workspace root" },
         "hostDistributions": {
             "anyOf": [
-                { "type": "string", "const": "constraints" },
+                { "type": "string", "enum": ["constraints"] },
                 { "type": "array", "items": { "type": "string", "minLength": 1 } }
             ],
             "description": "Python distributions Blender supplies, given by name or by unconditional exact version constraints in the owning uv.lock"

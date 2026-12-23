@@ -1,6 +1,6 @@
 import plugin from '@rasm/nx-vitest';
 import { run } from '@rasm/nx-vitest/executors/run/executor';
-import { Record, Schema } from 'effect';
+import { Schema } from 'effect';
 import { expect } from 'vitest';
 import { test } from '#/vitest-workspace';
 
@@ -65,16 +65,12 @@ test('infers separate targets and runs only tests under the test target of a ben
     expect(result).toMatchObject({ success: true });
 });
 
-test('splits Vitest into test--vitest beside a playwright config, under the test target', async ({ workspace }) => {
+test('runs Vitest as one step of the test target beside a playwright config, alone under its own configuration', async ({ workspace }) => {
     const graph = await workspace.write({ ...ROOT, ...A, 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/playwright.config.ts': 'export default {};\n' }).graph(plugin);
-    const targets = graph.nodes['a']?.data.targets ?? {};
+    const { options, configurations } = graph.nodes['a']?.data.targets?.['test'] ?? {};
+    const steps = { commands: [{ executor: '@rasm/nx-vitest:run', options: { config: 'libs/a/vitest.config.ts', projects: [''] } }] };
 
-    expect([
-        Record.keys(targets)
-            .filter((name) => name.startsWith('test'))
-            .toSorted(),
-        targets['test--vitest']?.options,
-    ]).toStrictEqual([['test', 'test--vitest'], { config: 'libs/a/vitest.config.ts', projects: [''] }]);
+    expect([options, configurations]).toMatchObject([steps, { vitest: steps }]);
 });
 
 test.for([

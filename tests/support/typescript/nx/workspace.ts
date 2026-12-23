@@ -70,6 +70,12 @@ const scheduled = ({ graph, project, target, configuration }: Task) => {
     };
 };
 
+const stated = <O extends object>({ target }: Pick<ReturnType<typeof scheduled>['task'], 'target'>, context: ExecutorContext): O => {
+    const options = readTargetOptions<O & { readonly commands?: readonly { readonly options?: O }[] }>(target, context);
+    const [step, ...others] = context.projectGraph.nodes[target.project]?.data.targets?.[target.target]?.executor === '@rasm/nx:run' ? (options.commands ?? []) : [];
+    return step?.options === undefined || others.length > 0 ? options : step.options;
+};
+
 const strings = (value: unknown, field: string): readonly { readonly field: string; readonly path: string }[] => (Predicate.isObjectOrArray(value) ? Object.entries(value).flatMap(([key, each]) => strings(each, `${field}.${key}`)) : [value].filter(Predicate.isString).map((path) => ({ field, path })));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -276,7 +282,7 @@ class Workspace {
         }).pipe(Effect.scoped, Effect.runPromise);
     }
     targetOptions<S extends Schema.Constraint>(schema: S, task: Task) {
-        return Schema.decodeUnknownPromise(Schema.toEncoded(schema))(readTargetOptions(scheduled(task).task.target, this.context(task)));
+        return Schema.decodeUnknownPromise(Schema.toEncoded(schema))(stated(scheduled(task).task, this.context(task)));
     }
     context({ graph, project, target, configuration }: Task): ExecutorContext {
         return {
@@ -294,7 +300,7 @@ class Workspace {
     }
     execute<O, R>(executor: (options: O, context: ExecutorContext) => Promise<R> | AsyncIterable<R>, task: Task, overrides: object = {}): Promise<R> {
         const context = this.context(task);
-        const ran = executor({ ...readTargetOptions<O>(scheduled(task).task.target, context), ...overrides }, context);
+        const ran = executor({ ...stated<O & object>(scheduled(task).task, context), ...overrides }, context);
         return Symbol.asyncIterator in ran ? getLastValueFromAsyncIterableIterator(ran) : ran;
     }
     batch<R>(executor: (...args: Parameters<TaskGraphExecutor<object>>) => AsyncIterable<{ readonly task: string; readonly result: R }>, { graph, projects, target }: { readonly graph: ProjectGraph; readonly projects: Array.NonEmptyReadonlyArray<string>; readonly target: string }, overrides: object = {}) {

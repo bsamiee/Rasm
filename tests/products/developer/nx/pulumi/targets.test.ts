@@ -82,16 +82,3 @@ test.for([
 
     expect(before(workspace, { graph, project: 'site', target: 'install' })).toStrictEqual([`${program}:install`, 'site:build'].toSorted());
 });
-
-test('deploys a hosted package after the Nx noop build aggregating its builds', async ({ workspace }) => {
-    const graph = await workspace
-        .write({
-            ...WORKSPACES,
-            ...SITE,
-            ...stacks('packages/infra', { ...INFRA, ...HOSTING }),
-            'packages/site/package.json': Formatter.formatJson({ name: 'site', nx: { targets: { build: { executor: 'nx:noop', dependsOn: [{ target: 'build--*' }] }, 'build--vite': { command: 'true', outputs: ['{projectRoot}/dist'] } } } }),
-        })
-        .graph(pulumi);
-
-    expect(before(workspace, { graph, project: 'site', target: 'deploy' })).toStrictEqual(['site:build']);
-});

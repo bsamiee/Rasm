@@ -66,21 +66,6 @@ test.for([
     expect(result).toMatchObject(settled);
 });
 
-test.for([
-    { place: 'a Vitest config beside it', files: { 'apps/e2e/package.json': '{ "name": "e2e" }', 'apps/e2e/vitest.config.ts': 'export default {};\n' }, tests: ['test', 'test--playwright'] },
-    { place: 'a Vitest dependency and no Vitest config', files: { 'apps/e2e/package.json': '{ "name": "e2e", "devDependencies": { "vitest": "*" } }' }, tests: ['test'] },
-    { place: 'a Vitest dependency and a root Vitest config', files: { 'apps/e2e/package.json': '{ "name": "e2e", "devDependencies": { "vitest": "*" } }', 'vitest.config.ts': 'export default {};\n' }, tests: ['test', 'test--playwright'] },
-    { place: 'a root Vitest config and no Vitest dependency', files: { 'apps/e2e/package.json': '{ "name": "e2e" }', 'vitest.config.ts': 'export default {};\n' }, tests: ['test'] },
-])('splits Playwright into its own test target beside $place: $tests', async ({ files, tests }, { workspace }) => {
-    const graph = await workspace.write({ ...files, 'apps/e2e/playwright.config.ts': 'export default {};\n' }).graph(plugin);
-
-    expect(
-        Record.keys(graph.nodes['e2e']?.data.targets ?? {})
-            .filter((name) => name.startsWith('test'))
-            .toSorted(),
-    ).toStrictEqual(tests);
-});
-
 test('waits until ready for the Nx task each reused webServer row runs, however a package manager spells it, and leaves Playwright the rows it launches', async ({ workspace }) => {
     const graph = await workspace
         .write(

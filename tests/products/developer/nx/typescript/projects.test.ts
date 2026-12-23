@@ -52,7 +52,7 @@ it.for([
         })
         .graph(plugin);
 
-    expect(Record.keys(Record.filter(graph.nodes, ({ data }) => 'check--tsc' in (data.targets ?? {})))).toStrictEqual(checked);
+    expect(Record.keys(Record.filter(graph.nodes, ({ data }) => 'check' in (data.targets ?? {})))).toStrictEqual(checked);
 });
 
 it.for([
@@ -106,7 +106,7 @@ it('reuses its cache across source body edits, even once the compiler stops reso
 
     const cached = targets(await workspace.write({ 'libs/lib/src/index.ts': 'export const edited = 1;\n', 'node_modules/typescript': null }).graph(plugin));
 
-    expect([fresh['app']?.['check--tsc'], fresh['lib']?.['check--tsc']]).not.toContain(undefined);
+    expect([fresh['app']?.['check'], fresh['lib']?.['check']]).not.toContain(undefined);
     expect(cached).toStrictEqual(fresh);
 });
 

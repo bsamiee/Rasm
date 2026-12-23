@@ -15,13 +15,13 @@ const LIB = { 'package.json': '{"name":"root","workspaces":["libs/*"]}', 'packag
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.for([
-    { program: 'outDir holds declarations and source maps', target: 'build--tsc', files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist","declaration":true,"declarationMap":true,"sourceMap":true}}' }, emitted: 'libs/lib/dist/index.js' },
-    { program: 'no outDir places output beside its source', target: 'build--tsc', files: { 'libs/lib/tsconfig.json': '{"files":["src/index.ts"],"compilerOptions":{"declaration":true}}', 'libs/lib/src/index.ts': 'export {};' }, emitted: 'libs/lib/src/index.js' },
-    { program: 'composite program roots at src beside outDir', target: 'build--tsc', files: { 'libs/lib/tsconfig.json': '{"include":["src"],"compilerOptions":{"composite":true,"rootDir":"src","outDir":"dist"}}', 'libs/lib/src/index.ts': 'export {};' }, emitted: 'libs/lib/dist/index.js' },
-    { program: 'declarationDir sits apart from outDir', target: 'build--tsc', files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist","declaration":true,"declarationDir":"types"}}' }, emitted: 'libs/lib/types/index.d.ts' },
+    { program: 'outDir holds declarations and source maps', target: 'build', files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist","declaration":true,"declarationMap":true,"sourceMap":true}}' }, emitted: 'libs/lib/dist/index.js' },
+    { program: 'no outDir places output beside its source', target: 'build', files: { 'libs/lib/tsconfig.json': '{"files":["src/index.ts"],"compilerOptions":{"declaration":true}}', 'libs/lib/src/index.ts': 'export {};' }, emitted: 'libs/lib/src/index.js' },
+    { program: 'composite program roots at src beside outDir', target: 'build', files: { 'libs/lib/tsconfig.json': '{"include":["src"],"compilerOptions":{"composite":true,"rootDir":"src","outDir":"dist"}}', 'libs/lib/src/index.ts': 'export {};' }, emitted: 'libs/lib/dist/index.js' },
+    { program: 'declarationDir sits apart from outDir', target: 'build', files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist","declaration":true,"declarationDir":"types"}}' }, emitted: 'libs/lib/types/index.d.ts' },
     {
         program: 'nodenext program imports json module implies',
-        target: 'build--tsc',
+        target: 'build',
         files: {
             'libs/lib/package.json': '{"name":"lib","type":"module"}',
             'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist","module":"nodenext"}}',
@@ -32,23 +32,23 @@ it.for([
     },
     {
         program: 'solution tsconfig references program in subfolder holding no manifest',
-        target: 'build--tsc',
+        target: 'build',
         files: { 'libs/lib/tsconfig.json': '{"files":[],"references":[{"path":"./src"}]}', 'libs/lib/src/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"composite":true,"outDir":"dist"}}', 'libs/lib/src/index.ts': 'export {};' },
         emitted: 'libs/lib/src/dist/index.js',
     },
     {
         program: 'solution tsconfig reaches composite program through another solution',
-        target: 'build--tsc',
+        target: 'build',
         files: { 'libs/lib/tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig.solution.json"}]}', 'libs/lib/tsconfig.solution.json': '{"files":[],"references":[{"path":"./tsconfig.lib.json"}]}', 'libs/lib/tsconfig.lib.json': '{"files":["index.ts"],"compilerOptions":{"composite":true,"outDir":"dist"}}' },
         emitted: 'libs/lib/dist/index.js',
     },
     {
         program: 'program references another program it builds first',
-        target: 'build--tsc',
+        target: 'build',
         files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"references":[{"path":"./tsconfig.core.json"}],"compilerOptions":{"composite":true,"outDir":"dist"}}', 'libs/lib/tsconfig.core.json': '{"files":["core.ts"],"compilerOptions":{"composite":true,"outDir":"dist/core"}}', 'libs/lib/core.ts': 'export {};' },
         emitted: 'libs/lib/dist/core/core.js',
     },
-    { program: 'noEmit program checks incrementally', target: 'check--tsc', files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true,"incremental":true}}' }, emitted: '.cache/tsc/libs/lib/tsconfig.tsbuildinfo' },
+    { program: 'noEmit program checks incrementally', target: 'check', files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true,"incremental":true}}' }, emitted: '.cache/tsc/libs/lib/tsconfig.tsbuildinfo' },
 ])('declares every file $target writes when $program', async ({ files, target, emitted }, { workspace }) => {
     workspace.install(Workspace.typescript).write({ ...LIB, ...files });
     const graph = await workspace.graph(plugin);
@@ -67,12 +67,12 @@ it.for([
 
 it('removes from its outDir the outputs of a source deleted since the last build, keeping files tsc does not write', async ({ workspace }) => {
     workspace.install(Workspace.typescript).write({ ...LIB, 'libs/lib/tsconfig.json': '{"include":["*.ts"],"compilerOptions":{"composite":true,"outDir":"dist","sourceMap":true}}', 'libs/lib/retired.ts': 'export const prior = 71;', 'libs/lib/dist/native.node': 'compiled separately' });
-    const built = await workspace.execute(build, { graph: await workspace.graph(plugin), project: 'lib', target: 'build--tsc' });
+    const built = await workspace.execute(build, { graph: await workspace.graph(plugin), project: 'lib', target: 'build' });
     const directory = join(workspace.root, 'libs/lib/dist');
     const retired = readFileSync(join(directory, 'retired.d.ts'), 'utf-8');
     workspace.write({ 'libs/lib/retired.ts': null });
 
-    const rebuilt = await workspace.execute(build, { graph: await workspace.graph(plugin), project: 'lib', target: 'build--tsc' });
+    const rebuilt = await workspace.execute(build, { graph: await workspace.graph(plugin), project: 'lib', target: 'build' });
 
     expect([built.success, rebuilt.success, retired, readdirSync(directory).toSorted(), readFileSync(join(directory, 'native.node'), 'utf-8')]).toStrictEqual([true, true, 'export declare const prior = 71;\n', ['index.d.ts', 'index.js', 'index.js.map', 'native.node', 'tsconfig.tsbuildinfo'], 'compiled separately']);
 });
@@ -85,7 +85,7 @@ it('checks a program its tsconfig sets noEmit for without writing a file or infe
 
     const before = workspace.files('node_modules', 'tmp');
 
-    const { success } = await workspace.execute(build, { graph, project: 'lib', target: 'check--tsc' });
+    const { success } = await workspace.execute(build, { graph, project: 'lib', target: 'check' });
 
     expect(success).toBe(true);
     expect([...workspace.files('node_modules', 'tmp').difference(before)]).toStrictEqual([]);
@@ -105,7 +105,7 @@ it('checks the program a workspace root solution references beside it, and no pr
     const graph = await workspace.graph(plugin);
     const before = workspace.files('node_modules', 'tmp');
 
-    const { success } = await workspace.execute(build, { graph, project: 'root', target: 'check--tsc' });
+    const { success } = await workspace.execute(build, { graph, project: 'root', target: 'check' });
 
     expect(success).toBe(true);
     expect([...workspace.files('node_modules', 'tmp').difference(before)]).toStrictEqual(['.cache/tsc/tsconfig.node.tsbuildinfo']);
@@ -115,7 +115,7 @@ it('runs a referenced tsconfig whose name holds shell syntax as that file', asyn
     workspace.install(Workspace.typescript).write({ ...LIB, 'libs/lib/tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig $(touch pwned).json"}]}', 'libs/lib/tsconfig $(touch pwned).json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}' });
     const graph = await workspace.graph(plugin);
 
-    const { success } = await workspace.execute(build, { graph, project: 'lib', target: 'check--tsc' });
+    const { success } = await workspace.execute(build, { graph, project: 'lib', target: 'check' });
 
     expect(success).toBe(true);
     expect(existsSync(join(workspace.root, 'libs/lib/pwned'))).toBe(false);
@@ -126,7 +126,7 @@ it('keeps the hand-written scripts and declarations beside the sources of a tsco
     workspace.install(Workspace.typescript).write({ ...LIB, ...kept, 'libs/lib/tsconfig.json': '{ "include": ["src/*.ts"], "exclude": ["src/*.d.ts"], "compilerOptions": { "declaration": true } }', 'libs/lib/src/index.ts': 'export const value = 1;\n' });
     const graph = await workspace.graph(plugin);
 
-    await expect(workspace.execute(build, { graph, project: 'lib', target: 'build--tsc' })).resolves.toMatchObject({ success: true });
-    await expect(workspace.execute(build, { graph, project: 'lib', target: 'build--tsc' })).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(build, { graph, project: 'lib', target: 'build' })).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(build, { graph, project: 'lib', target: 'build' })).resolves.toMatchObject({ success: true });
     expect([Record.map(kept, (_, file) => readFileSync(join(workspace.root, file), 'utf-8')), existsSync(join(workspace.root, 'libs/lib/src/index.js'))]).toStrictEqual([kept, true]);
 });

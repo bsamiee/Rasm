@@ -16,7 +16,6 @@ const STORE_TOOL = '/nix/store/aw88kfxqdfn0b5nm0phckrs3izp272w4-tool/bin/tool';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const run = (target: TargetConfiguration = {}): TargetConfiguration => ({ executor: 'nx:run-commands', options: { command: 'true' }, ...target });
-const aggregate = (name: string): TargetConfiguration => ({ executor: 'nx:noop', dependsOn: [{ target: `${name}--*`, params: 'forward' }] });
 const codegen = (...inputs: NonNullable<TargetConfiguration['inputs']>): TargetConfiguration => ({ executor: '@example/tool:run', cache: true, inputs, outputs: ['{workspaceRoot}/.artifacts/tool/{projectName}'] });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -154,28 +153,6 @@ describe('tasks', () => {
         assert.sameDeepMembers(violations, [
             { sourceProject: 'lib', message: 'lib:bundle is cached and runs or depends on a @rasm/nx:clean task, drop the cache or that dependsOn entry' },
             { sourceProject: 'cached', message: 'cached:clean is cached and runs or depends on a @rasm/nx:clean task, drop the cache or that dependsOn entry' },
-        ]);
-    });
-
-    it('refuses dependencies on an aggregate forwarding parameters, reached directly or through a project without the target', async ({ workspace }) => {
-        const violations = await runRule(workspace, tasksRule, undefined, {
-            files: FILES,
-            projects: {
-                app: { targets: { codegen: aggregate('codegen'), 'codegen--cf': run() } },
-                leaf: { targets: { check: run() } },
-                peer: { targets: { build: aggregate('build'), 'build--tsc': run() } },
-                bridge: { targets: { check: run() }, implicitDependencies: ['peer'] },
-                shield: { targets: { build: run() }, implicitDependencies: ['peer'] },
-                lib: { targets: { build: run({ dependsOn: ['^build'] }), check: run({ dependsOn: ['app:codegen', 'leaf:check'] }) }, implicitDependencies: ['peer'] },
-                indirect: { targets: { build: run({ dependsOn: ['^build'] }) }, implicitDependencies: ['bridge'] },
-                shielded: { targets: { build: run({ dependsOn: ['^build'] }) }, implicitDependencies: ['shield'] },
-            },
-        });
-
-        assert.sameDeepMembers(violations, [
-            { sourceProject: 'lib', message: 'lib:build depends on peer:build, which forwards run parameters to its tool targets, depend on build--*' },
-            { sourceProject: 'lib', message: 'lib:check depends on app:codegen, which forwards run parameters to its tool targets, depend on codegen--*' },
-            { sourceProject: 'indirect', message: 'indirect:build depends on peer:build, which forwards run parameters to its tool targets, depend on build--*' },
         ]);
     });
 

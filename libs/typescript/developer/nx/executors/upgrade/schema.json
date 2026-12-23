@@ -17,13 +17,17 @@
                                 "apply": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
                                 "preview": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
                                 "env": { "type": "object", "additionalProperties": { "type": "string" } },
-                                "cwd": { "type": "string" },
-                                "forwardAllArgs": { "type": "boolean" }
+                                "cwd": { "type": "string" }
                             },
                             "required": ["apply"],
                             "additionalProperties": true
                         },
-                        { "type": "object", "properties": { "executor": { "type": "string", "minLength": 1 }, "options": { "type": "object" }, "forwardAllArgs": { "type": "boolean" } }, "required": ["executor"], "additionalProperties": true }
+                        {
+                            "type": "object",
+                            "properties": { "executor": { "type": "string", "minLength": 1 }, "options": { "type": "object" }, "forwardAllArgs": { "type": "boolean" }, "seedFlags": { "type": "array", "items": { "type": "string", "minLength": 1 } } },
+                            "required": ["executor"],
+                            "additionalProperties": true
+                        }
                     ]
                 }
             ],
@@ -35,13 +39,12 @@
                             "apply": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
                             "preview": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
                             "env": { "type": "object", "additionalProperties": { "type": "string" } },
-                            "cwd": { "type": "string" },
-                            "forwardAllArgs": { "type": "boolean" }
+                            "cwd": { "type": "string" }
                         },
                         "required": ["apply"],
                         "additionalProperties": true
                     },
-                    { "type": "object", "properties": { "executor": { "type": "string", "minLength": 1 }, "options": { "type": "object" }, "forwardAllArgs": { "type": "boolean" } }, "required": ["executor"], "additionalProperties": true }
+                    { "type": "object", "properties": { "executor": { "type": "string", "minLength": 1 }, "options": { "type": "object" }, "forwardAllArgs": { "type": "boolean" }, "seedFlags": { "type": "array", "items": { "type": "string", "minLength": 1 } } }, "required": ["executor"], "additionalProperties": true }
                 ]
             }
         },
@@ -64,7 +67,7 @@
                         "required": ["command"],
                         "additionalProperties": true
                     },
-                    { "type": "object", "properties": { "executor": { "type": "string", "minLength": 1 }, "options": { "type": "object" }, "forwardAllArgs": { "type": "boolean" } }, "required": ["executor"], "additionalProperties": true }
+                    { "type": "object", "properties": { "executor": { "type": "string", "minLength": 1 }, "options": { "type": "object" }, "forwardAllArgs": { "type": "boolean" }, "seedFlags": { "type": "array", "items": { "type": "string", "minLength": 1 } } }, "required": ["executor"], "additionalProperties": true }
                 ]
             }
         },

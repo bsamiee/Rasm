@@ -126,7 +126,7 @@ const plugin = Plugin({
     versionActions: true,
     dependencies: true,
     nodes: Effect.fnUntraced(function* (missed, context) {
-        const { workspaceRoot, configFiles, options, executor, nxExecutor, targetName, isProject, relativize, glob } = context;
+        const { workspaceRoot, configFiles, options, executor, nxExecutor, isProject, relativize, glob } = context;
         const { bench } = yield* Effect.promise(() => import('#/executors/bench/executor'));
         const decodeHarness = Schema.decodeUnknownOption(bench.Harness);
         const normalizedAll = configFiles.map(NxWorkspace.normalizeRoot);
@@ -440,7 +440,11 @@ const plugin = Plugin({
                               },
                           ]
                         : []),
-                    { verb: 'check', merge: sheared && root === cwd, target: cargoTarget('clippy', { ...dylintSelected, commands: [...lint(selection), ...(built.length > 0 ? [{ args: Array.make('doc', '--no-deps', ...FEATURES, ...COMPILER_FLAGS) }] : [])] }, { cache: true, inputs: checkInputs, configurations: checkConfigs }) },
+                    {
+                        verb: 'check',
+                        merge: sheared && root === cwd,
+                        target: cargoTarget('clippy', { ...dylintSelected, commands: [...lint(selection), ...(built.length > 0 ? [{ args: Array.make('doc', '--no-deps', ...FEATURES, ...COMPILER_FLAGS) }] : [])] }, { cache: true, inputs: checkInputs, configurations: checkConfigs }),
+                    },
                     { verb: 'fix', merge: sheared && root === cwd, target: cargoTarget('clippy --fix', { ...dylintSelected, commands: lint(['--allow-dirty', ...selection], ['--fix']) }, { inputs: checkInputs }) },
                     ...(installable ? [{ verb: 'install', target: cargoTarget('install', { cwd, commands: [{ args: Array.make('install', '--path', posix.relative(cwd, root) || '.', ...COMPILER_FLAGS, '--profile', releaseProfile) }] }) }] : []),
                     ...(packed.length > 0 ? [{ verb: 'pack', release: true, target: cargoTarget('package', { cwd, packages: bundle, batchGroup: name, commands: [{ args: Array.make('package', '--no-verify', '--locked') }] }, { weight: 1, cache: true, inputs: packInputs, outputs: packed }) }] : []),

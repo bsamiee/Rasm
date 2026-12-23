@@ -6,21 +6,20 @@ Workspace configuration and operations for Nx plugins.
 
 - Register a workspace plugin in `nx.json`. Its `createNodes` glob matches project markers, and its inferred targets read the tool’s own configuration
 - `@rasm/nx/plugin` assembles inferred targets. `@rasm/nx/workspace` provides paths and file operations for executors
-- `nx run-many -p rasm -t check--tsc check--oxlint check--knip check--jscpd` runs workspace checks including clone detection
+- Rows stating `merge: true` join one target per operation, each tool a step of `@rasm/nx:run` in plugin order, and `-c <tool>` runs one step alone (`nx check rasm -c jscpd`)
 - `hk check` runs file checks. Nx runs TypeScript programs and project checkers
 - TypeScript `build` emits declarations. Project `check` runs compiler and package diagnostics
 - Editor suggestions require the TypeScript language service
 - Nx resolves workspace-plugin executors from source outside `node_modules`, so `executors.json` keeps published `./dist` paths with no setup build
 - Nx's `package-json` plugin adds `@nx/js:release-publish` to non-private manifests, and a row naming another executor replaces the inferred target
-- Projects carry only tags conformance option `allowedTags` lists
-- `release` marks versioned projects, and `bench:host` or `bench:headless` marks each `bench` owner by its `metadata.host`
+- Projects carry the tags Nx infers from a manifest (`npm:*`) and those `release` in `nx.json` selects by (`release`)
 - OS, technology, host, and engine facts live in project `metadata` (`platforms`, `technologies`, `host`, `engines`)
 - Track files a plugin reads while inferring targets. Use glob listings when the target depends on which paths exist
 - Deleting a project marker can affect every task. Keep plugin globs scoped to the markers they read
 - `@rasm/nx-dotnet` reads paths, configurations, and project kinds from MSBuild evaluation, and settings every build needs stay in MSBuild files
 - .NET builds use SDK scheduling and keep failed batch logs in `<ArtifactsPath>/logs/<task>.binlog`
 - CMake configuration writes File API replies. Nx uses those replies to find projects and infer their `check` targets
-- Changes to CMake configuration inputs and project membership require `nx run rasm:configure` to refresh the File API graph
+- Changes to CMake configuration inputs and project membership require `nx configure rasm` to refresh the File API graph
 - Plugin `include` and `exclude` rows in `nx.json` filter graph creation, and root `.gitignore` filters `nx affected`
 - `targetDefaults` rows accept `filter.projects` (`tag:release`) and merge into inferred targets without creating missing ones
 - Configuration options merge over target defaults, and outputs vary per configuration only through `{options.<name>}`

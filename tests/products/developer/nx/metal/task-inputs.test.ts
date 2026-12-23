@@ -11,8 +11,8 @@ test.for([
     { file: 'libs/cpp/graphics/shading/primitives.h', rehashed: true },
     { file: '.config/metal.cfg', rehashed: true },
     { file: 'libs/swift/ui/Effects/Metal/README.md', rehashed: false },
-])('check--metal of a target rehashes when $file changes: $rehashed', async ({ file, rehashed }, { workspace, graphed }) => {
-    const hashed = async () => workspace.hashed({ graph: await graphed(), project: 'Effects', target: 'check--metal' });
+])('check of a target rehashes when $file changes: $rehashed', async ({ file, rehashed }, { workspace, graphed }) => {
+    const hashed = async () => workspace.hashed({ graph: await graphed(), project: 'Effects', target: 'check' });
     const before = await hashed();
 
     workspace.write({ [file]: '// edited\n' });

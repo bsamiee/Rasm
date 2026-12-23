@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync, utimesSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { execPath } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { DependencyType, type GraphJson, type NxPlugin, parseJson, type TargetConfiguration } from '@nx/devkit';
+import { DependencyType, type NxPlugin, parseJson, type TargetConfiguration } from '@nx/devkit';
 import manifest from '@rasm/nx/package.json' with { type: 'json' };
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -15,8 +15,6 @@ import { describe, expect, vi } from 'vitest';
 
 const { it } = Workspace;
 
-const AGGREGATES = ['test', 'bench'];
-const SCOPES = ['first', 'second'];
 const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
 
 const provider = {
@@ -41,7 +39,7 @@ const provider = {
 
 const inferring = (app: Plugin['ProjectDefinition'], spec: { readonly versionActions?: string } = {}) => Plugin({ name: 'inferring', module: import.meta.url, glob: 'app/package.json', options: Schema.Struct({}), nodes: () => () => ({ projects: { app } }), ...spec });
 
-const executing = (executor: string) => inferring({ targets: { 'check--runner': { executor, inputs: ['default'] }, 'check--shell': { executor: 'nx:run-commands', options: { command: 'true' }, inputs: ['default'] }, 'nx-release-publish': { executor, inputs: ['default'] } } });
+const executing = (executor: string) => inferring({ targets: { check: { executor, inputs: ['default'] }, shell: { executor: 'nx:run-commands', options: { command: 'true' }, inputs: ['default'] }, 'nx-release-publish': { executor, inputs: ['default'] } } });
 
 const reading = (sources: readonly string[], module = import.meta.url, environment: Plugin['NodeResult']['environment'] = []) =>
     Plugin({
@@ -67,8 +65,6 @@ const refusing = Plugin({
     nodes: (_missed, context) => (file) => (file.startsWith('refused/') ? Effect.fail(new Cause.NoSuchElementError(file)) : { projects: { [dirname(file)]: { metadata: { description: context.input(dirname(file)) } } } }),
 });
 
-const linked = (scope: string) => `linked/${scope}.txt`;
-
 const pluginSource = (pluginName: string, app: object, upgrades: readonly object[] = []) =>
     `import { Plugin } from ${Formatter.formatJson(import.meta.resolve('@rasm/nx/plugin'))};
 import { Schema } from ${Formatter.formatJson(import.meta.resolve('effect'))};
@@ -84,25 +80,23 @@ export const { name, createNodes } = Plugin({
 const contributing = (tool: string, upgrade: object) =>
     pluginSource(tool, { clean: { commands: [[tool, 'clean']], cachePatterns: [`app/*.${tool}`] }, targets: [{ verb: 'check', merge: true, target: { executor: `${manifest.name}:run`, options: { commands: [[tool, 'check']] } } }] }, [{ inputs: [], options: { commands: [{ apply: [tool, 'upgrade'] }] }, ...upgrade }]);
 
-const scopedPlugins = Record.fromIterableWith(SCOPES, (scope) => [`./${scope}.mjs`, pluginSource(scope, { targets: Record.fromIterableWith(AGGREGATES, (verb) => [`${verb}--${scope}`, { command: 'node --version', inputs: [`{workspaceRoot}/${linked(scope)}`] }]) })] as const);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('executor inputs', () => {
-    it('hashes the executor import closure for the runner and aggregate but excludes it for the shell target', async ({ workspace }) => {
+    it('hashes the executor import closure for the runner but excludes it for the shell target', async ({ workspace }) => {
         const graph = await workspace
             .write(provider)
             .install(...['runner', 'shared', 'deep'].map((tool) => pathToFileURL(join(workspace.root, 'tools', tool, 'package.json')).href))
             .graph(executing('@acme/runner:run'));
 
-        const targets = ['check--runner', 'check', 'nx-release-publish', 'check--shell'];
+        const targets = ['check', 'nx-release-publish', 'shell'];
         const paths = await Array.fromAsync(targets, async (target) => {
             const { files } = await workspace.planned({ graph, project: 'app', target });
             return [target, files.filter((file) => file.startsWith('tools/')).toSorted()] as const;
         });
         const closure = ['tools/deep/index.ts', 'tools/runner/executors/run/executor.ts', 'tools/runner/executors/run/schema.json', 'tools/runner/executors/run/script.py', 'tools/runner/late.ts', 'tools/shared/index.ts'];
 
-        expect(Object.fromEntries(paths)).toStrictEqual({ 'check--runner': closure, check: closure, 'nx-release-publish': closure, 'check--shell': [] });
+        expect(Object.fromEntries(paths)).toStrictEqual({ check: closure, 'nx-release-publish': closure, shell: [] });
     });
 
     it.for([
@@ -118,7 +112,7 @@ describe('executor inputs', () => {
 
         const inputs = ['default', { externalDependencies }];
 
-        expect(graph.nodes['app']?.data.targets).toMatchObject({ check: { inputs }, 'check--runner': { inputs }, 'nx-release-publish': { inputs } });
+        expect(graph.nodes['app']?.data.targets).toMatchObject({ check: { inputs }, 'nx-release-publish': { inputs } });
     });
 });
 
@@ -277,31 +271,21 @@ describe('inferred projects', () => {
         await expect(inferred(plugin, workspace.write(provider).root, 'app/package.json')).resolves.toMatchObject({ release: { version: { versionActions: `${manifest.name}/version-actions` } }, targets: { serve: { executor: `${manifest.name}:serve` } } });
     });
 
-    it('rename a target and the tool of a target as the options of the plugin state', async ({ workspace }) => {
+    it('rename targets as the options of the plugin state', async ({ workspace }) => {
         const plugin = inferring({
             targets: [
                 { verb: 'build', target: { command: 'true' } },
-                { verb: 'pack', tool: 'npm', target: { command: 'true' } },
+                { verb: 'pack', target: { command: 'true' } },
             ],
         });
 
-        const app = await inferred(plugin, workspace.write(provider).root, 'app/package.json', { buildTargetName: 'compile', packNpmTargetName: 'tarball' });
+        const app = await inferred(plugin, workspace.write(provider).root, 'app/package.json', { buildTargetName: 'compile', packTargetName: 'tarball' });
 
         expect(Record.keys(app?.targets ?? {}).toSorted()).toStrictEqual(['compile', 'tarball']);
     });
 
     it('refuse an empty target name, naming the option', async ({ workspace }) => {
         await expect(inferred(inferring({}), workspace.write(provider).root, 'app/package.json', { buildTargetName: '' })).rejects.toThrow(/at \["buildTargetName"\]/v);
-    });
-
-    it('run the target of every plugin under a verb where an input of one plugin changed', ({ workspace }) => {
-        workspace.install(import.meta.resolve('nx/package.json')).write({ ...provider, ...scopedPlugins, ...Record.fromIterableWith(SCOPES, (scope) => [linked(scope), scope]), 'nx.json': Formatter.formatJson({ plugins: Record.keys(scopedPlugins) }) });
-
-        const json = execFileSync(...workspace.spawned(execPath, [NX, 'affected', '-t', AGGREGATES.join(','), `--files=${linked('first')}`, '--graph=stdout'], { encoding: 'utf-8', env: { NX_ISOLATE_PLUGINS: 'false' } }));
-
-        const { tasks } = parseJson<GraphJson>(json);
-
-        expect(Record.keys(tasks?.tasks ?? {}).toSorted()).toStrictEqual(['app:bench', 'app:bench--first', 'app:bench--second', 'app:test', 'app:test--first', 'app:test--second']);
     });
 
     it('survive a file the plugin refuses or whose manifest is unreadable, and each such file is named', async ({ workspace }) => {
@@ -326,12 +310,6 @@ describe('inferred projects', () => {
             .graph(Plugin({ name: 'linker', module: import.meta.url, glob: '**/project.json', dependencies: true, options: Schema.Struct({}), nodes: () => (file) => ({ projects: { [dirname(file)]: {} }, edges: [{ source: 'lib', target: 'app', type: DependencyType.static, sourceFile }] }) }));
 
         expect(graph.dependencies['lib']).toStrictEqual([{ source: 'lib', target: 'app', type }]);
-    });
-
-    it('forward the words of a run to checkers and keep them from compilers', async ({ workspace }) => {
-        const app = await inferred(inferring({ targets: { 'check--tsc': { command: 'tsc' }, 'build--tsc': { command: 'tsc' } } }), workspace.write(provider).root, 'app/package.json');
-
-        expect([app?.targets?.['check']?.dependsOn, app?.targets?.['build']?.dependsOn]).toStrictEqual([[{ target: 'check--*', params: 'forward' }], [{ target: 'build--*' }]]);
     });
 
     it.for([

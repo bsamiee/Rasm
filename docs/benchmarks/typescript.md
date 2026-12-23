@@ -150,7 +150,7 @@ Measurement rules:
 
 ## [05]-[INTEGRATION]
 
-`@rasm/nx-vitest` infers `bench` on any project holding `*.bench.ts`, with executor `@rasm/nx-vitest:bench`, `cache: false`, `parallelism: false`, and tag `bench:host` where `metadata.host` is set, else `bench:headless`:
+`@rasm/nx-vitest` infers `bench` on any project holding `*.bench.ts`, with executor `@rasm/nx-vitest:bench`, `cache: false`, and `parallelism: false`:
 
 | [INDEX] | [RUN]                             | [EFFECT]                                                               | [REPORT]                 |
 | :-----: | :-------------------------------- | :--------------------------------------------------------------------- | :----------------------- |

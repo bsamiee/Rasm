@@ -58,14 +58,10 @@ it('previews after the build of the project, and builds after its codegen and th
     ]);
 });
 
-it.for([
-    { tsconfig: 'emits', compilerOptions: { outDir: 'dist' }, options: {}, build: 'build', built: ['web:build--vite'] },
-    { tsconfig: 'emits nothing', compilerOptions: { noEmit: true }, options: {}, build: 'build', built: [] },
-    { tsconfig: 'emits nothing', compilerOptions: { noEmit: true }, options: { buildTargetName: 'bundle' }, build: 'bundle', built: [] },
-])('previews after the $build target, which runs Vite through $built when the tsconfig $tsconfig', async ({ compilerOptions, options, build, built }, { workspace }) => {
-    const graph = await workspace.write({ ...PAGE, 'apps/web/tsconfig.json': Formatter.formatJson({ files: ['index.ts'], compilerOptions }), 'apps/web/vite.config.ts': 'export default {};\n' }).graph(plugin, options);
+it('previews after the build target the options name', async ({ workspace }) => {
+    const graph = await workspace.write({ ...PAGE, 'apps/web/vite.config.ts': 'export default {};\n' }).graph(plugin, { buildTargetName: 'bundle' });
 
-    expect([before(workspace, { graph, project: 'web', target: 'preview' }), before(workspace, { graph, project: 'web', target: build })]).toStrictEqual([[`web:${build}`], built]);
+    expect(before(workspace, { graph, project: 'web', target: 'preview' })).toStrictEqual(['web:bundle']);
 });
 
 it('builds into the outDir the config selects under the NODE_ENV of each graph', async ({ workspace }) => {

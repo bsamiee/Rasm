@@ -17,16 +17,16 @@ const SOURCED = { tool: { uv: { sources: { library: { workspace: true } } } } };
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 test.for([
-    { root: 'a nested folder, by the folder', folder: 'nested/proj', files: {}, name: 'proj', check: 'check' },
-    { root: 'the Nx workspace root, by its project.json', folder: '.', files: { 'project.json': '{ "name": "named" }' }, name: 'named', check: 'check--python' },
-    { root: 'the Nx workspace root, by its package.json', folder: '.', files: { 'package.json': '{ "name": "packaged" }' }, name: 'packaged', check: 'check--python' },
-])('makes a uv root without a project table a project whose lock check passes, named at $root', async ({ folder, files, name, check }, { workspace, lock }) => {
+    { root: 'a nested folder, by the folder', folder: 'nested/proj', files: {}, name: 'proj' },
+    { root: 'the Nx workspace root, by its project.json', folder: '.', files: { 'project.json': '{ "name": "named" }' }, name: 'named' },
+    { root: 'the Nx workspace root, by its package.json', folder: '.', files: { 'package.json': '{ "name": "packaged" }' }, name: 'packaged' },
+])('makes a uv root without a project table a project whose lock check passes, named at $root', async ({ folder, files, name }, { workspace, lock }) => {
     lock({ ...Record.mapKeys(VIRTUAL, (file) => posix.join(folder, file)), ...files }, folder);
 
     const graph = await workspace.graph(python);
 
     expect(graph.nodes[name]?.data.root).toBe(folder);
-    await expect(workspace.execute(runCommands, { graph, project: name, target: check })).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(runCommands, { graph, project: name, target: 'check' })).resolves.toMatchObject({ success: true });
 });
 
 test('names a uv root at the Nx workspace root by its folder when no other manifest names it', async ({ workspace, lock }) => {
@@ -34,7 +34,7 @@ test('names a uv root at the Nx workspace root by its folder when no other manif
 
     const graph = await workspace.graph(python);
 
-    expect(Record.map(graph.nodes, ({ data: { root, targets = {} } }) => [root, 'check--python' in targets])).toStrictEqual({ library: ['library', false], [basename(workspace.root)]: ['.', true] });
+    expect(Record.map(graph.nodes, ({ data: { root, targets = {} } }) => [root, 'check' in targets])).toStrictEqual({ library: ['library', false], [basename(workspace.root)]: ['.', true] });
 });
 
 test('gives each member the delivery its manifest allows: packaged members build and release, scripts install, private classifiers stay unpublished', async ({ workspace, lock, member }) => {
@@ -170,7 +170,7 @@ test('keeps a member added without uv lock a project, warning once, failing the 
 
     expect([Record.keys(graph.nodes).toSorted(), 'build' in (graph.nodes['library']?.data.targets ?? {})]).toStrictEqual([['added', 'library', 'root'], false]);
     expect(warned.mock.calls).toStrictEqual([[expect.stringMatching(/^no checker, test, or build target from uv\.lock, uv lock rewrites it: unlocked members: proj\/added/v)]]);
-    await expect(workspace.execute(runCommands, { graph, project: 'root', target: 'check--python' })).rejects.toMatchObject(EXITED);
+    await expect(workspace.execute(runCommands, { graph, project: 'root', target: 'check' })).rejects.toMatchObject(EXITED);
 
     lock({});
 
@@ -200,5 +200,5 @@ test('reads each uv workspace from its own folder while UV_PROJECT names another
     write({ 'nested/other/pyproject.toml': { tool: { uv: { workspace: { members: ['pkg', 'stale'] } } } }, 'nested/other/stale/pyproject.toml': { project: { name: 'stale', ...VERSION } } });
 
     expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['library', 'other', 'pkg', 'root']);
-    await expect(workspace.execute(runCommands, { graph, project: 'root', target: 'check--python' })).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(runCommands, { graph, project: 'root', target: 'check' })).resolves.toMatchObject({ success: true });
 });

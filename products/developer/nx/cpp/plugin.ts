@@ -476,7 +476,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
         return [root, rows.some(({ member }) => member.hasAbstractTargets) || targets.length > 0 ? Option.some(project) : Option.none()] as const;
     });
     const graphed = Record.getSomes(projects);
-    const refresh = `nx run ${graphed[tree]?.name ?? named}:${configureTarget}`;
+    const refresh = `nx ${configureTarget} ${graphed[tree]?.name ?? named}`;
     const recorded = Array.dedupe(readings.flatMap(Struct.get('recorded')));
     const graphInputs = Array.dedupe(readings.flatMap(Struct.get('graphInputs')));
     const staleReadings = readings.filter(({ staleInputs }) => Array.isReadonlyArrayNonEmpty(staleInputs));

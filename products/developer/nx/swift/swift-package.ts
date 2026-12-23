@@ -152,10 +152,10 @@ const SwiftPackage = {
             read: Effect.fnUntraced(function* (file: string) {
                 const tools = released(TOOLS_RELEASE)(yield* (yield* FileSystem.FileSystem).readFileString(resolve(workspaceRoot, file)));
                 const required = [...Option.toArray(tools).map((held) => ({ ...held, subject: 'swift-tools-version' })), BUILD_CACHING];
-                yield* Option.match(Option.flatMap(compiler, (running) => Array.findFirst(required, ({ rank }) => rank > running.rank).pipe(Option.map((held) => [held, running] as const))), {
-                    onNone: () => Effect.void,
-                    onSome: ([held, running]) => Effect.fail(new NewerToolsError({ message: `${file}: ${held.subject} needs Swift ${held.text}, and ${TOOLCHAIN_ENVIRONMENT.join(', ')} select Swift ${running.text}` })),
-                });
+                yield* compiler.pipe(
+                    Option.flatMap((running) => Array.findFirst(required, ({ rank }) => rank > running.rank).pipe(Option.map((held) => [held, running] as const))),
+                    Option.match({ onNone: () => Effect.void, onSome: ([held, running]) => Effect.fail(new NewerToolsError({ message: `${file}: ${held.subject} needs Swift ${held.text}, and ${TOOLCHAIN_ENVIRONMENT.join(', ')} select Swift ${running.text}` })) }),
+                );
                 const dumped = yield* decodeDumped(yield* dump(file));
                 const folder = dirname(file);
                 const singleRegular = dumped.targets.filter(({ type }) => type === 'regular' || type === 'executable').length === 1;

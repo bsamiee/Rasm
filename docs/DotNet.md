@@ -170,7 +170,7 @@ Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 |  [11]   | `NxEnvironmentInput`                                  | Environment variable joining task hashes                                 |
 |  [12]   | `NxTestPackage`                                       | Package needed only by `test` or `test-host`                             |
 |  [13]   | `NxCheckTarget`                                       | MSBuild target `check` runs (`AnalyzeMetal`)                             |
-|  [14]   | `TestHost`, `BenchHost`                               | Host name, turning `test` into `test-host` and tagging `bench:host`      |
+|  [14]   | `TestHost`, `BenchHost`                               | Host name, turning `test` into `test-host`                               |
 |  [15]   | `NxBenchArguments`, `NxBenchSuite`                    | BenchmarkDotNet arguments and suite suffix of one configuration          |
 |  [16]   | `MetalValidation`                                     | Metal validation variables on a host other than `metal`, which sets them |
 
@@ -296,7 +296,7 @@ Commands:
 - `nx test <project>` / `nx test-host <project> -c headless` -> runs a suite, the second in windowless Rhino
 - `hk check` checks C# whitespace, and `dotnet build <file.cs>` compiles a file-based app
 - `nx check <project>` -> builds the project and its dependencies, then checks C# and VB style with `dotnet format style`
-- `nx run <project>:fix -- --verify-no-changes --include <file.cs>` -> reports fixes for one saved file without editing it
+- `nx fix <project> -- --verify-no-changes --include <file.cs>` -> reports fixes for one saved file without editing it
 - `nx fix <project>` prepares referenced projects, then applies the available fixes even when the project itself fails analysis
 - `nx bench <project>` -> compares benchmarks with the merge base
 - `nx restore rasm` -> restores every project, rewriting stale locks outside CI and failing on them in CI

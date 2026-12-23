@@ -561,7 +561,7 @@ const plugin = Plugin({
                     Option.map((entry) => evaluateConfig('bench', posix.join(root, entry)).pipe(Effect.map((declared) => ({ entry, ...declared })))),
                     Effect.transposeOption,
                 );
-                const stylelint = hasTs ? emptyStylelint : stylelintTargets(root, false);
+                const stylelint = hasTs ? emptyStylelint : stylelintTargets(root);
                 const cloudflare = posix.join(root, 'cloudflare.config.ts');
                 const config = join(workspaceRoot, cloudflare);
                 const worker = existsSync(config)

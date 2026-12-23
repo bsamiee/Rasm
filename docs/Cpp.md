@@ -238,7 +238,7 @@ Clang tooling:
 - `nx check <project>` runs `custom-*` on the translation units of the lint preset, and `clangd` reads the standard checks
 - `.clangd` reads `.cache/.build/cmake/xcode-lint` for `graphics`, `rhino`, test support, and benchmarks, and `.cache/.build/cmake/lint` for `data`
 - `.clangd` routes Swift package C, Objective-C++, and headers to `/usr/bin/clang` without a database, and the Swift plugin lints them
-- `nx check @rasm/darwin` runs `check--clang-tidy` on the C++ SDK generator after `codegen`, through the `.artifacts/darwin` database clangd reads
+- `nx check @rasm/darwin` runs clang-tidy on the C++ SDK generator after `codegen`, through the `.artifacts/darwin` database clangd reads
 - `.clangd` sets the fixture C++ dialect and template ARC, reads the shared declarations of `tests/libs/cpp/graphics/shading/math.metal` as C23, and skips `.hpp` background indexing
 - `.clangd` and `.clang-tidy` leave Rhino SDK headers out of include analysis, as SDK names arrive through its precompile headers
 - `.clangd` reads every `.h` of C++ trees as C23 with no forced include, so a header no database holds yet reads as its package builds it
@@ -281,13 +281,12 @@ Executables are classified once from the link graph:
 |  [11]   | `clean`     | `rasm`                        | Target outputs, `-c cache` adding build trees, installed ports, and vcpkg caches |
 
 - `test` skips the cache where a CTest file or link names a macOS application's frameworks, since the application is no task input
-- `bench` tags its project `bench:host` or `bench:headless` by the hosted classification
 - `install` takes `--prefix` and `--component`, and removes files an earlier install of the same prefix wrote and this one leaves out
 - `nx clean rasm` keeps configured trees and installed ports. It removes a dropped preset’s tree only if no active preset still uses it
-- After `nx clean rasm -c cache`, run `nx run rasm:configure` to restore build targets, port projects and their dependency edges
+- After `nx clean rasm -c cache`, run `nx configure rasm` to restore build targets, port projects and their dependency edges
 
 ```sh
-nx run rasm:configure
+nx configure rasm
 nx build <project> -c xcode
 nx check <project>
 nx fix <project>
@@ -348,25 +347,25 @@ Add a package:
 1. Write `libs/cpp/<category>/<package>/CMakeLists.txt` in the member form, its gate first
 2. Add `add_subdirectory` under `[MEMBERS]` of root `CMakeLists.txt`, after every member it links
 3. Add a `.clangd` route where a new category sits outside the existing routes
-4. Run `nx run rasm:configure`
+4. Run `nx configure rasm`
 
 Add a dependency:
 1. Add a feature row to `vcpkg.json`, with an overlay port under `.config/cmake/ports/<port>/` where the registry lacks the port
 2. Add the feature to `VCPKG_MANIFEST_FEATURES` of each family preset whose members read it, `xcode-tsan` included for `xcode`
 3. Gate the member on the feature, find the package `CONFIG REQUIRED GLOBAL`, and list it in `package_dependencies` when public links need it
-4. Run `nx run rasm:configure`
+4. Run `nx configure rasm`
 
 Change a setting:
 1. Edit the one file that owns the setting, and no second file
 2. Add a file a port build reads to `VCPKG_HASH_ADDITIONAL_FILES`, and an environment variable it reads to `VCPKG_ENV_PASSTHROUGH`
-3. Run `nx run rasm:configure`
+3. Run `nx configure rasm`
 
 Add a configuration:
 1. Add a configure preset inheriting a family, and `tidy` or `tidy-fix` for a lint preset
 2. Add a triplet file for `<family>-<sanitizer>`. Set `VCPKG_INSTALLED_DIR` to null if the preset inherits a shared install
 3. Add a build preset inheriting `report` and a test preset inheriting `report`, `sanitizers`, or `tsan`, each named as its configure preset
 4. Limit a host-bound preset through `condition` on `${hostSystemName}`
-5. Run `nx run rasm:configure`
+5. Run `nx configure rasm`
 
 Upgrade:
 1. Run `nx upgrade rasm`, which moves `builtin-baseline` and `flake.lock`, and with it Forge's CMake, LLVM, vcpkg, and Rhino C++ SDK
@@ -374,19 +373,19 @@ Upgrade:
 3. Raise `cmake_minimum_required` and each toolchain's `cmake_policy(VERSION)` together when the tree reads a newer CMake feature
 4. Move overlay port `oidn` to a new release through its `version` and `SHA512`, rebuilding both patches against the new source
 5. Move overlay port `benchmark` to the newest Google Benchmark commit through its `REF`, `SHA512`, and `version-date`
-6. Run `nx run rasm:configure`, which configures every tree from scratch once the toolchain identity changed
+6. Run `nx configure rasm`, which configures every tree from scratch once the toolchain identity changed
 
 Add a suite or benchmark:
 1. Gate `tests/libs/cpp/<category>/<package>/CMakeLists.txt` on the member's target, or a benchmark folder on the benchmark harness target
 2. Register tests through Catch2 registration, and link benchmarks to the benchmark harness
 3. Add `add_subdirectory` under `[SUITES]` or `[BENCHMARKS]` of root `CMakeLists.txt`
-4. Run `nx run rasm:configure`, then `nx test <project>` for a suite or `nx bench <project>` for a benchmark
+4. Run `nx configure rasm`, then `nx test <project>` for a suite or `nx bench <project>` for a benchmark
 
 ## [09]-[TRAPS]
 
 Cases that cost sessions time:
-- Missing C++ build targets or port dependencies -> run `nx run rasm:configure` to populate the File API replies
-- Warning naming changed or vanished CMake inputs -> run `nx run rasm:configure` to replace the stale tree
+- Missing C++ build targets or port dependencies -> run `nx configure rasm` to populate the File API replies
+- Warning naming changed or vanished CMake inputs -> run `nx configure rasm` to replace the stale tree
 - `nx test <project>` finds no target -> run `nx test-host <project>`, where a hosted executable moves its suite
 - Member missing from a configuration -> read its gate: a feature that preset leaves out, or a target an earlier member skipped
 - Configuration on one machine alone -> read `CMakeUserPresets.json`, which Git ignores and the plugin graphs

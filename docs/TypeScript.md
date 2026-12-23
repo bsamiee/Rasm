@@ -127,7 +127,7 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 - Shared settings restrict snapshot writes and restore mocks, stubs, and randomness. Integration suites own exceptions to the default timeout
 - Direct Vitest runs write attachments under `.artifacts/vitest/<config owner>/`. Nx assigns attachments per project
 - `tsc --noEmit` checks `*.test-d.ts` files
-- Hybrid Vitest and Playwright projects emit `test--vitest` and `test--playwright` behind an aggregate `test` target
+- Hybrid Vitest and Playwright projects run both under `test`, one alone with `-c vitest` or `-c playwright`
 - `playwrightConfig` of `@rasm/testing/playwright/config` retries no test and fails a run where a retried test passes
 - `@rasm/nx-vitest` infers `bench` where `*.bench.ts` files match and runs benchmarks serially without task caching
 - `@rasm/nx-typescript` infers `bench` on dependents of `benchHarness.package`, running `entry`
@@ -139,10 +139,10 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 | :-----: | :--------------------- | :-------------------------------------- | :------------------------------------------- |
 |  [01]   | Library                | `tsc`, one `.js` and `.d.ts` per source | `check` (oxlint, `publint` when publishable) |
 |  [02]   | Private tool or script | None, Node strips types                 | `check` (`tsc --noEmit` + oxlint)            |
-|  [03]   | Hybrid TS and Vite app | `build--tsc` and `build--vite`          | `check` (oxlint)                             |
+|  [03]   | Hybrid TS and Vite app | `tsc`, then `vite build`                | `check` (oxlint)                             |
 |  [04]   | Pure Vite application  | `vite build`                            | `check` (`tsc --noEmit` + oxlint)            |
 
-- Type checks depend on referenced projects’ `build--tsc` tasks. Incremental `noEmit` programs without an explicit `tsBuildInfoFile` write their state under `$CACHE_DIR/tsc/`, mirroring the config path
+- Type checks depend on `build` of referenced projects. Incremental `noEmit` programs without an explicit `tsBuildInfoFile` write their state under `$CACHE_DIR/tsc/`, mirroring the config path
 - `tsc` emits library ES modules into `dist/`. The `files` allowlist includes JavaScript, declarations and any required assets, schemas or executables
 - `.config/pnpmfile.mjs` rewrites `exports` and `imports` targets at pack time, including conditional targets (`./a/b.ts` to `./dist/a/b.js`)
 - Declaration and asset paths stay intact
@@ -153,4 +153,3 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 - Place `@rasm/vite/checks` first in the plugin list
 - `@rasm/vite/single-executable` sets `noExternal: true` and `mangle: false`
 - VFS assets use `Zip`, and external source maps use `--enable-source-maps`
-- Projects depending on a hybrid TS and Vite package depend on its `build--typescript` and on `build` of other emitting dependencies

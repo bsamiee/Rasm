@@ -46,7 +46,7 @@ describe('targets', () => {
     });
 
     it('accepts absent implicit dependencies in a workspace without their targets', async ({ workspace }) => {
-        const violations = await runRule(workspace, targetsRule, undefined, { projects: { app: { targets: { codegen: run() } }, lib: { targets: { test: run({ dependsOn: ['^build--cpp', 'codegen--*', '^codegen', 'codegen', 'build', '^test', '^build'] }), build: run() } } } });
+        const violations = await runRule(workspace, targetsRule, undefined, { projects: { app: { targets: { codegen: run() } }, lib: { targets: { test: run({ dependsOn: ['^build-cpp', 'codegen-*', '^codegen', 'codegen', 'build', '^test', '^build'] }), build: run() } } } });
 
         expect(violations).toStrictEqual([]);
     });
@@ -87,12 +87,12 @@ describe('targets', () => {
         await expect(
             runRule(workspace, targetsRule, undefined, {
                 projects: {
-                    app: { targets: { codegen: { executor: 'nx:noop', inputs: [{ dependentTasksOutputFiles: '**/*' }, { externalDependencies: [] }], dependsOn: [{ target: 'codegen--*', params: 'forward' }] }, 'codegen--cf': run(), clean: { executor: '@rasm/nx:clean', inputs: [] }, build: run() } },
+                    app: { targets: { codegen: { executor: 'nx:noop', inputs: [{ dependentTasksOutputFiles: '**/*' }, { externalDependencies: [] }], dependsOn: [{ target: 'codegen-*', params: 'forward' }] }, 'codegen-cf': run(), clean: { executor: '@rasm/nx:clean', inputs: [] }, build: run() } },
                     lib: {
                         targets: {
                             build: run({
                                 inputs: ['default', { externalDependencies: ['typescript'] }, { dependentTasksOutputFiles: '**/*.d.ts' }],
-                                dependsOn: ['^build', 'codegen--*', { projects: '*', target: 'clean' }, 'app:codegen--cf', { projects: ['app'], target: 'codegen--*' }],
+                                dependsOn: ['^build', 'codegen-*', { projects: '*', target: 'clean' }, 'app:codegen-cf', { projects: ['app'], target: 'codegen-*' }],
                                 defaultConfiguration: 'watch',
                                 configurations: { watch: { command: 'tsc --watch' } },
                             }),

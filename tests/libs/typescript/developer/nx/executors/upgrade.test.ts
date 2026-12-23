@@ -18,16 +18,10 @@ const test = Workspace.it.extend('upgraded', ({ workspace }) => async (stated: (
 });
 
 describe('upgrade executor', () => {
-    test('uses each command’s own folder and variables and forwards arguments only when requested', async ({ workspace, upgraded }) => {
-        const failure = await upgraded((recorded) => ({
-            commands: [
-                { apply: recorded('moved.txt'), cwd: 'sub', env: { SCOPE: '{root}/{projectName}-%p' } },
-                { apply: recorded('locked.txt', 'lock'), forwardAllArgs: true },
-            ],
-            __unparsed__: ['--flag'],
-        }));
+    test('uses each command’s own folder and variables and forwards no argument', async ({ workspace, upgraded }) => {
+        const failure = await upgraded((recorded) => ({ commands: [{ apply: recorded('moved.txt'), cwd: 'sub', env: { SCOPE: '{root}/{projectName}-%p' } }, { apply: recorded('locked.txt', 'lock') }], __unparsed__: ['--flag'] }));
 
-        expect([failure, readFileSync(join(workspace.root, 'sub/moved.txt'), 'utf-8'), readFileSync(join(workspace.root, 'locked.txt'), 'utf-8')]).toStrictEqual([undefined, '{root}/{projectName}-%p|', 'unset|lock,--flag']);
+        expect([failure, readFileSync(join(workspace.root, 'sub/moved.txt'), 'utf-8'), readFileSync(join(workspace.root, 'locked.txt'), 'utf-8')]).toStrictEqual([undefined, '{root}/{projectName}-%p|', 'unset|lock']);
     });
 
     test('runs only previews in a dry run and keeps every cache', async ({ workspace, upgraded }) => {

@@ -28,7 +28,6 @@ const BUILT = { command: 'true', cache: true, inputs: ['{workspaceRoot}/shared/r
 test.for([
     { file: 'an input of its build', build: { build: BUILT }, touched: 'shared/runtime.json', affected: ['site:deploy'] },
     { file: 'an input of a build no deploy waits on', build: { build: BUILT, 'build-storybook': { ...BUILT, inputs: ['{workspaceRoot}/shared/storybook.json'] } }, touched: 'shared/storybook.json', affected: [] },
-    { file: 'an input of a build an Nx noop build aggregates', build: { build: { executor: 'nx:noop', dependsOn: [{ target: 'build--*' }] }, 'build--vite': BUILT }, touched: 'shared/runtime.json', affected: ['site:deploy'] },
 ])('affects the deploy of a hosted package after an edit to $file: $affected', async ({ build, touched, affected }, { workspace }) => {
     const graph = await workspace.write({ ...PROGRAM, 'packages/site/package.json': Formatter.formatJson({ name: 'site', nx: { targets: build } }) }).graph(pulumi);
 

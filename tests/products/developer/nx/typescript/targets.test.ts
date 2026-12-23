@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { type ProjectGraph, type TaskGraphExecutor, workspaceRoot } from '@nx/devkit';
+import { type ProjectGraph, workspaceRoot } from '@nx/devkit';
 import { getExecutorInformation } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-typescript';
 import { build } from '@rasm/nx-typescript/executors/build/executor';
@@ -25,24 +25,9 @@ const oxlintPlugin = () => {
     return pathToFileURL(OXLINT_PLUGIN_MANIFEST).href;
 };
 
-const oxlintExecutor = (workspace: Workspace) => {
-    const info = getExecutorInformation('@nx/oxlint', 'lint', workspace.root, {});
-    const { batchImplementationFactory } = info;
-    assert(batchImplementationFactory !== undefined);
-    const rawBatch = batchImplementationFactory();
-    return {
-        single: info.implementationFactory(),
-        async *batch(...args: Parameters<TaskGraphExecutor<object>>) {
-            const output = await rawBatch(...args);
-            yield* Symbol.asyncIterator in output ? output : Record.toEntries(output).map(([task, result]) => ({ task, result }));
-        },
-    };
-};
+const lint = (workspace: Workspace) => getExecutorInformation('@nx/oxlint', 'lint', workspace.root, {}).implementationFactory();
 
-const named = (graph: ProjectGraph, project: string, pattern: RegExp) =>
-    Record.keys(graph.nodes[project]?.data.targets ?? {})
-        .filter((name) => pattern.test(name))
-        .toSorted();
+const tools = ({ nodes }: ProjectGraph, project: string, target: string) => Record.keys(nodes[project]?.data.targets?.[target]?.configurations ?? {}).toSorted();
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -60,19 +45,26 @@ it('builds the programs a solution lists in reference order', async ({ workspace
         })
         .graph(plugin);
 
-    expect(graph.nodes['lib']?.data.targets?.['build--tsc']).toMatchObject({
-        executor: '@rasm/nx-typescript:build',
+    expect(graph.nodes['lib']?.data.targets?.['build']).toMatchObject({
+        executor: '@rasm/nx:run',
         options: {
             commands: [
-                ['tsc', '-p', 'tsconfig.core.json'],
-                ['tsc', '-p', 'tsconfig.lib.json'],
+                {
+                    executor: '@rasm/nx-typescript:build',
+                    options: {
+                        commands: [
+                            ['tsc', '-p', 'tsconfig.core.json'],
+                            ['tsc', '-p', 'tsconfig.lib.json'],
+                        ],
+                        cwd: 'libs/lib',
+                    },
+                },
             ],
-            cwd: 'libs/lib',
         },
     });
 });
 
-it('builds an emitting project beside a vite config through build--tsc, and type-checks its dependents after that build', async ({ workspace }) => {
+it('builds an emitting project beside a vite config, and type-checks its dependents after that build', async ({ workspace }) => {
     const graph = await workspace
         .install(Workspace.typescript)
         .write({
@@ -87,7 +79,7 @@ it('builds an emitting project beside a vite config through build--tsc, and type
         })
         .graph(plugin);
 
-    expect([named(graph, 'hybrid', /^build/v), workspace.context({ graph, project: 'consumer', target: 'check' }).taskGraph?.dependencies]).toStrictEqual([['build', 'build--tsc'], { 'consumer:check': [{ id: 'consumer:check--tsc' }], 'consumer:check--tsc': [{ id: 'hybrid:build--tsc' }], 'hybrid:build--tsc': [] }]);
+    expect(workspace.context({ graph, project: 'consumer', target: 'check' }).taskGraph?.dependencies).toStrictEqual({ 'consumer:check': [{ id: 'hybrid:build' }], 'hybrid:build': [] });
 });
 
 it('checks and fixes each project with the checkers its files call for, leaving the stylesheets of a nested project to that project', async ({ workspace }) => {
@@ -118,15 +110,17 @@ it('checks and fixes each project with the checkers its files call for, leaving 
         })
         .install(pathToFileURL(join(workspace.root, 'libs/stylelint-plugin/package.json')).href)
         .graph(plugin, { stylelintConfig: '.config/stylelint.config.ts' });
-    const nested: unknown = expect.stringContaining("--ignore-pattern 'child/**'");
-    const excluded: unknown = expect.arrayContaining(['!{projectRoot}/child/**']);
+    const nested: unknown = expect.arrayContaining(['--ignore-pattern', 'child/**']);
 
-    expect(Record.map({ ui: '@test/ui', stylesOnly: '@test/styles-only', plain: '@test/plain' }, (project) => named(graph, project, /^(?:check|fix)/v))).toStrictEqual({
-        ui: ['check', 'check--oxlint', 'check--publint', 'check--stylelint', 'fix', 'fix--oxlint', 'fix--stylelint'],
-        stylesOnly: ['check', 'check--publint', 'check--stylelint', 'fix'],
-        plain: ['check', 'check--oxlint', 'check--tsc', 'fix'],
+    expect(Record.map({ ui: '@test/ui', stylesOnly: '@test/styles-only', plain: '@test/plain' }, (project) => ['check', 'fix'].map((target) => tools(graph, project, target)))).toStrictEqual({
+        ui: [
+            ['oxlint', 'publint', 'stylelint'],
+            ['oxlint', 'stylelint'],
+        ],
+        stylesOnly: [['publint', 'stylelint'], ['stylelint']],
+        plain: [['oxlint', 'typescript'], ['oxlint']],
     });
-    expect(graph.nodes['@test/app']?.data.targets?.['check--stylelint']).toMatchObject({ options: { command: nested }, inputs: excluded });
+    expect(graph.nodes['@test/app']?.data.targets?.['check']?.configurations?.['stylelint']).toMatchObject({ commands: [{ command: nested, cwd: 'libs/app' }] });
 });
 
 it('fixes with oxlint the scripts of the workspace root that no project owns', async ({ workspace }) => {
@@ -135,19 +129,19 @@ it('fixes with oxlint the scripts of the workspace root that no project owns', a
         .write({ 'package.json': '{ "name": "root", "type": "module" }', 'pnpm-lock.yaml': '', 'pnpm-workspace.yaml': 'packages:\n    - libs/*\n', 'root.ts': 'export const root = 1;\n', 'libs/lib/package.json': '{ "name": "lib" }', 'libs/lib/tsconfig.json': program(), 'libs/lib/index.ts': 'export {};\n' })
         .graph(plugin);
 
-    expect(graph.nodes['root']?.data.targets?.['fix']).toMatchObject({ options: { fix: true, lintFilePatterns: ['root.ts'] } });
+    expect(graph.nodes['root']?.data.targets?.['fix']).toMatchObject({ options: { commands: [{ options: { fix: true, lintFilePatterns: ['root.ts'] } }] } });
 });
 
 it.for([
     { options: {}, success: true },
     { options: { denyWarnings: true }, success: false },
-])('fails check--oxlint on a warning the configuration raises only where its options deny warnings: $success', async ({ options, success }, { workspace }) => {
+])('fails the oxlint check on a warning the configuration raises only where its options deny warnings: $success', async ({ options, success }, { workspace }) => {
     workspace
         .install(Workspace.typescript, import.meta.resolve('oxlint/package.json'), oxlintPlugin())
         .write({ ...ROOT, 'libs/lib/package.json': '{ "name": "lib" }', 'libs/lib/tsconfig.json': program(), 'libs/lib/index.ts': 'debugger;\nexport const value = 1;', '.oxlintrc.json': Formatter.formatJson({ rules: { 'no-debugger': 'warn' }, options }) });
     const graph = await workspace.graph(plugin);
 
-    await expect(workspace.execute(oxlintExecutor(workspace).single, { graph, project: 'lib', target: 'check--oxlint' })).resolves.toMatchObject({ success });
+    await expect(workspace.execute(lint(workspace), { graph, project: 'lib', target: 'check', configuration: 'oxlint' })).resolves.toMatchObject({ success });
 });
 
 it('uses the nearest Oxlint warning policy even when an ancestor config has a longer path', async ({ workspace }) => {
@@ -164,11 +158,11 @@ it('uses the nearest Oxlint warning policy even when an ancestor config has a lo
         })
         .graph(plugin);
 
-    expect(graph.nodes['a']?.data.targets?.['check--oxlint']?.options).toMatchObject({ denyWarnings: true });
-    await expect(workspace.execute(oxlintExecutor(workspace).single, { graph, project: 'a', target: 'check--oxlint' })).resolves.toMatchObject({ success: false });
+    expect(graph.nodes['a']?.data.targets?.['check']?.configurations?.['oxlint']).toMatchObject({ commands: [{ options: { denyWarnings: true } }] });
+    await expect(workspace.execute(lint(workspace), { graph, project: 'a', target: 'check', configuration: 'oxlint' })).resolves.toMatchObject({ success: false });
 });
 
-it('runs Oxlint across multiple projects in one native batch alongside isolated check--tsc tasks and forwards explicit oxlintConfig', async ({ workspace }) => {
+it('runs each checker of a project alone under the configuration naming it, with the explicit oxlintConfig', async ({ workspace }) => {
     workspace
         .install(Workspace.typescript, import.meta.resolve('oxlint/package.json'), oxlintPlugin())
         .write({
@@ -187,13 +181,8 @@ it('runs Oxlint across multiple projects in one native batch alongside isolated 
         });
     const graph = await workspace.graph(plugin, { oxlintConfig: '.config/oxlintrc.json' });
 
-    const lintResults = await workspace.batch(oxlintExecutor(workspace).batch, { graph, projects: ['clean', 'lint-bad', 'type-bad'], target: 'check--oxlint' });
+    const linted = await Promise.all(['clean', 'lint-bad', 'type-bad'].map((project) => workspace.execute(lint(workspace), { graph, project, target: 'check', configuration: 'oxlint' })));
 
-    expect({ clean: lintResults['clean:check--oxlint']?.success, lintBad: lintResults['lint-bad:check--oxlint']?.success, typeBadLint: lintResults['type-bad:check--oxlint']?.success, cleanTargets: Record.keys(graph.nodes['clean']?.data.targets ?? {}).toSorted() }).toStrictEqual({
-        clean: true,
-        lintBad: false,
-        typeBadLint: true,
-        cleanTargets: ['check', 'check--oxlint', 'check--tsc', 'fix'],
-    });
-    await expect(workspace.execute(build, { graph, project: 'type-bad', target: 'check--tsc' })).rejects.toThrow(/tsc exited/v);
+    expect(linted).toMatchObject([{ success: true }, { success: false }, { success: true }]);
+    await expect(workspace.execute(build, { graph, project: 'type-bad', target: 'check', configuration: 'typescript' })).rejects.toThrow(/tsc exited/v);
 });
