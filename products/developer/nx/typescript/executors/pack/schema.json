@@ -2,23 +2,7 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "version": 2,
     "type": "object",
-<<<<<<< HEAD
-    "properties": {
-        "outputPath": { "type": "string", "minLength": 1, "description": "Workspace-relative tarball, replaced in one rename by the finished archive" },
-        "published": { "type": "object", "description": "Manifest fields the archive states otherwise than package.json, each reference resolved, which key the archive", "default": {} },
-        "assets": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Package-relative folders archived whole, each from the workspace-relative folder it names", "default": {} },
-        "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
-    },
-||||||| cbc047f728
-    "properties": {
-        "outputPath": { "type": "string", "minLength": 1, "description": "Workspace-relative tarball, replaced in one rename by the finished archive" },
-        "published": { "type": "object", "description": "Manifest fields the archive states otherwise than package.json, each reference resolved, which key the archive and a dry run prints", "default": {} },
-        "assets": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Package-relative folders archived whole, each from the workspace-relative folder it names", "default": {} },
-        "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
-    },
-=======
     "properties": { "outputPath": { "type": "string", "minLength": 1, "description": "Workspace-relative tarball the finished archive replaces at once" }, "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } } },
->>>>>>> t3/implement-boat-integration-plan
     "required": ["outputPath"],
     "additionalProperties": true,
     "description": "Packs a workspace package into a tarball using the workspace package manager"
