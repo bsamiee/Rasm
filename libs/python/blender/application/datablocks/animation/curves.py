@@ -135,7 +135,7 @@ def _animated[S: Keys | Driven](channels: Iterable[tuple[Struct, Animation[S]]],
                             return _write(edit, owner, current)
                         curve = curves.new(name, index=component)
                         available[address] = curve
-                        rollback.callback(curves.remove, curve)
+                        rollback.callback(lambda: curves.remove(curve))
                         return _write(edit, owner, curve).map(lambda _: True)
 
                     return accumulated(starmap(write, rows)).map(lambda changes: created_first or any(changes))

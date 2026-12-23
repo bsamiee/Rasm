@@ -5,7 +5,7 @@ import type { Catalog } from '#/catalog';
 import { Engine } from '#/engine';
 import { ReconciliationError } from '#/errors';
 import { Column } from '#/schema/column';
-import { Reconciliation } from '#/schema/reconciliation';
+import { Reconciliation, ReconciliationIdentity } from '#/schema/reconciliation';
 import type { Table } from '#/schema/table';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -21,27 +21,25 @@ const boundEdges = { '>': { lower: true, round: Math.floor, step: 1n }, '>=': { 
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type MatchedTable = Reconciliation<ObservedTable & { readonly references: readonly never[] }>['matched'][number];
-type PlannedTable = Pick<MatchedTable, 'declared' | 'create' | 'identity'> & { readonly wanted: readonly (TableMetadata['parts'][number] & { readonly body: Statement.Fragment })[] };
+type MatchedTable = Reconciliation<typeof ObservedTable.Type & { readonly references: readonly never[] }>['matched'][number];
+type PlannedTable = Pick<MatchedTable, 'declared' | 'create' | 'identity'> & { readonly wanted: readonly ((typeof TableMetadata.Type)['parts'][number] & { readonly body: Statement.Fragment })[] };
 
 const Part = Schema.Struct({ kind: Schema.Literals(Struct.keys(tableParts)), name: Schema.String, digest: Schema.String, columns: Schema.Array(Schema.String) });
 const MergeTree = Schema.Struct({ key: Schema.Array(Schema.String), version: Schema.optionalKey(Schema.String), partition: Schema.optionalKey(Schema.String) });
-class TableMetadata extends Schema.Opaque<TableMetadata>()(Reconciliation.Identity.mapFields(Struct.assign({ mergeTree: MergeTree, expires: Schema.optionalKey(Schema.Int), codecs: Schema.Record(Schema.String, Schema.NonEmptyArray(Schema.String)), parts: Schema.Array(Part) }))) {}
-class ObservedTable extends Schema.Opaque<ObservedTable>()(
-    Schema.Struct({
-        name: Schema.String,
-        identity: TableMetadata.pipe(
-            Schema.fromJsonString,
-            Schema.OptionFromNullOr,
-            Schema.catchDecoding(() => Effect.succeedSome(Option.none())),
-        ),
-        columns: Schema.Struct({ name: Schema.String, comment: Schema.String, type: Schema.String, preset: Schema.OptionFromNullOr(Schema.String), definition: Schema.String, codec: Schema.String, copied: Schema.BooleanFromBit }).pipe(
-            Schema.extendTo({ identity: Schema.Option(Reconciliation.Identity) }, { identity: ({ comment }) => Option.some(Reconciliation.Identity.decode(comment)) }),
-            Schema.Array,
-        ),
-        parts: Schema.Array(Schema.Struct({ kind: Part.fields.kind, name: Schema.String, definition: Schema.String })),
-    }),
-) {}
+const TableMetadata = ReconciliationIdentity.mapFields(Struct.assign({ mergeTree: MergeTree, expires: Schema.optionalKey(Schema.Int), codecs: Schema.Record(Schema.String, Schema.NonEmptyArray(Schema.String)), parts: Schema.Array(Part) }));
+const ObservedTable = Schema.Struct({
+    name: Schema.String,
+    identity: TableMetadata.pipe(
+        Schema.fromJsonString,
+        Schema.OptionFromNullOr,
+        Schema.catchDecoding(() => Effect.succeedSome(Option.none())),
+    ),
+    columns: Schema.Struct({ name: Schema.String, comment: Schema.String, type: Schema.String, preset: Schema.OptionFromNullOr(Schema.String), definition: Schema.String, codec: Schema.String, copied: Schema.BooleanFromBit }).pipe(
+        Schema.extendTo({ identity: Schema.Option(ReconciliationIdentity) }, { identity: ({ comment }) => Option.some(ReconciliationIdentity.decode(comment)) }),
+        Schema.Array,
+    ),
+    parts: Schema.Array(Schema.Struct({ kind: Part.fields.kind, name: Schema.String, definition: Schema.String })),
+});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -151,19 +149,19 @@ const buildTableMetadata = ({
     },
     identity,
     wanted,
-}: PlannedTable): TableMetadata => ({
+}: PlannedTable): typeof TableMetadata.Type => ({
     ...identity,
     mergeTree: { key, ...Record.getSomes({ version, partition: Option.map(expires, Struct.get('column')) }) },
     ...Record.getSomes({ expires: Option.map(expires, ({ after }) => expirySeconds(after)) }),
     codecs,
     parts: wanted.map(Struct.pick(['kind', 'name', 'digest', 'columns'])),
 });
-const recodeColumns = (sql: SqlClient.SqlClient, { columns, mergeTree }: Pick<Table, 'columns' | 'mergeTree'>, held: TableMetadata['codecs']) =>
+const recodeColumns = (sql: SqlClient.SqlClient, { columns, mergeTree }: Pick<Table, 'columns' | 'mergeTree'>, held: (typeof TableMetadata.Type)['codecs']) =>
     Array.filterMap(Record.values(columns), ({ name }) => {
         const codec = Record.get(mergeTree.codecs, name);
         return Equal.equals(codec, Record.get(held, name)) ? Result.failVoid : Result.succeed(sql`MODIFY COLUMN ${sql(name)} ${sql.literal(Option.match(codec, { onNone: () => 'REMOVE CODEC', onSome: (chain) => `CODEC(${chain.join(', ')})` }))}`);
     });
-const buildTable = (sql: SqlClient.SqlClient, entry: PlannedTable, { target, fields = [], parts = [], elements = [] }: { readonly target: Statement.Fragment; readonly fields?: MatchedTable['fields']; readonly parts?: ObservedTable['parts']; readonly elements?: readonly Statement.Fragment[] }) => [
+const buildTable = (sql: SqlClient.SqlClient, entry: PlannedTable, { target, fields = [], parts = [], elements = [] }: { readonly target: Statement.Fragment; readonly fields?: MatchedTable['fields']; readonly parts?: (typeof ObservedTable.Type)['parts']; readonly elements?: readonly Statement.Fragment[] }) => [
     entry.create({
         target: () => target,
         elements: [...elements, ...entry.wanted.map(({ kind, name, body }) => sql`${sql.literal(kind)} ${sql(name)} ${body}`), ...parts.map(({ kind, name, definition }) => sql`${sql.literal(kind)} ${sql(name)} ${sql.literal(definition)}`)],

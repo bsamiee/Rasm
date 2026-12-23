@@ -29,7 +29,6 @@ typedef struct metal_depth_range {
     float discontinuity;
     float clear_value;
     float direction;
-    uint32_t reserved;
 } metal_depth_range;
 
 typedef struct metal_flow_parameters {
@@ -39,8 +38,8 @@ typedef struct metal_flow_parameters {
     uint32_t tile;
 } metal_flow_parameters;
 
-static_assert(sizeof(metal_depth_range) == 16U && alignof(metal_depth_range) == 4U);
-static_assert(__builtin_offsetof(metal_depth_range, discontinuity) == 0U && __builtin_offsetof(metal_depth_range, reserved) == 12U);
+static_assert(sizeof(metal_depth_range) == 12U && alignof(metal_depth_range) == 4U);
+static_assert(__builtin_offsetof(metal_depth_range, discontinuity) == 0U && __builtin_offsetof(metal_depth_range, direction) == 8U);
 static_assert(sizeof(metal_flow_parameters) == 16U && alignof(metal_flow_parameters) == 4U);
 static_assert(__builtin_offsetof(metal_flow_parameters, shutter) == 0U && __builtin_offsetof(metal_flow_parameters, tile) == 12U);
 

@@ -10,14 +10,14 @@ import msgspec
 from ufoLib2.objects.info import WidthClass
 lazy from ufo2ft.fontInfoData import normalizeNameForPostscript, normalizeStringForPostscript
 
-from .coverage import Coverage
-from .layout import Tag
+from rasm.records.fields import Name
+from rasm.typography.faces.coverage import Coverage
+from rasm.typography.faces.layout import Tag
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 # --- [ALIASES]
 
-type _Name = Annotated[str, msgspec.Meta(min_length=1)]
 type Style = Annotated[str, msgspec.Meta(pattern=r"\A[A-Z][A-Za-z]*(?: [A-Z][A-Za-z]*)*\Z")]
 type Code = Annotated[int, msgspec.Meta(ge=0, le=0x10FFFF)]
 type Weight = Annotated[int, msgspec.Meta(ge=1, le=1000)]
@@ -63,7 +63,7 @@ class Derived(msgspec.Struct, frozen=True, kw_only=True):
 
     code: Code
     variant: str | None = None
-    model: Code | _Name
+    model: Code | Name
     parts: tuple[Code, ...] = ()
     arrangement: Arrangement = Arrangement.STACKED
     gap: float = 1.0
@@ -311,7 +311,7 @@ class Values(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tr
 class _Named(msgspec.Struct, frozen=True, kw_only=True, tag_field="kind", tag=str.lower, forbid_unknown_fields=True):
     """Face named by its family, its style, and a suffix naming a family of its own."""
 
-    family: _Name
+    family: Name
     style: Style
     suffix: str | None = None
 
@@ -349,3 +349,40 @@ class OrnamentFace(_Named, frozen=True, kw_only=True):
 
 
 type Faces = Face | OrnamentFace
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = [
+    "Advance",
+    "Arrangement",
+    "Band",
+    "BlackNaskh",
+    "Code",
+    "Contour",
+    "Derived",
+    "Diwani",
+    "DotMatrix",
+    "Em",
+    "Face",
+    "Faces",
+    "Foot",
+    "Genre",
+    "Genres",
+    "Kufi",
+    "OrnamentFace",
+    "Ratio",
+    "Recipe",
+    "Ringed",
+    "Ruqah",
+    "Script",
+    "Segmented",
+    "Shadow",
+    "Sheared",
+    "Style",
+    "TextNaskh",
+    "Thuluth",
+    "Treatment",
+    "Treatments",
+    "Values",
+    "Weight",
+]

@@ -1,6 +1,6 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import type { Invocation } from '@rasm/shell/analysis/invocation';
+import type { Field } from '@rasm/shell/evaluation/field';
 import { manifest } from '@rasm/shell/programs/catalog/manifest';
 import { Shell } from '@rasm/shell/shell';
 import { Dialect } from '@rasm/shell/syntax/dialect';
@@ -12,7 +12,7 @@ import { RealShell } from '#/real-shell';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const spell = (field: Invocation['writes'][number]) => field.pieces.map((piece) => Match.valueTags(piece, { Text: ({ text }) => text, Wild: ({ text }) => text, Secret: () => '<Secret>', Unknown: ({ origin }) => `<${origin._tag}>` })).join('');
+const spell = (field: Field) => field.pieces.map((piece) => Match.valueTags(piece, { Text: ({ text }) => text, Wild: ({ text }) => text, Secret: () => '<Secret>', Unknown: ({ origin }) => `<${origin._tag}>` })).join('');
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

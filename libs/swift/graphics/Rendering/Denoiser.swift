@@ -75,7 +75,7 @@ public struct Denoiser: Sendable {
 
         fileprivate var flags: DenoiseFlags {
             switch self {
-            case .hdrLinear: .none
+            case .hdrLinear: []
             case .ldrLinear: .ldrLinear
             case .ldrSRGB: .ldrSRGB
             }
@@ -252,11 +252,10 @@ private final class DenoiserHandle: Sendable {
     private func execute(_ job: Denoiser.Job, quality: Denoiser.Quality, memoryBudgetMiB: UInt32?) throws(RenderingError) {
         let (kind, flags, inputScale, albedo, normal): (DenoiseKind, DenoiseFlags, Float, Denoiser.Plane?, Denoiser.Plane?) =
             switch job.target {
-            case .beauty(let albedo, let normal, let clean, let encoding, let scale):
-                (.beauty, .init(rawValue: (clean ? DenoiseFlags.cleanAux.rawValue : 0) | encoding.flags.rawValue), scale ?? 0, albedo, normal)
-            case .lightmap(let directional, let scale): (.lightmap, directional ? .directional : .none, scale ?? 0, nil, nil)
-            case .albedo: (.albedo, .none, 0, nil, nil)
-            case .normal: (.normal, .none, 0, nil, nil)
+            case .beauty(let albedo, let normal, let clean, let encoding, let scale): (.beauty, encoding.flags.union(clean ? .cleanAux : []), scale ?? 0, albedo, normal)
+            case .lightmap(let directional, let scale): (.lightmap, directional ? .directional : [], scale ?? 0, nil, nil)
+            case .albedo: (.albedo, [], 0, nil, nil)
+            case .normal: (.normal, [], 0, nil, nil)
             }
         let device = queue.device
         try RenderingError.require([job.image, job.output, albedo, normal].allSatisfy { $0.map { $0.buffer.device === device } ?? true }, .sameDevice)

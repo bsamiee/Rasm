@@ -1,6 +1,7 @@
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Color
+internal import Concurrency
 internal import CustomDump
 internal import Encoding
 internal import Files
@@ -173,21 +174,21 @@ struct ThemeStoreTests {
         _ = try await store.create(ThemeDocument(name: "Initial", id: docID))
         let stream = try await store.updates()
         var iterator = stream.makeAsyncIterator()
-        let initial = try #require(await iterator.next()).get()
+        let initial = try #require(try await iterator.next())
         expectNoDifference(initial.entries[docID]?.document.name, "Initial")
 
         _ = try await store.create(ThemeDocument(name: "Second", id: secondID))
-        let afterCreate = try #require(await iterator.next()).get()
+        let afterCreate = try #require(try await iterator.next())
         let savedSecond = try #require(afterCreate.entries[secondID])
         expectNoDifference(savedSecond.document.name, "Second")
 
         try await store.update(ThemeDocument(name: "Second Updated", id: secondID), replacing: savedSecond)
-        let afterUpdate = try #require(await iterator.next()).get()
+        let afterUpdate = try #require(try await iterator.next())
         let latestSecond = try #require(afterUpdate.entries[secondID])
         expectNoDifference(latestSecond.document.name, "Second Updated")
 
         try await store.trash(latestSecond)
-        let afterTrash = try #require(await iterator.next()).get()
+        let afterTrash = try #require(try await iterator.next())
         let secondRemoved = afterTrash.entries[secondID] == nil
         #expect(secondRemoved)
         expectNoDifference(afterTrash.entries.count, 1)

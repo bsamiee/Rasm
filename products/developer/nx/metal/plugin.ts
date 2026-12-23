@@ -1,7 +1,7 @@
 import { dirname, posix } from 'node:path';
 import { platform } from 'node:process';
 import { escapeGlob } from '@nx/devkit';
-import { SwiftPackage } from '@rasm/nx-swift/swift-package';
+import { NewerToolsError, SwiftPackage } from '@rasm/nx-swift/swift-package';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Record, Result, Schema, Struct } from 'effect';
@@ -9,7 +9,7 @@ import { Metal } from '#/metal';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct({ ...Struct.Record(['manifests', 'includes', 'headers'] as const, Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey)), checks: Schema.Array(Schema.NonEmptyString) })) {}
+const Options = Schema.Struct({ ...Struct.Record(['manifests', 'includes', 'headers'] as const, Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey)), checks: Schema.Array(Schema.NonEmptyString) });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -30,7 +30,7 @@ const plugin = Plugin({
                       (file) =>
                           reader.read(file).pipe(
                               Effect.map(({ decoded, listings }) => Result.succeed({ file, decoded, listings })),
-                              Effect.catchIf(Schema.is(SwiftPackage.NewerToolsError), (error) => Effect.succeed(Result.fail(error.message))),
+                              Effect.catchIf(Schema.is(NewerToolsError), (error) => Effect.succeed(Result.fail(error.message))),
                           ),
                       { concurrency: 'unbounded' },
                   );

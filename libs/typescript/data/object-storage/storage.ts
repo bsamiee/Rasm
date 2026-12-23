@@ -21,7 +21,7 @@ interface Backend {
     readonly objects: ObjectStore;
     readonly endpoint?: Effect.Effect<URL, ObjectStorageError>;
     readonly head: (key: string) => Effect.Effect<Option.Option<ObjectInfo>, ObjectStorageError>;
-    readonly get: (key: string, options: { readonly range?: ByteRange | undefined; readonly ifMatch?: string | undefined }) => Effect.Effect<{ readonly info: ObjectInfo; readonly stream: Stream.Stream<Uint8Array, ObjectStorageError> }, ObjectStorageError>;
+    readonly get: (key: string, options: { readonly range?: typeof ByteRange.Type | undefined; readonly ifMatch?: string | undefined }) => Effect.Effect<{ readonly info: ObjectInfo; readonly stream: Stream.Stream<Uint8Array, ObjectStorageError> }, ObjectStorageError>;
     readonly put: (
         key: string,
         stream: Stream.Stream<Uint8Array, ObjectStorageError>,
@@ -38,7 +38,7 @@ interface Backend {
     readonly sign?: (request: typeof Presigned.Request.Type, options: { readonly expiresIn?: Duration.Input | undefined; readonly size?: ByteSize.ByteSize | undefined; readonly contentType?: string | undefined }) => Effect.Effect<Presigned, ObjectStorageError>;
 }
 
-class ByteRange extends Schema.Opaque<ByteRange>()(Schema.Struct({ start: Schema.Natural, end: Schema.optional(Schema.Natural) }).check(Schema.makeFilter(({ start, end = start }) => end >= start))) {}
+const ByteRange = Schema.Struct({ start: Schema.Natural, end: Schema.optional(Schema.Natural) }).check(Schema.makeFilter(({ start, end = start }) => end >= start));
 
 class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-storage/storage/ObjectStorage', {
     make: ({
@@ -76,7 +76,7 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
                     Effect.flatMap(Effect.fromOption(ObjectStorageError.of({ _tag: 'Unavailable' }, 'copy', destinationKey))),
                     Effect.mapError(({ reason, key, cause }) => ObjectStorageError.of(reason, 'copy', Option.getOrUndefined(key))(cause)),
                 ),
-            sign: (target: typeof Presigned.Request.Type, options: Parameters<typeof sign>[1] = {}) => sign(target, options),
+            sign: (target: typeof Presigned.Request.Type, options: Parameters<NonNullable<Backend['sign']>>[1] = {}) => sign(target, options),
             serve: Effect.fn('ObjectStorage.serve')(function* (object: ServeContext, options: Omit<ServeObjectOptions, 'onError'> = {}) {
                 const [request, context] = yield* Effect.all([HttpServerRequest.HttpServerRequest, Effect.context<never>()]);
                 const served = serveObject(objects, {
@@ -107,4 +107,4 @@ const isOperation = Schema.is(ObjectStorageError.fields.operation);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ObjectStorage };
+export { type ObjectInfo, ObjectStorage };

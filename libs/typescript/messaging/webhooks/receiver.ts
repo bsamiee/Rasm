@@ -241,4 +241,4 @@ const encodeValidationResponse = Schema.encodeEffect(HttpBinding.ValidationRespo
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Receiver };
+export { Receiver, type VerifiedDelivery };

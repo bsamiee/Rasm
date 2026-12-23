@@ -26,7 +26,7 @@ type Alpha = Data.TaggedEnum<{ Added: object; Flattened: { readonly background: 
 
 const Integer = Schema.Union([Schema.Uint8Array, Schema.instanceOf<abstract new () => Uint8ClampedArray>(Uint8ClampedArray), Schema.instanceOf<abstract new () => Uint16Array>(Uint16Array)]);
 
-class Device extends Schema.Opaque<Device>()(Schema.TaggedStruct('Device', { channels: Schema.Int.check(Schema.isGreaterThan(0)), data: Integer })) {}
+const Device = Schema.TaggedStruct('Device', { channels: Schema.Int.check(Schema.isGreaterThan(0)), data: Integer });
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
@@ -120,7 +120,7 @@ class IccTransform implements Disposable {
         );
     }
 
-    convertBuffer(input: Raster | Device, output?: Alpha): Result.Result<Raster | Device, ColorError> {
+    convertBuffer(input: Raster | typeof Device.Type, output?: Alpha): Result.Result<Raster | typeof Device.Type, ColorError> {
         return Result.gen(this, function* () {
             const preserved = Raster.Channels.match({
                 Opaque: (channels) => Result.succeed({ channels, run: (lut: jsColorEngine.Transform, data: typeof Integer.Type) => lut.array<Uint8ClampedArray | Uint16Array>(data, false, false) }),
@@ -171,7 +171,7 @@ class IccTransform implements Disposable {
             const lut = yield* this.#luts.getOrInsertComputed(DEPTHS[layout.data[Symbol.toStringTag]], this.#build);
             const data = yield* Result.try({ try: () => plan.run(lut, layout.data, layout.pixels), catch: ColorError.from({ _tag: 'Transform' }, 'buffer') });
             return Option.match(Option.all({ raster: layout.raster, space: this.#spaces.output }), {
-                onNone: (): Raster | Device => Device.make({ channels: this.outputChannels + plan.channels.order.length - LAYOUT.Opaque.order.length, data }),
+                onNone: (): Raster | typeof Device.Type => Device.make({ channels: this.outputChannels + plan.channels.order.length - LAYOUT.Opaque.order.length, data }),
                 onSome: ({ raster: { width, height }, space }) => Raster.make({ width, height, space, channels: plan.channels, data }),
             });
         });

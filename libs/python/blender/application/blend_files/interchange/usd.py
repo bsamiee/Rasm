@@ -4,12 +4,12 @@ from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from enum import Enum
 from functools import partial
-from importlib import import_module
 from pathlib import Path
 from types import MappingProxyType
+from typing import Protocol
 
 import bpy
-from expression import Error, Ok, Some
+from expression import Ok, option, Some
 import msgspec
 
 from rasm.addons.lifecycle.identity import Identity
@@ -46,39 +46,53 @@ class UsdImport(msgspec.Struct, frozen=True, kw_only=True):
     fallbacks: Mapping[str, Faults] = MappingProxyType({})
 
 
+class ExportHook(Protocol):
+    """Builds the hook that completes exported material networks before Blender saves the stage."""
+
+    def __call__(self, *, engine: str, renamed_uv: bool, retain_materialx: bool, universal: bool, report: Callable[[Outcome[None]], None]) -> type[bpy.types.USDHook]:
+        """Translates materials shaded for `engine`, reporting each refused material and the finished stage."""
+
+
+class ImportHook(Protocol):
+    """Builds the hook that replaces imported shaders with editable materials."""
+
+    def __call__(self, identity: Identity, /, *, scene: bpy.types.Scene, copy_textures: bool, report: Callable[[str, Faults | None], None]) -> type[bpy.types.USDHook]:
+        """Translates materials for `scene`, reporting each prim path with its faults or `None` once editable."""
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def write_stage[T](path: Path, read: Callable[[str], object], run: Callable[[Path, Mapping[str, bool]], Outcome[T]], /, *, engine: str) -> Outcome[Path]:
-    """Publishes a staged USD file only after its material hooks and dependencies succeed."""
+def write_stage[T](path: Path, read: Callable[[str], object], run: Callable[[Path, Mapping[str, bool]], Outcome[T]], /, *, engine: str, hook: ExportHook | None) -> Outcome[Path]:
+    """Publishes a staged USD file only after its material hook and dependencies succeed. Preview Surface and MaterialX networks require `hook`."""
     preview, retain = bool(read("generate_preview_surface")), bool(read("generate_materialx_network"))
     destination = Path(bpy.path.abspath(str(path))).absolute()
     destination = destination.parent.resolve() / destination.name
     relative = bool(read("relative_paths"))
     projections: list[Outcome[None]] = []
 
-    def hook() -> Outcome[type[bpy.types.USDHook]]:
-        try:
-            hooks = import_module("rasm.materials.exchange.exports.usd_hook")
-        except ImportError as error:
-            return Error(Fault.of(HostReason.REQUIRED, error.name, error))
-        return attempt(path, hooks.export_hook, engine=engine, renamed_uv=bool(read("rename_uvmaps")), retain_materialx=retain, universal=preview, report=projections.append)
+    def hooked(scope: ExitStack) -> Outcome[None]:
+        return (
+            option
+            .of_optional(hook)
+            .to_result_with(lambda: Fault.of(HostReason.REQUIRED, "material hook for Preview Surface or MaterialX networks"))
+            .bind(lambda build: attempt(path, build, engine=engine, renamed_uv=bool(read("rename_uvmaps")), retain_materialx=retain, universal=preview, report=projections.append))
+            .bind(partial(registered_class, scope))
+        )
 
     def staged(layer: Path) -> Outcome[None]:
         def publish() -> Outcome[None]:
             return Ok(None) if layer.suffix.casefold() == ".usdz" else attempt(destination, publish_dependencies, layer, destination, relative=relative).bind(lambda outcome: outcome)
 
         with ExitStack() as scope:
-            changes = (
-                hook().bind(partial(registered_class, scope)).map(lambda _: {} if retain else {"generate_materialx_network": True}) if read("export_materials") and (preview or retain) else Ok({})
-            )
+            changes = hooked(scope).map(lambda _: {} if retain else {"generate_materialx_network": True}) if read("export_materials") and (preview or retain) else Ok({})
             return changes.bind(lambda settings: run(layer, settings)).bind(lambda _: accumulated(projections)).bind(lambda _: publish())
 
     return committed(destination, staged).map(lambda _: path)
 
 
-def usd_imported(path: Path, identity: Identity, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, materialx: bool = True, **params: Setting) -> Outcome[UsdImport]:
-    """Import a stage and report which materials reached editable OpenPBR or native fallback."""
+def usd_imported(path: Path, identity: Identity, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, hook: ImportHook | None, **params: Setting) -> Outcome[UsdImport]:
+    """Import a stage and report which materials `hook` made editable or left to the native fallback. `None` keeps every native material."""
     operator = bpy.ops.wm.usd_import
     materials: dict[str, Faults | None] = {}
 
@@ -91,15 +105,11 @@ def usd_imported(path: Path, identity: Identity, /, *, scene: bpy.types.Scene, v
             )
         )
 
-    if not materialx or not params.get("import_materials", True):
+    if hook is None or not params.get("import_materials", True):
         return run()
-    try:
-        hooks = import_module("rasm.materials.exchange.imports.usd_hook")
-    except ImportError as error:
-        return Error(Fault.of(HostReason.REQUIRED, error.name, error))
     with ExitStack() as scope:
         return (
-            attempt(path, hooks.import_hook, identity, scene=scene, copy_textures=params.get("import_textures_mode") != "IMPORT_NONE", report=materials.__setitem__)
+            attempt(path, hook, identity, scene=scene, copy_textures=params.get("import_textures_mode") != "IMPORT_NONE", report=materials.__setitem__)
             .bind(lambda kind: entered(identity, scope, (kind,)))
             .bind(lambda _: run())
         )
@@ -107,4 +117,4 @@ def usd_imported(path: Path, identity: Identity, /, *, scene: bpy.types.Scene, v
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["UsdImport", "UsdShading", "usd_imported", "write_stage"]
+__all__ = ["ExportHook", "ImportHook", "UsdImport", "UsdShading", "usd_imported", "write_stage"]

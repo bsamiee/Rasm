@@ -122,7 +122,7 @@ Status is the result tag, `Fault` names sysexits codes, adapters map foreign sta
 trap 'printf "defect: %s exited %s (pipeline %s) at %s:%s in %s\n" "${BASH_COMMAND}" "$?" "${PIPESTATUS[*]}" \
     "${BASH_SOURCE[0]}" "${LINENO}" "${FUNCNAME[*]-main}" >&2' ERR
 trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
-declare -Ar Fault=([dataerr]=65 [noinput]=66 [unavailable]=69 [tempfail]=75)
+declare -Ar Fault=([usage]=64 [dataerr]=65 [noinput]=66 [unavailable]=69 [tempfail]=75)
 declare -Ar CurlFault=([6]=unavailable [7]=unavailable [28]=tempfail)
 Http.get() { curl -fsS -- "$1" || return "${Fault[${CurlFault[$?]:?unmapped curl status}]}"; }
 body=${ Http.get "${url}" || case $? in "${Fault[unavailable]}") Http.get "${mirror}" ;; *) return ;; esac;}
@@ -177,13 +177,14 @@ trap "${ trap -P EXIT;}"$'\n''rm -f -- run.lock' EXIT
 Function families derive from the table or prefix they share, and decorators rewrite a function through its own source:
 ```bash
 eval "${ printf 'Fault.%s() { printf "%%s: %%s\\n" "${FUNCNAME[0]#*.}" "$*" >&2; return %s; }\n' "${Fault[@]@k}";}"
-main() { "Cmd.${1:?${ compgen -A function Cmd.;}}" "${@:2}"; }
 Fn.wrap() { local src=${ declare -f "$2";} && eval "$2.raw${src#"$2"}"$'\n'"$2() { $1 $2.raw \"\$@\"; }"; }
 Trace.call() { printf '+ %s\n' "${*@Q}" >&2 && "$@"; }
 Fn.wrap Trace.call Http.get
 source -p "${BASH_SOURCE[0]%/*}/lib" order.bash
+declare -F "Cmd.${1-}" >/dev/null || Fault.usage "${ compgen -A function Cmd.;}" || exit
+"Cmd.$1" "${@:2}"
 ```
-- `main` dispatches by derived name, and `${1:?...}` prints the `Cmd.` registry only when the subcommand is absent
+- Script bodies dispatch by derived name, and an absent or unknown subcommand exits 64 with the `Cmd.` names on stderr
 - `Fn.wrap` renames a function to `.raw` and rebinds its name to a decorator, and recursive calls resolve it at call time through the decorator
 - `source -p <dirs> <file>` loads a namespace module from a colon-separated search path, never the cwd, and leaves `PATH` alone
 

@@ -34,7 +34,7 @@ typedef struct mt_vector {
 } mt_vector;
 
 typedef struct mt_touch {
-    int32_t frame;
+    uint64_t frame;
     double timestamp;
     int32_t path_index;
     int32_t state;
@@ -42,17 +42,17 @@ typedef struct mt_touch {
     int32_t hand_id;
     mt_vector normalized;
     float z_total;
-    int32_t field9;
+    float force;
     float angle;
     float major_axis;
     float minor_axis;
     mt_vector absolute;
-    int32_t field14;
-    int32_t field15;
+    uint16_t flags;
+    float secondary_angle;
     float z_density;
 } mt_touch;
 
-#define MT_TOUCH_LAYOUT(X) X(path_index, 16) X(state, 20) X(finger_id, 24) X(normalized, 32) X(z_total, 48) X(angle, 56) X(major_axis, 60) X(minor_axis, 64) X(z_density, 92)
+#define MT_TOUCH_LAYOUT(X) X(path_index, 16) X(state, 20) X(finger_id, 24) X(normalized, 32) X(z_total, 48) X(force, 52) X(angle, 56) X(major_axis, 60) X(minor_axis, 64) X(z_density, 92)
 #define MT_TOUCH_OFFSET(member, offset) static_assert(offsetof(mt_touch, member) == (offset), #member " offset");
 MT_TOUCH_LAYOUT(MT_TOUCH_OFFSET)
 #undef MT_TOUCH_OFFSET
@@ -75,6 +75,7 @@ SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED CFArrayRef _Nullable, mt_device_create_list,
 SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED mt_device_ref _Nullable, mt_device_create_from_device_id, MTDeviceCreateFromDeviceID, uint64_t device_id);
 SPI_WEAK_SYMBOL(int32_t, mt_device_get_device_id, MTDeviceGetDeviceID, mt_device_ref device, uint64_t* device_id);
 SPI_WEAK_SYMBOL(bool, mt_device_is_built_in, MTDeviceIsBuiltIn, mt_device_ref device);
+SPI_WEAK_SYMBOL(bool, mt_device_supports_force, MTDeviceSupportsForce, mt_device_ref device);
 SPI_WEAK_SYMBOL(io_service_t, mt_device_get_service, MTDeviceGetService, mt_device_ref device);
 SPI_WEAK_SYMBOL(int32_t, mt_device_start, MTDeviceStart, mt_device_ref device, int32_t mode);
 SPI_WEAK_SYMBOL(int32_t, mt_device_stop, MTDeviceStop, mt_device_ref device);

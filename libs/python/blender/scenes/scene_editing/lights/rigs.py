@@ -222,4 +222,4 @@ RIG_SETTINGS: Final[Attachment[RigSetup]] = Attachment(key="rig", form=RigSetup,
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RigState", "active_rig", "place_rig", "refresh_rig", "rig_state"]
+__all__ = ["RIG_SETTINGS", "RigState", "active_rig", "place_rig", "refresh_rig", "rig_state", "rig_target"]

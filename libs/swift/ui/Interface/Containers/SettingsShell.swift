@@ -218,8 +218,8 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
                 }.padding([.horizontal, .top], theme.spacing.sm) : nil
 
             SelectableList(
-                results, selection: .activation(selected: Set(current.map { [$0] } ?? [])), selectionKey: \.id, visibleItems: visible, highlightedID: $highlighted, sectionsByItem: resultSections,
-                onActivate: { result in visit(result.id, from: activeID) }
+                results, selection: .activation(selected: Set(current.map { [$0] } ?? [])), selectionKey: \.id, visibility: .filtered(visible), highlightedID: $highlighted,
+                sectionsByItem: resultSections, onActivate: { result in visit(result.id, from: activeID) }
             ) { result, isSelected, isHighlighted in resultRow(result, selected: isSelected, highlighted: isHighlighted) }
         }.onKeyPress(.escape) {
             switch query {

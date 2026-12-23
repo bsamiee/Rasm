@@ -17,7 +17,7 @@ Members that take a docstring:
 - Every public module, package, class, nested class, method, and function (`D100` to `D104`, `D106`)
 - `__init__` (`D107`), with the constructor parameters under `Args:`
 - Magic methods (`__repr__`, `__eq__`) as a one-liner, `D105` fires on every undocumented one
-- Private functions and methods (`_name`) with logic the name does not state, as a one-liner
+- Private functions and methods (`_name`, or a name `__all__` omits) with logic the name does not state, as a one-liner
 - Multi-line private docstrings keep `Returns:`, `Yields:`, and `Raises:`, `DOC` rules have no visibility filter
 - Module docstrings at file top, one sentence on module contents
 - `*args` and `**kwargs` under `Args:` (`D417`)

@@ -16,14 +16,12 @@ const TEXT = /^\S(?:.*\S)?$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Family extends Schema.Opaque<Family>()(
-    Schema.Struct({
-        angle: Schema.Finite,
-        origin: Point,
-        offset: Point.check(Schema.makeFilter(({ y }) => y !== 0 || 'perpendicular spacing other than zero, as zero stacks every line on the first')),
-        dashes: Schema.Array(Schema.Finite).check(Schema.makeFilter((dashes) => dashes.length === 0 || dashes.some((dash) => dash !== 0) || 'dash pattern of positive length, as zero length repeats without end')),
-    }),
-) {}
+const Family = Schema.Struct({
+    angle: Schema.Finite,
+    origin: Point,
+    offset: Point.check(Schema.makeFilter(({ y }) => y !== 0 || 'perpendicular spacing other than zero, as zero stacks every line on the first')),
+    dashes: Schema.Array(Schema.Finite).check(Schema.makeFilter((dashes) => dashes.length === 0 || dashes.some((dash) => dash !== 0) || 'dash pattern of positive length, as zero length repeats without end')),
+});
 
 const Numeral = Schema.NonEmptyString.pipe(Schema.decodeTo(Schema.Finite, SchemaTransformation.transform({ decode: Number.Number, encode: (value) => `${value}`.replace(LEADING_ZERO, '$<sign>') })));
 

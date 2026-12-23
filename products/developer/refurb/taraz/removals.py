@@ -7,8 +7,8 @@ from typing import override, Self
 from mypy.nodes import CallExpr
 from refurb.checks.common import is_true_literal
 
-from .modules import Module
-from .rules import Rule
+from refurb_taraz.modules import Module
+from refurb_taraz.rules import Rule
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
 

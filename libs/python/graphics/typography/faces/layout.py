@@ -97,3 +97,8 @@ def native_layout(table: BaseTTXConverter | None, /) -> tuple[Sequence[BaseTable
 def subtables(lookup: BaseTable, /) -> Iterator[BaseTable]:
     """Unwraps native extension subtables without changing their priority."""
     return (getattr(entry.value, "ExtSubTable", None) or entry.value for entry in lookup.iterSubTables())
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Adjustment", "Chain", "Contextual", "Lifts", "Ligatures", "Lookups", "Pairs", "Positions", "Single", "Tag"]

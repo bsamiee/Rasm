@@ -33,7 +33,7 @@ struct TextureUpload {
 
         let rowBlocks = 1 + (size.width - 1) / block.width
         let blockRows = 1 + (size.height - 1) / block.height
-        let maximumRowBlocks = pixelTransferMaximumRowBlocks(device, type: destination.textureType, block: block)
+        let maximumRowBlocks = block.maximumRowBlocks(on: device, type: destination.textureType)
         let (strideBlocks, remainder) = bytesPerRow.quotientAndRemainder(dividingBy: block.bytes)
         try RenderingError.require(remainder == 0 && strideBlocks >= rowBlocks, .parameters)
         try RenderingError.require(strideBlocks <= maximumRowBlocks, .capacity(strideBlocks, limit: maximumRowBlocks))

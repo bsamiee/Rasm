@@ -80,7 +80,7 @@ ASC_CDL: Final = InterfacePanel.of(
 )
 WHITE_POINT: Final = InterfacePanel.of(
     "white_point",
-    Interface(inputs=tuple(Socket(key=stock.input.lower().replace(" ", "_"), kind=stock) for stocks in WHITE_POINT_INPUTS for stock in stocks)),
+    Interface(inputs=tuple(Socket(key=f"{side}_{field}".lower(), kind=stock) for side, stocks in WHITE_POINT_INPUTS for field, stock in stocks)),
     description="Source and target temperature and tint",
     closed=True,
 )

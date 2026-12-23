@@ -28,6 +28,7 @@
     },
     "peerDependencies": {
         "@nx/devkit": "catalog:peers",
+        "@nx/js": "catalog:peers",
         "nx": "catalog:peers"
     }
 }

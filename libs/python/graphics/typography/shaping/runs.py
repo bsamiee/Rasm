@@ -16,10 +16,9 @@ lazy from fontTools.ttLib import TTFont
 lazy from uharfbuzz import Buffer, Face, Font, OTLayoutGlyphClass, shape
 
 lazy from rasm.records.faults import Fault, Outcome, Reason
-
-lazy from ..faces.glyphs import Point, traced
-lazy from ..faces.tables import Header
-lazy from ..outlines import paths
+lazy from rasm.typography.faces.glyphs import Point, traced
+lazy from rasm.typography.faces.tables import Header
+lazy from rasm.typography.outlines import paths
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -259,3 +258,8 @@ class Binary[T: bytes | TTFont = bytes]:
     def drawn(self, run: Shaped, /) -> tuple[tuple[tuple[Point, ...], ...], ...]:
         """Moves each glyph outline of a run to its placed position, in visual order."""
         return tuple(paths.transformed(self.outline(placed.glyph), Offset(placed.x, placed.y)) for placed in run.placed)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Binary", "Placed", "Shaped"]

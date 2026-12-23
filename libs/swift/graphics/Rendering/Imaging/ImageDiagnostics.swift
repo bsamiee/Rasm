@@ -33,7 +33,7 @@ public enum ImageSampling: Sendable {
     case sortKeys(SpanParameters)
 
     public static func coarseSky(from key: any MTLTexture) throws(RenderingError) -> (texture: any MTLTexture, pass: Pass) {
-        let stride = Int(sky_coarse_stride)
+        let stride = SkyProfile.coarseStride
         let coarse = try ImageGPU.surface(key, width: (key.width - 1) / stride + 1, height: (key.height - 1) / stride + 1)
         return (coarse, try Self.skyCoarse.pass(from: key, into: coarse))
     }
@@ -88,7 +88,7 @@ public enum ImageSampling: Sendable {
             return ImageGPU.kernel("lighting_band", into: target, reading: [source, levels, ranks], buffers: [.value(record)])
         case .skyProfile(let record):
             try RenderingError.require(target.width == 4 && target.height == 1 && record.band.isFinite && record.band > 0 && record.band <= 1, .parameters)
-            let grid = Pass.Grid.threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: Int(sky_profile_threads), height: 1, depth: 1))
+            let grid = Pass.Grid.threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: SkyProfile.threadCount, height: 1, depth: 1))
             return ImageGPU.kernel("sky_profile", into: target, reading: [source], buffers: [.value(record)], grid: grid)
         case .skyKey(let profile):
             try RenderingError.require(profile.width >= 4 && profile.height >= 1, .parameters)

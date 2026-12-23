@@ -1,6 +1,6 @@
 import { assert, layer } from '@effect/vitest';
 import { Handlers } from '@rasm/indesign/requests/handlers';
-import { RequestPayloads } from '@rasm/indesign/requests/payloads';
+import { FindChangeRequest } from '@rasm/indesign/requests/payloads';
 import { Effect, Option, Schema } from 'effect';
 import { vi } from 'vitest';
 import { FakeInDesign, inDesignTestLayer } from '#/fake-indesign';
@@ -51,7 +51,7 @@ layer(inDesignTestLayer, { buildPerTest: true })('Handlers.findChange', (it) => 
                     },
                 },
             });
-            const outcome = yield* Handlers.findChange(yield* Schema.decodeEffect(RequestPayloads.FindChange)({ mode: 'Text', scope: '/story[0]', find: { findWhat: 'needle' }, options: { caseSensitive: true }, slice: { offset: 1, limit: 1 } })).pipe(
+            const outcome = yield* Handlers.findChange(yield* Schema.decodeEffect(FindChangeRequest)({ mode: 'Text', scope: '/story[0]', find: { findWhat: 'needle' }, options: { caseSensitive: true }, slice: { offset: 1, limit: 1 } })).pipe(
                 Effect.match({ onSuccess: (found) => found, onFailure: (failed) => ({ tag: failed._tag, reason: failed.reason._tag, subject: failed.subject }) }),
             );
             assert.deepStrictEqual(searched.mock.calls, [[['needle', '', true]]]);

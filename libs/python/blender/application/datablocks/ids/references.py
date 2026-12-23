@@ -151,4 +151,4 @@ def pack_linked_hierarchy(root: bpy.types.ID, /) -> Outcome[bpy.types.ID]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["STORES", "Handle", "IdName", "RenameResult", "collection_name", "embedded", "embedded_tree", "holder", "node_trees", "pack_linked_hierarchy", "renamed", "retained"]
+__all__ = ["STORES", "Handle", "IdName", "RenameMode", "RenameResult", "collection_name", "embedded", "embedded_tree", "holder", "node_trees", "pack_linked_hierarchy", "renamed", "retained"]

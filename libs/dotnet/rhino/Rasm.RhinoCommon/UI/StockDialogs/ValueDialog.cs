@@ -177,7 +177,7 @@ public sealed record ValueDialog<T>(Rhino.UI.LocalizeStringPair Title, ValueKind
                 file.InitialFolder.Iter(path => picker.Directory = new Uri(path.To()));
                 kinds.Iter(kind => picker.Filters.Add(new FileFilter(kind.Description, [.. kind.Extensions.Map(static extension => extension.To())])));
             }))
-            from chosen in StockDialog.Answered<Seq<string>>(() => dialog.ShowDialog(StockDialog.Parent(owner)) is DialogResult.Ok ? dialog switch {
+            from chosen in StockDialog.Answered(() => dialog.ShowDialog(StockDialog.Parent(owner)) is DialogResult.Ok ? dialog switch {
                 OpenFileDialog open => Some(toSeq(open.Filenames).Strict()),
                 SaveFileDialog save => Optional(save.FileName).Map(static path => Seq(path)),
                 SelectFolderDialog folder => Optional(folder.Directory).Map(static path => Seq(path)),

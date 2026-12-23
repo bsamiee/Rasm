@@ -53,14 +53,25 @@ Enumerators:
 
     # --- [LENGTH_UNITS]
 
-    - { Name: vector_length_unit_pixels, SwiftName: pixels }
     - { Name: vector_length_unit_viewport_width, SwiftName: viewportWidth }
     - { Name: vector_length_unit_viewport_height, SwiftName: viewportHeight }
     - { Name: vector_length_unit_viewport_short_side, SwiftName: viewportShortSide }
     - { Name: vector_length_unit_viewport_long_side, SwiftName: viewportLongSide }
 
+    # --- [COVERAGE]
+
+    - { Name: vector_coverage_samples_per_axis_index, SwiftName: VectorTileUniforms.coverageSamplesPerAxisIndex }
+    - { Name: vector_coverage_error_pixels_index, SwiftName: VectorTileUniforms.coverageErrorPixelsIndex }
+    - { Name: vector_coverage_default_samples_per_axis, SwiftName: VectorTileUniforms.defaultCoverageSamplesPerAxis }
+    - { Name: vector_coverage_max_samples_per_axis, SwiftName: VectorTileUniforms.maximumCoverageSamplesPerAxis }
+
 # --- [FUNCTIONS] ------------------------------------------------------------------------
 
 Functions:
+    - { Name: vector_stroke_radius, SwiftName: 'VectorPrimitive.strokeRadius(width:)' }
+    - { Name: vector_pad, SwiftName: 'VectorPrimitive.padding(strokeWidth:)' }
+    - { Name: vector_padded_bounds, SwiftName: 'VectorPrimitive.paddedBounds(_:strokeWidth:)' }
+    - { Name: vector_tile_grid, SwiftName: 'getter:VectorTileUniforms.tileGrid(self:)' }
+    - { Name: vector_length_in_pixels, SwiftName: 'VectorLengthUnit.pixelLength(of:self:in:)' }
     - { Name: vector_tiles_intersecting, SwiftName: 'VectorTileRange.init(bounds:padding:uniforms:)' }
     - { Name: vector_tiles_covered, SwiftName: 'VectorTileRange.init(bounds:strokeWidth:uniforms:)' }

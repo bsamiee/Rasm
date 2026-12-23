@@ -164,4 +164,4 @@ const isFailure = Schema.is(Failure);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Vision };
+export { DocumentContainer, Vision };

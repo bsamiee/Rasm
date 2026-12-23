@@ -17,8 +17,6 @@ const STEPS = { Schema: ['annotate', 'check', 'encodeKeys', 'mapFields'] };
 const CHAINED = new Set(STEPS.Schema);
 const STRUCTS = { Schema: ['Struct', 'StructWithRest', 'TaggedStruct'] };
 const DATA = { Schema: [...STRUCTS.Schema, 'Array', 'Literal', 'Literals', 'NonEmptyArray', 'Record', 'TaggedUnion', 'Tuple', 'TupleWithRest', 'Union'] };
-const RECURSIVE = { Schema: ['suspend'] };
-const BASES = { Data: ['Class', 'TaggedClass'] };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -84,55 +82,24 @@ const models = Rule.family(import.meta.url, {
                 : [];
         },
     },
+    'no-hidden-schema-class': {
+        type: 'problem',
+        description: 'Report a private schema class an exported class holds as a static',
+        messages: { hidden: 'Consumers cannot name private class `{{name}}` through static `{{key}}`. Export `{{name}}`, or declare a schema value when it has no members or brand' },
+        uses: { Schema: ['Class', 'Error', 'Opaque', 'TaggedClass', 'TaggedError'] },
+        member: (use, { sourceCode }) => {
+            const schema = Nodes.call(Nodes.call(use));
+            const model = schema?.parent;
+            const hidden = model?.type === 'ClassDeclaration' && model.superClass === schema && !Exports.has(sourceCode, model) ? model : undefined;
+            return hidden === undefined
+                ? []
+                : Exports.members(sourceCode).flatMap(({ key, node, value }) => (node.type === 'PropertyDefinition' && node.static && Scopes.definition(Scopes.resolve(sourceCode, value))?.node === hidden ? [{ node: value, messageId: 'hidden', data: { key: key ?? '', name: sourceCode.getText(value) } }] : []));
+        },
+    },
     'no-redundant-schema-type': {
         type: 'problem',
-        description: 'Report a duplicate schema type or a class that only forwards a struct to its owner',
-        messages: { paired: { fix: 'Use `typeof {{name}}` directly and remove the redundant alias' }, forwarded: 'Declare the struct on `{{owner}}.{{name}}` directly and derive its input from `typeof {{owner}}.{{name}}.Type`' },
-        uses: { Schema: ['Opaque'] },
-        member: (use, { sourceCode }) => {
-            const factory = Nodes.call(use);
-            const schema = Nodes.call(factory);
-            const model = schema?.parent;
-            const self = factory?.typeArguments?.params[0];
-            const isSelf = self?.type === 'TSTypeReference' && Scopes.definition(Scopes.resolve(sourceCode, self.typeName))?.node === model;
-            const local = model?.type === 'ClassDeclaration' && model.superClass === schema && model.parent.type === 'Program' && model.body.body.length === 0 && model.decorators.length === 0 && (model.implements?.length ?? 0) === 0;
-            const subject = isSelf && local && factory?.typeArguments?.params.length === 1 ? schema.arguments[0] : undefined;
-            const struct = schemaCall(sourceCode, subject);
-            const binding =
-                subject !== undefined && local && struct !== undefined && Members.is(sourceCode, struct.callee, STRUCTS) && !Nodes.isSuspended(sourceCode, subject) && !Members.uses(sourceCode, RECURSIVE).some((child) => Nodes.contains(subject, child))
-                    ? sourceCode.getDeclaredVariables(model).find(Scopes.isModuleLevel)
-                    : undefined;
-            const reads = Scopes.reads(binding);
-            const [value, other] = reads.filter(({ parent }) => parent?.type !== 'TSTypeReference');
-            const field = value?.parent;
-            const owner = field?.type === 'PropertyDefinition' && field.static && field.readonly === true && field.value === value ? field.parent.parent : undefined;
-            const target = owner?.type === 'ClassDeclaration' ? owner : undefined;
-            const base = target?.superClass;
-            const baseArguments = target?.superTypeArguments;
-            const end = owner?.type === 'ClassDeclaration' && Nodes.is('ExportNamedDeclaration', 'ExportDefaultDeclaration')(owner.parent) ? owner.parent : owner;
-            const ordered = model?.type === 'ClassDeclaration' && end !== undefined && sourceCode.ast.body.some((statement, index, body) => statement === model && body.find((next, position) => index < position && !Nodes.is('TSTypeAliasDeclaration', 'TSInterfaceDeclaration', 'EmptyStatement')(next)) === end);
-            const safeBase = (base === undefined || base === null || Members.is(sourceCode, base, BASES)) && (baseArguments === null || baseArguments === undefined || !reads.some((read) => Nodes.contains(baseArguments, read)));
-            const position = owner?.type === 'ClassDeclaration' && field?.type === 'PropertyDefinition' ? owner.body.body.indexOf(field) : -1;
-            const moved =
-                ordered &&
-                safeBase &&
-                position >= 0 &&
-                owner?.type === 'ClassDeclaration' &&
-                owner.decorators.length === 0 &&
-                owner.body.body.every(
-                    (entry, index) => (!('computed' in entry) || !entry.computed) && (!('decorators' in entry) || entry.decorators.length === 0) && (index >= position || (entry.type !== 'StaticBlock' && (entry.type !== 'PropertyDefinition' || !entry.static || entry.value === null || entry.value.type === 'Literal'))),
-                );
-            return moved &&
-                value !== undefined &&
-                other === undefined &&
-                owner.id !== null &&
-                binding !== undefined &&
-                Nodes.key(field) === binding.name &&
-                subject !== undefined &&
-                Scopes.references(sourceCode, subject).every(({ resolved, identifier }) => resolved === null || resolved.identifiers.some((declared) => Nodes.contains(subject, declared)) || Scopes.lookup(sourceCode.getScope(value), identifier.name) === resolved)
-                ? [{ node: value, messageId: 'forwarded' as const, data: { name: binding.name, owner: owner.id.name } }]
-                : [];
-        },
+        description: 'Report a private alias for the decoded type of a schema',
+        messages: { paired: { fix: 'Use `typeof {{name}}` directly and remove the redundant alias' } },
         check: {
             TSTypeAliasDeclaration: (node, { sourceCode }) => {
                 const annotation = node.typeAnnotation;

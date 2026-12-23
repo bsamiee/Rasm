@@ -95,6 +95,7 @@ def test_texture_set_retains_one_tiled_image_and_its_editable_bindings(identity:
     assert image.colorspace_settings.is_data
     assert {tile.number for tile in image.tiles} == {1001, 1002}
     shader = next(node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeBsdfOpenPBR))
+    assert shader.inputs is not None
     (link,) = (wire for wire in tree.links if wire.to_socket == shader.inputs["Specular Roughness"])
     assert isinstance(link.from_node, bpy.types.ShaderNodeTexImage)
     assert link.from_node.image == image

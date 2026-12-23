@@ -1,4 +1,6 @@
+import type { CommandWord } from '@rasm/shell/analysis/arguments';
 import { Invocation } from '@rasm/shell/analysis/invocation';
+import type { Field } from '@rasm/shell/evaluation/field';
 import { Array, Cause, Config, Context, Effect, FileSystem, Function, Option, Path, Redacted, Schema, String, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
 
@@ -13,9 +15,15 @@ class RealShell extends Context.Service<RealShell>()('@rasm/test-shell/real-shel
         yield* fs.makeDirectory(bin);
         yield* fs.makeDirectory(path.join(workspace, 'dir'), { recursive: true });
         yield* Effect.forEach(['a.txt', 'b.txt', '.dot.txt', 'dir/c.txt', 'space name.txt', 'ab'], (name) => fs.writeFileString(path.join(workspace, name), ''), { concurrency: 'unbounded' });
+        const locate = (program: string) =>
+            Effect.findFirst(path.isAbsolute(program) ? [program] : searched.split(':').map((directory) => path.join(directory, program)), (candidate) => fs.exists(candidate)).pipe(
+                Effect.flatMap(Effect.fromOption),
+                Effect.mapError((cause) => new Cause.UnknownError(cause, `${program} is on no PATH directory`)),
+            );
+        yield* Effect.forEach(['cat', 'find', 'mktemp'], (name) => Effect.flatMap(locate(name), (file) => fs.symlink(file, path.join(bin, name))), { concurrency: 'unbounded', discard: true });
         yield* Effect.forEach(
             [
-                ['rec', `#!/bin/sh\nt=$(/usr/bin/mktemp "$RECORD.XXXXXXXX") || exit 1\n{ printf '%s\\0' "$#" "$PWD" "\${0##*/}" "$@"; /bin/cat; printf '\\0'; } > "$t"\n/bin/cat "$t" >> "$RECORD"\n`],
+                ['rec', `#!/bin/sh\nt=$(mktemp "$RECORD.XXXXXXXX") || exit 1\n{ printf '%s\\0' "$#" "$PWD" "\${0##*/}" "$@"; cat; printf '\\0'; } > "$t"\ncat "$t" >> "$RECORD"\n`],
                 ['ssh', '#!/bin/sh\nshift\nexec /bin/sh -c "$*"\n'],
             ] as const,
             ([name, body]) => Effect.andThen(fs.writeFileString(path.join(bin, name), body), fs.chmod(path.join(bin, name), 0o755)),
@@ -28,11 +36,6 @@ class RealShell extends Context.Service<RealShell>()('@rasm/test-shell/real-shel
         });
         const startup = (program: string, lines: string) => (program.endsWith('zsh') ? Effect.map(write('.zshenv', `${lines}\nPATH=${bin}\n`), (file) => ({ ZDOTDIR: path.dirname(file) })) : Effect.map(write('startup', lines), (file) => ({ BASH_ENV: file })));
         const environment = { PATH: bin, ...(yield* startup('zsh', '')), ...(yield* startup('bash', '')) };
-        const locate = (program: string) =>
-            Effect.findFirst(path.isAbsolute(program) ? [program] : searched.split(':').map((directory) => path.join(directory, program)), (candidate) => fs.exists(candidate)).pipe(
-                Effect.flatMap(Effect.fromOption),
-                Effect.mapError((cause) => new Cause.UnknownError(cause, `${program} is on no PATH directory`)),
-            );
         const run = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<CommandLine.Word>, given: Readonly<Record<string, string>> = {}, cwd?: string) {
             const scratch = yield* fs.makeTempDirectoryScoped();
             const record = path.join(scratch, 'record');
@@ -102,7 +105,7 @@ class RealShell extends Context.Service<RealShell>()('@rasm/test-shell/real-shel
 
 const decodeCount = Schema.decodeUnknownOption(Schema.FiniteFromString.pipe(Schema.decodeTo(Schema.Natural)));
 
-const covers = (field: Invocation['words'][number]['field'], value: string) =>
+const covers = (field: Field, value: string) =>
     Option.match(field.text, {
         onSome: (text) => text === value,
         onNone: () =>
@@ -111,7 +114,7 @@ const covers = (field: Invocation['words'][number]['field'], value: string) =>
             value.length >= field.prefix.length + field.suffix.length &&
             (Option.getOrElse(field.matches(value), Function.constTrue) || (Option.exists(field.matching, (matching) => matching._tag === 'Paths' && matching.unmatched === 'Kept') && field.pieces.map((piece) => (piece._tag === 'Text' || piece._tag === 'Wild' ? piece.text : '')).join('') === value)),
     });
-const fits = (words: readonly Pick<Invocation['words'][number], 'field' | 'exact'>[], args: readonly string[]): boolean =>
+const fits = (words: readonly Pick<CommandWord, 'field' | 'exact'>[], args: readonly string[]): boolean =>
     Array.match(words, { onEmpty: () => args.length === 0, onNonEmpty: ([{ field, exact }, ...rest]) => (exact ? [1] : Array.range(0, args.length)).some((count) => count <= args.length && args.slice(0, count).every((arg) => covers(field, arg)) && fits(rest, args.slice(count))) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

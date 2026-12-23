@@ -8,7 +8,7 @@ internal enum DescendingKeySort: Sendable {
     case blocks
     case exchange(bits: Int)
 
-    private static let blockStages = Int(shader_key_block_stages)
+    private static let blockStages = KeySortStepRecord.blockStages
     static let exchanges = (1...4).map { Self.exchange(bits: $0) }
 
     internal var function: String {
@@ -27,7 +27,7 @@ internal enum DescendingKeySort: Sendable {
                 case .blocks: .threadgroups(MTLSize(width: (runs * length) >> blockStages, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 1 << (blockStages - 1), height: 1, depth: 1))
                 case .exchange(let bits): .threads(MTLSize(width: (runs * length) >> bits, height: 1, depth: 1))
                 }
-            let settings = shader_key_step(stage: UInt32(stage), step: UInt32(step), direction_mask: UInt32(length - 1))
+            let settings = KeySortStepRecord(stage: UInt32(stage), step: UInt32(step), directionMask: UInt32(length - 1))
             return encoded(kernel, [.buffer(keys), .value(settings)], grid)
         }
         let merges = (blockStages..<length.trailingZeroBitCount).flatMap { stage in

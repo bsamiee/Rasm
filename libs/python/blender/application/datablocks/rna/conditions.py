@@ -52,10 +52,10 @@ class Condition(msgspec.Struct, frozen=True, kw_only=True):
         return Not(condition=self)
 
 
-class Setting(Condition, frozen=True, kw_only=True):
+class Setting[P: bpy.types.Property = bpy.types.Property](Condition, frozen=True, kw_only=True):
     """Property holding one of accepted values."""
 
-    descriptor: Descriptor
+    descriptor: Descriptor[P]
     accepted: tuple[Value, ...] = (True,)
 
     @override

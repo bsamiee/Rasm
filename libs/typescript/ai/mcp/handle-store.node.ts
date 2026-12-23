@@ -6,13 +6,13 @@ import { Array, Context, Effect, type FileSystem, Function, Layer, Option, Path,
 import type { SecureRandom } from 'effect/crypto';
 import { Jwk } from 'effect/jose';
 import { SqlClient } from 'effect/sql';
-import { Server } from '#/server';
+import { ServerHandleStore } from '#/server';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const tables = {
     servers: Table.make('servers', { scheme: Schema.String, sequence: Schema.Natural, secret: Schema.fromJsonString(Jwk.SecretJwk) }, { key: ['scheme'], withoutRowid: true }),
-    handles: Table.make('handles', { handle: Column.Uuid, body: Schema.fromJsonString(Server.HandleStore.Record) }, { key: ['handle'], withoutRowid: true, retired: ['touched'] }),
+    handles: Table.make('handles', { handle: Column.Uuid, body: Schema.fromJsonString(ServerHandleStore.Record) }, { key: ['handle'], withoutRowid: true, retired: ['touched'] }),
 };
 const catalog = Catalog.make({ tables: [tables.servers, tables.handles] });
 
@@ -20,7 +20,7 @@ const catalog = Catalog.make({ tables: [tables.servers, tables.handles] });
 
 const HandleStore = {
     layer: Layer.effect(
-        Server.HandleStore,
+        ServerHandleStore,
         Effect.context<FileSystem.FileSystem | Path.Path | SecureRandom.SecureRandom>().pipe(
             Effect.map((services) => ({
                 open: Effect.fnUntraced(function* ({ scheme, folder }: { readonly scheme: string; readonly folder: string | undefined }) {
@@ -42,7 +42,7 @@ const HandleStore = {
                             readonly live: TxSubscriptionRef.TxSubscriptionRef<Record.ReadonlyRecord<string, TxSubscriptionRef.TxSubscriptionRef<Slot>>>;
                             readonly sequence: TxRef.TxRef<number>;
                             readonly unchanged: (before: Slot | undefined, next: Slot) => boolean;
-                            readonly encode: (slot: Slot) => Effect.Effect<typeof Server.HandleStore.Record.Type>;
+                            readonly encode: (slot: Slot) => Effect.Effect<typeof ServerHandleStore.Record.Type>;
                         }) => {
                             const snapshot = Effect.tx(
                                 Effect.gen(function* () {

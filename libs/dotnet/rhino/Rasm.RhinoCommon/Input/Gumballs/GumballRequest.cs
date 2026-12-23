@@ -355,7 +355,7 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
                 .Filter(sample => pointer.View.Viewport is ViewportTarget.Id view && sample.Viewport == view.ViewportId)
                 .Map(sample => show(sample.Move)).IfNone(Widget.Empty)),
         };
-        return request.Asked<GetPoint, T>(doc, asked,
+        return request.Asked(doc, asked,
             hovered => objects.IsEmpty ? new GetPoint() : new TransformGetter(doc, request.Guide, (viewport, _) => pressed.Value
                 .Filter(sample => sample.Viewport == viewport.Id).Map(static sample => sample.Move.Moved).IfNone(Transform.Identity), hovered),
             (getter, release) => getter is TransformGetter transform

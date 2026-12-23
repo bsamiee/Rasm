@@ -10,11 +10,13 @@ public struct GraphOverview: View {
     @Environment(\.resolvedTheme) private var resolvedTheme
     private let nodes: [(frame: CGRect, highlighted: Bool)]
     private let bounds: CGRect?
+    private let limits: CanvasLimits
     @Binding private var viewport: CanvasViewport
 
-    public init(nodes: [(frame: CGRect, highlighted: Bool)], bounds: CGRect?, viewport: Binding<CanvasViewport>) {
+    public init(nodes: [(frame: CGRect, highlighted: Bool)], bounds: CGRect?, viewport: Binding<CanvasViewport>, limits: CanvasLimits = .unlimited) {
         self.nodes = nodes
         self.bounds = bounds
+        self.limits = limits
         _viewport = viewport
     }
 
@@ -34,8 +36,11 @@ public struct GraphOverview: View {
                 (!visible.isNull ? visible : nil).map { graphics.stroke(Path($0.applying(fitted.worldToViewport)), with: .color(viewportStroke), lineWidth: 1) }
             }
         }.frame(width: size.width, height: size.height).background(resolvedTheme.palette[.panel].swiftUIColor, in: shape).hairlineBorder(resolvedTheme.palette[.border].swiftUIColor, in: shape)
-            .contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0).onChanged { value in projection.map { viewport = viewport.centering(on: value.location.applying($0.viewportToWorld)) } })
-            .accessibilityElement(children: .ignore).accessibilityLabel(Text("Graph Overview", bundle: .module))
+            .contentShape(Rectangle()).gesture(
+                DragGesture(minimumDistance: 0).onChanged { value in
+                    projection.map { viewport = viewport.centering(on: value.location.applying($0.viewportToWorld)).constrained(to: limits.region(around: bounds)) }
+                }
+            ).accessibilityElement(children: .ignore).accessibilityLabel(Text("Graph Overview", bundle: .module))
     }
 }
 
@@ -66,20 +71,30 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
     @FocusState private var canvasFocused: Bool
 
     private let policy: GraphConnectionPolicy<PortKind>
-    private let makeEdgeID: @MainActor (PortID, PortID) -> EdgeID
+    private let limits: CanvasLimits
+    private let requestedFit: CanvasFit?
     private let showsOverview: Bool
+    private let draftStyle: GraphEdgeStyle
+    private let connectionStyle: @MainActor (PortID, PortID) -> GraphEdgeStyle
+    private let makeEdgeID: @MainActor (PortID, PortID) -> EdgeID
     private let onConnectionRejected: (@MainActor (GraphConnectionRejection) -> Void)?
     private let nodeContent: (GraphNodeSpec<NodeID, PortID, PortKind>, GraphNodeState, Bool) -> NodeContent
 
     public init(
-        model: Binding<GraphModel<NodeID, PortID, EdgeID, PortKind>>, viewport: Binding<CanvasViewport>, policy: GraphConnectionPolicy<PortKind> = .standard, showsOverview: Bool = false,
-        makeEdgeID: @escaping @MainActor (PortID, PortID) -> EdgeID, onConnectionRejected: (@MainActor (GraphConnectionRejection) -> Void)? = nil,
+        model: Binding<GraphModel<NodeID, PortID, EdgeID, PortKind>>, viewport: Binding<CanvasViewport>, policy: GraphConnectionPolicy<PortKind> = .standard, limits: CanvasLimits = .unlimited,
+        fit: CanvasFit? = nil, showsOverview: Bool = false, draftStyle: GraphEdgeStyle = .bezier(),
+        connectionStyle: @escaping @MainActor (PortID, PortID) -> GraphEdgeStyle = { _, _ in .obstacleAware() }, makeEdgeID: @escaping @MainActor (PortID, PortID) -> EdgeID,
+        onConnectionRejected: (@MainActor (GraphConnectionRejection) -> Void)? = nil,
         @ViewBuilder nodeContent: @escaping (GraphNodeSpec<NodeID, PortID, PortKind>, GraphNodeState, _ isReadable: Bool) -> NodeContent
     ) {
         _model = model
         _viewport = viewport
         self.policy = policy
+        self.limits = limits
+        requestedFit = fit
         self.showsOverview = showsOverview
+        self.draftStyle = draftStyle
+        self.connectionStyle = connectionStyle
         self.makeEdgeID = makeEdgeID
         self.onConnectionRejected = onConnectionRejected
         self.nodeContent = nodeContent
@@ -91,11 +106,12 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
         let previewOrigins: [NodeID: CGPoint] = draggingNode.map { [$0.id: $0.previewOrigin] } ?? [:]
         let requests = Dictionary(
             uniqueKeysWithValues: model.edges.compactMap { edge in model.routeRequest(for: edge, edgeStyle: graphStyle.edge, previewOrigins: previewOrigins).map { (edge.id, $0) } })
+        let contentBounds = model.contentBounds
         let alignmentColor = theme.colors.accent.color(for: colorScheme, contrast: contrast).swiftUIColor
 
         ZStack(alignment: .bottomTrailing) {
             InfiniteCanvas(
-                viewport: $viewport, navigation: .all,
+                viewport: $viewport, contentBounds: contentBounds, limits: limits, fit: requestedFit ?? CanvasFit(margin: theme.spacing.lg, followsContent: false), navigation: .all,
                 onSelection: { _ in
                     model.setSelection([])
                     model.setSelectedEdges([])
@@ -134,8 +150,8 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
                     let target = draft.snappedPortID.flatMap { model.portPlacements[$0] }
                     let request = GraphRouteRequest(
                         start: source.center, end: target?.center ?? draft.pointerWorld, startEdge: source.edge, endEdge: target?.edge ?? .leading, startTangent: source.tangent,
-                        endTangent: target?.tangent, edgeStyle: graphStyle.edge)
-                    placedEdge(request, outcome: GraphEdgeRouter.route(request), viewport: activeViewport, isSelected: true)
+                        endTangent: target?.tangent, style: draftStyle, edgeStyle: graphStyle.edge)
+                    placedEdge(request, outcome: GraphEdgeRouter.preview(request), viewport: activeViewport, isSelected: true)
                 default: EmptyView()
                 }
 
@@ -149,13 +165,12 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
                         case (false, false): .normal
                         }
                     nodeContent(spec, nodeState, isReadable).graphConnections(for: PortID.self) { measured in
-                        Color.clear.onChange(of: measured, initial: true) { _, updated in
-                            model.applyMeasuredPorts(
-                                updated.compactMapValues { placement in
-                                    let center = CGPoint(x: spec.frame.minX + placement.center.x / activeViewport.scale, y: spec.frame.minY + placement.center.y / activeViewport.scale)
-                                    return center.isFinite ? GraphPortPlacement(center: center, edge: placement.edge) : nil
-                                }, for: spec.id)
+                        let offsets = measured.mapValues { placement in
+                            GraphPortPlacement(center: CGPoint(x: placement.center.x / activeViewport.scale, y: placement.center.y / activeViewport.scale), edge: placement.edge)
                         }
+                        Color.clear.onChange(of: offsets, initial: true) { _, updated in model.applyMeasuredPorts(updated, in: spec.id) }.onChange(
+                            of: offsets.keys.contains { model.awaitsMeasurement(of: $0, in: spec.id) }
+                        ) { _, isAwaited in (isAwaited ? offsets : nil).map { model.applyMeasuredPorts($0, in: spec.id) } }
                     }.pointerDrag(
                         Drag.Configuration(minimumDistance: graphStyle.node.dragMinimumDistance, cancelsOnEscape: true), coordinateSpace: .canvasViewport,
                         onTransition: { transition in handleNodeDrag(spec: spec, transition: transition, viewport: activeViewport) }
@@ -169,9 +184,8 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
                             let isConnected = model.edgeCount(for: descriptor.id) > 0
                             let highlighted = connectingDraft?.snappedPortID == descriptor.id || keyboardPendingPortID == descriptor.id || model.focusedPortID == descriptor.id
                             GraphPortView(
-                                descriptor.port(isConnected: isConnected), isHighlighted: highlighted, coordinateSpace: .canvasViewport,
-                                onDrag: { transition in handlePortDrag(from: descriptor.id, transition: transition, viewport: activeViewport) }, onDetach: { _ = model.detachAll(for: descriptor.id) },
-                                onAction: { handlePortActivate(descriptor.id) }
+                                descriptor.port(isConnected: isConnected), isHighlighted: highlighted, coordinateSpace: .canvasViewport, activation: .action { handlePortActivate(descriptor.id) },
+                                onDrag: { transition in handlePortDrag(from: descriptor.id, transition: transition, viewport: activeViewport) }, onDetach: { _ = model.detachAll(for: descriptor.id) }
                             ).canvasPlacement(.point(point, anchor: .center))
                         case nil: EmptyView()
                         }
@@ -192,7 +206,8 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
             }
 
             showsOverview
-                ? GraphOverview(nodes: model.nodes.map { ($0.frame, $0.isPinned || model.selection.contains($0.id)) }, bounds: model.contentBounds, viewport: $viewport).padding(theme.spacing.sm) : nil
+                ? GraphOverview(nodes: model.nodes.map { ($0.frame, $0.isPinned || model.selection.contains($0.id)) }, bounds: contentBounds, viewport: $viewport, limits: limits).padding(
+                    theme.spacing.sm) : nil
         }
     }
 
@@ -258,7 +273,7 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
     }
 
     private func connect(_ source: PortID, to target: PortID) {
-        switch model.connect(id: makeEdgeID(source, target), from: source, to: target, policy: policy) {
+        switch model.connect(id: makeEdgeID(source, target), from: source, to: target, style: connectionStyle(source, target), policy: policy) {
         case .success: ()
         case .failure(let reason): onConnectionRejected?(reason)
         }

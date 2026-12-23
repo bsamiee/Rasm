@@ -179,8 +179,8 @@ def stamp(name: str, /, *, scratch: Annotated[Path, Parameter(parse=False)], at:
 `App(config=...)` takes a source or a sequence, values resolve from command line, `env_var=`, each source in order, then signature default:
 
 ```python
-_PACKAGE: Final = __name__.partition(".")[0]
-app = App(config=(config.Env(f"{_PACKAGE.upper()}_"), config.Toml(f"{_PACKAGE}.toml", search_parents=True)))
+(_CONSOLE,) = metadata.distribution(__name__.rpartition(".")[0]).entry_points.select(group="console_scripts", module=__name__)
+app = App(name=_CONSOLE.name, config=(config.Env(f"{_CONSOLE.name.upper().replace('-', '_')}_"), config.Toml(f"{_CONSOLE.name}.toml", search_parents=True)))
 ```
 
 | [INDEX] | [SOURCE]                      | [KEYS]                                      |
@@ -189,6 +189,8 @@ app = App(config=(config.Env(f"{_PACKAGE.upper()}_"), config.Toml(f"{_PACKAGE}.t
 |  [02]   | `config.Toml`, `Json`, `Yaml` | One table per command under `root_keys`     |
 |  [03]   | `config.Dict(mapping)`        | File keys from memory                       |
 
+- `config.Env` writes its prefix unchanged, so `.` in an import path or `-` in a script name would make a variable no shell can set
+- `metadata.distribution` finds a distribution named for its import path (`acme-tool` for `acme.tool`)
 - `config.Env` names a variable for every parameter, positional ones and user class fields included, `command=False` drops the command segment
 - Help lists each variable `config.Env` or `env_var=` names, and `env_var=` names a variable a host defines (`HOST_PATH`)
 - `search_parents=True` finds a file in the working folder or an ancestor, and a missing file supplies nothing
@@ -243,6 +245,7 @@ Entry-point modules hold one `App`, one registration by import path per command 
 """Run host executables in prepared folders."""
 
 import sys
+from importlib import metadata
 from typing import Final
 
 from cyclopts import App, Parameter, config
@@ -266,11 +269,14 @@ def exited(result: Result[object, Faults] | None, /) -> int:
             return status(faults)
 
 
-_PACKAGE: Final = __name__.partition(".")[0]
-app = App(help=__doc__, result_action=(exited, "sys_exit"), config=config.Env(f"{_PACKAGE.upper()}_", command=False), default_parameter=Parameter(negative=()))
-app.command(f"{_PACKAGE}._runs:launch", help="Run the host executable inside a folder.")
-app.command(f"{_PACKAGE}._remote:locate", help="Print the address of a server path.")
-app.command(f"{_PACKAGE}._entries:remove", help="Remove one file under a folder.")
+_PACKAGE: Final = __name__.rpartition(".")[0]
+(_CONSOLE,) = metadata.distribution(_PACKAGE).entry_points.select(group="console_scripts", module=__name__)
+app = App(
+    name=_CONSOLE.name, help=__doc__, result_action=(exited, "sys_exit"), config=config.Env(f"{_CONSOLE.name.upper().replace('-', '_')}_", command=False), default_parameter=Parameter(negative=())
+)
+app.command(f"{_PACKAGE}.runs:launch", help="Run the host executable inside a folder.")
+app.command(f"{_PACKAGE}.remote:locate", help="Print the address of a server path.")
+app.command(f"{_PACKAGE}.entries:remove", help="Remove one file under a folder.")
 app.register_install_completion_command()
 ```
 

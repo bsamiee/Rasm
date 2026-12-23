@@ -1,7 +1,7 @@
 """Generate stubs for the native imaging libraries installed for this interpreter."""
 
 from abc import ABCMeta
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import ExitStack
 from dataclasses import replace
 from functools import reduce
@@ -40,7 +40,11 @@ _SIGNATURE_TOKENS = re.compile(
 )
 _ANGLE_BRACKETS = re.compile(r"[<>]")
 _NULLABLE_RETURN = re.compile(
-    r"^Return [^\n]+\b(?:if any|element referenced by)\b|\bempty (?:shared pointer|\w+Ptr)\b|^Return the first [^\n]+ with the given name that belongs to this interface\b", re.MULTILINE
+    r"""
+    _?(?:find|get)(?!(?:Self|Root|Document|ZeroImage)$)
+    | (?:addInputFromNodeDef|addInterfaceName|bakeMaterialToDoc|connectsToWorldSpaceNode|createValueFromStrings|generateBitangents|generateTangents|loadImage)$
+    """,
+    re.VERBOSE,
 )
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -52,6 +56,7 @@ class BindingSignatures(FixMissingImports, RewritePybind11EnumValueRepr, Extract
     _module: ModuleType | None = None
     _bindings: tuple[ModuleType, ...] = ()
     _namespace: str | None = None
+    _nullable: tuple[type, ...] = ()
 
     @override
     def handle_module(self, path: QualifiedName, module: ModuleType) -> Module | None:
@@ -73,13 +78,15 @@ class BindingSignatures(FixMissingImports, RewritePybind11EnumValueRepr, Extract
 
     @override
     def handle_function(self, path: QualifiedName, func: object) -> list[Function]:
+        def is_nullable(name: str, /) -> bool:
+            candidates = (vars(binding).get(name) for binding in self._bindings)
+            return any(isinstance(candidate, type) and issubclass(candidate, self._nullable) for candidate in candidates)
+
         def annotated(signature: Function, /) -> Function:
             match signature:
                 case Function(returns=None) if path[-2:] == ("ValueElement", "getValue"):
                     return replace(signature, returns=ResolvedType(name=self.handle_type(object)))
-                case Function(returns=ResolvedType(name=name, parameters=None) as result, doc=doc) if (
-                    doc is not None and isinstance(getattr(self._module, name[-1], None), type) and _NULLABLE_RETURN.search(doc)
-                ):
+                case Function(returns=ResolvedType(name=name, parameters=None) as result) if _NULLABLE_RETURN.match(path[-1]) and is_nullable(name[-1]):
                     return replace(signature, returns=ResolvedType(name=QualifiedName.from_str("typing.Optional"), parameters=[result]))
                 case _:
                     return signature
@@ -150,23 +157,34 @@ def scrub_opaque_defaults(enum: re.Pattern[str], args: str, /) -> str:
     return "".join(chunks())
 
 
-def bound_parser(args: CLIArgs, bindings: tuple[ModuleType, ...] = (), namespace: str | None = None) -> IParser:
+def bound_parser(args: CLIArgs, bindings: tuple[ModuleType, ...] = (), namespace: str | None = None, nullable: tuple[type, ...] = ()) -> IParser:
     """Compose native signature handling with the generator's standard parser."""
     parser = stub_parser_from_args(args)
-    parser.__class__ = ABCMeta(BindingSignatures.__name__, (BindingSignatures, type(parser)), {"_bindings": bindings, "_namespace": namespace})
+    parser.__class__ = ABCMeta(BindingSignatures.__name__, (BindingSignatures, type(parser)), {"_bindings": bindings, "_namespace": namespace, "_nullable": nullable})
     return parser
 
 
-def denoising(destination: Path) -> None:
-    """Split the native buffer view's optional dtype before required shape into both legal call forms."""
-    package = "mitsuba_oidn"
+def write_partial(destination: Path, package: str, modules: Mapping[str, str], /) -> None:
+    """Write modules as a partial stub package over the types `package` already has."""
     target = destination / f"{package}-stubs"
-    target.mkdir()
-    (target / "py.typed").write_text("partial\n", encoding="utf-8")
+    target.mkdir(exist_ok=True)
+    for name, body in {"py.typed": "partial\n", **modules}.items():
+        (target / name).write_text(body, encoding="utf-8")
+
+
+def denoising_modules(package: str, /) -> dict[str, str]:
+    """Split the native buffer view's optional dtype before required shape into both legal call forms."""
     source = next(path for path in files(package).iterdir() if path.name.endswith(".pyi"))
     signature = re.compile(r"^( +)(def view\(self, dtype: str)( = [^,]+), (shape: .+?:)$", re.MULTILINE)
     body = signature.sub(r"\1@overload\n\1\2, \4 ...\n\n\1@overload\n\1\2\3, *, \4", source.read_text(encoding="utf-8"))
-    (target / source.name).write_text("from typing import overload\n" + body, encoding="utf-8")
+    return {source.name: "from typing import overload\n" + body}
+
+
+def dtype_modules(package: str, /) -> dict[str, str]:
+    """Qualify the builtin `type` in the dtype classes, whose own `type` property shadows it."""
+    source = files(package).joinpath("__init__.pyi")
+    owners = re.compile(r"^class (?:_DTypeMeta|dtype)\b.*?(?=^\S)", re.DOTALL | re.MULTILINE)
+    return {source.name: owners.sub(lambda owner: re.sub(r"(?<![\w.])type\[", "builtins.type[", owner[0]), source.read_text(encoding="utf-8"))}
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
@@ -180,10 +198,10 @@ class StubsHook(BuildHookInterface[BuilderConfig]):
         with ExitStack() as scope:
             generated = Path(scope.enter_context(TemporaryDirectory()))
 
-            def generate(*bindings: ModuleType, options: tuple[str, ...] = (), namespace: str | None = None) -> None:
+            def generate(*bindings: ModuleType, options: tuple[str, ...] = (), namespace: str | None = None, nullable: tuple[type, ...] = ()) -> None:
                 args = arg_parser().parse_args(("--root-suffix=-stubs", *options, *(module.__name__ for module in bindings)), namespace=CLIArgs())
                 run(
-                    bound_parser(args, bindings, namespace),
+                    bound_parser(args, bindings, namespace, nullable),
                     StubPrinter(invalid_expr_as_ellipses=True),
                     args.module_names,
                     str(generated),
@@ -202,15 +220,35 @@ class StubsHook(BuildHookInterface[BuilderConfig]):
                     *(import_module(f".{member}", package.__name__) for member in ("PyMaterialXCore", "PyMaterialXFormat", "PyMaterialXGenShader", "PyMaterialXGenMsl", "PyMaterialXRender")),
                     *((import_module(renderer),) if find_spec(renderer) is not None else ()),
                 )
+                core, _, shading, _, render, *_ = bindings
                 enums = tuple(
                     f"--enum-class-locations=^{re.escape(member.__qualname__)}$:{module.__name__}"
                     for module in bindings
                     for member in vars(module).values()
                     if isinstance(member, type) and member.__module__ == module.__name__ and hasattr(member, "__members__")
                 )
-                generate(*bindings, options=enums, namespace=f"{package.__name__}_v{metadata.version(package.__name__).replace('.', '_')}")
-                (generated / f"{package.__name__}-stubs" / "py.typed").write_text("partial\n", encoding="utf-8")
-                denoising(generated)
+                generate(
+                    *bindings,
+                    options=enums,
+                    namespace=f"{package.__name__}_v{metadata.version(package.__name__).replace('.', '_')}",
+                    nullable=(
+                        core.Element,
+                        core.StringResolver,
+                        core.UnitConverter,
+                        core.UnitConverterRegistry,
+                        core.Value,
+                        shading.ColorManagementSystem,
+                        shading.Shader,
+                        shading.ShaderPort,
+                        shading.UnitSystem,
+                        render.Image,
+                        render.Mesh,
+                        render.MeshStream,
+                    ),
+                )
+                write_partial(generated, package.__name__, {})
+                write_partial(generated, "mitsuba_oidn", denoising_modules("mitsuba_oidn"))
+                write_partial(generated, "numpy", dtype_modules("numpy"))
             build_data["tag"] = str(Tag(f"{interpreter_name()}{interpreter_version()}", "none", "any"))
             placed = {str(root): root.name for root in generated.iterdir()}
             build_data.update(force_include=placed, force_include_editable=placed)

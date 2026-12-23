@@ -28,11 +28,11 @@
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",
-        "@types/node": "catalog:",
-        "nx": "catalog:"
+        "@types/node": "catalog:"
     },
     "peerDependencies": {
         "@nx/devkit": "catalog:peers",
+        "@nx/js": "catalog:peers",
         "nx": "catalog:peers"
     },
     "executors": "./executors.json"

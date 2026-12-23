@@ -2,7 +2,7 @@
 
 Division of Python into categories, uv workspace members, import packages, folders, and modules, and the public API each level exposes.
 
-Use [File organization](../FileOrganization.md) for rules every language shares, and [Python](../Python.md) for manifests, uv roots, editable links, and publishing.
+Use [API design](../API.md) for what callers need from a package, [File organization](../FileOrganization.md) for rules every language shares, and [Python](../Python.md) for manifests, uv roots, editable links, and publishing.
 
 ## [01]-[CATEGORIES]
 
@@ -12,13 +12,13 @@ Most library paths read `libs/python/<category>/<package>/[<domain>/]<module>.py
 - The workspace keeps one lock for code that runs inside Blender and portable code that processes the same data outside it
 - A generated stub distribution can own related native bindings and select build inputs by interpreter
 
-| [INDEX] | [BLENDER CATEGORY] | [PACKAGES]                                            | [RESPONSIBILITY]                                                     |
-| :-----: | :----------------- | :---------------------------------------------------- | :------------------------------------------------------------------- |
-|  [01]   | `application`      | `datablocks`, `addons`, `editors`, `blend_files`       | IDs and RNA, registration, editor controls, assets and file lifetimes |
-|  [02]   | `scenes`           | `lighting`, `scene_editing`                            | Lighting calculations and edits to live objects, cameras and worlds   |
-|  [03]   | `authoring`        | `nodes`, `materials`, `compositing`                    | Node trees, shader networks and compositor effects                    |
-|  [04]   | `imaging`          | `rasters`, `image_data`, `textures`                    | Raster processing, Blender images and texture synthesis               |
-|  [05]   | `rendering`        | `render_jobs`, `render_outputs`, `render_sessions`      | Portable queues, native output settings and render execution          |
+| [INDEX] | [BLENDER_CATEGORY] | [PACKAGES]                                         | [RESPONSIBILITY]                                              |
+| :-----: | :----------------- | :------------------------------------------------- | :------------------------------------------------------------ |
+|  [01]   | `application`      | `datablocks`, `addons`, `editors`, `blend_files`   | IDs, RNA, registration, editors, assets and file lifetimes    |
+|  [02]   | `scenes`           | `lighting`, `scene_editing`                        | Lighting calculations and live object, camera and world edits |
+|  [03]   | `authoring`        | `nodes`, `materials`, `compositing`                | Node trees, shader networks and compositor effects            |
+|  [04]   | `imaging`          | `rasters`, `image_data`, `textures`                | Raster processing, Blender images and texture synthesis       |
+|  [05]   | `rendering`        | `render_jobs`, `render_outputs`, `render_sessions` | Portable queues, native output settings and render execution  |
 
 Run `lighting`, `rasters`, `textures` and `render_jobs` in ordinary Python. A script editing a live data-block imports the native package for that operation. For example, `rasm.nodes` owns graph reconciliation for shader, geometry and compositor trees. An add-on can register editing controls for those trees through `rasm.editors`.
 
@@ -27,6 +27,8 @@ Run `lighting`, `rasters`, `textures` and `render_jobs` in ordinary Python. A sc
 A library member owns its distribution, manifest, and import package. The manifest records the installed import path.
 
 - Optional dependencies take an extra that only the modules reading them import
+- Optional first-party integrations enter as a callable argument. The consumer imports the function, passes it and declares both packages
+- Modules in one platform's wheel load by name in that platform's branch, and a `runtime_checkable` `Protocol` types the members stubs lack
 - Portable packages own their calculations and data formats. Native packages import them and own the host objects they edit
 - Programs (`[project.scripts]`) sit in products and tools, and a library declares none
 - Member folders hold no nested member
@@ -52,16 +54,16 @@ First-party libraries use an implicit namespace package to share a top-level imp
 - Internal products, tools, and test support use `<namespace>.<project>`. Published products can use the distribution name at top level
 - Extensions a host loads take the import path the host assigns from their id (`bl_ext.<repository>.<id>`), their folder named by that id
 
-| [INDEX] | [SMELL]                                                   | [REBUILD]                              |
-| :-----: | :-------------------------------------------------------- | :------------------------------------- |
-|  [01]   | `src/` or `<namespace>/<leaf>/` inside the member folder   | Modules at the member root             |
-|  [02]   | `__init__.py` at the shared namespace level                | Implicit namespace                     |
-|  [03]   | Distributions adding modules to one leaf                  | One distribution owning the leaf       |
+| [INDEX] | [SMELL]                                                  | [REBUILD]                        |
+| :-----: | :------------------------------------------------------- | :------------------------------- |
+|  [01]   | `src/` or `<namespace>/<leaf>/` inside the member folder | Modules at the member root       |
+|  [02]   | `__init__.py` at the shared namespace level              | Implicit namespace               |
+|  [03]   | Distributions adding modules to one leaf                 | One distribution owning the leaf |
 
 ## [04]-[ENTRY_FILES]
 
 Package roots hold `pyproject.toml`, `py.typed`, `__init__.py`, `errors.py` where operations fail, and the module of the package's own concept:
-- `__init__.py` marks a regular package and holds its docstring alone, beside hooks a host calls on a package it imports whole (`register`)
+- `__init__.py` marks a regular package and holds its docstring, beside hooks a host calls (`register`) and setup its modules need first
 - Python runs every ancestor `__init__.py` before a submodule loads, so imports there load with each module and close cycles with modules reading them
 - Consumers import each module at its defining path (`<namespace>.<leaf>.<domain>.<module>`)
 - Programs start at a `[project.scripts]` callable in the module composing their command app
@@ -100,62 +102,66 @@ Modules hold one concept whole, named in snake_case by the field's noun for it:
 
 ## [07]-[EXPORTS]
 
-Each module's `__all__` is its export list, naming what it defines for other modules, and every module another module imports declares one:
+Each public module ends with `__all__`, the names other distributions can use:
 - Each name has one import path, its defining module, and `__all__` lists names its module defines alone
-- Readers import names `__all__` lists, and names left out stay private to their module with no `_`
-- `__all__` holds one concept's names: its record or function, the cases consumers match, and companions consumers name apart
-- Modules import their own import package relatively (`from .<module> import <Name>`) up to its root, as vendoring and host loading relocate it
-- Modules import other packages by absolute path, each name as its module declares it
+- `__all__` holds one concept's operations and each type of their signatures that outside callers construct, match, implement or receive
+- Names `__all__` omits are internal to the distribution. Siblings can import them explicitly, as `__all__` restricts a star import alone
+- Modules siblings alone import declare `__all__ = ()`
+- Imports name the installed path in full (`from <namespace>.<leaf>.<module> import <Name>`), including inside the importing package
+- Extensions load under a name their host assigns, so they import their own modules relatively and installed packages by full path
+- Strings a framework resolves derive from `__name__` (`f"{__name__.rpartition(".")[0]}.<module>:<name>"`), as packing rewrites statements alone
 
 | [INDEX] | [SMELL]                                                           | [REBUILD]                                            |
 | :-----: | :---------------------------------------------------------------- | :--------------------------------------------------- |
 |  [01]   | `__all__` listing an imported name                                | Readers import from the defining module              |
-|  [02]   | `from .<module> import *`                                         | Named imports from the defining module               |
+|  [02]   | `from <module> import *`                                          | Named imports from the defining module               |
 |  [03]   | `from <module> import <a> as <b>`, or `<b> = <a>` at module level | Name as declared, read through its module on a clash |
-|  [04]   | Module another module imports declaring no `__all__`              | `__all__` naming what it defines for its readers     |
-|  [05]   | Import of a name its module leaves out of `__all__`               | Name listed where readers need it, or reader rebuilt |
-|  [06]   | Relative import past the import package root                      | Absolute path of the other package                   |
+|  [04]   | Public module declaring no `__all__`                              | `__all__` naming what other distributions use        |
+|  [05]   | Import of another distribution's unlisted name                    | Name listed at its definition, or reader rebuilt     |
+|  [06]   | Public signature naming a type callers cannot import              | Type listed beside its operation                     |
+|  [07]   | Relative import in an installed package                           | Full path from `<namespace>`                         |
+|  [08]   | `import_module("<namespace>.<leaf>.<module>")` for an integration | Callable argument the consumer supplies              |
 
 ## [08]-[VISIBILITY]
 
 Each scope has one mechanism, applied once at the narrowest scope covering every reader:
 
-| [INDEX] | [SCOPE]  | [MECHANISM]                                                 |
-| :-----: | :------- | :---------------------------------------------------------- |
-|  [01]   | Function | Nested function, lambda, or local                           |
-|  [02]   | Class    | `_name` attribute or method                                 |
-|  [03]   | Module   | Name left out of `__all__`                                  |
-|  [04]   | Package  | `_<concept>.py` module or `_<domain>/` folder siblings read |
-|  [05]   | Public   | Module path and its `__all__`                               |
+| [INDEX] | [SCOPE]      | [MECHANISM]                                                                |
+| :-----: | :----------- | :------------------------------------------------------------------------- |
+|  [01]   | Function     | Nested function, lambda, or local                                          |
+|  [02]   | Class        | `_name` attribute or method                                                |
+|  [03]   | Module       | `_name` at module level                                                    |
+|  [04]   | Distribution | Name left out of `__all__`, `_<concept>.py` module, or `_<domain>/` folder |
+|  [05]   | Public       | Module path and its `__all__`                                              |
 
-Underscores mark a name where no export list reaches it:
-- Package-private modules hold steps that assume invariants public modules establish, and consumers reach that capability through public modules
+One `_` covers everything beneath it:
+- Private modules hold steps that assume invariants public modules establish, and consumers reach that capability through public modules
 - Modules inside a private folder, and names inside a private module, take no second marker
 - Projects no other project imports (products, tools) mark no module private
 - Suites import public module paths, and a case needing a private name marks capability a public module lacks
 
-| [INDEX] | [SMELL]                                                             | [REBUILD]                                                     |
-| :-----: | :------------------------------------------------------------------ | :------------------------------------------------------------ |
-|  [01]   | `_` folder of `_` modules of `_` names (`render/_sessions/`)        | One marker at the narrowest scope, none where `__all__` hides |
-|  [02]   | `_name` at module level beside `__all__`                            | Name unmarked, left out of `__all__`                          |
-|  [03]   | `_module` whose names consumers import through `__init__.py`        | Public module consumers import at its path                    |
-|  [04]   | Domain folder mixing `_` and public modules (`scene/_materials.py`) | Public modules, steps left out of `__all__`                   |
-|  [05]   | Per-file ignore importing another first-party package's `_` name    | Name public in its package, or reader rebuilt                 |
+| [INDEX] | [SMELL]                                                             | [REBUILD]                                     |
+| :-----: | :------------------------------------------------------------------ | :-------------------------------------------- |
+|  [01]   | `_` folder of `_` modules of `_` names (`render/_sessions/`)        | `_` on the folder alone                       |
+|  [02]   | `_name` a sibling module imports                                    | Name unmarked, left out of `__all__`          |
+|  [03]   | `_module` whose names consumers import through `__init__.py`        | Public module consumers import at its path    |
+|  [04]   | Domain folder mixing `_` and public modules (`scene/_materials.py`) | Public modules, steps left out of `__all__`   |
+|  [05]   | Per-file ignore importing another first-party package's `_` name    | Name public in its package, or reader rebuilt |
 
 ## [09]-[NAMES]
 
 Names follow the concept's role and the identifier casing in `docs/Naming.md`.
 
-| [INDEX] | [NAME]            | [FORM]                                                                      |
-| :-----: | :---------------- | :-------------------------------------------------------------------------- |
-|  [01]   | Category          | Field term or host name in snake_case, one term across languages            |
-|  [02]   | Package folder    | Concept word in snake_case, no category word                                |
-|  [03]   | Import path       | `<namespace>.<leaf>` as declared by `import-names`                           |
-|  [04]   | Distribution      | `<namespace>-<project>` in kebab case                                       |
-|  [05]   | Stub distribution | `<binding>-stubs` or `<field>-stubs` for related bindings                    |
-|  [06]   | Domain folder     | Field term in snake_case, plural for kinds of one concept                   |
-|  [07]   | Module            | Concept noun in snake_case, plural for a concept's kinds                    |
-|  [08]   | Errors            | `errors.py` declaring `<Concept>Reason`                                     |
+| [INDEX] | [NAME]            | [FORM]                                                           |
+| :-----: | :---------------- | :--------------------------------------------------------------- |
+|  [01]   | Category          | Field term or host name in snake_case, one term across languages |
+|  [02]   | Package folder    | Concept word in snake_case, no category word                     |
+|  [03]   | Import path       | `<namespace>.<leaf>` as declared by `import-names`               |
+|  [04]   | Distribution      | `<namespace>-<project>` in kebab case                            |
+|  [05]   | Stub distribution | `<binding>-stubs` or `<field>-stubs` for related bindings        |
+|  [06]   | Domain folder     | Field term in snake_case, plural for kinds of one concept        |
+|  [07]   | Module            | Concept noun in snake_case, plural for a concept's kinds         |
+|  [08]   | Errors            | `errors.py` declaring `<Concept>Reason`                          |
 
 | [INDEX] | [SMELL]                                                               | [REBUILD]          |
 | :-----: | :-------------------------------------------------------------------- | :----------------- |

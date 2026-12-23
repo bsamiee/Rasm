@@ -3,22 +3,19 @@ import { Subprocess } from '@rasm/rpc/transport/subprocess';
 import { Array, Cause, Chunk, Context, Deferred, type Duration, Effect, Fiber, Function, Layer, Match, Number, Option, Path, Predicate, PubSub, Result, Schema, SchemaTransformation, Stream, Struct, SubscriptionRef } from 'effect';
 import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
-import { Action } from '#/action';
-import { Event } from '#/application/event';
+import { Action, ActionOutcome } from '#/action';
+import { Event, type InstanceEvent } from '#/application/event';
 import { Installation } from '#/application/installation';
-import { Instance } from '#/application/instance';
-import { Capture } from '#/capture';
+import { CrashReport, Instance } from '#/application/instance';
+import { Capture, CaptureOutcome } from '#/capture';
 import { AutomationError } from '#/errors';
-import { Element } from '#/interface/element';
+import { Element, InterfaceTree } from '#/interface/element';
 import { InterfaceQuery } from '#/interface/query';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const { instance } = Instance.fields;
-const Launched = Schema.TaggedUnion({ launched: { instance, identifier: Schema.String, created: Schema.Boolean, replacedOnDisk: Schema.optionalKey(Schema.Boolean) }, state: { state: Instance.State }, opened: { reply: Schema.Json }, failed: { failure: AutomationError.Stated } });
-class DiagnosticsOutcome extends Schema.Opaque<DiagnosticsOutcome>()(
-    Schema.Struct({ reports: Schema.Array(Instance.Report), samples: Schema.Array(Schema.URL), logs: Schema.Array(Schema.Struct({ file: Schema.String, text: Schema.String })), unified: Action.LogEntry.pipe(Schema.Array, AutomationError.Result), unreadable: Schema.Array(AutomationError.Stated) }),
-) {}
+const Launched = Schema.TaggedUnion({ launched: { instance, identifier: Schema.String, created: Schema.Boolean, replacedOnDisk: Schema.Boolean }, state: { state: Instance.State }, opened: { reply: Schema.Json }, failed: { failure: AutomationError.Stated } });
 const Diagnostics = Rpc.make('diagnostics', {
     payload: {
         application: Schema.optionalKey(Schema.Struct({ url: Schema.URL, instance: Schema.optionalKey(instance) })),
@@ -27,11 +24,11 @@ const Diagnostics = Rpc.make('diagnostics', {
         limit: Schema.Int.check(Schema.isGreaterThan(0)),
         find: Schema.optionalKey(Schema.String),
     },
-    success: DiagnosticsOutcome,
+    success: Schema.Struct({ reports: Schema.Array(CrashReport), samples: Schema.Array(Schema.URL), logs: Schema.Array(Schema.Struct({ file: Schema.String, text: Schema.String })), unified: Action.LogEntry.pipe(Schema.Array, AutomationError.Result), unreadable: Schema.Array(AutomationError.Stated) }),
     error: AutomationError.Thrown,
 });
 const ActionRequest = Schema.Struct({ instance, steps: Schema.NonEmptyArray(Action.Step), record: Schema.optionalKey(Action.Recording), ...Action.Policy.fields });
-const Act: Rpc.Rpc<'act', typeof ActionRequest, typeof Action.Outcome, typeof AutomationError.Thrown> = Rpc.make('act', { payload: ActionRequest, success: Action.Outcome, error: AutomationError.Thrown });
+const Act: Rpc.Rpc<'act', typeof ActionRequest, typeof ActionOutcome, typeof AutomationError.Thrown> = Rpc.make('act', { payload: ActionRequest, success: ActionOutcome, error: AutomationError.Thrown });
 const Pushed = Schema.toCodecJson(Event);
 const ApplicationRpcs = RpcGroup.make(
     Rpc.make('subscribe', { success: Schema.Json, stream: true }),
@@ -39,8 +36,8 @@ const ApplicationRpcs = RpcGroup.make(
     Rpc.make('installation', { payload: { url: Schema.URL }, success: Installation, error: AutomationError.Thrown }),
     Rpc.make('pasteboard', { payload: { content: Schema.Boolean }, success: Action.Pasteboard, error: AutomationError.Thrown }),
     Rpc.make('watch', { payload: { instance, mode: Instance.ObservationMode }, success: Instance.Watched, error: AutomationError.Thrown }),
-    Rpc.make('release', { payload: { instance } }),
-    Rpc.make('interface', { payload: { instance, scope: Element.ReadScope, known: Schema.optionalKey(Schema.Struct({ build: Schema.OptionFromOptionalKey(Schema.String), containers: Schema.Array(Element.Locator), labels: Schema.Array(Schema.String) })) }, success: Element.InterfaceTree, error: AutomationError.Thrown }),
+    Rpc.make('release', { payload: { instance }, error: AutomationError.Thrown }),
+    Rpc.make('interface', { payload: { instance, scope: Element.ReadScope, known: Schema.optionalKey(Schema.Struct({ build: Schema.OptionFromOptionalKey(Schema.String), containers: Schema.Array(Element.Locator), labels: Schema.Array(Schema.String) })) }, success: InterfaceTree, error: AutomationError.Thrown }),
     Rpc.make('query', { payload: { instance, query: InterfaceQuery }, success: InterfaceQuery.Results, error: AutomationError.Thrown }),
     Rpc.make('actions', { payload: { instance, ref: InterfaceQuery.Reference }, success: Schema.Array(InterfaceQuery.Action), error: AutomationError.Thrown }),
     Rpc.make('intern', { payload: { instance, locators: Schema.Array(Element.Locator) }, success: Schema.Array(Element.Ref), error: AutomationError.Thrown }),
@@ -68,9 +65,9 @@ const InteractionRpcs = RpcGroup.make(
 const CaptureRequest = Schema.Struct({ instance, ...Capture.fields });
 const ScreenRequest = Schema.Struct(Struct.pick(Capture.fields, ['longestSide']));
 const Scale = Rpc.make('scale', { payload: { image: Schema.Uint8Array, longestSide: Capture.LongestSide }, success: Schema.Struct({ png: Schema.Uint8Array, width: Schema.Int, height: Schema.Int }), error: AutomationError.Thrown });
-const CaptureRpcs: RpcGroup.RpcGroup<Rpc.Rpc<'capture', typeof CaptureRequest, typeof Capture.Outcome, typeof AutomationError.Thrown> | Rpc.Rpc<'screen', typeof ScreenRequest, typeof Capture.Outcome, typeof AutomationError.Thrown> | typeof Scale> = RpcGroup.make(
-    Rpc.make('capture', { payload: CaptureRequest, success: Capture.Outcome, error: AutomationError.Thrown }),
-    Rpc.make('screen', { payload: ScreenRequest, success: Capture.Outcome, error: AutomationError.Thrown }),
+const CaptureRpcs: RpcGroup.RpcGroup<Rpc.Rpc<'capture', typeof CaptureRequest, typeof CaptureOutcome, typeof AutomationError.Thrown> | Rpc.Rpc<'screen', typeof ScreenRequest, typeof CaptureOutcome, typeof AutomationError.Thrown> | typeof Scale> = RpcGroup.make(
+    Rpc.make('capture', { payload: CaptureRequest, success: CaptureOutcome, error: AutomationError.Thrown }),
+    Rpc.make('screen', { payload: ScreenRequest, success: CaptureOutcome, error: AutomationError.Thrown }),
     Scale,
 );
 const Rpcs: RpcGroup.RpcGroup<RpcGroup.Rpcs<typeof ApplicationRpcs | typeof InteractionRpcs | typeof CaptureRpcs> | typeof Act | typeof Diagnostics> = ApplicationRpcs.add(Act).merge(InteractionRpcs, CaptureRpcs).add(Diagnostics);
@@ -143,7 +140,7 @@ const make = Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof Rpc
         firstRef<typeof Installation.Listing.Type>(),
         firstRef<Result.Result.Success<typeof Event.cases.instances.Type.read>>(),
         SubscriptionRef.make(Option.none<Result.Result.Success<typeof Event.cases.session.Type.read>>()),
-        PubSub.unbounded<typeof Event.InstanceEvent.Type>(),
+        PubSub.unbounded<InstanceEvent>(),
         PubSub.unbounded<typeof Event.cases.observed.Type>(),
     ]);
     const connected = SubscriptionRef.changes(connections).pipe(Stream.map(Number.max(1)), Stream.changes);

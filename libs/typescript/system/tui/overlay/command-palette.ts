@@ -2,11 +2,11 @@ import { Array, Effect, flow, Match, Option, pipe, Schema, Struct, UndefinedOr }
 import { Command, Component, UiSchema } from 'effect/ui';
 import { KeyMap } from '#/keymap';
 import { Overlay } from '#/overlay';
-import { Dialog } from '#/overlay/dialog';
+import { DialogChoose } from '#/overlay/dialog';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Palette extends Schema.Opaque<Palette>()(Schema.Struct({ title: Schema.optionalKey(Schema.String), placeholder: Schema.optionalKey(Schema.String), empty: Schema.optionalKey(Schema.String) })) {}
+const Palette = Schema.Struct({ title: Schema.optionalKey(Schema.String), placeholder: Schema.optionalKey(Schema.String), empty: Schema.optionalKey(Schema.String) });
 
 const Event = UiSchema.TaggedEnum({ Executed: { id: KeyMap.Command.fields.id }, Dismissed: {} });
 
@@ -16,10 +16,10 @@ class Open extends Command.Service<Open>()('@rasm/tui/CommandPalette/Open', { ar
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const open = Effect.fnUntraced(function* (palette: Palette) {
+const open = Effect.fnUntraced(function* (palette: typeof Palette.Type) {
     const keymap = yield* KeyMap;
     const items = keymap.commands().map(({ id, title, category, keys, enabled }) => ({ id, label: pipe(category, UndefinedOr.match({ onUndefined: () => title, onDefined: (group) => `${group}: ${title}` })), disabled: !enabled, ...UndefinedOr.map(keys, (detail) => ({ detail })) }));
-    const picked = Array.isReadonlyArrayNonEmpty(items) ? yield* Dialog.Choose.open({ ...Struct.pick(palette, ['title', 'empty']), items, filter: Struct.pick(palette, ['placeholder']), placement: Overlay.Placement.cases.Edge.make({ side: 'top', align: 'center' }) }) : Option.none();
+    const picked = Array.isReadonlyArrayNonEmpty(items) ? yield* DialogChoose.open({ ...Struct.pick(palette, ['title', 'empty']), items, filter: Struct.pick(palette, ['placeholder']), placement: Overlay.Placement.cases.Edge.make({ side: 'top', align: 'center' }) }) : Option.none();
     return yield* Effect.sync(() => picked.pipe(Option.map(Struct.get('id')), Option.filter(keymap.run)));
 });
 

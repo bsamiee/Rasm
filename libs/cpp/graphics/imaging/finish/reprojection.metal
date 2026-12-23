@@ -1,14 +1,23 @@
 #include <metal_stdlib>
 
-#include "graphics/effects/reprojection.h"
 #include "graphics/imaging/finish/reprojection.h"
 #include "graphics/imaging/grid.h"
 
 #pragma METAL fp math_mode(safe)
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 namespace {
+
+struct Relight_source {
+    float4 location;
+    float3 radiance;
+    float angular_radius;
+    float shadow_distance;
+    float rim;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto metric_depth(const metal::texture2d<float> texture, const float discontinuity) -> reprojection::Depth_field<metal::texture2d<float>, true> {
     return {texture, {discontinuity, INFINITY, 1.0F}};
@@ -37,13 +46,13 @@ inline auto metric_depth(const metal::texture2d<float> texture, const float disc
         const float3 measured = unpremultiply_translucent(original).rgb;
         return base.a > 0.0F ? unpremultiply_translucent(base).rgb : safe_div(measured, float3(record.prior_illumination), measured);
     };
-    const auto light_at = [&](const uint index) -> shader_relight_source {
+    const auto light_at = [&](const uint index) -> Relight_source {
         const float4 emission = lights.read(uint2(1U, index));
         const auto light = [&] {
             const float2 shape = lights.read(uint2(2U, index)).xy;
-            return shader_relight_source{.location = lights.read(uint2(0U, index)), .radiance = emission.xyz, .angular_radius = emission.w, .shadow_distance = shape.x, .rim = shape.y};
+            return Relight_source{.location = lights.read(uint2(0U, index)), .radiance = emission.xyz, .angular_radius = emission.w, .shadow_distance = shape.x, .rim = shape.y};
         };
-        return metal::any(emission.rgb > 0.0F) ? light() : shader_relight_source{};
+        return metal::any(emission.rgb > 0.0F) ? light() : Relight_source{};
     };
     output.write(reprojection::relight(original, metric_depth(depth, record.discontinuity), Metric_camera::from(record.camera), record, id, normal_at, albedo_at, light_at), id);
 }

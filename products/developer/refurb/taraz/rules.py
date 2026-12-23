@@ -11,8 +11,8 @@ from mypy.nodes import Context, Expression, MypyFile
 from refurb.error import Error
 from refurb.settings import Settings
 
-from .edits import Edit, rendered
-from .modules import Module
+from refurb_taraz.edits import Edit, rendered
+from refurb_taraz.modules import Module
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

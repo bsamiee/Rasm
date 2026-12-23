@@ -47,6 +47,7 @@
         "@rasm/iconography": "workspace:^",
         "@rasm/process": "workspace:^",
         "@rasm/vite": "workspace:^",
+        "@types/chrome": "catalog:peers",
         "effect": "catalog:peers",
         "vite": "catalog:peers"
     },
@@ -61,6 +62,9 @@
             "optional": true
         },
         "@rasm/vite": {
+            "optional": true
+        },
+        "@types/chrome": {
             "optional": true
         },
         "vite": {

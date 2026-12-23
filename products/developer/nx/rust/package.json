@@ -29,10 +29,19 @@
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",
-        "@types/node": "catalog:"
+        "@types/node": "catalog:",
+        "nx": "catalog:"
     },
     "peerDependencies": {
-        "@nx/devkit": "catalog:peers"
+        "@nx/devkit": "catalog:peers",
+        "@nx/js": "catalog:peers",
+        "@types/node": "catalog:peers",
+        "nx": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@types/node": {
+            "optional": true
+        }
     },
     "executors": "./executors.json"
 }

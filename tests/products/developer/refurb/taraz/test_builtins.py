@@ -3,6 +3,7 @@
 from textwrap import dedent
 
 import pytest
+
 from refurb_taraz.frozen_mappings import ErrorLiteralMappingProxy
 from refurb_taraz.subscripts import ErrorUnsubscriptableBuiltin
 

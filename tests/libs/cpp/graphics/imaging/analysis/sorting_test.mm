@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-#include "../image.hpp"
+#include "metal/image.hpp"
 
 extern "C" {
 #include "graphics/imaging/analysis/sorting.h"

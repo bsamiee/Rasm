@@ -2,7 +2,7 @@ import '#/editor/panel.css';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { FormField } from '@rasm/web-ui/form/field';
 import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
-import { Overlay } from '@rasm/web-ui/overlay/host';
+import { Overlay, OverlayConfirm } from '@rasm/web-ui/overlay/host';
 import { Array, Effect, Function, Layer, Match, Optic, Option, Predicate, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Command, Component, Mount, type Renderer, UiSchema, type View } from 'effect/ui';
@@ -23,7 +23,7 @@ import { Api } from '#/model/api';
 import { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
 import { Placement } from '#/model/placement';
-import { Portfolio } from '#/model/portfolio';
+import { Portfolio, PortfolioComposition } from '#/model/portfolio';
 import { SiteState } from '#/site/state';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -45,35 +45,33 @@ const FileDetailRef = Html.ref('EditorFileDetail', 'h4');
 
 const EditorProps = Schema.Struct({ open: Schema.Boolean, popupId: Schema.String });
 
-class EditorModel extends Schema.Opaque<EditorModel>()(
-    Schema.Struct({
-        document: EditorState.DraftLoad,
-        workspace: EditorState.Workspace,
-        tab: EditorState.Tab,
-        entryDetailsOpen: Schema.Boolean,
-        chosenAsset: Schema.NullOr(Asset.Id),
-        busy: Schema.NullOr(Schema.Literals(['saving', 'reloading', 'deleting'])),
-        pendingPublish: Schema.Boolean,
-        saveResult: Schema.NullOr(Schema.Boolean),
-        saveError: Schema.NullOr(EditorState.SaveDraftOutcome.cases.Failed),
-        reloadError: Schema.NullOr(EditorState.RequestError),
-        deleteError: Schema.NullOr(EditorState.RequestError),
-        recovery: EditorState.RecoveryLoad,
-        discarding: Schema.Boolean,
-        discardError: Schema.NullOr(EditorState.DiscardUploadOutcome.cases.Failed),
-        uploadDestination: EditorState.UploadDestination,
-        uploads: Schema.Array(EditorState.UploadItem),
-        uploadNotices: Schema.Array(Schema.String),
-        selectedUploadId: Schema.NullOr(Schema.String),
-        choosingComposition: Schema.Boolean,
-    }),
-) {}
+const EditorModel = Schema.Struct({
+    document: EditorState.DraftLoad,
+    workspace: EditorState.Workspace,
+    tab: EditorState.Tab,
+    entryDetailsOpen: Schema.Boolean,
+    chosenAsset: Schema.NullOr(Asset.Id),
+    busy: Schema.NullOr(Schema.Literals(['saving', 'reloading', 'deleting'])),
+    pendingPublish: Schema.Boolean,
+    saveResult: Schema.NullOr(Schema.Boolean),
+    saveError: Schema.NullOr(EditorState.SaveDraftOutcome.cases.Failed),
+    reloadError: Schema.NullOr(EditorState.RequestError),
+    deleteError: Schema.NullOr(EditorState.RequestError),
+    recovery: EditorState.RecoveryLoad,
+    discarding: Schema.Boolean,
+    discardError: Schema.NullOr(EditorState.DiscardUploadOutcome.cases.Failed),
+    uploadDestination: EditorState.UploadDestination,
+    uploads: Schema.Array(EditorState.UploadItem),
+    uploadNotices: Schema.Array(Schema.String),
+    selectedUploadId: Schema.NullOr(Schema.String),
+    choosingComposition: Schema.Boolean,
+});
 
 const confirmed = {
     ConfirmedReplaceDraft: { revision: Schema.Natural },
     ConfirmedReloadDraft: {},
     RemovedEntries: { keys: Schema.Array(Schema.String) },
-    UpdatedCompositions: { entry: Portfolio.Entry.fields.id, compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array) },
+    UpdatedCompositions: { entry: Portfolio.Entry.fields.id, compositions: PortfolioComposition.pipe(Schema.toType, Schema.Array) },
     ConfirmedDeleteAsset: { id: Asset.Id },
     ConfirmedDiscardUpload: { upload: Api.Recovery },
 };
@@ -82,7 +80,7 @@ const Confirmed = UiSchema.TaggedEnum(confirmed);
 
 const EditorMessage = UiSchema.TaggedEnum({
     ...confirmed,
-    Confirming: { prompt: Overlay.Confirm.args, action: Confirmed },
+    Confirming: { prompt: OverlayConfirm.args, action: Confirmed },
     OpenedDialog: {},
     RequestedClose: {},
     RetriedLoad: {},
@@ -93,11 +91,11 @@ const EditorMessage = UiSchema.TaggedEnum({
     CompletedSaveDraft: { outcome: EditorState.SaveDraftOutcome },
     ClickedPreview: {},
     SelectedTab: { tab: EditorState.Tab },
-    OpenedEntry: { entry: Portfolio.Entry.fields.id, composition: Schema.NullOr(Portfolio.Composition.fields.id) },
+    OpenedEntry: { entry: Portfolio.Entry.fields.id, composition: Schema.NullOr(PortfolioComposition.fields.id) },
     ReturnedToEntries: { last: Schema.NullOr(Portfolio.Entry.fields.id) },
     OpenedPlace: { entry: Portfolio.Entry.fields.id, asset: Schema.NullOr(Asset.Id) },
     ChangedPlaceAsset: { asset: Schema.NullOr(Asset.Id) },
-    AddedPlacedCompositions: { entry: Portfolio.Entry.fields.id, compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array) },
+    AddedPlacedCompositions: { entry: Portfolio.Entry.fields.id, compositions: PortfolioComposition.pipe(Schema.toType, Schema.Array) },
     CreatedEntry: { kind: Portfolio.Entry.fields.kind },
     ReorderedEntries: { entries: Portfolio.Entry.pipe(Schema.toType, Schema.Array) },
     ToggledEntryDetails: { open: Schema.Boolean },
@@ -105,7 +103,7 @@ const EditorMessage = UiSchema.TaggedEnum({
     UpdatedEntryKind: { entry: Portfolio.Entry.fields.id, kind: Portfolio.Entry.fields.kind },
     ClearedEntryCover: { entry: Portfolio.Entry.fields.id },
     ToggledChoosingComposition: {},
-    SelectedComposition: { entry: Portfolio.Entry.fields.id, composition: Portfolio.Composition.fields.id },
+    SelectedComposition: { entry: Portfolio.Entry.fields.id, composition: PortfolioComposition.fields.id },
     SetHero: { placement: Placement.pipe(Schema.toType, Schema.NullOr) },
     SetEntryCover: { entry: Portfolio.Entry.fields.id, placement: Schema.toType(Placement) },
     UpdatedProfileField: { name: EditorState.ProfileField, value: Schema.String },
@@ -165,9 +163,9 @@ const markUpload = (id: (typeof EditorState.UploadItem.Type)['id'], status: (pre
 
 const uploadFileCommand = ({ id, file, destination }: typeof EditorState.UploadItem.Type) => Command.map(Uploader.UploadFile.make({ file, destination }), (event) => EditorMessage.ReceivedUploadEvent({ id, event }));
 
-const editDraft = (model: EditorModel, update: (draft: typeof EditorState.Draft.Type) => typeof EditorState.Draft.Type): EditorModel => (EditorState.DraftLoad.guards.Loaded(model.document) ? { ...model, document: EditorState.DraftLoad.Loaded({ draft: update(model.document.draft) }) } : model);
+const editDraft = (model: typeof EditorModel.Type, update: (draft: typeof EditorState.Draft.Type) => typeof EditorState.Draft.Type): typeof EditorModel.Type => (EditorState.DraftLoad.guards.Loaded(model.document) ? { ...model, document: EditorState.DraftLoad.Loaded({ draft: update(model.document.draft) }) } : model);
 
-const draftStatus = Match.type<{ readonly busy: EditorModel['busy']; readonly dirty: boolean; readonly saved: EditorModel['saveResult'] }>().pipe(
+const draftStatus = Match.type<{ readonly busy: (typeof EditorModel.Type)['busy']; readonly dirty: boolean; readonly saved: (typeof EditorModel.Type)['saveResult'] }>().pipe(
     Match.when({ busy: 'reloading' }, () => 'Loading latest draft…'),
     Match.when({ busy: 'saving' }, () => 'Saving…'),
     Match.when({ dirty: true }, () => 'Unsaved draft'),
@@ -214,7 +212,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
             EditorState.DraftLoad.guards.Loaded($.model.document) && $.model.busy === null
                 ? $.evolve({ busy: 'saving' as const, pendingPublish: false, saveError: null }).run(saveDraftCommand({ ...Struct.pick($.model.document.draft, ['portfolio', 'assets', 'revision']), publish: $.model.pendingPublish && !$.model.uploads.some(EditorState.isPendingUpload) }))
                 : $.model,
-        Confirming: ($, { prompt, action }) => $.run(Overlay.Confirm.make(prompt).pipe(Command.map((accepted) => (accepted ? action : Component.noop)))),
+        Confirming: ($, { prompt, action }) => $.run(OverlayConfirm.make(prompt).pipe(Command.map((accepted) => (accepted ? action : Component.noop)))),
         ConfirmedReplaceDraft: ($, { revision }) => (EditorState.DraftLoad.guards.Loaded($.model.document) && $.model.busy === null ? $.evolve({ busy: 'saving' as const, saveError: null }).run(saveDraftCommand({ ...Struct.pick($.model.document.draft, ['portfolio', 'assets']), revision, publish: false })) : $.model),
         ConfirmedReloadDraft: ($) => ($.model.busy !== null || $.model.uploads.some(EditorState.isPendingUpload) ? $.model : $.evolve({ busy: 'reloading' as const, reloadError: null }).run(Command.map(EditorState.LoadDraft.make({}), (outcome) => EditorMessage.CompletedReloadDraft({ outcome })))),
         CompletedSaveDraft: ($, { outcome }) =>
@@ -417,7 +415,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                 title: 'Portfolio editor',
                 presentation: 'sheet',
                 surface: 'glass',
-                ...(model.busy !== null && { refusal: ({ saving: 'Close once the draft saves', reloading: 'Close once the latest draft loads', deleting: 'Close once the file is deleted' } satisfies Record<NonNullable<EditorModel['busy']>, string>)[model.busy] }),
+                ...(model.busy !== null && { refusal: ({ saving: 'Close once the draft saves', reloading: 'Close once the latest draft loads', deleting: 'Close once the file is deleted' } satisfies Record<NonNullable<(typeof EditorModel.Type)['busy']>, string>)[model.busy] }),
                 ...EditorState.DraftLoad.match(model.document, { Loading: () => ({ description: 'Loading draft…' }), Failed: () => ({ description: 'Draft failed to load' }), Loaded: () => ({}) }),
             },
             onEmit: { RequestedClose: () => EditorMessage.RequestedClose(), Settled: () => undefined },

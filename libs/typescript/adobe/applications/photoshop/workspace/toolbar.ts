@@ -1,4 +1,4 @@
-import type { Action } from '@rasm/macos-automation/action';
+import type { PointerInput } from '@rasm/macos-automation/action';
 import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { SearchError } from '@rasm/search/errors';
@@ -14,11 +14,11 @@ import { Photoshop } from '#/scripting/application';
 
 interface Route {
     readonly member: string;
-    readonly carries: (typeof Action.PointerInput.Type)['modifiers'];
+    readonly carries: PointerInput['modifiers'];
     readonly draw: (drawn: { readonly document: Document; readonly points: Array.NonEmptyReadonlyArray<readonly [number, number]>; readonly mode: SelectionType; readonly bounds: Bounds }) => Promise<unknown>;
 }
 
-class ActionObject extends Schema.Opaque<ActionObject>()(Schema.StructWithRest(Schema.Struct({ _obj: Schema.String }), [Schema.Record(Schema.String, Schema.Unknown)])) {}
+const ActionObject = Schema.StructWithRest(Schema.Struct({ _obj: Schema.String }), [Schema.Record(Schema.String, Schema.Unknown)]);
 const ToolOptions = Schema.Struct({ currentToolOptions: ActionObject });
 const Enumerated = Schema.Struct({ _enum: Schema.String, _value: Schema.String });
 const Unit = Schema.Struct({ _unit: Schema.String, _value: Schema.Finite });
@@ -54,12 +54,12 @@ const leaf = Match.type<unknown>().pipe(
     Match.option,
 );
 const isActionObject = Schema.is(ActionObject);
-const controls = ({ _obj: owner, ...held }: ActionObject, path: typeof InterfaceDescription.LocatorPath.Type): InterfaceDescription['containers'][number]['controls'] =>
+const controls = ({ _obj: owner, ...held }: typeof ActionObject.Type, path: typeof InterfaceDescription.LocatorPath.Type): InterfaceDescription['containers'][number]['controls'] =>
     Array.flatMap(Record.toEntries(held), ([key, value]): InterfaceDescription['containers'][number]['controls'] => {
         const locator = Array.append(path, [owner, key] as const);
         return Option.match(leaf(value), { onSome: (stated) => [{ ...Struct.omit(stated, ['write']), locator, label: { text: key } }], onNone: () => (isActionObject(value) ? controls(value, locator) : []) });
     });
-const update = ({ _obj: owner, ...held }: ActionObject, [key, ...below]: Array.NonEmptyReadonlyArray<string>, to: unknown): Result.Result<unknown, SearchError | ObjectModelError> => {
+const update = ({ _obj: owner, ...held }: typeof ActionObject.Type, [key, ...below]: Array.NonEmptyReadonlyArray<string>, to: unknown): Result.Result<unknown, SearchError | ObjectModelError> => {
     const value = held[key];
     const unmatched = Result.fail(SearchError.of({ subject: `option of ${owner}`, query: Option.some(key), candidates: Record.keys(held) }));
     return Array.match(below, {
@@ -133,7 +133,7 @@ const toolbar = {
                 ),
             ),
         ),
-        apply: Effect.fnUntraced(function* ({ pointer, path = [], modifiers, hold, every, jitter }: typeof Action.PointerInput.Type) {
+        apply: Effect.fnUntraced(function* ({ pointer, path = [], modifiers, hold, every, jitter }: PointerInput) {
             const [{ classId, title }, document] = yield* Effect.all([Photoshop.activeTool, Effect.fromOption(Option.fromNullishOr(app.activeDocument), ObjectModelError.from({ _tag: 'Unavailable' }, 'active document'))]);
             const samples = Array.prepend(path, pointer);
             const points = Array.map(samples, ([x, y]): readonly [number, number] => [x, y]);

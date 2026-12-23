@@ -4,6 +4,7 @@ from collections import Counter
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from functools import cached_property
 from itertools import chain, groupby
+import os
 from pathlib import Path
 
 import msgspec
@@ -46,11 +47,11 @@ from mypy.nodes import (
 from mypy.patterns import AsPattern, MappingPattern, StarredPattern
 import refurb.types
 
-from .edits import Edit, Source
-from .patterns import matched, pattern, symbol
-from .project import Project, project
-from .symbols import resolved
-from .traversal import descended, evaluated, paired, walked
+from refurb_taraz.edits import Edit, Source
+from refurb_taraz.patterns import matched, pattern, symbol
+from refurb_taraz.project import Project, project
+from refurb_taraz.symbols import resolved
+from refurb_taraz.traversal import descended, evaluated, paired, walked
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -71,7 +72,7 @@ class Module(msgspec.Struct, frozen=True, eq=False, dict=True):
     @cached_property
     def project(self) -> Project:
         """Reads across every file of the run."""
-        return project(refurb.types.BUILTINS_MYPY_FILE, tuple(Path(root).resolve() for root in self.roots), self.options)
+        return project(refurb.types.BUILTINS_MYPY_FILE, tuple(Path(os.path.abspath(root)) for root in self.roots), self.options)
 
     @cached_property
     def _kinds(self) -> Mapping[type, tuple[Node, ...]]:

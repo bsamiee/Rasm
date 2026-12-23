@@ -28,3 +28,8 @@ async def main(*tokens: Annotated[str, Parameter(show=False, allow_leading_hyphe
     """Runs one command line inside the process telemetry scope, every module logger writing to its log."""
     with invoked(app, tokens, settings) as invocation:
         await invocation.run()
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["app"]

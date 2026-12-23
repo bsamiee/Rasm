@@ -29,7 +29,7 @@ Acquisitions follow Blender dependency order and releases reverse it, an attachm
 |  [02]   | Parent panel    | Panel naming it in `bl_parent_id`                        | `RuntimeError` at registration                |
 |  [03]   | Operator        | Keymap item calling it                                   | Item property writes raising `AttributeError` |
 
-`register` acquires in table order and pushes each release onto one stack, `unregister` closing it in reverse. Acquisitions sit in an extension module, the package `__init__.py` re-exporting `register` and `unregister`:
+Top-level `__init__.py` owns the `register` and `unregister` entry points Blender calls. Acquire resources in table order and push each release onto one stack, which `unregister` closes in reverse:
 
 ```python
 class Settings(bpy.types.PropertyGroup):
@@ -106,7 +106,7 @@ Callback kinds pair one acquisition with one release on the same object, pushed 
 | [INDEX] | [KIND]       | [ACQUIRE]                                                          | [RELEASE]                                            |
 | :-----: | :----------- | :----------------------------------------------------------------- | :--------------------------------------------------- |
 |  [01]   | App handler  | `app.handlers.<list>.append(fn)`, `fn` decorated `@persistent`     | `app.handlers.<list>.remove(fn)`                     |
-|  [02]   | Timer        | `app.timers.register(fn, first_interval=<delay>, persistent=...)` | `app.timers.unregister(fn)` when `is_registered(fn)` |
+|  [02]   | Timer        | `app.timers.register(fn, first_interval=<delay>, persistent=...)`  | `app.timers.unregister(fn)` when `is_registered(fn)` |
 |  [03]   | Message bus  | `msgbus.subscribe_rna(key=<key>, owner=owner, args=(), notify=fn)` | `msgbus.clear_by_owner(owner)`                       |
 |  [04]   | Draw handler | `handle = <Space>.draw_handler_add(fn, args, <region>, <type>)`    | `<Space>.draw_handler_remove(handle, <region>)`      |
 |  [05]   | UI extension | `<Menu>.append(fn)` or `prepend(fn)`, panels and headers alike     | `<Menu>.remove(fn)`                                  |
@@ -184,10 +184,9 @@ def manual(root: str, classes: Collection[type], /) -> tuple[str, tuple[tuple[st
 
 ## [07]-[IDENTITY]
 
-`__package__` of top-level `__init__.py` names the extension package host APIs key on:
-- `__package__` of a subpackage module names the subpackage
-- Subpackage modules read the extension package through a relative import (`from .. import __package__ as package` one level down)
-- `AddonPreferences.bl_idname` takes that package
+Host APIs key on the extension package, which `__name__` holds in top-level `__init__.py`:
+- Registration takes that name as an argument, as `__package__` in a nested module names its subpackage
+- `AddonPreferences.bl_idname` takes the same name
 - Names sharing one namespace across extensions (operator and class `bl_idname`, `bpy.types` attachments, commands) open with the manifest `id`
 - Preference values key on the full `bl_ext.<repo>.<id>`, another repository or changed manifest `id` installing a separate extension at defaults
 

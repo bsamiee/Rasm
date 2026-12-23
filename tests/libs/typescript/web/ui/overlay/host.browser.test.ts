@@ -3,7 +3,7 @@ import '@rasm/web-ui/styles/index.css';
 import { assert, expect, it } from '@effect/vitest';
 import { Accessibility } from '@rasm/testing/web/accessibility';
 import { attachElement } from '@rasm/testing/web/attach-element';
-import { Overlay } from '@rasm/web-ui/overlay/host';
+import { Overlay, OverlayConfirm } from '@rasm/web-ui/overlay/host';
 import { Effect, Fiber, Layer, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { BrowserHost, Html } from 'effect/ui/html';
@@ -27,7 +27,7 @@ it.effect(
         yield* BrowserHost.mountEffect(SheetPage, {}, container, { head: false });
         const trigger = page.getByRole('button', { name: 'Remove' });
         yield* Effect.promise(() => userEvent.click(trigger));
-        const confirmed = yield* Effect.forkChild(Overlay.Confirm.open({ title: 'Remove sheet?', body: 'This cannot be undone', accept: 'Delete', reject: 'Keep', destructive: true }));
+        const confirmed = yield* Effect.forkChild(OverlayConfirm.open({ title: 'Remove sheet?', body: 'This cannot be undone', accept: 'Delete', reject: 'Keep', destructive: true }));
         const confirmation = page.getByRole('alertdialog', { name: 'Remove sheet?' });
         yield* Effect.promise(() => expect.element(confirmation).toBeVisible());
         yield* Accessibility.assert(container);

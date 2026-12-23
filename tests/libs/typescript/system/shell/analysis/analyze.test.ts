@@ -1,5 +1,6 @@
 import { assert, layer } from '@effect/vitest';
-import type { Invocation } from '@rasm/shell/analysis/invocation';
+import type { Field } from '@rasm/shell/evaluation/field';
+import type { Origin } from '@rasm/shell/evaluation/origin';
 import { Shell } from '@rasm/shell/shell';
 import { Array, Effect, FileSystem, Layer, Match, Option, Path, Predicate, Struct } from 'effect';
 import { processor } from 'sh-syntax/sync';
@@ -8,7 +9,7 @@ import { RealShell } from '#/real-shell';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const printers = (origin: Extract<Invocation['words'][number]['field']['pieces'][number], { readonly _tag: 'Unknown' }>['origin']): readonly string[] =>
+const printers = (origin: Origin): readonly string[] =>
     Match.value(origin).pipe(
         Match.tag('Substitution', ({ programs }) => programs),
         Match.tag('Variable', ({ origins }) => [...origins].flatMap(printers)),
@@ -46,11 +47,11 @@ layer(installedDialects.layer, { excludeTestServices: true })('analyze', (it) =>
         { shell: 'zsh', source: `ssh host 'rec remote'`, wrapper: 'ssh' },
         { shell: 'bash', source: `/bin/sh <<'EOF'\nrec heredoc\nEOF`, wrapper: 'sh' },
         { shell: 'bash', source: `/usr/bin/env /bin/sh -c 'rec deep'`, wrapper: 'sh' },
-        { shell: 'bash', source: '/usr/bin/find . -maxdepth 0 -exec rec found {} +', wrapper: 'find' },
+        { shell: 'bash', source: 'find . -maxdepth 0 -exec rec found {} +', wrapper: 'find' },
         { shell: 'bash', source: `x=1; export y=2; z=3 /bin/sh -c 'rec "$x" "$y" "$z" "$0" "$1"' zero one`, wrapper: 'sh' },
         { shell: 'zsh', source: `/bin/sh -c 'x="a b"; rec $x'`, wrapper: 'sh' },
         { shell: 'bash', source: ({ file }) => `/bin/sh ${file} one`, wrapper: 'sourced' },
-        { shell: 'bash', source: ({ dir }) => `/bin/cat > ${dir}/w.sh <<'EOF'\nrec written "$1"\nEOF\n/bin/sh ${dir}/w.sh two`, wrapper: 'w.sh' },
+        { shell: 'bash', source: ({ dir }) => `cat > ${dir}/w.sh <<'EOF'\nrec written "$1"\nEOF\n/bin/sh ${dir}/w.sh two`, wrapper: 'w.sh' },
         { shell: 'bash', source: ({ dir }) => `printf '%s %s\\n' rec printed > ${dir}/p.sh && /bin/sh ${dir}/p.sh`, wrapper: 'p.sh' },
         { shell: 'bash', source: ({ file }) => `f() { . ${file} one; rec "$v" "$1"; }; f a`, wrapper: '' },
         { shell: 'bash', source: 'echo p | { rec sorted | rec head; } | rec count', wrapper: '' },
@@ -185,7 +186,7 @@ layer(installedDialects.layer, { excludeTestServices: true })('analyze', (it) =>
                 const path = yield* Path.Path;
                 const { leaves, records, unmatched } = yield* analyzeBesideRun(shell, source);
                 const resolve = (names: readonly string[]) => records.flatMap(({ cwd }) => names.map((name) => path.resolve(cwd, name)));
-                const texts = (fields: Invocation['reads']) => fields.flatMap(({ text }) => Option.toArray(text));
+                const texts = (fields: readonly Field[]) => fields.flatMap(({ text }) => Option.toArray(text));
                 assert.deepStrictEqual(records.map(Struct.get('args')), [args]);
                 assert.deepStrictEqual(unmatched(), []);
                 assert.deepStrictEqual(

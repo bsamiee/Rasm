@@ -3,14 +3,14 @@ import { resize } from 'motion-dom';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Size extends Schema.Opaque<Size>()(Schema.Struct({ width: Schema.Finite, height: Schema.Finite })) {}
+const Size = Schema.Struct({ width: Schema.Finite, height: Schema.Finite });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Resize = {
     Size,
-    observe: (node: Element): Stream.Stream<Size> =>
-        Stream.callback<Size>((queue) =>
+    observe: (node: Element): Stream.Stream<typeof Size.Type> =>
+        Stream.callback<typeof Size.Type>((queue) =>
             Effect.acquireRelease(
                 Effect.sync(() =>
                     resize(node, (_target, { width, height }) => {

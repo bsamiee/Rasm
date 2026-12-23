@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "graphics/effects/enhancement.h"
 #include "graphics/imaging/finish/enhancement.h"
 #include "graphics/imaging/grid.h"
 #include "graphics/shading/sampling.h"

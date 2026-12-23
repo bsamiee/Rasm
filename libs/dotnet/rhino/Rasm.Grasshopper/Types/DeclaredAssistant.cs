@@ -75,7 +75,7 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
         => definition.Storage.Write(writer, location, instance).Match(Succ: static _ => true, Fail: static error => Session.Failed(error).Return(anything: false));
 
     public override bool Read(IReader reader, Name location, out T instance)
-        => Answered(definition.Storage.Read(reader, location).Match<(bool, T)>(
+        => Answered(definition.Storage.Read(reader, location).Match(
             Succ: static held => (true, held),
             Fail: error => (Session.Failed(error).Return(anything: false), Result<T>.Fail(error.Message, location.ToString()).Value)), out instance);
 

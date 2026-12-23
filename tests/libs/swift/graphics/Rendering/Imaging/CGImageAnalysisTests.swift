@@ -1,4 +1,5 @@
 internal import CoreGraphics
+internal import CoreImage
 internal import CustomDump
 internal import Foundation
 internal import Rendering
@@ -13,6 +14,8 @@ struct CGImageAnalysisTests {
         (8, .init(alpha: .premultipliedLast, byteOrder: .order32Little)), (8, .init(alpha: .premultipliedFirst, byteOrder: .order32Big)),
         (16, .init(alpha: .premultipliedLast, byteOrder: .order16Little))
     ]
+
+    private let context = CIContext(options: [.useSoftwareRenderer: true])
 
     @Test func readsPremultipliedRGBAFromPaddedBGRARows() throws {
         let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
@@ -101,9 +104,9 @@ struct CGImageAnalysisTests {
         let unchanged = try frame(tail: .black)
         let changed = try frame(tail: .white)
         let continued = try frame(tail: CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
-        expectNoDifference(try original.drew(after: original, unchanged), false)
-        expectNoDifference(try changed.drew(after: original, unchanged), true)
-        expectNoDifference(try continued.drew(after: original, changed), false)
+        expectNoDifference(try original.drew(after: original, unchanged, using: context), false)
+        expectNoDifference(try changed.drew(after: original, unchanged, using: context), true)
+        expectNoDifference(try continued.drew(after: original, changed, using: context), false)
     }
 
     @Test(arguments: [
@@ -131,7 +134,7 @@ struct CGImageAnalysisTests {
             context.fill(CGRect(x: 8, y: 0, width: 9, height: 4))
         }
         let regions = [CGRect(x: 0, y: 0, width: 8, height: 4), CGRect(x: 7, y: 1, width: 2, height: 1), CGRect(x: 16, y: 0, width: 10, height: 4), CGRect(x: 20, y: 0, width: 1, height: 1)]
-        let contrasts = try image.contrasts(in: regions)
+        let contrasts = try image.contrasts(in: regions, using: context)
         let expected: [Float] = [0, 0.7152, 0, 0]
         #expect(contrasts.elementsEqual(expected) { measured, target in abs(measured - target) < 0.001 })
         expectNoDifference(try image.contrasts(in: []), [])
@@ -141,7 +144,7 @@ struct CGImageAnalysisTests {
         let image = try CGImage.bitmap(width: 257, height: 63, bitmapInfo: bitmap, bitsPerComponent: depth, fill: .white)
         let untouched = try image.scaled(longestSide: 512)
         #expect(untouched === image)
-        let scaled = try image.scaled(longestSide: 64)
+        let scaled = try image.scaled(longestSide: 64, using: context)
         expectNoDifference(scaled.bitsPerComponent, depth)
         expectNoDifference(scaled.width, 64)
         expectNoDifference(scaled.height, 16)

@@ -7,7 +7,7 @@ import { Presigned } from '#/presigned';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const PartNumber = Schema.FiniteFromString.pipe(Schema.decodeTo(Presigned.UploadRequest.cases.UploadPart.fields.partNumber));
-class Part extends Schema.Opaque<Part>()(Schema.Struct({ partNumber: PartNumber, etag: Schema.String, size: Schema.FiniteFromString }).pipe(Schema.encodeKeys({ partNumber: 'PartNumber', etag: 'ETag', size: 'Size' }))) {}
+const Part = Schema.Struct({ partNumber: PartNumber, etag: Schema.String, size: Schema.FiniteFromString }).pipe(Schema.encodeKeys({ partNumber: 'PartNumber', etag: 'ETag', size: 'Size' }));
 const Listing = Schema.Struct({ truncated: Schema.Literals(['true', 'false']).pipe(Schema.decodeTo(Schema.Boolean, SchemaTransformation.transform({ decode: (flag) => flag === 'true', encode: (truncated) => (truncated ? 'true' : 'false') }))), marker: Schema.optionalKey(PartNumber), parts: Schema.Array(Part) }).pipe(
     Schema.encodeKeys({ truncated: 'IsTruncated', marker: 'NextPartNumberMarker', parts: 'Part' }),
 );
@@ -57,7 +57,7 @@ const uploadObject = Effect.fnUntraced(function* <E = never, R = never>({
                   onUndefined: () =>
                       send(CreateMultipartUpload.make({ key })).pipe(
                           Effect.flatMap(answer('InitiateMultipartUploadResult', (element) => decodeInitiated(fields(element)))),
-                          Effect.map(({ uploadId }) => ({ uploadId, held: Array.empty<Part>() })),
+                          Effect.map(({ uploadId }) => ({ uploadId, held: Array.empty<typeof Part.Type>() })),
                       ),
                   onDefined: (opened) =>
                       Stream.paginate(undefined, (marker: number | undefined) =>

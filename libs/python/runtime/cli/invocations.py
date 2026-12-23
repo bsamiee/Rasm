@@ -16,12 +16,11 @@ lazy from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 lazy from opentelemetry.trace import Span, StatusCode
 lazy from structlog.stdlib import BoundLogger, get_logger
 
+lazy from rasm.cli.results import exited
+lazy from rasm.cli.settings import Folder, LogTarget, Settings
 lazy from rasm.records.faults import Fault, Outcome, Reason
 lazy from rasm.telemetry.process import instrumented
 lazy from rasm.telemetry.settings import LogSettings
-
-lazy from .results import exited
-lazy from .settings import Folder, LogTarget, Settings
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -107,3 +106,8 @@ def invoked(app: App, tokens: tuple[str, ...], settings: Settings | None = None,
         commands, _, _ = app.parse_commands(tokens)
         span = stack.enter_context(trace.get_tracer(tool).start_as_current_span(" ".join((tool, *commands))))
         yield Invocation(app=app, tokens=tokens, settings=held, log=get_logger(tool), reload=reload, span=span)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Invocation", "invoked"]

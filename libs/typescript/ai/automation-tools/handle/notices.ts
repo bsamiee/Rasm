@@ -1,23 +1,23 @@
-import { Event } from '@rasm/macos-automation/application/event';
+import { InstanceEvent } from '@rasm/macos-automation/application/event';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { Server } from '@rasm/mcp/server';
 import { Array, Context, DateTime, Effect, HashMap, HashSet, Layer, Match, Option, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { InterfaceIndex } from '#/handle/interface-index';
-import { Target } from '#/target';
+import { Target, type TargetState } from '#/target';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Tracked = HashMap.HashMap<Instance['instance'], { readonly name: Option.Option<string>; readonly url: Option.Option<URL>; readonly unresponsive: Option.Option<(typeof Event.InstanceEvent.Type)['at']> }>;
+type Tracked = HashMap.HashMap<Instance['instance'], { readonly name: Option.Option<string>; readonly url: Option.Option<URL>; readonly unresponsive: Option.Option<InstanceEvent['at']> }>;
 interface Observed {
-    readonly event: typeof Event.InstanceEvent.Type;
+    readonly event: InstanceEvent;
     readonly before: Tracked;
     readonly after: Tracked;
-    readonly targets: readonly Target[];
+    readonly targets: readonly TargetState[];
 }
 
-const Notice = Schema.JsonObject.pipe(Schema.decodeTo(Schema.toCodecJson(Schema.Struct({ application: Schema.String, ...Struct.pick(Event.InstanceEvent.fields, ['instance', 'change']), unresponsiveSince: Schema.OptionFromOptionalKey(Schema.DateTimeUtcFromString) }))));
+const Notice = Schema.JsonObject.pipe(Schema.decodeTo(Schema.toCodecJson(Schema.Struct({ application: Schema.String, ...Struct.pick(InstanceEvent.fields, ['instance', 'change']), unresponsiveSince: Schema.OptionFromOptionalKey(Schema.DateTimeUtcFromString) }))));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -41,7 +41,7 @@ const Notices = {
                         onSome: (event) => {
                             const { instance, at, change } = event;
                             const write = (update: (each: HashMap.HashMap.Value<Tracked>) => HashMap.HashMap.Value<Tracked>) => HashMap.modifyAt(tracked, instance, (found) => Option.some(update(Option.getOrElse(found, () => ({ name: Option.none(), url: Option.none(), unresponsive: Option.none() })))));
-                            const after = Event.InstanceEvent.fields.change.matchOrElse(
+                            const after = InstanceEvent.fields.change.matchOrElse(
                                 change,
                                 {
                                     started: ({ name, identifier, url }) => write((each) => ({ ...each, name: Option.orElse(Option.fromUndefinedOr(name ?? identifier), () => each.name), url: Option.orElse(Option.fromUndefinedOr(url), () => each.url) })),
@@ -60,7 +60,7 @@ const Notices = {
                     const live = Record.get(Instance.byInstance(yield* SubscriptionRef.get(server.running)), event.instance);
                     const application = Option.getOrElse(Option.firstSomeOf([Option.flatMap(held, Struct.get('name')), Option.map(live, (row) => row.name ?? row.identifier)]), () => event.instance);
                     const stalled = Option.flatMap(held, Struct.get('unresponsive'));
-                    return yield* encodeNotice({ application, instance: event.instance, change: event.change, unresponsiveSince: Event.InstanceEvent.fields.change.isAnyOf(['status', 'reported', 'sampled'])(event.change) ? stalled : Option.none() }).pipe(
+                    return yield* encodeNotice({ application, instance: event.instance, change: event.change, unresponsiveSince: InstanceEvent.fields.change.isAnyOf(['status', 'reported', 'sampled'])(event.change) ? stalled : Option.none() }).pipe(
                         Effect.orDie,
                         Effect.map((notice) => ({ ...observed, event, stalled, notice, live })),
                     );
@@ -77,7 +77,7 @@ const Notices = {
                 const stated = (container: number, reported: number) => Option.exists(held, ({ snapshots }) => HashMap.get(snapshots, container).pipe(Option.exists((read) => reported <= read.sequence)));
                 const notify = (kept: { readonly key?: string; readonly state?: Context.Context<never> } = {}, extra: { readonly otherAgent?: boolean } = {}) => ({ ...Struct.pick(kept, ['state']), notice: { event: { ...notice, ...extra }, ...Struct.pick(kept, ['key']) } });
                 return target.attaches({ instance, url: Option.getOrUndefined(known) })
-                    ? Event.InstanceEvent.fields.change.matchOrElse(
+                    ? InstanceEvent.fields.change.matchOrElse(
                           change,
                           {
                               opened: ({ container, kind }) =>
@@ -90,7 +90,7 @@ const Notices = {
                                       Match.option,
                                   ),
                               closed: (closing) => {
-                                  const drives = ({ holds }: Target) =>
+                                  const drives = ({ holds }: TargetState) =>
                                       holds.some((each) =>
                                           before.pipe(
                                               HashMap.get(each.instance),

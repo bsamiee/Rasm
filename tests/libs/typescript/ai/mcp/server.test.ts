@@ -1,7 +1,7 @@
 import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
 import { assert, describe, it } from '@effect/vitest';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { Server } from '@rasm/mcp/server';
+import { Server, ServerHandle } from '@rasm/mcp/server';
 import { Array, Cause, Context, Deferred, Duration, Effect, Fiber, Layer, Option, Queue, Ref, Schema, Stream, Struct } from 'effect';
 import { McpProtocol, McpSchema, McpServer, Tool, Toolkit } from 'effect/ai';
 import { HttpRouter, HttpServer } from 'effect/http';
@@ -26,10 +26,10 @@ const Counter = Context.Reference<number>('test/mcp/counter', { defaultValue: ()
 class Notice extends Schema.Opaque<Notice>()(Schema.Struct({ value: Schema.String, key: Schema.optionalKey(Schema.String), target: Schema.optionalKey(Schema.String), increment: Schema.optionalKey(Schema.Boolean) })) {}
 const Leading = Schema.fromJsonString(Schema.Struct({ notices: Schema.Array(Schema.String), dropped: Schema.optionalKey(Schema.Int) }));
 const NoticeTools = Toolkit.make(
-    Tool.make('select', { parameters: Schema.Struct({ value: Schema.String }), success: Schema.String, dependencies: [Server.Handle] }),
-    Tool.make('read_selection', { success: Schema.String, dependencies: [Server.Handle] }),
-    Tool.make('read_counter', { success: Schema.Int, dependencies: [Server.Handle] }),
-    Tool.make('hold_selection', { parameters: Schema.Struct({ next: Schema.optionalKey(Schema.String) }), success: Schema.String, dependencies: [Server.Handle] }),
+    Tool.make('select', { parameters: Schema.Struct({ value: Schema.String }), success: Schema.String, dependencies: [ServerHandle] }),
+    Tool.make('read_selection', { success: Schema.String, dependencies: [ServerHandle] }),
+    Tool.make('read_counter', { success: Schema.Int, dependencies: [ServerHandle] }),
+    Tool.make('hold_selection', { parameters: Schema.Struct({ next: Schema.optionalKey(Schema.String) }), success: Schema.String, dependencies: [ServerHandle] }),
 );
 const Instructed = Schema.Struct({ result: Schema.Struct({ instructions: Schema.String }) });
 const Problem = Schema.Struct({ type: Schema.Literal('about:blank'), status: Schema.Literal(403), title: Schema.Literal('Forbidden') });
@@ -92,10 +92,10 @@ const noticeSession = Effect.fnUntraced(function* (limit: number) {
     const tools = Layer.effectDiscard(ToolCall.register(NoticeTools)).pipe(
         Layer.provide(
             NoticeTools.toLayer({
-                select: ({ value }) => Server.Handle.use(({ set }) => set(Selection, value)).pipe(Effect.as(value)),
-                read_selection: () => Server.Handle.use(({ get }) => get(Selection)),
-                read_counter: () => Server.Handle.use(({ get }) => get(Counter)),
-                hold_selection: ({ next }) => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(finish)), Effect.andThen(Server.Handle.use(({ get, set }) => (next === undefined ? get(Selection) : set(Selection, next).pipe(Effect.as(next)))))),
+                select: ({ value }) => ServerHandle.use(({ set }) => set(Selection, value)).pipe(Effect.as(value)),
+                read_selection: () => ServerHandle.use(({ get }) => get(Selection)),
+                read_counter: () => ServerHandle.use(({ get }) => get(Counter)),
+                hold_selection: ({ next }) => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(finish)), Effect.andThen(ServerHandle.use(({ get, set }) => (next === undefined ? get(Selection) : set(Selection, next).pipe(Effect.as(next)))))),
             }),
         ),
     );

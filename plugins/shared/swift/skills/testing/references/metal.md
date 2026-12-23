@@ -4,34 +4,42 @@ Kernels and render passes are tested by running them on a device and comparing t
 
 ## [01]-[DEVICES]
 
-Suites state what they need of a device as a closure over it, and one trait finds the first device meeting it, disables the suite with that reason when none does, and binds the device for each case:
+One scoping trait takes the default device, holds it to every requirement of the suite and its test, and binds it for each case:
 
 ```swift
-struct MetalTrait: SuiteTrait, TestTrait, TestScoping {
-    @TaskLocal static var device: (any MTLDevice)?
+final class MetalDevice: TestTrait, SuiteTrait, TestScoping {
+    @TaskLocal private static var scoped: (any MTLDevice)?
+    static var current: any MTLDevice { get throws { try #require(scoped) } }
 
-    let need: Comment, qualified: (any MTLDevice)?
+    let need: Comment, supports: @Sendable (any MTLDevice) -> Bool
     var isRecursive: Bool { true }
 
-    func prepare(for test: Test) async throws { try await ConditionTrait.enabled(if: qualified != nil, need).prepare(for: test) }
+    init(_ need: Comment, supports: @escaping @Sendable (any MTLDevice) -> Bool) { (self.need, self.supports) = (need, supports) }
+
+    func scopeProvider(for test: Test, testCase: Test.Case?) -> MetalDevice? {
+        testCase != nil && test.traits.lazy.compactMap { $0 as? MetalDevice }.first === self ? self : nil
+    }
 
     func provideScope(for test: Test, testCase: Test.Case?, performing body: @concurrent @Sendable () async throws -> Void) async throws {
-        try await Self.$device.withValue(qualified) { try await body() }
+        let device = try #require(MTLCreateSystemDefaultDevice(), sourceLocation: test.sourceLocation)
+        let unmet = test.traits.compactMap { $0 as? MetalDevice }.filter { !$0.supports(device) }.map(\.need)
+        try #require(unmet == [], "\(device.name) lacks a requirement", sourceLocation: test.sourceLocation)
+        try await Self.$scoped.withValue(device) { try await body() }
     }
 }
 
-extension Trait where Self == MetalTrait {
+extension Trait where Self == MetalDevice {
     static var metal4: Self { .metal("Metal 4 family") { $0.supportsFamily(.metal4) } }
 
-    static func metal(_ need: Comment, _ isMet: (any MTLDevice) -> Bool) -> Self { Self(need: need, qualified: MTLCopyAllDevices().first(where: isMet)) }
+    static func metal(_ need: Comment, supports: @escaping @Sendable (any MTLDevice) -> Bool) -> Self { Self(need, supports: supports) }
 }
 ```
 
-- Needs read families and feature queries, as virtualized devices on hosted runners report a name and lack features
-- SIMD-group permutes need `.apple6`, and SIMD-group reductions and matrix operations need `.apple7`
-- MetalFX needs call `supportsMetal4FX(_:)` of the scaler descriptor (`MTLFXSpatialScalerDescriptor`, `MTLFXTemporalScalerDescriptor`)
-- Traits on a suite and on its test each find a device, and the inner one binds, so a test's need repeats its suite's
-- Machines holding the hardware run every Metal suite enabled, so a job there counts a skipped Metal test as a failure
+- `test.traits` lists inherited suite traits before the test's own, so the first one provides the scope and checks them all
+- Errors thrown before `body` runs fail the case, so a host missing a requirement never passes by skipping
+- Requirements ask `supportsFamily(_:)` or the query of their feature (`supportsMetal4FX(_:)` of a MetalFX scaler descriptor)
+- Arguments and CPU references take no device, as `current` holds one inside a running case alone
+- Cases own their writable resources, and await completion before reading or releasing them
 
 ## [02]-[DISPATCH]
 
@@ -102,7 +110,7 @@ extension MTLBuffer {
 - Feedback errors report a timeout, memory, or revoked access, while loads from a bad address return zero and stores vanish with no error
 - Buffers missing from the residency set can still read correctly, so shader validation alone finds them
 - `makeDefaultLibrary(bundle: .module)` loads the library a package target built, with the flags its product runs
-- Queue and library have no mutable state a test sees, so a suite's cases share them and run in parallel
+- Each case opens its own queue and library on its scoped device, so cases run in parallel
 
 ## [03]-[REFERENCE]
 
@@ -112,7 +120,7 @@ Cases stand at each side of the thread execution width, and an output filled wit
 @Suite(.metal4) struct ShadeTests {
     let gpu: GPU
 
-    init() throws { gpu = try GPU(shaders(on: #require(MetalTrait.device))) }
+    init() throws { gpu = try GPU(shaders(on: MetalDevice.current)) }
 
     @Test(arguments: [1, 31, 32, 33, 4_097]) func matchesTheReference(count: Int) async throws {
         let input = (0..<count).map { Float($0) * 0.25 - 7 }, output = try gpu.buffer([Float](repeating: .nan, count: count))

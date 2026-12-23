@@ -5,11 +5,11 @@ import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { CompositionGrid } from '#/media/composition-grid';
 import { Labels } from '#/model/labels';
-import { Portfolio } from '#/model/portfolio';
+import { PortfolioComposition } from '#/model/portfolio';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const OverviewProps = Schema.Struct({ open: Schema.Boolean, popupId: Schema.String, title: Schema.String, compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array), selected: Schema.Int });
+const OverviewProps = Schema.Struct({ open: Schema.Boolean, popupId: Schema.String, title: Schema.String, compositions: PortfolioComposition.pipe(Schema.toType, Schema.Array), selected: Schema.Int });
 
 const OverviewMessage = UiSchema.TaggedEnum({ RequestedClose: {}, PickedSlide: { slide: Schema.Int } });
 

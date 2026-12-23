@@ -28,7 +28,7 @@ type Band = { readonly left: number; readonly width: number };
 type Placed = { readonly slot: Slot; readonly baseline: number; readonly band: Band };
 type Widths = readonly (readonly number[])[];
 
-class Position extends Schema.Opaque<Position>()(Schema.Struct({ paragraph: Schema.Natural, line: Schema.Natural })) {}
+const Position = Schema.Struct({ paragraph: Schema.Natural, line: Schema.Natural });
 const Reason = Schema.TaggedUnion({ Widow: {}, Orphan: {}, Kept: {}, Overfull: {} });
 const FirstBaseline = Schema.TaggedUnion({ Ascent: {}, CapHeight: {}, XHeight: {}, EmBox: {}, Leading: {}, Fixed: { offset: Schema.Finite } });
 const Vertical = Schema.TaggedUnion({ Top: {}, Center: {}, Bottom: {}, Justified: { limit: Box.Extent.pipe(Schema.withConstructorDefault(Effect.succeed(0))) } });

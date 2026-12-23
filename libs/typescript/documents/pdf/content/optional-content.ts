@@ -10,19 +10,18 @@ const STATES = { ON: true, OFF: false } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Configuration extends Schema.Opaque<Configuration>()(Schema.Struct({ name: Schema.Option(Schema.String), creator: Schema.Option(Schema.String) })) {}
+const Configuration = Schema.Struct({ name: Schema.Option(Schema.String), creator: Schema.Option(Schema.String) });
 
-class Group extends Schema.Opaque<Group>()(Schema.Struct({ index: Schema.Int, name: Schema.String, visible: Schema.Boolean })) {}
+const Group = Schema.Struct({ index: Schema.Int, name: Schema.String, visible: Schema.Boolean });
 
-class Definition extends Schema.Opaque<Definition>()(Schema.Struct({ name: Schema.String, intent: Schema.optionalKey(Schema.Literals(['View', 'Design'])), visible: Schema.Boolean })) {}
+const Definition = Schema.Struct({ name: Schema.String, intent: Schema.optionalKey(Schema.Literals(['View', 'Design'])), visible: Schema.Boolean });
 
 const Label = Schema.TaggedStruct('Label', { text: Schema.String });
 const Member = Schema.TaggedStruct('Group', { index: Schema.Int, locked: Schema.Boolean, radio: Schema.Option(Schema.Int) });
-class Nested extends Schema.Opaque<Nested>()(Schema.TaggedStruct('Nested', { label: Schema.Option(Schema.String), entries: Schema.Array(Schema.suspend((): Schema.Codec<Entry> => Entry)) })) {}
+type OptionalContentEntry = typeof Label.Type | typeof Member.Type | OptionalContentNested;
+class OptionalContentNested extends Schema.Opaque<OptionalContentNested>()(Schema.TaggedStruct('Nested', { label: Schema.Option(Schema.String), entries: Schema.Array(Schema.suspend((): Schema.Codec<OptionalContentEntry> => Entry)) })) {}
 
-type Entry = typeof Label.Type | typeof Member.Type | Nested;
-
-const Entry = Schema.Union([Label, Member, Nested]).pipe(Schema.toTaggedUnion('_tag'));
+const Entry = Schema.Union([Label, Member, OptionalContentNested]).pipe(Schema.toTaggedUnion('_tag'));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -49,8 +48,8 @@ const place = (defaults: PDFObject, group: PDFObject, visible: boolean): void =>
     });
 };
 
-const entries = (items: readonly PDFObject[], scope: { readonly groups: readonly number[]; readonly locked: readonly number[]; readonly radios: readonly (readonly number[])[]; readonly seen: HashSet.HashSet<number> }): readonly Entry[] =>
-    items.flatMap((item): readonly Entry[] =>
+const entries = (items: readonly PDFObject[], scope: { readonly groups: readonly number[]; readonly locked: readonly number[]; readonly radios: readonly (readonly number[])[]; readonly seen: HashSet.HashSet<number> }): readonly OptionalContentEntry[] =>
+    items.flatMap((item): readonly OptionalContentEntry[] =>
         Match.value(item).pipe(
             Match.when(
                 (candidate: PDFObject) => candidate.isString(),
@@ -61,7 +60,7 @@ const entries = (items: readonly PDFObject[], scope: { readonly groups: readonly
                 (array) => {
                     const members = PdfObject.elements(array);
                     const label = Option.flatMap(Array.head(members), PdfObject.text);
-                    return [Nested.make({ label, entries: entries(Option.isSome(label) ? members.slice(1) : members, { ...scope, seen: array.isIndirect() ? HashSet.add(scope.seen, array.asIndirect()) : scope.seen }) })];
+                    return [OptionalContentNested.make({ label, entries: entries(Option.isSome(label) ? members.slice(1) : members, { ...scope, seen: array.isIndirect() ? HashSet.add(scope.seen, array.asIndirect()) : scope.seen }) })];
                 },
             ),
             Match.orElse((group) =>
@@ -123,7 +122,7 @@ const OptionalContent = {
             catch: PdfError.from(ENGINE, subject),
         });
     }),
-    create: Effect.fn('OptionalContent.create')(function* (document: PDFDocument, { name, intent, visible }: Definition) {
+    create: Effect.fn('OptionalContent.create')(function* (document: PDFDocument, { name, intent, visible }: typeof Definition.Type) {
         return yield* Effect.try({
             try: () => {
                 const properties = PdfObject.ensure(document.getTrailer().get('Root'), 'OCProperties', () => document.newDictionary());
@@ -155,4 +154,4 @@ const OptionalContent = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { OptionalContent };
+export { OptionalContent, OptionalContentNested };

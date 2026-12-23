@@ -501,7 +501,7 @@ final class MultitouchRecognizer: Sendable {
                     return error
                 }
             }
-            try failures.first.map(Result<Void, WindowControlError>.failure)?.get()
+            try WindowControlError.joined(failures).map(Result<Void, WindowControlError>.failure)?.get()
         }
     }
 

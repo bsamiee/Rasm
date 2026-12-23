@@ -418,7 +418,7 @@ public static class InterfaceBody {
 
         internal Fin<Seq<DocumentEdit>> Assign(Option<object> value)
             => from writable in Fault.Unless(!Locked, RhinoReason.Declined, Port.Key)
-               from held in Field.Write is { } write && value.IsSome ? write(value.ValueUnsafe()) : Fin.Succ<object?>(value.ValueUnsafe())
+               from held in Field.Write is { } write && value.IsSome ? write(value.ValueUnsafe()) : Fin.Succ(value.ValueUnsafe())
                from edits in Port.Placement is Placement.Panel ? Port.Stored(held).Map(change =>
                    Seq<DocumentEdit>(change.At(Owner))) : Assigned(held)
                select edits;

@@ -2,19 +2,19 @@
 
 lazy import unicodedata
 
-from .anchors import Anchors
-from .digits import Digits
-from .fits import Outlines
-from .joins import Joins
-from .locale import Locale
-from .marks import Marks, QuranicMarks, WordSigns
-from .metrics import Metrics, Records
-from .ornaments import Ornaments
-from .scale import Scale
-from .spacing import Spacing
-from .tails import Tails
-lazy from ..faces.declaration import Advance, Face, Faces, OrnamentFace, Sheared
-lazy from ..requirements import Seam
+from rasm.typography.rules.anchors import Anchors
+from rasm.typography.rules.digits import Digits
+from rasm.typography.rules.fits import Outlines
+from rasm.typography.rules.joins import Joins
+from rasm.typography.rules.locale import Locale
+from rasm.typography.rules.marks import Marks, QuranicMarks, WordSigns
+from rasm.typography.rules.metrics import Metrics, Records
+from rasm.typography.rules.ornaments import Ornaments
+from rasm.typography.rules.scale import Scale
+from rasm.typography.rules.spacing import Spacing
+from rasm.typography.rules.tails import Tails
+lazy from rasm.typography.faces.declaration import Advance, Face, Faces, OrnamentFace, Sheared
+lazy from rasm.typography.requirements import Seam
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -56,3 +56,8 @@ def planned(face: Faces, /) -> tuple[Rules | Metrics, ...]:
             )
         case OrnamentFace(first=first):
             return (Ornaments(first=first), Outlines(sliver=0.001, snap=0.006), Metrics(pitch=None), Records())
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Rules", "planned"]

@@ -41,8 +41,9 @@ internal static class Prices {
 - Flags one member reads stay `bool`, and a smart enum item or union case holds a choice members share or a caller stores
 - Runtime, package, host, and sibling library members are called at each use, found by searching those owners for the type a new member returns
 - Paths a caller names arrive as arguments, and sibling paths derive from them (`Path.ChangeExtension(file, ".tmp")`)
-- Types exist for an enforced invariant, a matched case, or owned operations, and a record read once or holding only arguments is a tuple
+- Types exist for an enforced invariant, a matched case, owned operations, or one value public signatures repeat, and arguments read once are a tuple
 - Same-typed parameters take distinct refined types, and a swapped call then fails to compile
+- `public` marks what a library's clients construct, match, receive, or call, cases and results included, and other declarations stay `internal`
 
 ### [01.1]-[HONEST_SIGNATURES]
 
@@ -82,6 +83,8 @@ Bodies are single expressions, and each choice is a case the compiler checks, a 
 - Text that differs by case is one expression choosing between complete values, with no fragment spliced in
 - `with(comparer)` inside a collection expression builds a configured collection in one expression
 - String-keyed collections and text comparisons name their `StringComparer` or `StringComparison`, ordinal included
+- CA1416 reads `OperatingSystem.IsMacOS() ? <call> : <other>` in the body making the call, and no guard through a lambda, query, or `switch`
+- Guarded delegates pass a method marked `[SupportedOSPlatform]` as a method group, as the attribute on a lambda has no effect
 
 ### [02.1]-[PATTERN_MATCHING]
 
@@ -218,9 +221,9 @@ internal static class Workflow {
 Expected failures are cases of one error union per package rooted in `Expected`, and a generic case holds the rejected value under its own type. Each case states its message once, and `From` on a refined type decodes raw input through `DomainType<D, R>`:
 
 ```csharp
-public abstract record Rejected(string Message) : Expected(Message, 1_001) {
-    public sealed record Invalid<T>(T Value) : Rejected($"{Value} is invalid");
-    public sealed record Missing<T>(T Key) : Rejected($"{Key} is missing");
+public abstract record Rejected(string Message, int Code) : Expected(Message, Code) {
+    public sealed record Invalid<T>(T Value) : Rejected($"{Value} is invalid", 1_001);
+    public sealed record Missing<T>(T Key) : Rejected($"{Key} is missing", 1_002);
 }
 
 [ValueObject<TypeParamRef1>(SkipFactoryMethods = true)]
@@ -231,6 +234,7 @@ public sealed partial class Positive<T> : DomainType<Positive<T>, T> where T : s
 ```
 
 - `guard<Error>(rule, () => error)` builds its error only for a failed rule, and `found.ToFin(error)` names a missing value
+- Each case takes its own nonzero code, as `Is` and `Catch(int)` match errors by code
 - `IsType<E>` and `Filter<E>` find typed errors inside `ManyErrors`, where a type pattern on the `Error` misses an accumulated failure
 - `Errors.Cancelled`, `Errors.TimedOut`, `Errors.Closed`, and `Errors.ParseError` stand for those failures, a captured cancel or timeout included
 - `IO.lift` and `Try.lift` capture exceptions through `Error.New`. Use `HasException<E>` to identify a retained exception

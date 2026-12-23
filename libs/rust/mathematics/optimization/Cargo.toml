@@ -1,11 +1,13 @@
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 [package]
-name              = "rasm-optimization"
-version           = "0.1.0"
-edition.workspace = true
-publish           = false
-description       = "Optimization: bounded nonlinear solves, conic programs, allocation models, and Pareto ranking"
+name                 = "rasm-optimization"
+version              = "0.1.0"
+edition.workspace    = true
+license.workspace    = true
+repository.workspace = true
+publish              = false
+description          = "Optimization: bounded nonlinear solves, conic programs, allocation models, and Pareto ranking"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

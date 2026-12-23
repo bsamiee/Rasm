@@ -103,6 +103,7 @@ extension Trait where Self == TemporaryFolder { static var temporaryFolder: Self
 - `isRecursive` defaults to `false`, so a folder trait without it hands every parallel case of its suite one folder
 - `.taskLocal` computes its value for each scope and runs no teardown, so a folder or server keeps a `TestScoping` trait
 - Fixtures a benchmark also reads stand in a target without `Testing`, apart from traits and snapshot strategies
+- SwiftPM builds a `.testTarget` another suite depends on as a static library, so `swift build` compiles it and `swift test` runs none of its tests
 - `performing` takes `@concurrent` under `NonisolatedNonsendingByDefault`, as a type without it satisfies no requirement
 - Task locals reach `async let`, groups, and `Task { }`, while `Task.detached` and dispatch callbacks read their default, so that default is `nil`
 - `.serialized` serializes a suite's descendants or a parameterized test's cases. Unrelated suites and runners can still overlap
@@ -112,7 +113,7 @@ extension Trait where Self == TemporaryFolder { static var temporaryFolder: Self
 - `@MainActor` goes on tests that need it, as a suite under it runs its synchronous parts one after another
 - `.timeLimit` counts whole minutes and cancels the test's task, and a body ignoring cancellation keeps the run alive past it
 - Use `.enabled(if:)` for optional capabilities. Fail fixture setup if its required capability is absent
-- `.tags(.gpu)` on a suite reaches its tests, which `swift test --filter tag:gpu` and a plan's `selectedTags` both select
+- `.tags(.<tag>)` on a suite reaches its tests, which `swift test --filter tag:<tag>` selects
 - Socket paths hold 104 bytes, and a folder from `.itemReplacementDirectory` takes nearly all of them, so sockets stand in a short folder under `/tmp`
 - Listeners bind port 0 and yield the port they received into a stream their client reads first, as another case can take a port probed free
 - Scope test-owned child processes to the fixture. Await their exit before removing resources they use

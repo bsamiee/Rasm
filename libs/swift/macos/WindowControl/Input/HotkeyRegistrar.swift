@@ -94,7 +94,7 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
 
     isolated deinit {
         unregisterAll()
-        do throws(WindowControlError) { try restoreSymbolicHotKeys() } catch { logger.error("Failed to restore symbolic hotkeys: \(error.localizedDescription)") }
+        restoreSymbolicHotKeys()
     }
 
     nonisolated var acceptsInput: Bool { suspended.withLock { !$0 } }
@@ -269,9 +269,15 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
         }
     }
 
-    func unregisterAll() {
+    @discardableResult func unregisterAll() -> WindowControlError? {
         commit([:], cancelHeld: true)
-        do throws(WindowControlError) { try remap(nil) } catch { logger.error("Failed to restore user key mapping: \(error.localizedDescription)") }
+        do throws(WindowControlError) {
+            try remap(nil)
+            return nil
+        } catch {
+            logger.error("Failed to restore user key mapping: \(error.localizedDescription)")
+            return error
+        }
     }
 
     // --- [SYSTEM_OVERRIDES]
@@ -325,20 +331,23 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
                 try record(recovered, over: taken)
                 failures = failed.map(\.1)
             } catch { failures = failed.map(\.1) + [error] }
-            switch failures.first {
-            case nil: throw error
-            case .some: throw .init(.foundation(AggregateError(first: error, remaining: failures) as NSError))
-            }
+            throw WindowControlError.joined([error] + failures) ?? error
         }
     }
 
-    @discardableResult func restoreSymbolicHotKeys() throws(WindowControlError) -> [UInt32] {
-        let prior = try pending()
-        let failed = prior.compactMap(applySymbolic)
-        try record(failed.map(\.0), over: prior)
-        failed.forEach { entry, failure in logger.error("Failed to restore symbolic hotkey \(entry.hotKeyID): \(failure.localizedDescription)") }
-        let unhandled = Set(failed.map { entry, _ in entry.hotKeyID })
-        return prior.map(\.hotKeyID).filter { id in !unhandled.contains(id) }
+    @discardableResult func restoreSymbolicHotKeys() -> (restored: [UInt32], failures: [WindowControlError]) {
+        switch Result(catching: pending) {
+        case .failure(let failure):
+            logger.error("Failed to read symbolic hotkeys pending restoration: \(failure.localizedDescription)")
+            return ([], [failure])
+        case .success(let prior):
+            let failed = prior.compactMap(applySymbolic)
+            failed.forEach { entry, failure in logger.error("Failed to restore symbolic hotkey \(entry.hotKeyID): \(failure.localizedDescription)") }
+            let unrecorded = WindowControlError.failure { () throws(WindowControlError) in try record(failed.map(\.0), over: prior) }
+            unrecorded.map { failure in logger.error("Failed to record symbolic hotkeys pending restoration: \(failure.localizedDescription)") }
+            let unhandled = Set(failed.map { entry, _ in entry.hotKeyID })
+            return (prior.map(\.hotKeyID).filter { id in !unhandled.contains(id) }, failed.map(\.1) + [unrecorded].compactMap(\.self))
+        }
     }
 
     private func applySymbolic(_ entry: SymbolicHotKeyJournalEntry) -> (SymbolicHotKeyJournalEntry, WindowControlError)? {

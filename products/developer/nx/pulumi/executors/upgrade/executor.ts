@@ -16,7 +16,7 @@ const Options = Schema.Struct({ dryRun: executor.dryRun }).annotate({
 const Manifest = Schema.fromJsonString(PulumiProject.Package);
 const decodeProvider = Schema.decodeUnknownResult(Schema.Tuple([Schema.String.check(Schema.isPattern(/^(?:[^\/]+\/)?[^\/]+\/[^\/]+$/v)), Schema.String]));
 const Discovery = Schema.Struct({ 'providers.v1': Schema.String });
-class Asset extends Schema.Opaque<Asset>()(Schema.Struct({ name: Schema.String, url: Schema.String, digest: Schema.String })) {}
+const Asset = Schema.Struct({ name: Schema.String, url: Schema.String, digest: Schema.String });
 const ReleaseEntry = Schema.Struct({ version: Schema.String, discovered: Schema.optionalKey(Schema.DateTimeUtcFromString), assets: Schema.Array(Asset).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) });
 const Listing = Schema.Struct({ versions: Schema.Array(ReleaseEntry) });
 const decodeReleases = Schema.decodeEffect(
@@ -36,7 +36,7 @@ const upgrade = executor(Options, function* ({ dryRun }, { project, root }) {
             path: ['nx', 'metadata', 'pulumi', 'assets', key],
             from,
             subject,
-            edits: (to: string, found: readonly Asset[]) => found.filter((other) => other.name === name.replaceAll(from, to)).flatMap(({ url, digest }) => Record.toEntries({ url, digest })),
+            edits: (to: string, found: readonly (typeof Asset.Type)[]) => found.filter((other) => other.name === name.replaceAll(from, to)).flatMap(({ url, digest }) => Record.toEntries({ url, digest })),
         })),
     ].map((pin) => ({
         ...pin,

@@ -51,7 +51,7 @@ import { SecureRandom, Signature } from 'effect/crypto';
 import { FetchHttpClient } from 'effect/http';
 import { Jwks, Jwt } from 'effect/jose';
 
-class Claims extends Schema.Opaque<Claims>()(Schema.Struct({ sub: Schema.NonEmptyString })) {}
+const Claims = Schema.Struct({ sub: Schema.NonEmptyString });
 
 const authenticate = (token: string, policy: { readonly issuer: string; readonly audience: string }) =>
     Jwt.verifyWithKeySet(Claims, token, { ...policy, algorithms: ['ES256'] });

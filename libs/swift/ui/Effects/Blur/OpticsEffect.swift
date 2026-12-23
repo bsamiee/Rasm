@@ -178,14 +178,14 @@ public enum OpticsEffect: DrawnEffect {
     ) throws(RenderingError) -> [Pass] {
         switch (radius.isFinite && radius >= 1, intensity > 0) {
         case (true, true):
-            let tile = Int(shader_diffraction_tile_size)
-            let lines = Int(shader_diffraction_lines_per_group)
+            let tile = DiffractionTileRecord.size
+            let lines = DiffractionTileRecord.linesPerGroup
             let halfPSF = Int(min(ceil(radius), CGFloat(tile / 4 - 1)))
             let psfSide = 2 * halfPSF + 1
             let step = tile - 2 * halfPSF
             let tilesX = 1 + (source.width - 1) / step
             let tilesY = 1 + (source.height - 1) / step
-            let group = MTLSize(width: tile / Int(shader_diffraction_samples_per_lane), height: lines, depth: 1)
+            let group = MTLSize(width: tile / DiffractionTileRecord.samplesPerLane, height: lines, depth: 1)
             func grid(rows: Int, slices: Int = 1) -> Pass.Grid { .threadgroups(MTLSize(width: 1, height: 1 + (rows - 1) / lines, depth: slices), threadsPerThreadgroup: group) }
 
             let spectrum = try session.resources(of: DiffractionRecord.self, for: (aperture, halfPSF, core.bitPattern, spectralSpread.bitPattern, displayP3), in: graph) {

@@ -9,8 +9,8 @@ from refurb.error import Error
 from refurb.main import format_errors, get_source_lines, run_refurb
 from refurb.settings import load_settings, Settings
 
-from .edits import applied
-from .rules import Rule
+from refurb_taraz.edits import applied
+from refurb_taraz.rules import Rule
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

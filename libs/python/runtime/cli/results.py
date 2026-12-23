@@ -45,3 +45,8 @@ def exited(result: Outcome[object] | None, /, *, stdout: BinaryIO | None = None,
         case Error(faults):
             (sys.stderr if stderr is None else stderr).writelines(dict.fromkeys(f"{fault.message}\n" for fault in faults))
             return reason_status(faults[0].reason)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["exited", "reason_status"]

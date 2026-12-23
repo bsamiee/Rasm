@@ -36,6 +36,7 @@
         "@rasm/errors": "workspace:*",
         "@solana/codecs": "catalog:",
         "@texel/color": "catalog:",
+        "@types/culori": "catalog:",
         "color-space": "catalog:",
         "colorjs.io": "catalog:",
         "culori": "catalog:",
@@ -46,7 +47,6 @@
         "yaml": "catalog:"
     },
     "devDependencies": {
-        "@types/culori": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {

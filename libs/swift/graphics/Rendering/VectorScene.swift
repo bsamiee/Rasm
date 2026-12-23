@@ -21,15 +21,15 @@ public struct VectorCoverage: Sendable {
     public let samplesPerAxis: UInt32
     public let errorPixels: Float?
 
-    public init(samplesPerAxis: UInt32 = UInt32(vector_coverage_default_samples_per_axis), errorPixels: Float? = nil) {
+    public init(samplesPerAxis: UInt32 = UInt32(VectorTileUniforms.defaultCoverageSamplesPerAxis), errorPixels: Float? = nil) {
         self.samplesPerAxis = samplesPerAxis
         self.errorPixels = errorPixels
     }
 
     var functionConstants: FunctionConstants {
         var constants = FunctionConstants()
-        constants[Int(vector_coverage_samples_per_axis_index)] = samplesPerAxis == UInt32(vector_coverage_default_samples_per_axis) ? nil : .uint32(samplesPerAxis)
-        constants[Int(vector_coverage_error_pixels_index)] = errorPixels.map(FunctionConstantValue.float)
+        constants[VectorTileUniforms.coverageSamplesPerAxisIndex] = samplesPerAxis == UInt32(VectorTileUniforms.defaultCoverageSamplesPerAxis) ? nil : .uint32(samplesPerAxis)
+        constants[VectorTileUniforms.coverageErrorPixelsIndex] = errorPixels.map(FunctionConstantValue.float)
         return constants
     }
 }
@@ -37,6 +37,7 @@ public struct VectorCoverage: Sendable {
 public final class VectorScene: Sendable {
     public let uniforms: VectorTileUniforms
     public let primitives: [VectorPrimitive]
+    public let pathIndices: [Int]
     public let points: [Point16]
     public let deduplicatedGeometryCount: Int
     public let coverage: VectorCoverage
@@ -45,22 +46,27 @@ public final class VectorScene: Sendable {
     fileprivate let tiles: VectorTiles
     let images: [any MTLTexture]
 
-    init(uniforms: VectorTileUniforms, primitives: [VectorPrimitive], points: [Point16], spans: [VectorClipSpan], clips: [VectorClipRecord], uniqueCount: Int, coverage: VectorCoverage) {
+    init(
+        uniforms: VectorTileUniforms, primitives: [VectorPrimitive], pathIndices: [Int], points: [Point16], spans: [VectorClipSpan], clips: [VectorClipRecord], uniqueCount: Int,
+        coverage: VectorCoverage
+    ) {
         self.images = []
         self.uniforms = uniforms
         self.primitives = primitives
+        self.pathIndices = pathIndices
         self.points = points
         self.spans = spans
         self.clips = clips
         self.deduplicatedGeometryCount = uniqueCount
         self.coverage = coverage
-        self.tiles = VectorTiles(grid: vector_tile_grid(uniforms), ranges: primitives.map { VectorTileRange(bounds: $0.bounds, strokeWidth: $0.strokeWidth, uniforms: uniforms) })
+        self.tiles = VectorTiles(grid: uniforms.tileGrid, ranges: primitives.map { VectorTileRange(bounds: $0.bounds, strokeWidth: $0.strokeWidth, uniforms: uniforms) })
     }
 
     private init(_ scene: VectorScene, coverage: VectorCoverage, background: SIMD4<Float>? = nil, primitives: [VectorPrimitive]? = nil, images: [any MTLTexture]? = nil) {
         var updated = scene.uniforms
         updated.backgroundColor = background ?? scene.uniforms.backgroundColor
         uniforms = updated
+        pathIndices = scene.pathIndices
         points = scene.points
         spans = scene.spans
         clips = scene.clips
@@ -73,8 +79,10 @@ public final class VectorScene: Sendable {
 
     public func withCoverage(_ coverage: VectorCoverage) -> VectorScene { VectorScene(self, coverage: coverage) }
 
-    public func painted(background: SIMD4<Float>? = nil, _ transform: (Int, VectorPrimitive) -> (fill: VectorPaint, stroke: VectorPaint, blend: ShaderBlendMode)) -> VectorScene {
-        let draws = primitives.enumerated().map { index, primitive in transform(index, primitive) }
+    public func painted(
+        background: SIMD4<Float>? = nil, _ transform: (_ pathIndex: Int, _ primitive: VectorPrimitive) -> (fill: VectorPaint, stroke: VectorPaint, blend: ShaderBlendMode)
+    ) -> VectorScene {
+        let draws = zip(pathIndices, primitives).map { index, primitive in transform(index, primitive) }
         let images = Array(draws.flatMap { [$0.fill.image, $0.stroke.image].compactMap(\.self) }.uniqued(on: { ObjectIdentifier($0) }))
         let primitives = zip(self.primitives, draws).map { primitive, draw in
             var result = ImageGPU.attach(primitive, [(\.fillImage, draw.fill.image), (\.strokeImage, draw.stroke.image)])

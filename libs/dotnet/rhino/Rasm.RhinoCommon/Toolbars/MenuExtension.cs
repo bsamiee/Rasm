@@ -88,7 +88,7 @@ public static class MenuEntry {
             .Strict();
 
         Seq<Func<Guid, Seq<MenuEntry<TAction>>>> Project(CommandItem<TAction> item)
-            => item.Presentation.Platforms.Within(platforms).ToSeq().Bind<Func<Guid, Seq<MenuEntry<TAction>>>>(visible => {
+            => item.Presentation.Platforms.Within(platforms).ToSeq().Bind(visible => {
                 Option<Condition<Option<RhinoDoc>>> gate = Condition.Within(item.Enabled, enabled);
                 return item switch {
                     CommandItem<TAction>.Run run => [id => Presses(menu, id, run.Within(visible, enabled), MenuMark.Check)],
@@ -115,7 +115,7 @@ public static class MenuEntry {
 
     private static Seq<MenuEntry<TAction>> Visible<TAction>(Seq<MenuEntry<TAction>> entries) where TAction : notnull
         => toSeq(entries.Segment(static entry => entry is MenuEntry<TAction>.Separator))
-            .Map(static run => (Gap: toSeq(run).Head.Filter(static head => head is MenuEntry<TAction>.Separator), Rows: toSeq(run).Choose(Shown<TAction>).Strict()))
+            .Map(static run => (Gap: toSeq(run).Head.Filter(static head => head is MenuEntry<TAction>.Separator), Rows: toSeq(run).Choose(Shown).Strict()))
             .Filter(static run => !run.Rows.IsEmpty)
             .Map(static (run, index) => index is 0 ? run.Rows : run.Gap.ToSeq() + run.Rows)
             .Flatten()

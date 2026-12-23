@@ -45,6 +45,9 @@
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Privacy" BuildableName="Privacy" BlueprintName="Privacy" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="VisionRecognition" BuildableName="VisionRecognition" BlueprintName="VisionRecognition" ReferencedContainer="container:../.."></BuildableReference>
+            </BuildActionEntry>
+            <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="WindowControl" BuildableName="WindowControl" BlueprintName="WindowControl" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
@@ -81,10 +84,10 @@
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Interface" BuildableName="Interface" BlueprintName="Interface" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
-                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="MetalCompiler" BuildableName="MetalCompiler" BlueprintName="MetalCompiler" ReferencedContainer="container:../.."></BuildableReference>
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="ImagingLayout" BuildableName="ImagingLayout" BlueprintName="ImagingLayout" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
-                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="ImagingLayout" BuildableName="ImagingLayout" BlueprintName="ImagingLayout" ReferencedContainer="container:../.."></BuildableReference>
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="MetalCompiler" BuildableName="MetalCompiler" BlueprintName="MetalCompiler" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="MacOSSPI" BuildableName="MacOSSPI" BlueprintName="MacOSSPI" ReferencedContainer="container:../.."></BuildableReference>

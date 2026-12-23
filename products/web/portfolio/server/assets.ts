@@ -17,9 +17,9 @@ const PUBLISHED_CACHE_CONTROL = Schema.encodeSync(CacheControl)({ private: true,
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Release extends Schema.Opaque<Release>()(Schema.Struct({ assetId: assets.schema.fields.id, action: Schema.Literals(['discard', 'delete']) })) {}
+const Release = Schema.Struct({ assetId: assets.schema.fields.id, action: Schema.Literals(['discard', 'delete']) });
 const AssetRead = Schema.Struct({ id: assets.schema.fields.id, width: Schema.OptionFromNullOr(Schema.Int) });
-class AssetObject extends Schema.Opaque<AssetObject>()(Schema.Struct({ mime: Schema.String, name: Schema.OptionFromNullOr(Schema.String), published: Schema.BooleanFromBit, objectKey: Schema.String })) {}
+const AssetObject = Schema.Struct({ mime: Schema.String, name: Schema.OptionFromNullOr(Schema.String), published: Schema.BooleanFromBit, objectKey: Schema.String });
 const Released = Schema.Struct({ objects: Schema.fromJsonString(UploadAttempt.fields.objects) });
 const UploadRow = Schema.toEncoded(UploadAttempt);
 const Declared = Schema.Struct({ key: Schema.NullOr(Schema.String), attempt: Schema.NullOr(Schema.String) });
@@ -165,7 +165,7 @@ const finishRelease = Effect.fn('finishRelease')(
     Effect.asVoid,
     guardStorage,
 );
-const releaseObjects = Effect.fnUntraced(function* (release: Release) {
+const releaseObjects = Effect.fnUntraced(function* (release: typeof Release.Type) {
     const [storage, objects] = yield* Effect.all([ObjectStorage, releaseUploads(release)]);
     const [released, failures] = yield* Effect.partition(
         objects,
@@ -243,7 +243,7 @@ const read = HttpApiBuilder.handler(
     'assets',
     'read',
     Effect.fn('read')(function* ({ params }) {
-        const { objectKey, mime, name, published } = yield* Effect.filterOrElse(readAsset(params), Struct.get('published'), (unpublished: AssetObject) => Effect.catchTag(Identity.requireAllowed, ['Unauthorized', 'Forbidden'], () => HttpApiError.NotFound.make()).pipe(Effect.as(unpublished)));
+        const { objectKey, mime, name, published } = yield* Effect.filterOrElse(readAsset(params), Struct.get('published'), (unpublished: typeof AssetObject.Type) => Effect.catchTag(Identity.requireAllowed, ['Unauthorized', 'Forbidden'], () => HttpApiError.NotFound.make()).pipe(Effect.as(unpublished)));
         return yield* ObjectStorage.use((storage) => storage.serve({ key: objectKey, mime, ...Record.getSomes({ filename: name }), ...(published && { cacheControl: PUBLISHED_CACHE_CONTROL }) }, { disposition: 'inline' }));
     }),
 );

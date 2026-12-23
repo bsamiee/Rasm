@@ -5,7 +5,7 @@ import { Transform } from '@rasm/vector/primitives/transform';
 import { Array, Effect, Equal, Function, HashSet, Match, Number, Optic, Option, Order, Predicate, Record, Result, Schema, SchemaIssue, Struct, UndefinedOr } from 'effect';
 import type { PDFDocument, PDFObject } from 'mupdf';
 import { Raster } from '#/content/raster';
-import { Text } from '#/content/text';
+import { Text, TextLayout } from '#/content/text';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
 import { Role } from '#/interchange/role';
@@ -24,7 +24,7 @@ const TEXTS = { title: 'T', alt: 'Alt', actualText: 'ActualText', expansion: 'E'
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Own = Omit<Element, 'kids'>;
+type Own = Omit<StructureElement, 'kids'>;
 
 type Written = PDFObject | number | boolean | null | readonly Written[] | { readonly [key: string]: Written };
 
@@ -38,43 +38,43 @@ type Walk = { readonly cursor: number; readonly depth: number; readonly sequence
 
 type Step = (walk: Walk, operation: ContentOperation, end: number) => readonly [Walk, Option.Option<Span>];
 
-class Name extends Schema.Opaque<Name>()(Schema.TaggedStruct('Name', { name: Schema.String })) {}
+const Name = Schema.TaggedStruct('Name', { name: Schema.String });
 
-class Dictionary extends Schema.Opaque<Dictionary>()(
+type StructureValue = null | number | boolean | string | typeof Name.Type | StructureDictionary | readonly StructureValue[];
+
+class StructureDictionary extends Schema.Opaque<StructureDictionary>()(
     Schema.TaggedStruct('Dictionary', {
         entries: Schema.Record(
             Schema.String,
-            Schema.suspend((): Schema.Codec<Value> => Value),
+            Schema.suspend((): Schema.Codec<StructureValue> => Value),
         ),
     }),
 ) {}
 
-type Value = null | number | boolean | string | Name | Dictionary | readonly Value[];
-
-const Value: Schema.Codec<Value> = Schema.Union([Schema.Null, Schema.Finite, Schema.Boolean, Schema.String, Name, Dictionary, Schema.Array(Schema.suspend((): Schema.Codec<Value> => Value))]);
+const Value: Schema.Codec<StructureValue> = Schema.Union([Schema.Null, Schema.Finite, Schema.Boolean, Schema.String, Name, StructureDictionary, Schema.Array(Schema.suspend((): Schema.Codec<StructureValue> => Value))]);
 
 const Owner = Schema.Literals(['Layout', 'List', 'PrintField', 'Table', 'Artifact', 'XML-1.00', 'HTML-3.20', 'HTML-4.01', 'HTML-5.00', 'OEB-1.00', 'RTF-1.05', 'CSS-1.00', 'CSS-2.00', 'CSS-3.00', 'RDFa-1.10', 'ARIA-1.1', 'NSO', 'UserProperties']);
 
-class Attribute extends Schema.Opaque<Attribute>()(Schema.Struct({ owner: Owner, values: Schema.Record(Schema.String, Value) })) {}
+const Attribute = Schema.Struct({ owner: Owner, values: Schema.Record(Schema.String, Value) });
 
 const Reference = Schema.Literals(['MCR', 'OBJR']);
 
-class Element extends Schema.Opaque<Element>()(
-    Schema.TaggedStruct('Element', { role: Schema.Option(Role), name: Schema.String, namespace: Schema.Option(Schema.String), ...Record.map(TEXTS, () => Schema.Option(Schema.String)), attributes: Schema.Array(Attribute), kids: Schema.Array(Schema.suspend((): Schema.Codec<Node> => Node)) }),
+const Content = Schema.TaggedStruct('Content', { page: Schema.Natural, mcid: Schema.Natural, stream: Schema.Option(Schema.Natural) });
+
+const Referenced = Schema.TaggedStruct('Object', { page: Schema.Natural, object: Schema.Natural });
+
+type StructureNode = StructureElement | typeof Content.Type | typeof Referenced.Type;
+
+class StructureElement extends Schema.Opaque<StructureElement>()(
+    Schema.TaggedStruct('Element', { role: Schema.Option(Role), name: Schema.String, namespace: Schema.Option(Schema.String), ...Record.map(TEXTS, () => Schema.Option(Schema.String)), attributes: Schema.Array(Attribute), kids: Schema.Array(Schema.suspend((): Schema.Codec<StructureNode> => Node)) }),
 ) {}
 
-class Content extends Schema.Opaque<Content>()(Schema.TaggedStruct('Content', { page: Schema.Natural, mcid: Schema.Natural, stream: Schema.Option(Schema.Natural) })) {}
-
-class Referenced extends Schema.Opaque<Referenced>()(Schema.TaggedStruct('Object', { page: Schema.Natural, object: Schema.Natural })) {}
-
-type Node = Element | Content | Referenced;
-
-const Node = Schema.Union([Element, Content, Referenced]).pipe(Schema.toTaggedUnion('_tag'));
+const Node = Schema.Union([StructureElement, Content, Referenced]).pipe(Schema.toTaggedUnion('_tag'));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isName = Schema.is(Name);
-const isDictionary = Schema.is(Dictionary);
+const isDictionary = Schema.is(StructureDictionary);
 const decodeReference = Schema.decodeUnknownOption(Reference);
 const decodeOwner = Schema.decodeUnknownOption(Owner);
 const tryEncodeRoleName = Schema.encodeOption(Role.Name);
@@ -86,7 +86,7 @@ const visited = (object: PDFObject, seen: HashSet.HashSet<number>): HashSet.Hash
 
 const page = (tree: Tree, reference: PDFObject): Option.Option<number> => Option.fromUndefinedOr(tree.pages.get(reference.asIndirect()));
 
-const value = (object: PDFObject, seen: HashSet.HashSet<number>): Value =>
+const value = (object: PDFObject, seen: HashSet.HashSet<number>): StructureValue =>
     Match.value(object).pipe(
         Match.when(
             (candidate: PDFObject) => candidate.isIndirect() && HashSet.has(seen, candidate.asIndirect()),
@@ -114,16 +114,16 @@ const value = (object: PDFObject, seen: HashSet.HashSet<number>): Value =>
         ),
         Match.when(
             (candidate: PDFObject) => candidate.isDictionary(),
-            (dictionary) => Dictionary.make({ entries: Record.fromEntries(PdfObject.entries(dictionary).map(([key, item]) => [key, value(item, visited(dictionary, seen))])) }),
+            (dictionary) => StructureDictionary.make({ entries: Record.fromEntries(PdfObject.entries(dictionary).map(([key, item]) => [key, value(item, visited(dictionary, seen))])) }),
         ),
         Match.orElse(() => null),
     );
 
-const written = (document: PDFDocument, item: Value): Written =>
+const written = (document: PDFDocument, item: StructureValue): Written =>
     Match.value(item).pipe(
         Match.when(Predicate.isString, (string): Written => document.newString(string)),
         Match.when(
-            (entry: Value): entry is readonly Value[] => Array.isArray(entry),
+            (entry: StructureValue): entry is readonly StructureValue[] => Array.isArray(entry),
             (array): Written => array.map((entry) => written(document, entry)),
         ),
         Match.when(isName, ({ name }): Written => document.newName(name)),
@@ -170,7 +170,7 @@ const references = {
                   )
                 : Option.none();
         return at.pipe(
-            Option.map((resolvedPage) => Option.some<Node>(Content.make({ page: resolvedPage, mcid, stream: Option.liftPredicate(reference.get('Stm'), (stream) => stream.isIndirect()).pipe(Option.map((stream) => stream.asIndirect())) }))),
+            Option.map((resolvedPage) => Option.some<StructureNode>(Content.make({ page: resolvedPage, mcid, stream: Option.liftPredicate(reference.get('Stm'), (stream) => stream.isIndirect()).pipe(Option.map((stream) => stream.asIndirect())) }))),
             Result.fromOption(() => PdfError.of(MALFORMED, `structure marked content ${mcid}`)),
         );
     },
@@ -184,13 +184,13 @@ const references = {
                   )
                 : Option.none();
         return at.pipe(
-            Option.map((resolvedPage) => Option.some<Node>(Referenced.make({ page: resolvedPage, object }))),
+            Option.map((resolvedPage) => Option.some<StructureNode>(Referenced.make({ page: resolvedPage, object }))),
             Result.fromOption(() => PdfError.of(MALFORMED, `structure object ${object}`)),
         );
     },
-} as const satisfies Record<typeof Reference.Type, (tree: Tree, parent: Parent, reference: PDFObject) => Result.Result<Option.Option<Node>, PdfError>>;
+} as const satisfies Record<typeof Reference.Type, (tree: Tree, parent: Parent, reference: PDFObject) => Result.Result<Option.Option<StructureNode>, PdfError>>;
 
-const element = (tree: Tree, parent: Parent, object: PDFObject): Result.Result<Element, PdfError> => {
+const element = (tree: Tree, parent: Parent, object: PDFObject): Result.Result<StructureElement, PdfError> => {
     const name = object.get('S').asName();
     const scope = { object, page: page(tree, object.get('Pg')), seen: visited(object, parent.seen) };
     return Result.all({
@@ -199,7 +199,7 @@ const element = (tree: Tree, parent: Parent, object: PDFObject): Result.Result<E
                 Match.value({ integer: node.isInteger(), reference: PdfObject.named(node.get('Type')).pipe(Option.flatMap(decodeReference), Option.getOrUndefined), element: node.get('S').isName() && !HashSet.has(scope.seen, node.asIndirect()) }).pipe(
                     Match.when({ integer: true }, () => references.MCR(tree, scope, node)),
                     Match.when({ reference: Match.defined }, ({ reference }) => references[reference](tree, scope, node)),
-                    Match.when({ element: true }, () => Result.map(element(tree, scope, node), Option.some<Node>)),
+                    Match.when({ element: true }, () => Result.map(element(tree, scope, node), Option.some<StructureNode>)),
                     Match.orElse(() => Result.succeedNone),
                 ),
             ),
@@ -220,7 +220,7 @@ const element = (tree: Tree, parent: Parent, object: PDFObject): Result.Result<E
         ),
     }).pipe(
         Result.map(({ kids, found }) =>
-            Element.make({
+            StructureElement.make({
                 role: role(tree.structure, { name, namespace: Option.liftPredicate(object.get('NS'), (namespace) => namespace.isDictionary()) }, []),
                 name,
                 namespace: PdfObject.text(object.get('NS', 'NS')),
@@ -246,7 +246,7 @@ const element = (tree: Tree, parent: Parent, object: PDFObject): Result.Result<E
 const place = (
     document: PDFDocument,
     scope: { readonly parent: PDFObject; readonly namespaces: ReadonlyMap<string, PDFObject> },
-    node: Element,
+    node: StructureElement,
 ): { readonly object: PDFObject; readonly marks: readonly { readonly holder: number; readonly page: number; readonly mcid: number; readonly element: PDFObject }[]; readonly owned: readonly { readonly object: number; readonly element: PDFObject }[]; readonly ids: readonly (readonly [string, PDFObject])[] } => {
     const first = Option.map(
         Array.findFirst(node.kids.filter(Node.guards.Content), ({ stream }) => Option.isNone(stream)),
@@ -299,11 +299,11 @@ const place = (
     };
 };
 
-const flatten = (forest: readonly Node[]): readonly Element[] => forest.filter(Node.guards.Element).flatMap((node) => [node, ...flatten(node.kids)]);
+const flatten = (forest: readonly StructureNode[]): readonly StructureElement[] => forest.filter(Node.guards.Element).flatMap((node) => [node, ...flatten(node.kids)]);
 
-const rebuilt = (pending: readonly Own[], node: Element): readonly [readonly Own[], Element] => {
-    const [left, kids] = Array.mapAccum(node.kids, pending.slice(1), (rest, kid): readonly [readonly Own[], Node] => (Node.guards.Element(kid) ? rebuilt(rest, kid) : [rest, kid]));
-    return [left, Element.make({ ...Option.getOrElse(Array.head(pending), () => Struct.omit(node, ['kids'])), kids })];
+const rebuilt = (pending: readonly Own[], node: StructureElement): readonly [readonly Own[], StructureElement] => {
+    const [left, kids] = Array.mapAccum(node.kids, pending.slice(1), (rest, kid): readonly [readonly Own[], StructureNode] => (Node.guards.Element(kid) ? rebuilt(rest, kid) : [rest, kid]));
+    return [left, StructureElement.make({ ...Option.getOrElse(Array.head(pending), () => Struct.omit(node, ['kids'])), kids })];
 };
 
 const read = Effect.fn('Structure.read')(function* (document: PDFDocument) {
@@ -312,7 +312,7 @@ const read = Effect.fn('Structure.read')(function* (document: PDFDocument) {
             Option.match(
                 Option.liftPredicate(document.getTrailer().get('Root', 'StructTreeRoot'), (structure) => structure.isDictionary()),
                 {
-                    onNone: (): Result.Result<readonly Element[], PdfError> => Result.succeed([]),
+                    onNone: (): Result.Result<readonly StructureElement[], PdfError> => Result.succeed([]),
                     onSome: (structure) => {
                         const indices = Document.indices(document);
                         const parents = new Map(PdfObject.numberTree(structure.get('ParentTree')));
@@ -346,7 +346,7 @@ const read = Effect.fn('Structure.read')(function* (document: PDFDocument) {
     return Option.liftPredicate(yield* Effect.fromResult(found), Array.isReadonlyArrayNonEmpty);
 });
 
-const write = Effect.fn('Structure.write')(function* (document: PDFDocument, roots: Array.NonEmptyReadonlyArray<Element>) {
+const write = Effect.fn('Structure.write')(function* (document: PDFDocument, roots: Array.NonEmptyReadonlyArray<StructureElement>) {
     const elements = flatten(roots);
     yield* Document.ensurePages(
         document,
@@ -534,8 +534,8 @@ const STEPS = new Map<string, Step>(
 
 const standard = (type: (typeof Role.cases.Standard.Type)['type']): Role => Role.cases.Standard.make({ type });
 
-const create = (kind: Role, kids: readonly Node[], { alt = Option.none(), attributes = [] }: Partial<Pick<Element, 'alt' | 'attributes'>> = {}): Element =>
-    Element.make({ ...Record.map(TEXTS, () => Option.none<string>()), namespace: Option.none(), role: Option.some(kind), name: encodeRoleName(kind), alt, attributes, kids });
+const create = (kind: Role, kids: readonly StructureNode[], { alt = Option.none(), attributes = [] }: Partial<Pick<StructureElement, 'alt' | 'attributes'>> = {}): StructureElement =>
+    StructureElement.make({ ...Record.map(TEXTS, () => Option.none<string>()), namespace: Option.none(), role: Option.some(kind), name: encodeRoleName(kind), alt, attributes, kids });
 
 const envelope = (lines: readonly (typeof Recognition.Line.Type)[]): Option.Option<Box> => Box.unionAll(lines.flatMap(({ words }) => words.map(({ quad }) => quad.bounds)));
 
@@ -566,13 +566,11 @@ const mark = Effect.fnUntraced(function* (document: PDFDocument, { index, bytes 
 }, Effect.scoped);
 
 const Structure = {
-    Element,
     Node,
     Attribute,
     Owner,
     Value,
     Name,
-    Dictionary,
     read,
     write,
     autotag: Effect.fn('Structure.autotag')(function* (document: PDFDocument, { resolution, languages }: { readonly resolution: number; readonly languages: readonly Intl.Locale[] }) {
@@ -641,7 +639,7 @@ const Structure = {
                 const layouts = yield* Effect.forEach(targets, ({ index }) => Text.extract({ document: copy, index }, { order: 'Structure' }));
                 return new Map(
                     layouts.flatMap(({ blocks }) =>
-                        blocks.filter(Text.Layout.Block.guards.Text).flatMap(({ structure }) =>
+                        blocks.filter(TextLayout.Block.guards.Text).flatMap(({ structure }) =>
                             Array.head(structure).pipe(
                                 Option.map(({ index, bounds }) => [index, bounds] as const),
                                 Option.toArray,
@@ -742,7 +740,7 @@ const Structure = {
                                                             attributes: [
                                                                 Attribute.make({
                                                                     owner: 'Table',
-                                                                    values: Record.getSomes<string, Value>({ Scope: header ? Option.some(Name.make({ name: 'Column' })) : Option.none(), RowSpan: Option.liftPredicate(rowSpan, (span) => span > 1), ColSpan: Option.liftPredicate(columnSpan, (span) => span > 1) }),
+                                                                    values: Record.getSomes<string, StructureValue>({ Scope: header ? Option.some(Name.make({ name: 'Column' })) : Option.none(), RowSpan: Option.liftPredicate(rowSpan, (span) => span > 1), ColSpan: Option.liftPredicate(columnSpan, (span) => span > 1) }),
                                                                 }),
                                                             ].filter(({ values }) => !Record.isEmptyRecord(values)),
                                                         }),
@@ -789,7 +787,7 @@ const Structure = {
                         onNone: () => Array.of(create(standard('Document'), ours)),
                         onSome: (held) =>
                             Array.findFirstIndex(held, ({ role: resolved }) => Option.exists(resolved, Equal.equals(standard('Document')))).pipe(
-                                Option.match({ onNone: () => Array.appendAll(held, ours), onSome: (at) => Array.map(held, (root, index) => (index === at ? Element.make({ ...root, kids: [...root.kids, ...ours] }) : root)) }),
+                                Option.match({ onNone: () => Array.appendAll(held, ours), onSome: (at) => Array.map(held, (root, index) => (index === at ? StructureElement.make({ ...root, kids: [...root.kids, ...ours] }) : root)) }),
                             ),
                     }),
                 ),
@@ -798,12 +796,12 @@ const Structure = {
         );
         return { pages: recognized.map(({ target }) => target.index) };
     }),
-    elements: Optic.makeOptional<Array.NonEmptyReadonlyArray<Element>, readonly Own[]>(
+    elements: Optic.makeOptional<Array.NonEmptyReadonlyArray<StructureElement>, readonly Own[]>(
         (roots) => Result.succeed(flatten(roots).map((node) => Struct.omit(node, ['kids']))),
         (replaced, roots) => (replaced.length === flatten(roots).length ? Result.succeed(Array.mapAccum(roots, replaced, rebuilt)[1]) : Result.fail(new SchemaIssue.InvalidValue({ message: `${flatten(roots).length} elements, got ${replaced.length}` }, replaced))),
-    ) satisfies Optic.Traversal<Array.NonEmptyReadonlyArray<Element>, Own>,
+    ) satisfies Optic.Traversal<Array.NonEmptyReadonlyArray<StructureElement>, Own>,
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Structure };
+export { Structure, StructureDictionary, StructureElement, type StructureValue };

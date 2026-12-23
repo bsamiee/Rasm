@@ -23,7 +23,7 @@ public import Encoding
     }
 }
 
-@ErrorStorage public struct DesktopError: DomainError, Equatable {
+@ErrorStorage public struct DesktopError: DomainError, Hashable {
     public enum Call: String, Equatable, Sendable {
         case activeDisplays = "CGGetActiveDisplayList"
         case onlineDisplays = "CGGetOnlineDisplayList"
@@ -32,7 +32,7 @@ public import Encoding
         case reconfigurationCallback = "CGDisplayRegisterReconfigurationCallback"
     }
 
-    @CasePathable @ErrorReason public enum Reason: Equatable {
+    @CasePathable @ErrorReason public enum Reason: Equatable, Hashable {
         case graphics(Call, GraphicsStatus)
         case size(Call, expected: Int, read: Int)
     }

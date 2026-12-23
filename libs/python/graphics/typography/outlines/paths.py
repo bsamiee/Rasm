@@ -14,7 +14,7 @@ lazy from fontTools.pens.roundingPen import RoundingPen
 lazy import numpy
 lazy import pathops
 
-lazy from ..faces.glyphs import draw_points, Point, traced
+lazy from rasm.typography.faces.glyphs import draw_points, Point, traced
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -221,3 +221,8 @@ def offset(outline: tuple[tuple[Point, ...], ...], distance: float, /, *, join: 
             stroked.convertConicsToQuads()
             stroked.draw(_rounded(rim.getPen()))
             return traced(pathops.op(body, rim, pathops.PathOp.UNION if distance > 0 else pathops.PathOp.DIFFERENCE, keep_starting_points=False).draw)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Axis", "Box", "area", "bounds", "combined", "filled", "groups", "iou", "offset", "pieces", "segments", "strip", "trace", "transformed", "union"]

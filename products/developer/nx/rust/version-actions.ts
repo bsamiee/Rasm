@@ -16,7 +16,7 @@ const COLLECTIONS = { dependencies: 'dependencies', 'dev-dependencies': 'devDepe
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Requirements = Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Struct({ ...Struct.Record(['version', 'path'], Schema.optionalKey(Schema.String)), ...Struct.Record(['workspace', 'optional'], Schema.optionalKey(Schema.Boolean)) })])));
-class Tables extends Schema.Opaque<Tables>()(Schema.Struct(Record.map(COLLECTIONS, () => Requirements))) {}
+const Tables = Schema.Struct(Record.map(COLLECTIONS, () => Requirements));
 const Manifest = Schema.Struct({
     ...Tables.fields,
     package: Schema.optionalKey(Schema.Struct({ name: Schema.String, version: Schema.optionalKey(Schema.Union([Schema.String, Schema.Struct({ workspace: Schema.Literal(true) })])) })),
@@ -27,7 +27,7 @@ const decodeIndexRow = Schema.decodeResult(Schema.fromJsonString(Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const rows = (file: string, scope: readonly string[], tables: Tables) =>
+const rows = (file: string, scope: readonly string[], tables: typeof Tables.Type) =>
     Record.keys(COLLECTIONS).flatMap((table) =>
         Record.collect(tables[table] ?? {}, (key, req) =>
             Predicate.isString(req) || (req.path ?? req.workspace) === undefined

@@ -7,11 +7,11 @@ from typing import override, Self
 
 from mypy.nodes import AwaitExpr, CallExpr, FuncDef
 
-from .edits import Edit
-from .modules import Module
-from .rules import Rule
-from .symbols import fullname
-from .traversal import evaluated, iteration
+from refurb_taraz.edits import Edit
+from refurb_taraz.modules import Module
+from refurb_taraz.rules import Rule
+from refurb_taraz.symbols import fullname
+from refurb_taraz.traversal import evaluated, iteration
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

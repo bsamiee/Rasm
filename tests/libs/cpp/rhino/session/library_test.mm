@@ -51,15 +51,14 @@ TEST_CASE_METHOD(test::Headless_document, "Overlapping history pauses restore th
     const auto product = test::new_uuid();
     std::array owners{test::Library_session{.product = product}, test::Library_session{.product = product}};
     REQUIRE(std::ranges::all_of(owners, [](const auto& owner) static { return owner.opened == rhino_status_done; }));
-    const rhino_hold pause{.kind = rhino_hold_kind_history_recording, .data = {.document = serial()}};
     std::array<rhino_handle, 2> holds{};
-    std::ranges::for_each(std::views::zip(owners, holds), [&pause](auto&& pair) {
+    std::ranges::for_each(std::views::zip(owners, holds), [this](auto&& pair) {
         auto& [owner, hold] = pair;
-        REQUIRE(rhino_hold_add(owner.ownership.get(), &pause, &hold) == rhino_status_done);
+        REQUIRE(rhino_history_hold_add(owner.ownership.get(), serial(), &hold) == rhino_status_done);
     });
     CHECK(history->RecordSettingStackCount() == depth + 1);
     CHECK(rhino_release(owners[0].ownership.get(), holds[1]) == rhino_status_mismatched);
-    CHECK(rhino_hold_restore(owners[0].ownership.get(), holds[0]) == rhino_status_mismatched);
+    CHECK(rhino_snapshot_hold_restore(owners[0].ownership.get(), holds[0]) == rhino_status_mismatched);
     const auto leaving = GENERATE(0UZ, 1UZ);
     REQUIRE(rhino_release(owners[leaving].ownership.get(), holds[leaving]) == rhino_status_done);
     CHECK(history->RecordSettingStackCount() == depth + 1);

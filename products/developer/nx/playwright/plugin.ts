@@ -1,7 +1,7 @@
 import { join, posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
-import { NxWorkspace } from '@rasm/nx/workspace';
+import { NxWorkspace, WorkspaceDependencies } from '@rasm/nx/workspace';
 import { Array, Effect, Option, Order, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -36,7 +36,7 @@ const plugin = Plugin({
             const home = posix.dirname(file);
             return isProject(home)
                 ? Effect.gen(function* () {
-                      const declaredPackages = Option.match(readJson(posix.join(home, 'package.json'), NxWorkspace.Dependencies), { onNone: Array.empty<string>, onSome: (held) => NxWorkspace.Dependencies.names(held, ['dependencies', 'devDependencies']) });
+                      const declaredPackages = Option.match(readJson(posix.join(home, 'package.json'), WorkspaceDependencies), { onNone: Array.empty<string>, onSome: (held) => WorkspaceDependencies.names(held, ['dependencies', 'devDependencies', 'optionalDependencies']) });
                       const resolvedOutput = UndefinedOr.map(options.outputPath, (template) => resolveOutput(template, home));
                       const outputEnvironment = UndefinedOr.map(resolvedOutput, (at) => ({ PLAYWRIGHT_OUTPUT_DIR: at }));
                       const config = yield* Plugin.config({

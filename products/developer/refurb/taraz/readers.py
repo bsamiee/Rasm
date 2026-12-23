@@ -1,7 +1,7 @@
 """Package-internal module constants and forwarding functions, private class members, and members of private classes whose readers, counted across every file of the run, number one, and private-module exports no other file reads."""
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 from itertools import chain, groupby
 from typing import override, Self
 
@@ -41,11 +41,11 @@ from mypy.semanal_shared import find_dataclass_transform_spec
 from mypy.types import AnyType, Instance, Type, TypeOfAny, TypeType
 from mypy.util import correct_relative_import
 
-from .edits import Edit
-from .modules import Module
-from .rules import Rule
-from .symbols import classed, formals, fullname, resolved, typed
-from .traversal import inert, steps, walked
+from refurb_taraz.edits import Edit
+from refurb_taraz.modules import Module
+from refurb_taraz.rules import Rule
+from refurb_taraz.symbols import classed, formals, fullname, resolved, typed
+from refurb_taraz.traversal import inert, steps, walked
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -102,7 +102,7 @@ def _assigned(statement: Statement, /) -> tuple[tuple[NameExpr, Expression], ...
             return ()
 
 
-def _hosted(info: TypeInfo, modules: frozenset[str], /) -> bool:
+def _hosted(info: TypeInfo, modules: Container[str], /) -> bool:
     """Whether a class derives from a host type: a class outside the run declaring members its host calls back, which builtins and record bases declare none of."""
     return any(
         _hosted(base, modules)
@@ -289,7 +289,7 @@ class ErrorNameReaders(Rule):
             (
                 cls.at(found, f"`{name}` is read outside `{source}`, rebuild its reader around the capability the owning module exposes")
                 for (source, name), found in outside.items()
-                if source != module and source in project.modules and name.startswith("_") and not name.startswith("__") and f"{source}.{name}" not in project.modules
+                if project.modules.get(source, module) != module and name.startswith("_") and not name.startswith("__") and f"{source}.{name}" not in project.modules
             ),
             (
                 cls.at(item, f"`{item.value}` has no reader outside its file, remove it from `__all__`", (Edit.of(item),))

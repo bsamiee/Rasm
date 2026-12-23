@@ -23,12 +23,12 @@ const THREAD = 1;
 interface SessionState {
     readonly host: Option.Option<{ readonly specifier: string; readonly engine: string; readonly mode: 'attach' | 'launch' }>;
     readonly firstLine: number;
-    readonly breakpoints: Record.ReadonlyRecord<string, readonly (Requested & { readonly id: number })[]>;
+    readonly breakpoints: Record.ReadonlyRecord<string, readonly (typeof Requested.Type & { readonly id: number })[]>;
     readonly maps: Record.ReadonlyRecord<string, LineMap>;
     readonly caught: boolean;
     readonly frames: number;
     readonly stop: 'entry' | 'breakpoint' | 'step' | 'pause';
-    readonly error: Stopped['error'];
+    readonly error: (typeof Stopped.Type)['error'];
 }
 type BreakpointSet = ReturnType<typeof buildBreakpointSet>;
 type LineMap = ReturnType<typeof buildLineMap>;
@@ -70,7 +70,7 @@ const xmlNode = <const F extends Schema.Struct.Fields>(fields: F, defaults: { re
 
 const Engines = Schema.Struct({ engines: xmlList('engine', Schema.Struct({ '@name': XmlText })) });
 const HostBreakpoints = Schema.Struct({ breakpoints: xmlList('breakpoint', Schema.Struct({ '@file': XmlText, '@line': Schema.Finite })) });
-class Stopped extends Schema.Opaque<Stopped>()(Schema.Struct({ '@engine': XmlName, stack: xmlList('frameinfo', XmlText).pipe(Schema.withDecodingDefaultTypeKey(Effect.sync(Array.empty))), error: Schema.OptionFromOptionalKey(xmlNode({ '@id': XmlTextDefault }, { '@id': '' })) })) {}
+const Stopped = Schema.Struct({ '@engine': XmlName, stack: xmlList('frameinfo', XmlText).pipe(Schema.withDecodingDefaultTypeKey(Effect.sync(Array.empty))), error: Schema.OptionFromOptionalKey(xmlNode({ '@id': XmlTextDefault }, { '@id': '' })) });
 const Renamed = Schema.Struct({ '@old': XmlTextDefault, '@new': XmlName });
 const HostFrame = Schema.Struct({ '@type': Schema.String, '@file': XmlTextDefault, '@line': Schema.Finite.pipe(Schema.withDecodingDefaultKey(Effect.succeed(1))), '@name': Schema.OptionFromOptionalKey(XmlText), source: XmlTextDefault });
 const Properties = xmlList(
@@ -92,7 +92,7 @@ const OptionalEvaluated = Schema.OptionFromUndefinedOr(Evaluated);
 
 // --- [REQUESTS]
 
-class Requested extends Schema.Opaque<Requested>()(Schema.Struct({ line: Schema.Int, condition: Schema.optionalKey(Schema.String), hitCondition: Schema.optionalKey(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0))), logMessage: Schema.optionalKey(Schema.String) })) {}
+const Requested = Schema.Struct({ line: Schema.Int, condition: Schema.optionalKey(Schema.String), hitCondition: Schema.optionalKey(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0))), logMessage: Schema.optionalKey(Schema.String) });
 const DefaultFalse = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)));
 const Arguments = {
     initialize: Schema.Struct({ linesStartAt1: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))) }),

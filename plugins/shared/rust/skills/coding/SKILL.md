@@ -24,9 +24,10 @@ Code is functional and expression-oriented, and calls each dependency at the ful
 
 Design the module tree around what callers import and the invariants each module protects.
 
-- Declare modules and selected exports in `lib.rs`. Put implementations in domain modules and shared errors in `errors.rs`
+- Declare the root module tree and its selected exports in `lib.rs`. Put implementations in domain modules and shared errors in `errors.rs`
 - Keep implementation details private. Use `pub(super)` for a parent, `pub(in crate::domain)` for a subtree and `pub(crate)` across domains
-- Read the call site and the generated API together. Re-export a common item when it makes imports clearer or shields a private implementation
+- Read the call site and the generated API together. Give each type a public signature names a public path
+- Re-export an item by name (`mod edges; pub use edges::strokes;`) from any module when it clarifies an import or shields a private implementation
 - Keep one subject with its methods and trait implementations. Split a distinct responsibility into a named child module
 
 Parameter types state every value a function accepts, and its return type every outcome a caller handles.

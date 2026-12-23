@@ -2,7 +2,7 @@ import { join, resolve } from 'node:path';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
 import { Pytest } from '@rasm/benchmark/pytest';
-import { executor } from '@rasm/nx/executor';
+import { executor, ExecutorCommand } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, FileSystem, Schema } from 'effect';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
@@ -34,7 +34,7 @@ const bench = executor(
         const suiteName = suite ?? project.name;
         const rounds = yield* fs.makeTempDirectoryScoped({ prefix: 'pytest-benchmark-' });
         const pytest = (tree: string, sampling: readonly string[]) =>
-            executor.Command.run(
+            ExecutorCommand.run(
                 {
                     command: Array.appendAll(uvArgs, [
                         'pytest',

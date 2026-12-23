@@ -90,10 +90,10 @@ internal sealed record ComponentSchema<T>(
         => typeof(T) switch {
             var flag when flag == typeof(bool) => Indexed,
             { IsEnum: true } => Indexed,
-            var span when span == typeof(Interval) => Spatial<Interval>(2, static value => Seq(value.T0, value.T1), static values => new Interval(values[0], values[1])),
-            var point when point == typeof(Point3d) => Spatial<Point3d>(3, static value => Seq(value.X, value.Y, value.Z),
+            var span when span == typeof(Interval) => Spatial(2, static value => Seq(value.T0, value.T1), static values => new Interval(values[0], values[1])),
+            var point when point == typeof(Point3d) => Spatial(3, static value => Seq(value.X, value.Y, value.Z),
                 static values => new Point3d(values[0], values[1], values[2])),
-            var vector when vector == typeof(Vector3d) => Spatial<Vector3d>(3, static value => Seq(value.X, value.Y, value.Z),
+            var vector when vector == typeof(Vector3d) => Spatial(3, static value => Seq(value.X, value.Y, value.Z),
                 static values => new Vector3d(values[0], values[1], values[2])),
             var plane when plane == typeof(Plane) => Components<Plane>(
                 [s_length, s_length, s_length, .. Enumerable.Repeat(Stated(Scale.Free.Within(-1d, 1d)), 6)],
@@ -105,10 +105,10 @@ internal sealed record ComponentSchema<T>(
             var share when share == typeof(System.Numerics.Vector2) => Components<System.Numerics.Vector2>([s_beyond, s_beyond],
                 static value => Seq((double)value.X, value.Y),
                 static values => new System.Numerics.Vector2((float)values[0], (float)values[1])),
-            var at when at == typeof(UnitPoint) => Fractions<UnitPoint>(2, Points, static values => Point(values, 0)),
-            var line when line == typeof(UnitLine) => Fractions<UnitLine>(4, static value => Points(value.From) + Points(value.To),
+            var at when at == typeof(UnitPoint) => Fractions(2, Points, static values => Point(values, 0)),
+            var line when line == typeof(UnitLine) => Fractions(4, static value => Points(value.From) + Points(value.To),
                 static values => new UnitLine(Point(values, 0), Point(values, 2))),
-            var area when area == typeof(UnitRect) => Fractions<UnitRect>(4, static value => Points(value.Low) + Points(value.High),
+            var area when area == typeof(UnitRect) => Fractions(4, static value => Points(value.Low) + Points(value.High),
                 static values => new UnitRect(Point(values, 0), Point(values, 2))),
             _ when Domain.Numbered<T>(None, 0d).IsSome => new ComponentSchema<T>(1,
                 static (domain, value) => domain switch {

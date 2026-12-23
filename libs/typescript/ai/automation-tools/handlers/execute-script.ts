@@ -1,7 +1,9 @@
+import type { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
+import type { ServerHandle } from '@rasm/mcp/server';
 import { SearchError } from '@rasm/search/errors';
-import { Context, Effect, Option, Struct } from 'effect';
+import { Context, Effect, Option, type Scope, Struct } from 'effect';
 import type { Tool } from 'effect/ai';
 import { Target } from '#/target';
 import type { Tools } from '#/tools';
@@ -25,7 +27,7 @@ const Script = Context.Reference<{ readonly description: string; readonly run: (
 
 const ExecuteScript = {
     Script,
-    run: Effect.fnUntraced(function* ({ code }: Tool.Parameters<typeof Tools.execute_script>) {
+    run: Effect.fnUntraced(function* ({ code }: Tool.Parameters<typeof Tools.execute_script>): Effect.fn.Return<Tool.Success<typeof Tools.execute_script>, Error, ApplicationCatalog | AutomationClient | ServerHandle | Scope.Scope> {
         const aim = yield* Target.current;
         const [script, { returnEarly }] = yield* Effect.all([Script, ToolCall]);
         yield* returnEarly(yield* Target.ends);

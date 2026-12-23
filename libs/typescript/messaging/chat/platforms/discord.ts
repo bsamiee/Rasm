@@ -19,7 +19,7 @@ const deferredUpdate = HttpServerResponse.jsonUnsafe({ type: InteractionCallback
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class PersistedShardState extends Schema.Opaque<PersistedShardState>()(Schema.Struct({ resumeUrl: Schema.String, sequence: Schema.NullOr(Schema.Finite), sessionId: Schema.String })) {}
+const PersistedShardState = Schema.Struct({ resumeUrl: Schema.String, sequence: Schema.NullOr(Schema.Finite), sessionId: Schema.String });
 
 const CaptureSlot = Context.Reference<Option.Option<Ref.Ref<Option.Option<Uint8Array>>>>('@rasm/chat/platforms/discord/CaptureSlot', { defaultValue: Option.none });
 

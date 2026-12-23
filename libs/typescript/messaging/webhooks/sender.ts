@@ -286,4 +286,4 @@ const decodeOrigin = Schema.decodeOption(HttpBinding.Origin);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Sender };
+export { Sender, type Subscriber };

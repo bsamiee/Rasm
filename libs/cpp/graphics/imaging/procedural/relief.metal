@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "graphics/effects/surface.h"
 #include "graphics/imaging/grid.h"
 #include "graphics/imaging/procedural/relief.h"
 #include "graphics/shading/aperture.h"

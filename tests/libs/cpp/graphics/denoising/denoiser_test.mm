@@ -39,7 +39,7 @@ namespace {
 
 using test::metal::buffer_span;
 using test::metal::checked;
-using test::metal::select_device;
+using test::metal::default_device;
 using test::metal::supporting;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -186,7 +186,7 @@ constexpr auto noisy = [](std::size_t index) static -> std::array<float, 4> {
 constexpr auto image_of = [](std::size_t count, auto sample) static { return std::views::indices(count) | std::views::transform(sample) | std::ranges::to<std::vector>(); };
 
 struct Denoiser {
-    id<MTLDevice> device = checked(select_device());
+    id<MTLDevice> device = checked(default_device());
     id<MTLCommandQueue> queue = [device newCommandQueue];
     std::unique_ptr<metal_denoiser, std::constant_wrapper<metal_denoiser_destroy>> denoiser;
     id<MTLBuffer> albedo = buffer(std::vector(pixels, albedo_pixel));

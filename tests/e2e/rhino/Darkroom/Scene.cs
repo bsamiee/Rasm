@@ -63,7 +63,9 @@ public static partial class Scene {
         int commandIndex = 0;
         int unformedFrame = -1;
         ImmutableHashSet<Guid> saved = [];
-        var settingsForFrame = (Extent: new Size(80, 64), Samples: 16, Seed: 128);
+        const int Samples = 16;
+        const int Seed = 128;
+        Size extent = new(80, 64);
 
         HostUtils.OnExceptionReport += ReportHostFault;
         RhinoApp.Idle += Setup;
@@ -160,18 +162,17 @@ public static partial class Scene {
                 Require(string.IsNullOrEmpty(doc.Path) && !doc.Modified, "Expected an unmodified new document");
                 doc.LinkedInstanceDefinitionUpdate = LinkedInstanceDefinitionUpdateStyle.NeverUpdate;
                 Require(doc.Objects.AddSphere(new Sphere(Point3d.Origin, 5)) != Guid.Empty, "Sphere was not added");
-                Require(doc.Views.ActiveView is not null, "Missing active scratch view");
-                RhinoViewport view = doc.Views.ActiveView.ActiveViewport;
+                RhinoViewport view = (doc.Views.ActiveView ?? throw new InvalidOperationException("Missing active scratch view")).ActiveViewport;
                 _ = view.ChangeToPerspectiveProjection(targetDistance: 40d, symmetricFrustum: true, lensLength: 50d);
                 view.SetCameraLocations(Point3d.Origin, new Point3d(12d, -16d, 10d));
                 view.ZoomExtents();
                 using (RenderSettings settings = doc.RenderSettings) {
                     Require(settings.UserDictionary.Set(nameof(CyclesSettings.UseDocumentSamples), val: true)
-                        && settings.UserDictionary.Set(nameof(CyclesSettings.Samples), settingsForFrame.Samples)
-                        && settings.UserDictionary.Set(nameof(CyclesSettings.Seed), settingsForFrame.Seed)
+                        && settings.UserDictionary.Set(nameof(CyclesSettings.Samples), Samples)
+                        && settings.UserDictionary.Set(nameof(CyclesSettings.Seed), Seed)
                         && settings.UserDictionary.Set(nameof(CyclesSettings.UseAdaptiveSampling), val: false), "Rhino refused the document Cycles settings.");
                     settings.UseViewportSize = false;
-                    settings.ImageSize = settingsForFrame.Extent;
+                    settings.ImageSize = extent;
                     settings.RenderSource = RenderSettings.RenderingSources.ActiveViewport;
                     using (GroundPlane ground = settings.GroundPlane)
                         ground.Enabled = false;
@@ -200,15 +201,15 @@ public static partial class Scene {
                 RhinoDoc doc = RhinoDoc.ActiveDoc ?? throw new InvalidOperationException("Missing active scratch document");
                 if (ProfileRequested)
                     ProfileLine(CyclesReceiptPrefix + CyclesSeed);
-                Require(doc.Views.ActiveView is not null, "Missing active scratch view");
-                Publish(Path.Combine(root, mode + ".viewport"), doc.Views.ActiveView.DisplayPipeline.Technology.ToString());
+                RhinoView shown = doc.Views.ActiveView ?? throw new InvalidOperationException("Missing active scratch view");
+                Publish(Path.Combine(root, mode + ".viewport"), shown.DisplayPipeline.Technology.ToString());
                 using (RenderSettings settings = doc.RenderSettings)
                 using (PostEffectCollection effects = settings.PostEffects)
                 using (PostEffectData data = effects.SingleOrDefault(static item => item.LocalName is "Darkroom")
                            ?? throw new InvalidOperationException("Darkroom was absent from the document post effects after Rhino Render initialized them.")) {
                     Require(settings.UserDictionary.TryGetBool(nameof(CyclesSettings.UseDocumentSamples), out bool documentSamples) && documentSamples
-                        && settings.UserDictionary.TryGetInteger(nameof(CyclesSettings.Samples), out int samples) && samples == settingsForFrame.Samples
-                        && settings.UserDictionary.TryGetInteger(nameof(CyclesSettings.Seed), out int seed) && seed == settingsForFrame.Seed
+                        && settings.UserDictionary.TryGetInteger(nameof(CyclesSettings.Samples), out int samples) && samples == Samples
+                        && settings.UserDictionary.TryGetInteger(nameof(CyclesSettings.Seed), out int seed) && seed == Seed
                         && settings.UserDictionary.TryGetBool(nameof(CyclesSettings.UseAdaptiveSampling), out bool adaptive) && !adaptive,
                         "Rhino did not retain the requested Cycles settings.");
                     data.On = true;
@@ -261,7 +262,7 @@ public static partial class Scene {
                 Require(window.SessionId == args.SessionId, $"The saved session {args.SessionId} resolved to render window {window.SessionId}.");
                 using RenderWindow.Channel rgba = window.OpenChannel(RenderWindow.StandardChannels.RGBA)
                     ?? throw new InvalidOperationException($"No RGBA channel for saved session {args.SessionId}");
-                Require(new Size(rgba.Width, rgba.Height) == settingsForFrame.Extent,
+                Require(new Size(rgba.Width, rgba.Height) == extent,
                     string.Create(CultureInfo.InvariantCulture, $"Unexpected native render extent {rgba.Width} x {rgba.Height}"));
                 float[] samples = new float[rgba.Width * rgba.Height * 4];
                 rgba.GetValues(new Rectangle(0, 0, rgba.Width, rgba.Height), rgba.Width * 4 * sizeof(float), ComponentOrders.RGBA, ref samples);

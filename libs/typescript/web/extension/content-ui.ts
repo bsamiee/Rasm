@@ -154,4 +154,4 @@ const ContentUi = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ContentUi };
+export { ContentUi, type ContentUiHandle };

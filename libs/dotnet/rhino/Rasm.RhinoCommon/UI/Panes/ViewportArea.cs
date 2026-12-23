@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using AppKit;
 using Eto.Drawing;
 using Eto.Forms;
 using Rasm.Eto;
@@ -103,10 +102,7 @@ internal sealed partial class ViewportArea : IDisposable {
             .Map(static icon => 2f * icon.axis_length + 4f * icon.label_radius);
 
     private static Seq<SKRect> Occupied(Held held, StageRegion region, Option<float> axes)
-        => held.Views.Find(region.Key).ToSeq().Bind(seat => OperatingSystem.IsMacOS() switch {
-            true => seat.Content.Bind(Viewports.Viewed).ToSeq().Bind(view => Subviews(view, region.Frame)),
-            false => [],
-        }
+        => held.Views.Find(region.Key).ToSeq().Bind(seat => (OperatingSystem.IsMacOS() ? Subviews(seat, region.Frame) : [])
             + axes.Filter(_ => seat.View.ActiveViewport.WorldAxesVisible).Map(side => LowerLeft(seat.View, region, side)).ToSeq());
 
     private static SKRect LowerLeft(RhinoView view, StageRegion region, float side) {
@@ -117,17 +113,14 @@ internal sealed partial class ViewportArea : IDisposable {
     }
 
     [SupportedOSPlatform("macos")]
-    private static Seq<SKRect> Subviews(NSView view, SKRect frame)
-        => toSeq(view.Subviews).Filter(static subview => !subview.Hidden)
+    private static Seq<SKRect> Subviews(Seat seat, SKRect frame)
+        => seat.Content.Bind(Viewports.Viewed).ToSeq().Bind(view => toSeq(view.Subviews).Filter(static subview => !subview.Hidden)
             .Map(subview => view.ConvertRectFromView(subview.Bounds, subview))
             .Map(rect => SKRect.Create(
                 frame.Left + (float)rect.X,
-                frame.Top + (float)(view.IsFlipped switch {
-                    true => rect.Y,
-                    false => view.Bounds.Height - rect.Bottom,
-                }),
+                frame.Top + (float)(view.IsFlipped ? rect.Y : view.Bounds.Height - rect.Bottom),
                 (float)rect.Width,
-                (float)rect.Height));
+                (float)rect.Height)));
 
     private static (float Darkest, float Lightest) Shades(RhinoView view) {
         using DisplayModeDescription? display = view.ActiveViewport.DisplayMode;

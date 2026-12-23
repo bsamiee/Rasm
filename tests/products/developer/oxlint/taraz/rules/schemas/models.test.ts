@@ -68,9 +68,33 @@ testRule('no-catch-all-before-union-member', {
     ],
 });
 
+testRule('no-hidden-schema-class', {
+    valid: [
+        { name: 'accepts a class no exported static holds', code: `import { Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) {} export const read = (row: Row) => row;` },
+        { name: 'accepts a class exported beside its owner', code: `import { Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) {} class Owner { static readonly Row = Row; } export { Owner, Row };` },
+        { name: 'accepts a class an unexported owner holds', code: `import { Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) {} class Owner { static readonly Row = Row; }` },
+        { name: 'accepts a class a private static holds', code: `import { Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) {} export class Owner { private static readonly Row = Row; static readonly #row = Row; }` },
+        { name: 'accepts a schema value an exported static holds', code: `import { Schema } from 'effect'; const Row = Schema.Struct({}); export class Owner { static readonly Row = Row; }` },
+        { name: 'allows Schema.Opaque of another package', code: `import { Schema } from 'other'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) {} export class Owner { static readonly Row = Row; }` },
+    ],
+    invalid: [
+        {
+            name: 'reports a private class an exported owner holds and reads',
+            code: `import { Schema } from 'effect';\nclass Names extends Schema.Opaque<Names>()(Schema.Struct({ key: Schema.String })) {}\nexport class Owner { static readonly Names = Names; static read(names: Names) { return names.key; } }`,
+            errors: [{ messageId: 'hidden', line: 3 }],
+        },
+        { name: 'reports a branded class under another key', code: `import { Schema } from 'effect';\nclass Row extends Schema.Opaque<Row, { readonly row: unique symbol }>()(Schema.Struct({})) {}\nclass Owner { static readonly Record = Row; }\nexport { Owner };`, errors: [{ messageId: 'hidden', line: 3 }] },
+        {
+            name: 'reports a class with a method a second value reads',
+            code: `import { Schema } from 'effect';\nclass Row extends Schema.Class<Row>('Row')({}) { static empty() { return Row.make({}); } }\nconst rows = Schema.Array(Row);\nexport class Owner { static readonly Row = Row; }`,
+            errors: [{ messageId: 'hidden', line: 4 }],
+        },
+        { name: 'reports a private error class', code: `import { Schema } from 'effect';\nclass ReadError extends Schema.TaggedError<ReadError>()('ReadError', {}) {}\nexport class Owner { static readonly ReadError = ReadError; }`, errors: [{ messageId: 'hidden', line: 3 }] },
+    ],
+});
+
 testRule('no-redundant-schema-type', {
     valid: [
-        { name: 'accepts an opaque class with no owner', code: `import { Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) {} const read = (row: Row) => row;` },
         { name: 'accepts an alias of a branded schema', code: `import { Schema } from 'effect'; const Port = Schema.Int.pipe(Schema.brand('Port')); type Port = typeof Port.Type;` },
         { name: 'accepts an exported pair of schema and type', code: `import { Schema } from 'effect'; export const Row = Schema.Struct({}); export type Row = typeof Row.Type;` },
         { name: 'accepts an alias read twice', code: `import { Schema } from 'effect'; const Spec = Schema.Struct({}); type Row = typeof Spec.Type; const copy = (row: Row): Row => row;` },
@@ -78,25 +102,9 @@ testRule('no-redundant-schema-type', {
         { name: 'accepts an exported alias of an owned schema', code: `import { Schema } from 'effect'; class Owner extends Schema.Opaque<Owner>()(Schema.Struct({})) { static readonly Names = Schema.Struct({}); } type Name = typeof Owner.Names.Type; export type { Name };` },
         { name: 'accepts an alias whose schema a reader shadows', code: `import { Schema } from 'effect'; const Row = Schema.Struct({}); type Input = typeof Row.Type; const read = (Row: string, row: Input) => row;` },
         { name: 'accepts an alias an exported interface extends', code: `import { Schema } from 'effect'; const Row = Schema.Struct({ key: Schema.String }); type Input = typeof Row.Type; export interface Nested extends Input { readonly extra: string }` },
-        { name: 'accepts an opaque class with a brand', code: `import { Schema } from 'effect'; class Row extends Schema.Opaque<Row, { readonly row: unique symbol }>()(Schema.Struct({})) {} export class Owner { static readonly Row = Row; }` },
-        { name: 'accepts an opaque class with a method', code: `import { Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) { static empty() { return Row.make({}); } } export class Owner { static readonly Row = Row; }` },
-        { name: 'accepts an opaque class a second value reads', code: `import { Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) {} const rows = Schema.Array(Row); export class Owner { static readonly Row = Row; }` },
-        {
-            name: 'accepts an opaque class its service reads before forwarding it',
-            code: `import { Context, Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) {} export class Store extends Context.Service<Store>()('Store', { make: (row: Row) => load(row) }) { static readonly Row = Row; }`,
-        },
-        { name: 'accepts an opaque class of another self type', code: `import { Schema } from 'effect'; class Row extends Schema.Opaque<number>()(Schema.Struct({})) {} export class Owner { static readonly Row = Row; }` },
-        { name: 'accepts an opaque class whose fields read this', code: `import { Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({ key: defaultField(this) })) {} export class Owner { static readonly Row = Row; }` },
-        { name: 'accepts an opaque class evaluated before another statement', code: `import { Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({ key: read() })) {} initialize(); export class Owner { static readonly Row = Row; }` },
-        { name: 'allows non-Effect Schema.Opaque classes forwarded to an owner', code: `import { Schema } from 'other'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) {} export class Owner { static readonly Row = Row; }` },
     ],
     invalid: [
         { name: 'reports an unused private same-name typeof Type alias without autofixing', code: `import { Schema } from 'effect';\nconst Row = Schema.Struct({}).annotate({});\ntype Row = typeof Row.Type;`, errors: [{ messageId: 'paired', line: 3 }] },
-        {
-            name: 'reports a private Schema.Opaque struct class only forwarded onto an exported owner class',
-            code: `import { Schema } from 'effect';\nclass Names extends Schema.Opaque<Names>()(Schema.Struct({ key: Schema.String })) {}\nexport class Owner { static readonly Names = Names; static read(names: Names) { return names.key; } }`,
-            errors: [{ messageId: 'forwarded', line: 3 }],
-        },
         {
             name: 'fixes a single-use alias of a static readonly class schema',
             code: `import { Schema } from 'effect';\nclass Owner { static readonly Row = Schema.Struct({}); }\ntype Input = typeof Owner.Row.Type;\nconst read = (row: Input) => row;`,

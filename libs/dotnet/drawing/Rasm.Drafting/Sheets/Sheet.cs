@@ -14,6 +14,13 @@ public closed record FrameMark {
     public sealed record Label(string Text, (UnitsNet.Length X, UnitsNet.Length Y) Center, UnitsNet.Length Height) : FrameMark;
 }
 
+public sealed record SheetBounds(UnitsNet.Length Left, UnitsNet.Length Bottom, UnitsNet.Length Right, UnitsNet.Length Top) {
+    public UnitsNet.Length Width => Right - Left;
+    public UnitsNet.Length Height => Top - Bottom;
+
+    public SheetBounds Inset(UnitsNet.Length margin) => new(Left + margin, Bottom + margin, Right - margin, Top - margin);
+}
+
 public sealed record Sheet {
     public Sheet(SheetSize size, SheetOrientation orientation, DraftingConvention convention) {
         (Size, Orientation, Convention) = (size, orientation, convention);
@@ -28,14 +35,12 @@ public sealed record Sheet {
     public SheetOrientation Orientation { get; }
     public DraftingConvention Convention { get; }
     public (UnitsNet.Length Width, UnitsNet.Length Height) Extent { get; }
-    public (UnitsNet.Length Left, UnitsNet.Length Bottom, UnitsNet.Length Right, UnitsNet.Length Top) Field { get; }
-    public (UnitsNet.Length Width, UnitsNet.Length Height) FieldExtent => (Field.Right - Field.Left, Field.Top - Field.Bottom);
+    public SheetBounds Field { get; }
 
-    private static (UnitsNet.Length Left, UnitsNet.Length Bottom, UnitsNet.Length Right, UnitsNet.Length Top) Bounds(
-        (UnitsNet.Length Width, UnitsNet.Length Height) extent, DraftingConvention convention) {
+    private static SheetBounds Bounds((UnitsNet.Length Width, UnitsNet.Length Height) extent, DraftingConvention convention) {
         UnitsNet.Length left = UnitMath.Min(convention.Binding, extent.Width);
         UnitsNet.Length bottom = UnitMath.Min(convention.Border, extent.Height);
-        return (left, bottom, UnitMath.Max(left, extent.Width - convention.Border), UnitMath.Max(bottom, extent.Height - convention.Border));
+        return new(left, bottom, UnitMath.Max(left, extent.Width - convention.Border), UnitMath.Max(bottom, extent.Height - convention.Border));
     }
 
     // --- [FORMAT]
@@ -52,8 +57,8 @@ public sealed record Sheet {
     public Option<DrawingScale> FitScale(
         ScaleSeries series, UnitsNet.Length modelWidth, UnitsNet.Length modelHeight, Option<UnitsNet.Length> margin = default) {
         UnitsNet.Length inset = margin.IfNone(UnitsNet.Length.Zero);
-        return DraftingConvention.Measured(inset)
-            ? series.Fit((FieldExtent.Width - inset * 2, FieldExtent.Height - inset * 2), (modelWidth, modelHeight))
+        return DraftingConvention.Measured(inset) && Field.Inset(inset) is var area
+            ? series.Fit((area.Width, area.Height), (modelWidth, modelHeight))
             : None;
     }
 
@@ -70,21 +75,19 @@ public sealed record Sheet {
     public static Option<(Sheet Sheet, DrawingScale Scale)> Fit(
         Seq<SheetSize> sizes, ScaleSeries series, UnitsNet.Length modelWidth, UnitsNet.Length modelHeight, Option<UnitsNet.Length> margin = default)
         => toSeq(Candidates(sizes, (modelWidth, modelHeight), margin)
-            .Choose(candidate => series.Fit(candidate.Field, (modelWidth, modelHeight)).Map(scale => (candidate, scale)))
+            .Choose(candidate => series.Fit((candidate.Field.Width, candidate.Field.Height), (modelWidth, modelHeight)).Map(scale => (candidate, scale)))
             .OrderByDescending(static fitted => fitted.scale)
             .ThenBy(static fitted => fitted.candidate.Priority))
             .Head.Map(static fitted => (fitted.candidate.Size.Sheet(fitted.candidate.Orientation), fitted.scale));
 
-    private static Seq<(SheetSize Size, SheetOrientation Orientation, (UnitsNet.Length Width, UnitsNet.Length Height) Field,
-        (UnitsNet.Area Area, bool Rotated) Priority)> Candidates(
+    private static Seq<(SheetSize Size, SheetOrientation Orientation, SheetBounds Field, (UnitsNet.Area Area, bool Rotated) Priority)> Candidates(
         Seq<SheetSize> sizes, (UnitsNet.Length Width, UnitsNet.Length Height) model, Option<UnitsNet.Length> margin) {
         UnitsNet.Length inset = margin.IfNone(UnitsNet.Length.Zero);
         return DraftingConvention.Measured(model.Width) && DraftingConvention.Measured(model.Height) && DraftingConvention.Measured(inset)
             ? from size in sizes
               from orientation in toSeq(SheetOrientation.Items)
               let extent = orientation.Extent(size)
-              let bounds = Bounds(extent, size.Convention)
-              select (size, orientation, (bounds.Right - bounds.Left - inset * 2, bounds.Top - bounds.Bottom - inset * 2),
+              select (size, orientation, Bounds(extent, size.Convention).Inset(inset),
                   (size.Area, (extent.Width >= extent.Height) != (model.Width >= model.Height)))
             : [];
     }
@@ -117,12 +120,12 @@ public sealed record Sheet {
            from column in Zone(Columns, (Field.Left, Field.Right), x)
            select Row(row) + Column(column);
 
-    public Option<(UnitsNet.Length Left, UnitsNet.Length Bottom, UnitsNet.Length Right, UnitsNet.Length Top)> ZoneBounds(int row, int column)
+    public Option<SheetBounds> ZoneBounds(int row, int column)
         => from horizontal in Zone(Columns, (Field.Left, Field.Right), column)
            from vertical in Zone(Rows, (Field.Bottom, Field.Top), row)
-           select (horizontal.Near, vertical.Near, horizontal.Far, vertical.Far);
+           select new SheetBounds(horizontal.Near, vertical.Near, horizontal.Far, vertical.Far);
 
-    public Option<(UnitsNet.Length Left, UnitsNet.Length Bottom, UnitsNet.Length Right, UnitsNet.Length Top)> ZoneBounds(string reference) {
+    public Option<SheetBounds> ZoneBounds(string reference) {
         ReadOnlySpan<char> span = reference.AsSpan().Trim();
         int split = span.IndexOfAnyInRange('0', '9');
         ReadOnlySpan<char> rowText = split > 0 ? span[..split] : [];

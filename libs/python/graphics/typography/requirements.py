@@ -17,20 +17,19 @@ lazy from fontTools.misc.transform import Offset
 lazy from fontTools.ttLib.tables.otTables import LigatureSubst
 lazy from pathops import PathOp, PathOpsError
 
+from rasm.typography.faces.declaration import Band, Em, Face, Faces, OrnamentFace, Ratio, Sheared
 lazy from rasm.records.faults import Fault, Outcome, Reason
 lazy from rasm.records.trees import reached
-
-from .faces.declaration import Band, Em, Face, Faces, OrnamentFace, Ratio, Sheared
-lazy from .faces import coverage
-lazy from .faces.glyphs import Point, Side
-lazy from .faces.joining import Joining, Joinings
-lazy from .faces.layout import native_layout, subtables
-lazy from .faces.names import GlyphName
-lazy from .outlines import measure, paths
-lazy from .rules import measures
-lazy from .shaping.corpus import Corpus
-lazy from .shaping.expectations import Expected
-lazy from .shaping.runs import Binary
+lazy from rasm.typography.faces import coverage
+lazy from rasm.typography.faces.glyphs import Point, Side
+lazy from rasm.typography.faces.joining import Joining, Joinings
+lazy from rasm.typography.faces.layout import native_layout, subtables
+lazy from rasm.typography.faces.names import GlyphName
+lazy from rasm.typography.outlines import measure, paths
+lazy from rasm.typography.rules import measures
+lazy from rasm.typography.shaping.corpus import Corpus
+lazy from rasm.typography.shaping.expectations import Expected
+lazy from rasm.typography.shaping.runs import Binary
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -477,3 +476,26 @@ def verified(binary: Binary, face: Faces, /, *, coverage: coverage.Coverage, ori
         for requirement in requirements(face)
         for subject, measured, bound in requirement.measured(binary, coverage=coverage, original=original, corpus=corpus, approved=approved, joinings=joinings)
     ).map_error(partial(Fault.of, Reason.FAILED, face.postscript))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = [
+    "Covered",
+    "Distinct",
+    "Expectations",
+    "Finding",
+    "Identity",
+    "JoinParity",
+    "LigatureArea",
+    "LineMetrics",
+    "MarkClearance",
+    "MarkLine",
+    "MarkSide",
+    "PartClearance",
+    "Reachable",
+    "Requirements",
+    "Seam",
+    "requirements",
+    "verified",
+]

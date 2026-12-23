@@ -199,6 +199,10 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
     public var onClickOutsideTextInput: (@MainActor () -> Void)?
     public var onInteractiveDismissRequest: (@MainActor (PanelDismissReason) -> Void)?
     public var onPinChanged: (@MainActor (Bool) -> Void)?
+    public var onMonitoringFailure: (@MainActor (SurfaceMonitoringFailure) -> Void)? {
+        get { sleepGate.onFailure }
+        set { sleepGate.onFailure = newValue }
+    }
     package var onPresented: (@MainActor () -> Void)?
     package var onPresentationChanged: (@MainActor (Bool) -> Void)?
     package var ignoresOutsideClick: (@MainActor (NSEvent) -> Bool)?

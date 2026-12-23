@@ -2,7 +2,7 @@
 
 Division of C# code into categories, assemblies, namespaces, folders, and files, and the visibility each boundary draws.
 
-Use [File organization](../FileOrganization.md) for rules every language shares, and [DotNet](../DotNet.md) for project file contents, MSBuild placement, and packing.
+Use [API design](../API.md) for what callers need from an assembly, [File organization](../FileOrganization.md) for rules every language shares, and [DotNet](../DotNet.md) for project file contents, MSBuild placement, and packing.
 
 ## [01]-[CATEGORIES]
 
@@ -77,7 +77,7 @@ Files hold one concept whole, named for their primary type:
 
 ## [06]-[VISIBILITY]
 
-Access modifiers draw each surface once, at the narrowest scope reaching its readers:
+Access modifiers follow who the contract serves, and implementation details take the narrowest scope reaching their readers:
 
 | [INDEX] | [READERS]                    | [MECHANISM]                           |
 | :-----: | :--------------------------- | :------------------------------------ |
@@ -85,12 +85,12 @@ Access modifiers draw each surface once, at the narrowest scope reaching its rea
 |  [02]   | One file                     | `file` type                           |
 |  [03]   | One assembly                 | `internal`, the default               |
 |  [04]   | Assembly's own suites        | `internal` under a root targets grant |
-|  [05]   | Other assemblies             | `public` on a `sealed` type or union  |
-|  [06]   | Other assemblies subclassing | `public` abstract base                |
+|  [05]   | Clients outside the assembly | `public` on a `sealed` type or union  |
+|  [06]   | Clients supplying subclasses | `public` abstract base                |
 
-Public surface is the SDK an outside project reads:
-- `public` marks what consumers name: owner types, their cases, the reason type, and entry operations
-- Interfaces stand for a seam each platform or host implements in full, and a lone implementation is a concrete type
+Public API is what a project outside the repository constructs, matches, receives, and calls:
+- `public` marks owner types, their cases, results, options, the reason type, and operations, whether or not an assembly here calls them
+- Interfaces stand for contracts hosts or clients implement, and a lone internal implementation is a concrete type
 - Root targets grant `InternalsVisibleTo` to `<Assembly>.Tests`, `<Assembly>.Pure.Tests`, and `<Assembly>.Benchmarks` alone
 - `TNET0102` folds an `internal` member with one reader into it as `TNET0101` folds a `private` one, and a member a granted assembly reaches stays
 - Field prefixes (`_camelCase`, `s_camelCase`) are naming, and privacy comes from the modifier
@@ -99,11 +99,12 @@ Public surface is the SDK an outside project reads:
 | :-----: | :------------------------------------------------------------------------ | :---------------------------------------------------------- |
 |  [01]   | Library granting another library or a product `InternalsVisibleTo`        | One assembly, or shared member made public in the lower one |
 |  [02]   | Grant rows in project files, or `[assembly: InternalsVisibleTo]`          | One derived row per kind in root targets                    |
-|  [03]   | `public` type no other assembly names                                     | `internal`                                                  |
+|  [03]   | `internal` case, option, or result of a `public` operation                | `public`, constructor `internal` under a factory            |
 |  [04]   | `[EditorBrowsable(Never)]`, `Internal`, or `Impl` names on public members | `internal`                                                  |
-|  [05]   | Interface with one implementation                                         | Concrete type                                               |
-|  [06]   | Unsealed public class no outside assembly subclasses                      | `sealed`                                                    |
+|  [05]   | Interface one type implements, open to no host or client                  | Concrete type                                               |
+|  [06]   | Unsealed public class stating no contract for subclasses                  | `sealed`                                                    |
 |  [07]   | `[TypeForwardedTo]`, or a type kept at an old namespace                   | Consumers reference the declaring assembly and namespace    |
+|  [08]   | `public` cache, registry, parse step, or generated entry                  | `internal`                                                  |
 
 ## [07]-[ROSLYN_COMPONENTS]
 
@@ -145,17 +146,17 @@ Names take these forms, with identifier casing from `docs/Naming.md` and test pr
 
 ## [09]-[ENFORCEMENT]
 
-| [INDEX] | [CHECK]      | [REFUSES]                                                 | [SOURCE]                                              |
-| :-----: | :----------- | :-------------------------------------------------------- | :---------------------------------------------------- |
-|  [01]   | `IDE0130`    | Namespace departing from its folder                       | `.config/dotnet/.globalconfig` severity               |
-|  [02]   | `IDE0161`    | Block-scoped namespaces                                   | `.editorconfig` `csharp_style_namespace_declarations` |
-|  [03]   | `CA1050`     | Types outside a namespace                                 | `.config/dotnet/.globalconfig` severity               |
+| [INDEX] | [CHECK]      | [REFUSES]                                                 | [SOURCE]                                               |
+| :-----: | :----------- | :-------------------------------------------------------- | :----------------------------------------------------- |
+|  [01]   | `IDE0130`    | Namespace departing from its folder                       | `.config/dotnet/.globalconfig` severity                |
+|  [02]   | `IDE0161`    | Block-scoped namespaces                                   | `.editorconfig` `csharp_style_namespace_declarations`  |
+|  [03]   | `CA1050`     | Types outside a namespace                                 | `.config/dotnet/.globalconfig` severity                |
 |  [04]   | `CA1034`     | Public nested types other than union cases                | `.config/dotnet/.globalconfig`, suppressor `TNETS0004` |
-|  [05]   | `MA0053`     | Unsealed classes, public ones included                    | `.config/dotnet/.globalconfig` options                |
-|  [06]   | `TNET0101`    | Private members with one reader                           | `products/developer/roslyn/`                          |
-|  [07]   | `TNET0102`    | Ungranted internal members with one reader                | `products/developer/roslyn/`                          |
-|  [08]   | `TNET0107`    | Aliases, except between clashing types of 2 assemblies    | `products/developer/roslyn/`                          |
-|  [09]   | `RS1022`     | Workspaces types reached from analyzer types              | `.config/dotnet/.globalconfig` relaxed validation     |
-|  [10]   | `RS1041`     | Compiler extensions targeting other than `netstandard2.0` | `Microsoft.CodeAnalysis.Analyzers`                    |
-|  [11]   | `RS1043`     | `file` types implementing analyzers, generators, or fixes | `Microsoft.CodeAnalysis.Analyzers`                    |
-|  [12]   | `boundaries` | Libraries referencing products, project cycles            | `nx.json` `conformance.rules`                         |
+|  [05]   | `MA0053`     | Unsealed classes, public ones included                    | `.config/dotnet/.globalconfig` options                 |
+|  [06]   | `TNET0101`   | Private members with one reader                           | `products/developer/roslyn/`                           |
+|  [07]   | `TNET0102`   | Ungranted internal members with one reader                | `products/developer/roslyn/`                           |
+|  [08]   | `TNET0107`   | Aliases, except between clashing types of 2 assemblies    | `products/developer/roslyn/`                           |
+|  [09]   | `RS1022`     | Workspaces types reached from analyzer types              | `.config/dotnet/.globalconfig` relaxed validation      |
+|  [10]   | `RS1041`     | Compiler extensions targeting other than `netstandard2.0` | `Microsoft.CodeAnalysis.Analyzers`                     |
+|  [11]   | `RS1043`     | `file` types implementing analyzers, generators, or fixes | `Microsoft.CodeAnalysis.Analyzers`                     |
+|  [12]   | `boundaries` | Libraries referencing products, project cycles            | `nx.json` `conformance.rules`                          |

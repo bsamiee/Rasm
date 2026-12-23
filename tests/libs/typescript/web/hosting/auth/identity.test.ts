@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
-import { CurrentUser } from '@rasm/web-hosting/auth/current-user';
+import { CurrentUser, RequireAllowed, RequireSignedIn } from '@rasm/web-hosting/auth/current-user';
 import { Identity } from '@rasm/web-hosting/auth/identity';
 import { Session } from '@rasm/web-hosting/auth/session';
 import { HostingError } from '@rasm/web-hosting/errors';
@@ -28,8 +28,8 @@ const SIGNED_KEYS = Response.json({ keys: [JWK] });
 
 const ProbeApi = HttpApi.make('probe').add(
     HttpApiGroup.make('access')
-        .add(HttpApiEndpoint.get('signedIn', '/api/signed-in', { success: CurrentUser.User }).middleware(CurrentUser.RequireSignedIn))
-        .add(HttpApiEndpoint.post('allowed', '/api/allowed', { success: CurrentUser.User }).middleware(CurrentUser.RequireAllowed)),
+        .add(HttpApiEndpoint.get('signedIn', '/api/signed-in', { success: CurrentUser.User }).middleware(RequireSignedIn))
+        .add(HttpApiEndpoint.post('allowed', '/api/allowed', { success: CurrentUser.User }).middleware(RequireAllowed)),
 );
 
 const ProbeHandlers = HttpApiBuilder.group(ProbeApi, 'access', (handlers) => handlers.handle('signedIn', () => CurrentUser.useSync(Function.identity)).handle('allowed', () => CurrentUser.useSync(Function.identity)));

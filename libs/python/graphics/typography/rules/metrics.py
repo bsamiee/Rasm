@@ -8,15 +8,14 @@ lazy from expression import Ok
 lazy from fontTools.misc.roundTools import otRound
 lazy from fontTools.ttLib import TTFont
 
+from rasm.typography.faces.declaration import Band
+from rasm.typography.rules import measures
 lazy from rasm.records.faults import Outcome
-
-from ..faces.declaration import Band
-from . import measures
-lazy from ..faces.glyphs import Source, VerticalMetrics
-lazy from ..faces.names import Form
-lazy from ..outlines import measure, paths
-lazy from ..shaping.corpus import Corpus
-lazy from ..shaping.runs import Binary
+lazy from rasm.typography.faces.glyphs import Source, VerticalMetrics
+lazy from rasm.typography.faces.names import Form
+lazy from rasm.typography.outlines import measure, paths
+lazy from rasm.typography.shaping.corpus import Corpus
+lazy from rasm.typography.shaping.runs import Binary
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -97,3 +96,8 @@ class Records(measures.Rule, frozen=True, kw_only=True):
 def _reach(binary: Binary[TTFont], texts: tuple[tuple[str, str | None], ...], /) -> tuple[float, float]:
     """Baseline and actual outline extrema after native substitutions and positioning under each run's language, a run shaping to glyph 0 left out as text the face does not draw, the runs `LineMetrics` reads."""
     return reduce(lambda held, box: (max(held[0], box.ymax), min(held[1], box.ymin)), (box for text, language in texts if (box := binary.run_extent(text, language)) is not None), (0.0, 0.0))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Metrics", "Records"]

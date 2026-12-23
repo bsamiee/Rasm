@@ -239,4 +239,4 @@ const decodeGenerated = Schema.decodeUnknownOption(Names.Generated);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Face };
+export { Face, Faces };

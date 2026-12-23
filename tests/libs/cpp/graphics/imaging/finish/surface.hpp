@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <functional>
 
-#include "../image.hpp"
+#include "metal/image.hpp"
 
 extern "C" {
 #include "graphics/shading/projections.h"

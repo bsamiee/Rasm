@@ -158,7 +158,7 @@ public struct ImageParticles: Sendable {
     private static func sorted(_ source: any MTLTexture, rows: Int) throws(RenderingError) -> (output: any MTLTexture, passes: [Pass]) {
         let levels = Int.bitWidth - max(1, source.width - 1).leadingZeroBitCount
         let size = 1 << levels
-        let local = min(levels, Int(image_row_sort_threads).trailingZeroBitCount)
+        let local = min(levels, RowSortStage.threadCount.trailingZeroBitCount)
         let scratch = try (0..<(levels == local ? 1 : 2)).map { _ throws(RenderingError) in try ImageGPU.surface(source, width: size, height: rows) }
         let network = ((local - 1)..<levels).flatMap { level in
             ((local - 1)...level).reversed().map { step in

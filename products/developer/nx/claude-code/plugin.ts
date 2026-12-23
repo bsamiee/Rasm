@@ -3,14 +3,14 @@ import { escapeGlob } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Effect, FileSystem, Schema } from 'effect';
-import { Manifest } from '#/manifest';
+import { Manifest, Marketplace } from '#/manifest';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,
     glob: `**/${Manifest.file}`,
-    options: Schema.Struct({ outputPath: Plugin.outputPath, marketplace: Manifest.Marketplace.Location }),
+    options: Schema.Struct({ outputPath: Plugin.outputPath, marketplace: Marketplace.Location }),
     technology: 'claude-code',
     versionActions: true,
     nodes: (_missed, { options: { outputPath, marketplace }, workspaceRoot, isProject, input, nxExecutor, targetName, readProjectName, unregistered, pack, install }) =>

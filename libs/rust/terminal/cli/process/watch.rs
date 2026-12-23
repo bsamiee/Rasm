@@ -117,7 +117,7 @@ pub async fn exited(pid: NonZero<u32>) -> io::Result<()> {
                     }
                 },
                 _ => match rustix::process::pidfd_open(
-                    rustix::process::Pid::from_raw(pid.get().try_into().map_err(|_| io::ErrorKind::InvalidInput)?).ok_or(io::ErrorKind::InvalidInput)?,
+                    rustix::process::Pid::from_raw(pid.get().try_into().map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?).ok_or(io::ErrorKind::InvalidInput)?,
                     rustix::process::PidfdFlags::empty(),
                 ) {
                     Err(rustix::io::Errno::SRCH) => None,

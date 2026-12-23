@@ -18,18 +18,16 @@ const PATTERNS = `{${Struct.keys(SUITES).join(',')}}_*.py`;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({
-        artifactsPath: Schema.optionalKey(Schema.NonEmptyString),
-        outputPath: Plugin.outputPath,
-        wheelStore: Schema.optionalKey(Schema.NonEmptyString),
-        credential: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('BLENDER_EXTENSIONS_TOKEN'))),
-        testSupport: Schema.optionalKey(NxWorkspace.Root),
-        testsRoot: NxWorkspace.Root.pipe(Schema.withDecodingDefaultKey(Effect.succeed('tests'))),
-        storeUrl: Manifest.store,
-        suites: Schema.Record(NxWorkspace.Root, Schema.Struct({ manifest: NxWorkspace.Root, ui: Schema.optionalKey(Schema.Boolean) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-    }),
-) {}
+const Options = Schema.Struct({
+    artifactsPath: Schema.optionalKey(Schema.NonEmptyString),
+    outputPath: Plugin.outputPath,
+    wheelStore: Schema.optionalKey(Schema.NonEmptyString),
+    credential: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('BLENDER_EXTENSIONS_TOKEN'))),
+    testSupport: Schema.optionalKey(NxWorkspace.Root),
+    testsRoot: NxWorkspace.Root.pipe(Schema.withDecodingDefaultKey(Effect.succeed('tests'))),
+    storeUrl: Manifest.store,
+    suites: Schema.Record(NxWorkspace.Root, Schema.Struct({ manifest: NxWorkspace.Root, ui: Schema.optionalKey(Schema.Boolean) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

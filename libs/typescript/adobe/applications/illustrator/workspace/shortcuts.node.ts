@@ -1,4 +1,4 @@
-import { Element } from '@rasm/macos-automation/interface/element';
+import { ElementShortcut } from '@rasm/macos-automation/interface/element';
 import { Array, Effect, FileSystem, Match, Option, Path, Record, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import { Dictionary } from '#/dictionary.node';
 import { readPreferences } from '#/preferences.node';
@@ -10,7 +10,7 @@ const KEYS = { modifiers: { shift: 32, command: 64, option: 128 }, tab: 9, funct
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Key = Schema.Struct({ Modifiers: Schema.FiniteFromString.pipe(Schema.decodeTo(Schema.Int)), Key: Schema.FiniteFromString.pipe(Schema.decodeTo(Schema.Int)) }).pipe(
-    Schema.decodeTo(Schema.Struct({ shortcut: Schema.optionalKey(Element.Shortcut) }), {
+    Schema.decodeTo(Schema.Struct({ shortcut: Schema.optionalKey(ElementShortcut) }), {
         decode: SchemaGetter.transformEffect(({ Modifiers, Key: code }: { readonly Modifiers: number; readonly Key: number }) => {
             const held = Record.keys(Record.filter(KEYS.modifiers, (bit) => (Modifiers & bit) !== 0));
             const unread = Modifiers & ~Array.reduce(Record.values(KEYS.modifiers), 0, (mask, bit) => mask | bit);
@@ -35,7 +35,7 @@ const Key = Schema.Struct({ Modifiers: Schema.FiniteFromString.pipe(Schema.decod
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeKey = Schema.decodeOption(Element.Shortcut.fields.key);
+const decodeKey = Schema.decodeOption(ElementShortcut.fields.key);
 const decodeShortcuts = Schema.decodeEffect(Dictionary.pipe(Schema.decodeTo(Schema.Struct({ Tools: Schema.Record(Schema.String, Key) }))));
 
 const readIllustratorShortcuts = Effect.fnUntraced(function* (product: Parameters<typeof readPreferences>[0]) {

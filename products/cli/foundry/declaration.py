@@ -139,3 +139,8 @@ class Declared(msgspec.Struct, frozen=True, kw_only=True):
     def stamp(self, face: Faces, /) -> Path:
         """Returns the build stamp beside a face's binary."""
         return self.binary(face).with_suffix(".json")
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Declared", "Faces", "FontSet"]

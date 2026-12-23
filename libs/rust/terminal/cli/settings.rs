@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use annotate_snippets::{AnnotationKind, Element, Level, Renderer, Snippet};
 use camino::Utf8PathBuf;
-use clap::{Args, ValueHint};
+use clap::Args;
+use clap_builder::ValueHint;
 use fs_err::tokio::read_to_string;
 use futures::future;
 use nonempty_collections::NEVec;

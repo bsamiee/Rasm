@@ -15,7 +15,12 @@ from rasm.textures.errors import MaterialXError
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Calculation = Callable[[*tuple[NDArray[numpy.float32], ...]], object]
+type Calculation = (
+    Callable[[NDArray[numpy.float32]], object]
+    | Callable[[NDArray[numpy.float32], NDArray[numpy.float32]], object]
+    | Callable[[NDArray[numpy.float32], NDArray[numpy.float32], NDArray[numpy.float32]], object]
+    | Callable[[NDArray[numpy.float32], NDArray[numpy.float32], NDArray[numpy.float32], NDArray[numpy.float32]], object]
+)
 type Field = float | tuple[float, ...] | Coordinates | Sample | Expression
 
 

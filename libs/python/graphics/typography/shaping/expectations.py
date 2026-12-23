@@ -8,14 +8,13 @@ import msgspec
 lazy from expression.extra.result import catch
 
 lazy from rasm.records.faults import Fault, Outcome, Reason
-
-lazy from .corpus import Corpus
-lazy from .runs import Binary
+lazy from rasm.typography.shaping.corpus import Corpus
+lazy from rasm.typography.shaping.runs import Binary
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class _Test(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
+class ShapingTest(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     """Input text, the language it shapes under, and the glyph list its shaping must equal."""
 
     input: str
@@ -23,7 +22,7 @@ class _Test(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     language: str | None = None
 
 
-class _Configuration(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
+class ShapingConfiguration(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     """Glyphs no shaped test may hold."""
 
     forbidden_glyphs: tuple[str, ...] = ()
@@ -32,8 +31,8 @@ class _Configuration(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=Tr
 class Expected(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     """Approved shaping of a font: one test per corpus line and language, and the glyphs no test may shape to."""
 
-    configuration: _Configuration
-    tests: tuple[_Test, ...]
+    configuration: ShapingConfiguration
+    tests: tuple[ShapingTest, ...]
 
     @classmethod
     def of(cls, binary: Binary, corpus: Corpus, /) -> Self:
@@ -47,8 +46,8 @@ class Expected(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
             Expectations forbidding the font's glyph 0, one test per line and language.
         """
         return cls(
-            configuration=_Configuration(forbidden_glyphs=binary.order[:1]),
-            tests=tuple(_Test(input=line, expectation=binary.shaped(line, language=language).serialized, language=language) for line, language in product(corpus.lines, corpus.languages)),
+            configuration=ShapingConfiguration(forbidden_glyphs=binary.order[:1]),
+            tests=tuple(ShapingTest(input=line, expectation=binary.shaped(line, language=language).serialized, language=language) for line, language in product(corpus.lines, corpus.languages)),
         )
 
     @classmethod
@@ -73,3 +72,8 @@ class Expected(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
             *((test.input, shaped, test.expectation) for test, shaped, _ in runs if shaped != test.expectation),
             *((test.input, glyph, "no forbidden glyph") for test, _, glyphs in runs for glyph in glyphs if glyph in forbidden),
         )
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Expected", "ShapingConfiguration", "ShapingTest"]

@@ -127,13 +127,13 @@ public sealed record Wire<T> : Wire where T : notnull {
             : tree.MapPears((_, pear) => Encoded(context, pear), cancellationToken);
 
     public Wire<TValue> ReadAs<TValue>(Func<T, Fin<TValue>> read) where TValue : notnull
-        => Mapped<TValue>((_, value) => read(value), static (_, _) => Fault.Of(RhinoReason.Unwritable, typeof(TValue)), canInitialize: false) with { CanWrite = false };
+        => Mapped((_, value) => read(value), static (_, _) => Fault.Of(RhinoReason.Unwritable, typeof(TValue)), canInitialize: false) with { CanWrite = false };
 
     public Wire<TValue> Map<TValue>(Func<T, Fin<TValue>> read, Func<TValue, Fin<T>> write) where TValue : notnull
-        => Mapped<TValue>((_, value) => read(value), (_, value) => write(value), CanInitialize);
+        => Mapped((_, value) => read(value), (_, value) => write(value), CanInitialize);
 
     public Wire<TValue> Map<TValue>(Func<Solving, T, Fin<TValue>> read, Func<Solving, TValue, Fin<T>> write) where TValue : notnull
-        => Mapped<TValue>(
+        => Mapped(
             (context, value) => context.Match(Some: at => read(at, value), None: static () => Fault.Of(RhinoReason.Unavailable, typeof(TValue))),
             (context, value) => context.Match(Some: at => write(at, value), None: static () => Fault.Of(RhinoReason.Unavailable, typeof(TValue))), canInitialize: false);
 
@@ -164,7 +164,7 @@ public sealed record Wire<T> : Wire where T : notnull {
             || TypeDefinition.Assistant<T>().Map(assistant => assistant.Parameter(port.Nomen, port.Access)))
             .IfNone(() => Try.lift(() => ObjectProxies.TryEmit<AbstractParameter>(StandardIoId(typeof(T)))).Run()
                 .Bind(held => Conversions.Required(held, subject: typeof(T))))
-            .Bind(parameter => Try.lift<AbstractParameter>(() => {
+            .Bind(parameter => Try.lift(() => {
                 _ = Conversions.Present(Carrier.IsNone || Source.IsSome, parameter).Iter(held => ParameterLayout.Describe(port, held, created: true));
                 _ = Optional(parameter as IParameter<T>)
                     .Filter(_ => Carrier.IsNone)
@@ -193,7 +193,7 @@ public sealed record Wire<T> : Wire where T : notnull {
             (_, Tree<T> tree) => Some(tree),
             (Access.Item, Pear<T> pear) => Some(Garden.TreeFromPears([pear])),
             (Access.Item, Option<T> option) => option.Map(static item => Garden.TreeFromList([item])),
-            (Access.Twig, Twig<T> twig) => Some(Garden.TreeFromTwigs<T>([twig])),
+            (Access.Twig, Twig<T> twig) => Some(Garden.TreeFromTwigs([twig])),
             (Access.Twig, IEnumerable<T> items) => Some(Garden.TreeFromList(items)),
             (Access.Twig, IEnumerable<Option<T>> items) => Some(Garden.TreeFromPears(items.Select(static item => item.Map(Pear<T>.Create).ValueUnsafe()))),
             (Access.Tree, IEnumerable<Seq<T>> branches) => Some(Garden.TreeFromTwigs(branches.Select(static branch => Garden.TwigFromList(branch)))),

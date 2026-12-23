@@ -3,13 +3,7 @@ project(rasm-imaging-shaders VERSION 0.1.0 DESCRIPTION "Metal imaging layouts, p
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 set(package_dependencies rasm-shading)
-file(GLOB_RECURSE layouts CONFIGURE_DEPENDS "*.h")
-if(TARGET rasm-effects-layouts)
-    list(APPEND package_dependencies rasm-effects-layouts)
-    get_property(shared TARGET rasm-effects-layouts PROPERTY HEADER_SET_shared_layouts)
-    list(REMOVE_ITEM layouts ${shared})
-endif()
-list(REMOVE_ITEM layouts "${CMAKE_CURRENT_SOURCE_DIR}/grid.h")
+file(GLOB layouts CONFIGURE_DEPENDS pixel_format.h "*/*.h")
 file(GLOB_RECURSE kernels CONFIGURE_DEPENDS "*.metal")
 
 # --- [TARGETS] --------------------------------------------------------------------------

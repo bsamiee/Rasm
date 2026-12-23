@@ -31,9 +31,9 @@ type Declared = { readonly cache?: Partial<App['cache']>; readonly responses?: A
 
 const PositiveDuration = Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMinimum: true, exclusiveMaximum: true }));
 const BucketAges = Schema.Record(Schema.String, PositiveDuration);
-class Access extends Schema.Opaque<Access>()(Schema.Struct({ allowedEmails: Schema.NonEmptyArray(Schema.NonEmptyString) })) {}
+const Access = Schema.Struct({ allowedEmails: Schema.NonEmptyArray(Schema.NonEmptyString) });
 
-class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.ReadonlyRecord<string, Binding>, const A extends Access | undefined = Access | undefined> extends Data.Class<{
+class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.ReadonlyRecord<string, Binding>, const A extends typeof Access.Type | undefined = typeof Access.Type | undefined> extends Data.Class<{
     readonly name: string;
     readonly env: E;
     readonly access: A;
@@ -72,8 +72,8 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
     }
 
     static make<const B extends Record.ReadonlyRecord<string, Binding>>(props: Pick<App<B>, 'name' | 'env'> & Declared): App<B, undefined>;
-    static make<const B extends Record.ReadonlyRecord<string, Binding>, const C extends Access>(props: Pick<App<B, C>, 'name' | 'env' | 'access'> & Declared): App<B, C>;
-    static make<const B extends Record.ReadonlyRecord<string, Binding>>({ name, env, access, cache, responses = ResponsePolicy.make({}), limits, schedules = {} }: Pick<App<B>, 'name' | 'env'> & Declared & { readonly access?: Access }): App<B> {
+    static make<const B extends Record.ReadonlyRecord<string, Binding>, const C extends typeof Access.Type>(props: Pick<App<B, C>, 'name' | 'env' | 'access'> & Declared): App<B, C>;
+    static make<const B extends Record.ReadonlyRecord<string, Binding>>({ name, env, access, cache, responses = ResponsePolicy.make({}), limits, schedules = {} }: Pick<App<B>, 'name' | 'env'> & Declared & { readonly access?: typeof Access.Type }): App<B> {
         const app = new App({
             name,
             env,

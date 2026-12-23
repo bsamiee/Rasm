@@ -4,6 +4,7 @@ from functools import reduce
 from sys import getrecursionlimit
 
 from mypy.nodes import NameExpr, OpExpr
+
 from refurb_taraz.traversal import walked
 
 # --- [TESTS] ----------------------------------------------------------------------------

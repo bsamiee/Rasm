@@ -1,3 +1,4 @@
+public import Concurrency
 public import Darwin
 internal import Dispatch
 internal import Encoding
@@ -132,7 +133,7 @@ extension ProcessInstance {
         }
     }
 
-    public func exits() -> AsyncStream<Result<ProcessExit, Errno>> { ProcessExit.watch(self) }
+    public func exits() -> ResultStream<ProcessExit, Errno> { ProcessExit.watch(self) }
 
     // --- [SPAWNING]
 

@@ -31,7 +31,7 @@ from rasm.records.faults import accumulated, joined, Outcome, paired
 from rasm.records.fields import AtLeastOne, NonNegative, Positive, Unit
 from rasm.records.stores import content_hash
 
-from .._cache import PLANES, sampled_plane
+from ..planes import PLANES, sampled_plane
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -177,9 +177,6 @@ class Gate(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-type Parts = tuple[Option[Speckles], Option[Scratches], Option[Hairs], Option[Weave], Option[Gate]]
-
-
 class Damage(StagedEffect, frozen=True, kw_only=True):
     """Film marks and weave behind a stationary projector aperture, rendered on the CPU before the graph reads them."""
 
@@ -193,7 +190,7 @@ class Damage(StagedEffect, frozen=True, kw_only=True):
         def part[T: msgspec.Struct](panel: InterfacePanel, record: T) -> Outcome[Option[T]]:
             return toggled(values, partial(decoded, record, values, panel.key), panel)
 
-        def damaged(plane: NDArray[numpy.float32], seed: int, clock: float, parts: Parts) -> Outcome[Option[Prepared]]:
+        def damaged(plane: NDArray[numpy.float32], seed: int, clock: float, parts: tuple[Option[Speckles], Option[Scratches], Option[Hairs], Option[Weave], Option[Gate]]) -> Outcome[Option[Prepared]]:
             speckles, scratches, hairs, weave, gate = parts
 
             def sampled_field(field: Callable[[NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]]) -> Outcome[NDArray[numpy.float64]]:

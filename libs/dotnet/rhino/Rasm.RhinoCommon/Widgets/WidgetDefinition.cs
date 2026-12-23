@@ -87,7 +87,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
             from drawing in atomIO(s_empty)
             from shaping in Scopes.Acquired(IO.lift(static () => new Shaping()))
             from hosting in atomIO(Option<SolvedTheme>.None)
-            from window in IO.lift(() => Optional<Window>(RhinoEtoApp.MainWindowForDocument(document))).OnMainThread
+            from window in IO.lift(() => Optional(RhinoEtoApp.MainWindowForDocument(document))).OnMainThread
             let appearance = live.ValueIO.Bind(active => when(active,
                 RhinoAppearance.Solved(document, shaping).Bind(theme => hosting.SwapIO(_ => theme)).Map(unit)).As())
             from themed in RhinoAppearance.Applied(window.Map<Control>(static control => control), appearance)

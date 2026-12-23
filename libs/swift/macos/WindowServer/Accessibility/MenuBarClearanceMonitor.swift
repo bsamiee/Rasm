@@ -21,8 +21,7 @@ package final class MenuBarClearanceMonitor: Sendable {
     private let workers: ProcessAXWorkerPool
     private let settlingInterval: Duration
     private let maximumStatusWindowWidthFraction: Double
-    private let latest = Mutex<[MenuBarClearance]?>(nil)
-    private let samples = Broadcast<Result<[MenuBarClearance], WindowServerError>>()
+    private let state = Mutex<(latest: [MenuBarClearance]?, samples: ResultStream<[MenuBarClearance], WindowServerError>.Broadcast)>((nil, .init()))
 
     package init(connection: ServerConnection, messagingTimeout: Duration = .milliseconds(250), settlingInterval: Duration = .milliseconds(50), maximumStatusWindowWidthFraction: Double = 0.5) {
         self.connection = connection
@@ -33,7 +32,7 @@ package final class MenuBarClearanceMonitor: Sendable {
 
     deinit { workers.shutdown() }
 
-    package var clearances: [MenuBarClearance] { latest.withLock { $0 ?? [] } }
+    package var clearances: [MenuBarClearance] { state.withLock { held in held.latest ?? [] } }
 
     @discardableResult package func refresh() async -> [MenuBarClearance] {
         let (geometry, owner) = await MainActor.run {
@@ -94,38 +93,38 @@ package final class MenuBarClearanceMonitor: Sendable {
     }
 
     private func publish(_ update: ([MenuBarClearance]) -> [MenuBarClearance]) {
-        latest.withLock { current in
-            let next = update(current ?? [])
-            switch exchange(&current, with: next) {
+        state.withLock { held in
+            let next = update(held.latest ?? [])
+            switch exchange(&held.latest, with: next) {
             case let previous? where previous == next: ()
-            case .some, nil: samples.yield(.success(next))
+            case .some, nil: held.samples.yield(next)
             }
         }
     }
 
     package func updates(clock: some Clock<Duration> = ContinuousClock()) throws(WindowServerError) -> some AsyncSequence<[MenuBarClearance], WindowServerError> & Sendable {
-        let live = try samples.stream(bufferingPolicy: .bufferingNewest(1)) { () throws(WindowServerError) -> (@Sendable () -> Void)? in
+        let live = try state.withLock { held in held.samples }.stream(bufferingPolicy: .bufferingNewest(1)) { () throws(WindowServerError) -> (@Sendable () -> Void)? in
             let displays = try WindowServerError.catching { try Display.changes() }
             let windows = try connection.notifications(for: [
                 .windowCreated, .windowDestroyed, .windowMoved, .windowResized, .windowShown, .windowHidden, .activeSpaceChanged, .frontmostApplicationChanged
             ]).map { _ in () }
-            let changes = merge(displays, windows).debounce(for: settlingInterval, clock: clock)
+            let changes = merge(windows, displays).debounce(for: settlingInterval, clock: clock)
             let task = Task { [weak self] in
-                let outcome = await Result { () async throws(any Error) in
-                    try await chain([()].async, changes).buffer(policy: .bufferingLatest(1)).forEach { _ in
-                        try Task.checkCancellation()
-                        _ = await self?.refresh()
+                do throws(WindowServerError) {
+                    try await chain([()].async.mapError(WindowServerError.init), changes).buffer(policy: .bufferingLatest(1)).forEach { _ throws(WindowServerError) in
+                        _ = Task.isCancelled ? nil : await self?.refresh()
                     }
-                }
-                switch outcome {
-                case .success: ()
-                case .failure where Task.isCancelled: ()
-                case .failure(let error): self?.samples.yield(.failure(WindowServerError(error)))
-                }
+                    self?.finishUpdates()
+                } catch { self?.finishUpdates(throwing: error) }
             }
             return { task.cancel() }
         }
-        let initial = [()].async.compactMap { _ in self.latest.withLock { $0 }.map(Result<[MenuBarClearance], WindowServerError>.success) }
-        return chain(initial, live).map { try $0.get() }.removeDuplicates().mapError(WindowServerError.init)
+        let initial = [()].async.compactMap { _ in self.state.withLock { held in held.latest } }
+        return chain(initial.mapError(WindowServerError.init), live).removeDuplicates()
+    }
+
+    private func finishUpdates(throwing failure: WindowServerError? = nil) {
+        let ended = Task.isCancelled ? nil : state.withLock { held in exchange(&held.samples, with: .init()) }
+        ended?.finish(throwing: failure)
     }
 }

@@ -4,7 +4,7 @@ from collections.abc import Generator, Iterable
 from contextlib import AbstractContextManager, contextmanager, ExitStack
 from functools import partial
 from itertools import chain
-from typing import Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable, TypeIs
 
 import bpy
 from expression import Error, Ok, option
@@ -140,12 +140,17 @@ class Registration:
             return Ok(None)
 
         def built(row: RegistrationRow) -> Outcome[None]:
-            if isinstance(row, tuple):
-                return queued(*row)
             match row:
                 case type() as cls:
-                    band = next((_BANDS[base] for base in cls.__mro__ if base in _BANDS), None)
-                    return option.of_optional(band).to_result_with(lambda: Fault.of(Reason.ABSENT, cls, member="registrable host base")).bind(lambda tier: queued(tier, cls))
+                    tier = next((_BANDS[base] for base in cls.__mro__ if base in _BANDS), None)
+                    return option.of_optional(tier).to_result_with(lambda: Fault.of(Reason.ABSENT, cls, member="registrable host base")).bind(lambda found: queued(found, cls))
+                case _Held() | MarkedIDs() | Gathering() | Registrable():
+                    return resolved(row)
+                case band, item:
+                    return queued(band, item)
+
+        def resolved(row: Declaration | Gathering) -> Outcome[None]:
+            match row:
                 case _ if row in declared:
                     return Ok(None)
                 case _ if id(row) in building:
@@ -169,7 +174,7 @@ class Registration:
                     answer = registrable.acquisitions(identity)
 
             declared.append(row)
-            held = stack.enter_context(answer) if isinstance(answer, AbstractContextManager) else answer
+            held = stack.enter_context(answer) if _is_scope(answer) else answer
             rows: Outcome[Acquisitions] = Ok(held) if isinstance(held, tuple) else held
             return rows.bind(prepared)
 
@@ -185,6 +190,10 @@ class Registration:
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _is_scope(answer: _Answer, /) -> TypeIs[AbstractContextManager[Acquisitions | Outcome[Acquisitions]]]:
+    return isinstance(answer, AbstractContextManager)
 
 
 def acquired_rows(rows: Iterable[object]) -> tuple[Declaration, ...]:

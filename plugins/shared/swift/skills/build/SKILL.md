@@ -71,10 +71,14 @@ let package = Package(
 - Package defaults reach each target that omits a settings array, `[.defaults, <setting>]` adds to them, and `[]` opts a target out
 - `.defaults` takes no condition, and a setting stated twice resolves to its last value
 - Products derive from module rows, so a new module is one row with its suite's extra dependencies, or `nil` for none
-- C, macro, and build-tool executable targets publish no `.library` product; clients reach them through Swift library products depending on them
+- C modules named in public Swift signatures publish `.library` products, and one for a `.systemLibrary` holds that target alone with no `type:`
+- Macro, build-tool, and implementation C targets publish no product; clients reach them through library products depending on them
 - Traits enabled by another trait's `enabledTraits` stay out of `traits:`, which names `.defaults` and the traits nothing else turns on
 - SwiftPM processes `.xcstrings` and `.xcassets` with no `resources:` row and skips `.xcodeproj` folders, so neither appears in a target row
-- SwiftPM rejects `unsafeFlags` in package defaults. Keep them on individual targets outside published library products
+- Package defaults refuse `.unsafeFlags`, so targets add them beside `.defaults`
+- Packages at tools version 6.2 or later keep their targets' `.unsafeFlags` when clients take them by version
+- Packages taken by version depend on versioned packages alone, as a path, branch, or revision dependency fails resolution
+- Target paths stay inside their package, so a standalone package holds its own suites
 - `.anyAppleOS(.v27)` states one minimum for every Apple platform in place of a row per platform
 - Mixed Swift and C targets compile both, and `.bridgingHeader("<header>.h", visibility: .internal)` hands C declarations to their Swift files
 - Library targets take `.internal` bridging headers alone, so a C interface clients import stays a C target with its module map
@@ -147,7 +151,7 @@ xcodebuild build-for-testing -workspace <workspace> -scheme <Package>-Package -d
 
 - `contents.xcworkspacedata` holds one `group:` reference to the package folder and one to each `*.xcodeproj` that depends on it
 - Shared `<Package>-Package.xcscheme` under the workspace's `xcshareddata/xcschemes` replaces the generated scheme and names its default test plan
-- Scheme build entries and plan `testTargets` list every target, so a generator derives both from the manifest and neither takes a hand edit
+- Scheme build entries and the default plan's `testTargets` restate manifest targets, so a generator derives both and neither takes a hand edit
 - Workspace `xcshareddata/swiftpm/Package.resolved` links to the root lock, so `-onlyUsePackageVersionsFromResolvedFile` builds from one lock
 
 ## [06]-[SWIFTPM]

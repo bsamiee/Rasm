@@ -433,4 +433,4 @@ def draw_presets(stacking: LayerStackService, creating: Command, listings: tuple
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LayerStackEditor"]
+__all__ = ["LayerStackEditor", "StackLook"]

@@ -184,7 +184,7 @@ class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the context screen's compare while it shows the before frame."""
         return root_in(bpy.types.Screen, context).map(attached.struct).filter(lambda held: Mode[held.mode] is not Mode.OFF)
 
-    def wiped(self, attached: Attached[Compare], context: bpy.types.Context) -> Option[_Wipe]:
+    def _wiped(self, attached: Attached[Compare], context: bpy.types.Context) -> Option[_Wipe]:
         """Returns a shown wipe with the frame and visible frame middle from the frame origin."""
         match self.compared(attached, context), context.area, context.region:
             case Some(held), bpy.types.Area() as area, bpy.types.Region() as region if (mode := Mode[held.mode]) is not Mode.SIDE_BY_SIDE:
@@ -218,7 +218,7 @@ class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 self.showing,
                 self.mirroring,
                 self.swapping,
-                GizmoGroup(key=self.key, space="IMAGE_EDITOR", gizmos=(handle,), read=lambda context: Ok(self.wiped(attached, context)), condition=Some(self.shown)),
+                GizmoGroup(key=self.key, space="IMAGE_EDITOR", gizmos=(handle,), read=lambda context: Ok(self._wiped(attached, context)), condition=Some(self.shown)),
                 overlaid(read, _draw_compare, self.shown, refreshes),
                 COMPARE_PROGRAMS,
             )

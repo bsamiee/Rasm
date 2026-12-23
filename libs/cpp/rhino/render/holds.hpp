@@ -7,7 +7,6 @@
 #include <memory>
 
 #include "data/handles/slot_map.hpp"
-#include "rhino/events/events.h"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"

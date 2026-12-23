@@ -70,3 +70,8 @@ def fetched(cache: Path, /) -> Outcome[Joinings]:
             })
         )
     )
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Joining", "Joinings", "fetched"]

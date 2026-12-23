@@ -6,9 +6,9 @@ from typing import override, Self
 
 from mypy.nodes import AssignmentStmt, DelStmt, Expression, FuncDef, ListExpr, NameExpr, Statement, TupleExpr
 
-from .modules import Module
-from .rules import Rule
-from .traversal import descended, evaluated, walked
+from refurb_taraz.modules import Module
+from refurb_taraz.rules import Rule
+from refurb_taraz.traversal import descended, evaluated, walked
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
 

@@ -10,6 +10,7 @@ from rasm.blender_host.plugin import Registered
 from rasm.blender_host.telemetry import no_datablock_leaks
 from rasm.compositing.render_layers.pass_files import FileSplit
 from rasm.compositing.render_layers.routing import RoutingRow
+from rasm.datablocks.rna.writes import written
 from rasm.render_outputs.files.nodes import FileItems
 from rasm.render_outputs.paths.templates import OutputPath, ScenePaths
 from rasm.render_outputs.view_layers.passes import Derived, Family
@@ -23,7 +24,7 @@ def test_view_layer_split_edited(benchmark: BenchmarkFixture, registered: Regist
     """Time pass routing when one delivery changes from layered to separate EXRs."""
     identity = registered((ScenePaths(), RoutingRow()))
     routing = settled(RoutingRow.bound(identity))
-    scene.render.engine = "CYCLES"
+    settled(written(scene.render, ("engine",), "CYCLES"))
     subject = scene.view_layers[0]
     subject.name = "Hero"
     for name in ("Characters", "Set", "Atmosphere", "Holdouts", "Reflections"):

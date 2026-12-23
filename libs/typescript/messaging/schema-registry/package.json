@@ -35,6 +35,7 @@
     "peerDependencies": {
         "@bufbuild/protobuf": "catalog:peers",
         "@bufbuild/protovalidate": "catalog:peers",
+        "@types/node": "catalog:peers",
         "avsc": "catalog:peers",
         "effect": "catalog:peers"
     },
@@ -43,6 +44,9 @@
             "optional": true
         },
         "@bufbuild/protovalidate": {
+            "optional": true
+        },
+        "@types/node": {
             "optional": true
         },
         "avsc": {

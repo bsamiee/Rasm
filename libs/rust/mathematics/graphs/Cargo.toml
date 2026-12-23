@@ -1,14 +1,16 @@
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 [package]
-name              = "rasm-graphs"
-version           = "0.1.0"
-edition.workspace = true
-publish           = false
-description       = "Dependency evaluation and scheduling, graph algorithms, network flows, layout and vector path routing"
+name                 = "rasm-graphs"
+version              = "0.1.0"
+edition.workspace    = true
+license.workspace    = true
+repository.workspace = true
+publish              = false
+description          = "Dependency evaluation and scheduling, graph algorithms, network flows, layout and vector path routing"
 
 [package.metadata.cargo-shear]
-ignored = ["typenum"]
+ignored = ["typenum"] # uom quantities expose type-level dimension exponents in the public API
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -34,8 +36,8 @@ dugong               = { workspace = true, optional = true, public = true }
 dugong-graphlib      = { workspace = true, optional = true, public = true }
 either               = { workspace = true, public = true }
 enum-map             = { workspace = true, public = true }
-indexmap             = { workspace = true, optional = true, public = true }
-itertools            = { workspace = true, public = true }
+indexmap             = { workspace = true, optional = true }
+itertools            = { workspace = true }
 kurbo                = { workspace = true, optional = true, public = true }
 leiden-rs            = { workspace = true, optional = true, public = true }
 manatee              = { workspace = true, optional = true, public = true }

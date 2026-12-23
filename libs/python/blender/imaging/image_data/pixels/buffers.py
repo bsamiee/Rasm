@@ -1,7 +1,7 @@
 """Scoped access to native image buffers."""
 
 from collections.abc import Buffer, Callable
-from contextlib import ExitStack
+from contextlib import AbstractContextManager, ExitStack
 from functools import partial
 import os
 from pathlib import Path
@@ -46,8 +46,12 @@ def load_imbuf(source: Path | Buffer, region: Region | None = None) -> Outcome[N
 
     def copied(image: imbuf.types.ImBuf) -> Outcome[NDArray[numpy.float32]]:
         image.convert_buffer_type("FLOAT")
-        with image.with_buffer(region=region) as data:
-            return Ok(numpy.array(data, dtype=numpy.float32, copy=True))
+        match image.with_buffer(region=region):
+            case AbstractContextManager() as access:
+                with access as data:
+                    return Ok(numpy.array(data, dtype=numpy.float32, copy=True))
+            case refused:
+                raise TypeError(refused)
 
     return with_imbuf(source, copied)
 

@@ -33,7 +33,8 @@ public enum CanvasZoomAction: CaseIterable, Hashable, Sendable {
     }
 
     public func applying(
-        to viewport: CanvasViewport, in bounds: CGRect? = nil, content: CGRect? = nil, fit: CanvasFit = CanvasFit(), step: CGFloat = CanvasStyle.standard.zoomStepFactor, anchor: CGPoint? = nil
+        to viewport: CanvasViewport, in bounds: CGRect? = nil, content: CGRect? = nil, limits: CanvasLimits = .content, fit: CanvasFit = CanvasFit(),
+        step: CGFloat = CanvasStyle.standard.zoomStepFactor, anchor: CGPoint? = nil
     ) -> CanvasViewport {
         let bounds = bounds ?? viewport.bounds
         let defaultAnchor = CGPoint(x: bounds.midX, y: bounds.midY)
@@ -46,17 +47,33 @@ public enum CanvasZoomAction: CaseIterable, Hashable, Sendable {
             case .fit: content.flatMap { viewport.fitted(to: $0, in: bounds, policy: fit) } ?? viewport
             case .resetRotation: viewport.transformed(to: viewport.scale, anchoredAt: resolvedAnchor, rotation: .zero)
             }
-        return target.constrained(to: content, in: bounds)
+        return target.constrained(to: limits.region(around: content), in: bounds)
     }
 }
 
 public struct CanvasFit: Equatable, Sendable {
     public let margin: CGFloat
     public let maximumScale: CGFloat
+    public let followsContent: Bool
 
-    public init(margin: CGFloat = 0, maximumScale: CGFloat = 1) {
+    public init(margin: CGFloat = 0, maximumScale: CGFloat = 1, followsContent: Bool = true) {
         self.margin = margin
         self.maximumScale = maximumScale
+        self.followsContent = followsContent
+    }
+}
+
+public enum CanvasLimits: Equatable, Sendable {
+    case content
+    case bounds(CGRect)
+    case unlimited
+
+    func region(around content: CGRect?) -> CGRect? {
+        switch self {
+        case .content: content
+        case .bounds(let region): region
+        case .unlimited: nil
+        }
     }
 }
 
@@ -189,7 +206,7 @@ public struct CanvasViewport: Equatable, Sendable {
 
     // --- [TRANSFORMS]
 
-    public func resized(to newSize: CGSize, backingScale newBackingScale: CGFloat, contentBounds: CGRect? = nil, fit: CanvasFit = CanvasFit()) -> Self {
+    public func resized(to newSize: CGSize, backingScale newBackingScale: CGFloat, contentBounds: CGRect? = nil, limits: CanvasLimits = .content, fit: CanvasFit = CanvasFit()) -> Self {
         replacing(backingScale: newBackingScale, viewportSize: newSize).map { resized in
             let delta = CGSize(width: resized.center.x - center.x, height: resized.center.y - center.y)
             let adjusted =
@@ -198,11 +215,11 @@ public struct CanvasViewport: Equatable, Sendable {
                 case nil where viewportSize.isPositiveFinite && newSize.isPositiveFinite: resized.translated(by: delta, followsFit: followsFit)
                 case nil: resized
                 }
-            return adjusted.constrained(to: contentBounds)
+            return adjusted.constrained(to: limits.region(around: contentBounds))
         } ?? self
     }
 
-    public func fitted(to content: CGRect, in bounds: CGRect? = nil, policy: CanvasFit = CanvasFit(), follow: Bool = true) -> Self? {
+    public func fitted(to content: CGRect, in bounds: CGRect? = nil, policy: CanvasFit = CanvasFit()) -> Self? {
         let bounds = bounds ?? self.bounds
         let rotationTransform = CGAffineTransform(rotationAngle: rotation.radians)
         let rotated = CGRect(origin: .zero, size: content.size).applying(rotationTransform).size
@@ -212,7 +229,7 @@ public struct CanvasViewport: Equatable, Sendable {
         let fitted = min(max(requestedScale, scaleRange.lowerBound), scaleRange.upperBound)
         return !bounds.isFiniteNonEmpty || !content.isFiniteNonEmpty || policy.maximumScale.isNaN || policy.maximumScale <= 0
             ? nil
-            : placing(CGPoint(x: content.midX, y: content.midY), at: CGPoint(x: bounds.midX, y: bounds.midY), scale: fitted, rotation: rotation, followsFit: follow)?.replacing(
+            : placing(CGPoint(x: content.midX, y: content.midY), at: CGPoint(x: bounds.midX, y: bounds.midY), scale: fitted, rotation: rotation, followsFit: policy.followsContent)?.replacing(
                 viewportSize: bounds.size)
     }
 
@@ -232,6 +249,26 @@ public struct CanvasViewport: Equatable, Sendable {
         } ?? self
     }
 
+    func snapped(to worldSpacing: CGFloat, within region: CGRect?) -> Self {
+        let aligned = snapped(to: worldSpacing).constrained(to: region)
+        let settled =
+            offsetLimits(for: region).flatMap { limits in
+                let isFree = (x: limits.x.lowerBound < offset.x && offset.x < limits.x.upperBound, y: limits.y.lowerBound < offset.y && offset.y < limits.y.upperBound)
+                return aligned.replacing(offset: CGPoint(x: isFree.x ? aligned.offset.x : offset.x, y: isFree.y ? aligned.offset.y : offset.y))
+            } ?? aligned
+        return settled.keepingFit(of: self)
+    }
+
+    func advanced(toward target: Self, covering worldSpacing: CGFloat) -> Self {
+        let delta = CGSize(width: target.offset.x - offset.x, height: target.offset.y - offset.y)
+        let world = delta.applying(viewportToWorld)
+        let reach = max(abs(world.width), abs(world.height))
+        let stretch = reach > 0 ? max(1, worldSpacing / reach) : 1
+        return translated(by: CGSize(width: delta.width * stretch, height: delta.height * stretch))
+    }
+
+    func keepingFit(of origin: Self) -> Self { replacing(followsFit: origin.followsFit) == origin ? origin : self }
+
     public func transformed(anchoredAt anchor: CGPoint, by multiplier: CGFloat = 1, rotation delta: Angle = .zero) -> Self {
         multiplier > 0 ? transformed(to: scale * multiplier, anchoredAt: anchor, rotation: rotation + delta) : self
     }
@@ -247,6 +284,11 @@ public struct CanvasViewport: Equatable, Sendable {
     public func translated(by translation: CGSize, followsFit: Bool = false) -> Self {
         let next = CGPoint(x: offset.x + translation.width, y: offset.y + translation.height)
         return next == offset ? self : replacing(offset: next, followsFit: followsFit) ?? self
+    }
+
+    func fixedPoint(scalingTo target: Self) -> CGPoint {
+        let ratio = scale / (scale - target.scale)
+        return CGPoint(x: offset.x + (target.offset.x - offset.x) * ratio, y: offset.y + (target.offset.y - offset.y) * ratio)
     }
 
     func placing(_ world: CGPoint, at anchor: CGPoint, scale: CGFloat, rotation: Angle, followsFit: Bool) -> Self? {

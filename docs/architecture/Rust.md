@@ -2,7 +2,7 @@
 
 Start with the operation an outside caller needs. A Cargo package groups targets that ship together. Each crate has a module tree. Its public API consists of the items callers can reach through that tree, its trait implementations and its exported macros.
 
-Use [File organization](../FileOrganization.md) for shared boundaries, [Functional Rust](../functional/Rust.md) for implementations and `rust:build` for manifests and toolchains.
+Use [API design](../API.md) for what callers need from a crate, [File organization](../FileOrganization.md) for shared boundaries, [Functional Rust](../functional/Rust.md) for implementations and `rust:build` for manifests and toolchains.
 
 ## [01]-[PACKAGES]
 
@@ -53,12 +53,16 @@ pub use text::Span;
 
 Here callers can name `Document` without depending on the private codec. A span shared by document and layout operations is convenient at the root. `text::Span` still belongs beside the text operations. Both paths name the same type. Renaming a public module affects its callers even when a root re-export survives.
 
-- Keep crate attributes, module declarations and selected exports in `lib.rs`. Put implementations with their domain
+- Keep crate attributes, the root module tree and its selected exports in `lib.rs`. Put implementations with their domain
+- Let a domain module choose the paths of its children. `layout.rs` can declare `mod flow;` and export `pub use flow::Lines;` as `layout::Lines`
 - Keep distinct operations in their domains. A root with a growing inventory of every type and function obscures those boundaries
-- Use `pub use` where it hides an implementation choice, makes a signature nameable or simplifies a common import. Avoid forwarding entire trees
+- Use `pub use` where it hides an implementation choice, makes a signature nameable or simplifies a common import
+- Name each re-exported item, as globs publish every public item the source module adds later
 - Give a method the receiver whose state it reads or consumes. A free function fits an operation on foreign types or a composition across peers
-- Import foreign types from their owner. Mark each direct dependency appearing in the public contract `public = true`
-- Exported declarative macros resolve their own public items through `$crate`. A procedural macro runs in its own compiler target
+- Import foreign types from their owner, or re-export one an exported signature names
+- Mark each direct dependency appearing in the public contract `public = true`
+- Reach every item an exported `macro_rules!` names through `$crate` and a public path, and the caller's package through `::core::env!`
+- Procedural macros run in their own compiler target
 
 [Tokio](https://docs.rs/tokio/latest/tokio/) groups operations by capability and feature. [Petgraph](https://docs.rs/petgraph/latest/petgraph/) separates graph storage, traversal and algorithms. [Serde JSON](https://docs.rs/serde_json/latest/serde_json/) combines common root operations with focused modules.
 

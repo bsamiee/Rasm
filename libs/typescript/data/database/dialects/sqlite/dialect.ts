@@ -5,7 +5,7 @@ import type { Catalog } from '#/catalog';
 import { Engine } from '#/engine';
 import { ReconciliationError } from '#/errors';
 import type { Column } from '#/schema/column';
-import { Reconciliation } from '#/schema/reconciliation';
+import { Reconciliation, ReconciliationIdentity } from '#/schema/reconciliation';
 import { Table } from '#/schema/table';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -192,7 +192,7 @@ const sqliteDialect = <const F extends boolean = true>(
                         Match.when({ status: 'ok', root: { type: 'CreateTableStmt', body: { type: 'ColumnsAndConstraintsCreateTableBody' } } }, ({ root: { tblName, body } }) => {
                             const [, stamps] = Array.mapAccum(tokenize(table.sql, { emitTrivia: true }), -1, (anchor, { type, text, span }) =>
                                 Match.value(tokenName(type)).pipe(
-                                    Match.whenOr('SPACE', 'COMMENT', () => [anchor, text.startsWith('/*') ? Option.all([Option.some(anchor), Reconciliation.Identity.decode(text.slice(2, -2).trim())]) : Option.none()] as const),
+                                    Match.whenOr('SPACE', 'COMMENT', () => [anchor, text.startsWith('/*') ? Option.all([Option.some(anchor), ReconciliationIdentity.decode(text.slice(2, -2).trim())]) : Option.none()] as const),
                                     Match.orElse(() => [span.offset + span.length, Option.none()] as const),
                                 ),
                             );

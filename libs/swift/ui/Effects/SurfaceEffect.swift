@@ -1,5 +1,6 @@
 internal import ConcurrencyExtras
 public import CoreGraphics
+public import Foundation
 public import Interface
 @unsafe @preconcurrency public import Metal
 @unsafe @preconcurrency public import QuartzCore
@@ -38,6 +39,17 @@ public enum EffectPass: Sendable {
     public enum Cadence: Equatable, Hashable, Sendable {
         case display
         case demand
+        case request(UUID?)
+
+        func resolved(in budget: EffectBudget) -> Self { self == .display && budget.isPaused ? .demand : self }
+
+        func residencyPolicy(isActive: Bool) -> ComputeEffectSession.ResidencyPolicy {
+            switch (isActive, self) {
+            case (false, _): .dormant
+            case (true, .demand), (true, .request): .onDemand
+            case (true, .display): .resident
+            }
+        }
     }
 
     case inline(@Sendable (CGSize) -> InlinePass)
@@ -490,13 +502,13 @@ private struct ProceduralSurface: View {
     var body: some View {
         let liveClock = clock.isRunning && cadence == .display
         let state = ProceduralSurfaceState(passID: id, chain: chain, content: context.contentIdentity, interaction: context.interaction, staticTime: liveClock ? nil : context.time)
-        let scheduling: MetalSurfaceScheduling<ProceduralSurfaceState> = .statefulSession(state: state, cadence: cadence) {
-            graph, drawable, size, time, surfaceState, frame, budget, session throws(RenderingError) in
-            let renderedTime = liveClock ? clock.time(at: frame.frameTiming?.presentationTimestamp ?? time) : (surfaceState.staticTime ?? frame.time)
-            let rendered = context.withTime(renderedTime, destination: frame.destination, frameTiming: frame.frameTiming, pixelLength: frame.pixelLength)
-            try encode(&graph, drawable, size, time, rendered, budget, session)
-        }
-        MetalSurface(scheduling: scheduling, configuration: configuration, authoredColors: chain.authoredColors, pipelines: pipelines)
+        let program: MetalSurfaceProgram<ProceduralSurfaceState> = .main(
+            .session { graph, drawable, size, time, surfaceState, frame, budget, session throws(RenderingError) in
+                let renderedTime = liveClock ? clock.time(at: frame.frameTiming?.presentationTimestamp ?? time) : (surfaceState.staticTime ?? frame.time)
+                let rendered = context.withTime(renderedTime, destination: frame.destination, frameTiming: frame.frameTiming, pixelLength: frame.pixelLength)
+                try encode(&graph, drawable, size, time, rendered, budget, session)
+            })
+        MetalSurface(MetalSurfaceContent(state: state, program: program, cadence: cadence), configuration: configuration, authoredColors: chain.authoredColors, pipelines: pipelines)
     }
 }
 

@@ -104,6 +104,12 @@ static inline auto sampled_normal(const metal::texture2d<float, metal::access::r
     return present(normal) ? safe_normalize(normal, 1e-6F) : float3(0.0F);
 }
 
+static inline auto same_chart(const metal::texture2d<uint, metal::access::read> charts, const uint2 pixel) {
+    const bool mapped = !metal::is_null_texture(charts);
+    const uint chart = mapped ? charts.read(pixel).x : 0U;
+    return [=](const uint2 neighbor) { return !mapped || chart == charts.read(neighbor).x; };
+}
+
 // --- [FILTERS]
 
 static inline auto cubic_bspline_axis(const float grid) -> float4 {

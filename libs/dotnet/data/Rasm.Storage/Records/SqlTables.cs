@@ -200,8 +200,14 @@ public static class SqlTables {
         => db => Statement(typeof(TResult), token => build(db).ToArrayAsync(token)).Map(static rows => toSeq(rows));
 
     public static Func<DataConnection, IO<TResult>> Query<TRow, TResult>(Func<IDataContext, IQueryable<TRow>> build,
-        Func<IAsyncEnumerable<TRow>, CancellationToken, ValueTask<TResult>> consume)
-        => db => IO.liftVAsync(env => consume(build(db).AsAsyncEnumerable(), env.Token));
+        Func<IAsyncEnumerable<TRow>, CancellationToken, ValueTask<TResult>> consume) {
+        return db => IO.liftVAsync(env => consume(RowsAsync(build(db), env.Token), env.Token));
+
+        static async IAsyncEnumerable<TRow> RowsAsync(IQueryable<TRow> rows, [EnumeratorCancellation] CancellationToken token) {
+            await foreach (TRow row in rows.AsAsyncEnumerable().WithCancellation(token).ConfigureAwait(false))
+                yield return row;
+        }
+    }
 
     private static Fin<Expression<Func<TRow, bool>>> SeekPredicate<TRow>(MappingSchema mapping, Seq<ColumnDescriptor> uniqueKey, Seq<RowSort<TRow>> order,
         Seq<ColumnDescriptor> descriptors, RowCursor<TRow> cursor) where TRow : class {

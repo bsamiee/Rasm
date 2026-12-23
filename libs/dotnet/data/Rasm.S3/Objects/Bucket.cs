@@ -286,8 +286,8 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
     internal IO<Seq<BlobMeta>> Listed(Page page, Func<string, bool>? visible = null)
         => Walk(page, Seq<BlobMeta>(), static (rows, item) => IO.pure(Next.Loop<Seq<BlobMeta>, Seq<BlobMeta>>(rows.Add(item))), visible);
 
-    internal IO<long> Scan(Page page, Func<BlobMeta, IO<bool>> visit, Func<string, bool>? visible = null)
-        => Walk(page, 0L, (visited, row) => visit(row).Map(keep => keep
+    internal IO<long> Scan(Page page, Func<BlobMeta, IO<bool>> continueAfter, Func<string, bool>? visible = null)
+        => Walk(page, 0L, (visited, row) => continueAfter(row).Map(more => more
                 ? Next.Loop<long, long>(checked(visited + 1))
                 : Next.Done<long, long>(checked(visited + 1))), visible);
 

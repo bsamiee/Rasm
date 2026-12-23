@@ -44,6 +44,7 @@
         "indesign-uxp-types": "catalog:"
     },
     "peerDependencies": {
+        "effect": "catalog:peers",
         "indesign-uxp-types": "catalog:peers"
     }
 }

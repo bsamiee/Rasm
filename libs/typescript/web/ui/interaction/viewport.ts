@@ -16,29 +16,27 @@ const WHEEL_SCALE_UNIT = 100;
 
 type RawGesture = Data.TaggedEnum<{
     readonly PinchStarted: object;
-    readonly PinchMoved: { readonly factor: number; readonly point: Point };
-    readonly PinchEnded: { readonly factor: number; readonly point: Point };
+    readonly PinchMoved: { readonly factor: number; readonly point: typeof Point.Type };
+    readonly PinchEnded: { readonly factor: number; readonly point: typeof Point.Type };
     readonly PointerDown: { readonly event: PointerEvent };
     readonly PointerReleased: { readonly pointerId: number };
-    readonly PanMoved: { readonly session: PanSession; readonly delta: Point; readonly offset: Point };
-    readonly PanEnded: { readonly session: PanSession; readonly offset: Point };
+    readonly PanMoved: { readonly session: PanSession; readonly delta: typeof Point.Type; readonly offset: typeof Point.Type };
+    readonly PanEnded: { readonly session: PanSession; readonly offset: typeof Point.Type };
 }>;
 
 const RawGesture = Data.taggedEnum<RawGesture>();
 
-class Point extends Schema.Opaque<Point>()(Schema.Struct({ x: Schema.Finite, y: Schema.Finite })) {}
+const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
 
-class State extends Schema.Opaque<State>()(Schema.Struct({ scale: Schema.Finite, x: Schema.Finite, y: Schema.Finite, frame: Resize.Size, content: Resize.Size })) {}
+const State = Schema.Struct({ scale: Schema.Finite, x: Schema.Finite, y: Schema.Finite, frame: Resize.Size, content: Resize.Size });
 
-class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({
-        step: Schema.Finite.check(Schema.isGreaterThan(1)),
-        wheel: Schema.Finite.check(Schema.isGreaterThan(0)),
-        bounds: Schema.Struct({ minimum: Schema.Finite.check(Schema.isGreaterThan(0)), maximum: Schema.Finite }),
-        keys: Schema.Boolean,
-        toolbar: Schema.optionalKey(Schema.Struct({ orientation: ToolbarProps.fields.orientation, loopFocus: ToolbarProps.fields.loopFocus })),
-    }),
-) {}
+const Options = Schema.Struct({
+    step: Schema.Finite.check(Schema.isGreaterThan(1)),
+    wheel: Schema.Finite.check(Schema.isGreaterThan(0)),
+    bounds: Schema.Struct({ minimum: Schema.Finite.check(Schema.isGreaterThan(0)), maximum: Schema.Finite }),
+    keys: Schema.Boolean,
+    toolbar: Schema.optionalKey(Schema.Struct({ orientation: ToolbarProps.fields.orientation, loopFocus: ToolbarProps.fields.loopFocus })),
+});
 
 const Action = UiSchema.TaggedEnum({ Pan: { delta: Point }, Scale: { factor: Schema.Finite, origin: Point }, Reset: {}, Measured: { box: Schema.Literals(['frame', 'content']), size: Resize.Size } });
 
@@ -48,11 +46,11 @@ const Events = UiSchema.TaggedEnum({ Changed: { scale: Schema.Finite, x: Schema.
 
 // --- [TRANSFORMS]
 
-const room = ({ scale, content, frame }: State) => ({ x: Number.max(0, scale * content.width - frame.width) / 2, y: Number.max(0, scale * content.height - frame.height) / 2 });
+const room = ({ scale, content, frame }: typeof State.Type) => ({ x: Number.max(0, scale * content.width - frame.width) / 2, y: Number.max(0, scale * content.height - frame.height) / 2 });
 
-const clamp = (s: State, l = room(s)) => State.make({ ...s, x: Number.clamp(s.x, { minimum: -l.x, maximum: l.x }), y: Number.clamp(s.y, { minimum: -l.y, maximum: l.y }) });
+const clamp = (s: typeof State.Type, l = room(s)) => State.make({ ...s, x: Number.clamp(s.x, { minimum: -l.x, maximum: l.x }), y: Number.clamp(s.y, { minimum: -l.y, maximum: l.y }) });
 
-const apply = (m: State, action: typeof Action.Type, bounds: Options['bounds']): State =>
+const apply = (m: typeof State.Type, action: typeof Action.Type, bounds: (typeof Options.Type)['bounds']): typeof State.Type =>
     Action.match(action, {
         Pan: ({ delta }) => clamp(State.make({ ...m, x: m.x + delta.x, y: m.y + delta.y })),
         Scale: ({ factor, origin }) => {
@@ -63,13 +61,13 @@ const apply = (m: State, action: typeof Action.Type, bounds: Options['bounds']):
         Measured: ({ box, size }) => clamp(State.make({ ...m, [box]: size })),
     });
 
-const transform = ({ x, y, scale }: Pick<State, 'x' | 'y' | 'scale'>) => `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
+const transform = ({ x, y, scale }: Pick<typeof State.Type, 'x' | 'y' | 'scale'>) => `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
 
 const scaleAt = (node: HTMLElement, factor: number, x: number, y: number, r = node.getBoundingClientRect()) => Action.Scale({ factor, origin: Point.make({ x: x - r.left, y: y - r.top }) });
 
 // --- [GESTURES]
 
-const gestures = (node: HTMLElement, { wheel, onPreview }: Pick<Options, 'wheel'> & { readonly onPreview?: ((action: Option.Option<typeof Action.Type>) => Effect.Effect<void>) | undefined }): Stream.Stream<typeof Action.Type> =>
+const gestures = (node: HTMLElement, { wheel, onPreview }: Pick<typeof Options.Type, 'wheel'> & { readonly onPreview?: ((action: Option.Option<typeof Action.Type>) => Effect.Effect<void>) | undefined }): Stream.Stream<typeof Action.Type> =>
     Stream.callback<typeof Action.Type>((out) =>
         Effect.gen(function* () {
             const panRef = yield* Ref.make<Option.Option<PanSession>>(Option.none());
@@ -217,7 +215,7 @@ const Viewport = Object.assign(
                 parts: (tb) => {
                     const control = (value: (typeof TOOLBAR_ITEMS)[number]['value'], message: typeof Action.Type) => {
                         const own = p.part('button', (b) => b.attr('aria-controls', p.id('frame')).on('click', message));
-                        return View.wrapPart(tb.button, <B extends Parameters<typeof tb.button>[0]['element']>(element: B) => own(tb.button({ element, value })));
+                        return View.wrapPart(own, <B extends View.PartTarget<'button'> & { readonly key: (key: string) => View.PartTarget<'button'> }>(element: B) => own(tb.button({ element, value })));
                     };
                     return {
                         scale: model.scale,

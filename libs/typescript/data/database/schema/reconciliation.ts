@@ -10,7 +10,7 @@ import type { Table } from '#/schema/table';
 
 interface ObservedTable {
     readonly name: string;
-    readonly identity: Option.Option<Identity>;
+    readonly identity: Option.Option<ReconciliationIdentity>;
     readonly columns: readonly Pick<ObservedTable, 'name' | 'identity'>[];
     readonly references: readonly { readonly columns: Array.NonEmptyReadonlyArray<string>; readonly target: string }[];
 }
@@ -51,19 +51,19 @@ type Dialect = {
         tenant: Option.Option.Value<Table['tenant']>,
     ) => { readonly name: string; readonly parts: readonly string[]; readonly rule: Statement.Fragment; readonly text: (role: Statement.Fragment, target?: (name: string) => Statement.Fragment) => Statement.Statement<object> };
     readonly mergeTree?: true;
-    readonly comment: (sql: SqlClient.SqlClient, name: string, identity: Identity) => { readonly inline?: Statement.Fragment; readonly trailing?: readonly Statement.Fragment[]; readonly statements?: (table: Statement.Fragment, column: Option.Option<string>) => readonly Statement.Statement<object>[] };
+    readonly comment: (sql: SqlClient.SqlClient, name: string, identity: ReconciliationIdentity) => { readonly inline?: Statement.Fragment; readonly trailing?: readonly Statement.Fragment[]; readonly statements?: (table: Statement.Fragment, column: Option.Option<string>) => readonly Statement.Statement<object>[] };
     readonly refusals: (table: Catalog['tables'][number]) => readonly ReconciliationError['findings'][number][];
 };
 type TableIndex = ReturnType<NonNullable<Dialect['fulltext']>>['indexes'][number] & { readonly declared: Option.Option<Table['indexes'][number]> };
 type CompiledTable = Effect.Success<ReturnType<typeof Reconciliation.ddl>>['tables'][number];
 type MatchedTable<L extends ObservedTable> = ReturnType<typeof diffTable<L>>;
-type Identity = typeof Reconciliation.Identity.Type;
+
+class ReconciliationIdentity extends Schema.Opaque<ReconciliationIdentity>()(Schema.Struct({ origin: Schema.String, generation: Schema.Int, digest: Schema.optionalKey(Schema.String.pipe(Schema.catchDecoding(() => Effect.succeedNone))) })) {
+    static readonly decode = Schema.decodeOption(Schema.fromJsonString(ReconciliationIdentity));
+}
 
 class Reconciliation<L extends ObservedTable = ObservedTable> {
     static readonly #isPopulated = SqlSchema.findOne({ Request: Schema.String, Result: Schema.Struct({ populated: Schema.BooleanFromBit }), execute: (name) => SqlClient.SqlClient.use((sql) => sql`SELECT EXISTS (SELECT 1 FROM ${sql(name)}) AS populated`) });
-    static readonly Identity = class Identity extends Schema.Opaque<Identity>()(Schema.Struct({ origin: Schema.String, generation: Schema.Int, digest: Schema.optionalKey(Schema.String.pipe(Schema.catchDecoding(() => Effect.succeedNone))) })) {
-        static readonly decode = Schema.decodeOption(Schema.fromJsonString(Identity));
-    };
     static readonly literal = (text: string) => `'${text.replaceAll("'", "''")}'`;
     static readonly digest = (text: string): Effect.Effect<string> => Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, new TextEncoder().encode(text))).pipe(Effect.provide(Digest.layerWebCrypto));
     static readonly validate = (engine: Pick<Dialect, 'policy' | 'fulltext' | 'mergeTree' | 'refusals'>, catalog: Catalog) =>
@@ -167,7 +167,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                         const render = (marked: ReturnType<Dialect['comment']>) => sql.join(' ', false)([sql`${name}${marked.inline ?? sql.literal('')}`, ...parts, ...constrained, ...(marked.trailing ?? [])]);
                         const digest = yield* Reconciliation.digest(digestInput);
                         const comment = engine.comment(sql, entry.name, { ...identity, digest });
-                        return { column: entry, type, check, defaultSql, identity, digest, comment, written: (held: Identity) => render(engine.comment(sql, entry.name, { ...held, digest })), text: render(comment) };
+                        return { column: entry, type, check, defaultSql, identity, digest, comment, written: (held: ReconciliationIdentity) => render(engine.comment(sql, entry.name, { ...held, digest })), text: render(comment) };
                     }),
                     { concurrency: 'unbounded' },
                 );
@@ -217,7 +217,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                         readonly elements?: readonly Statement.Fragment[];
                         readonly autoincrement?: boolean;
                         readonly inline?: (link: { readonly name: string }) => boolean;
-                        readonly claimed?: { readonly identity: Identity; readonly fields: readonly { readonly definition: { readonly column: { readonly name: string } }; readonly identity: Identity }[] };
+                        readonly claimed?: { readonly identity: ReconciliationIdentity; readonly fields: readonly { readonly definition: { readonly column: { readonly name: string } }; readonly identity: ReconciliationIdentity }[] };
                     } = {}) => {
                         const stamps = new Map(claimed.fields.map((field) => [field.definition.column.name, field.identity]));
                         const columns = definitions.map((definition) => definition.written(stamps.get(definition.column.name) ?? definition.identity));
@@ -326,7 +326,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const matchLive = <R extends ObservedTable['columns'][number], D extends { readonly identity: Identity }>(live: readonly R[], { retired, declared, nameOf }: { readonly retired: readonly string[]; readonly declared: readonly D[]; readonly nameOf: (item: D) => string }) => {
+const matchLive = <R extends ObservedTable['columns'][number], D extends { readonly identity: ReconciliationIdentity }>(live: readonly R[], { retired, declared, nameOf }: { readonly retired: readonly string[]; readonly declared: readonly D[]; readonly nameOf: (item: D) => string }) => {
     const generations = Map.groupBy(retired, Function.identity);
     const [active, retiring] = Array.partition(live, (row, position) => {
         const { origin, generation } = Option.getOrElse(row.identity, () => ({ origin: row.name, generation: 0 }));
@@ -351,12 +351,15 @@ const matchLive = <R extends ObservedTable['columns'][number], D extends { reado
         item,
         found: Option.map(choice, Struct.get('row')),
         owned: Option.exists(choice, ({ generation }) => generation === item.identity.generation),
-        identity: Option.match(choice, { onNone: () => item.identity, onSome: ({ origin, generation }): Identity => ({ origin, generation }) }),
+        identity: Option.match(choice, { onNone: () => item.identity, onSome: ({ origin, generation }): ReconciliationIdentity => ({ origin, generation }) }),
         recorded: Option.flatMap(choice, ({ row }) => row.identity),
     }));
     return { found, retiring, claimed };
 };
-const diffTable = <L extends ObservedTable>({ table, live, owned, identity, recorded }: { readonly table: CompiledTable; readonly live: L; readonly owned: boolean; readonly identity: Identity; readonly recorded: Option.Option<Identity> }, identifier: (parts: readonly string[]) => string) => {
+const diffTable = <L extends ObservedTable>(
+    { table, live, owned, identity, recorded }: { readonly table: CompiledTable; readonly live: L; readonly owned: boolean; readonly identity: ReconciliationIdentity; readonly recorded: Option.Option<ReconciliationIdentity> },
+    identifier: (parts: readonly string[]) => string,
+) => {
     const columns: readonly L['columns'][number][] = live.columns;
     const located = matchLive(columns, { retired: table.declared.retired.columns, declared: table.definitions, nameOf: ({ column }) => column.name });
     const fields = located.found.map(({ item, ...match }) => ({ ...match, definition: item, metadata: { ...match.identity, digest: item.digest }, recordedDigest: Option.flatMapNullishOr(match.recorded, Struct.get('digest')) }));
@@ -404,4 +407,4 @@ const orderCreated = (unordered: readonly CompiledTable[]) => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Reconciliation };
+export { Reconciliation, ReconciliationIdentity };

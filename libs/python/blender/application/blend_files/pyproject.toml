@@ -19,7 +19,6 @@ dependencies = [
 
 [project.optional-dependencies]
 pack = ["blender-asset-tracer"]
-usd  = ["rasm-materials"]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

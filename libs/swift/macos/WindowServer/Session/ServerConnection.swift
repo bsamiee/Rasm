@@ -345,7 +345,7 @@ public final class ServerConnection: Sendable {
         var observed: Set<CGWindowID> = []
         var submitted: Result<Set<CGWindowID>, WindowServerError> = .success([])
         var missionControl: Bool?
-        var subscribers: [UUID: (stop: @Sendable () -> Void, continuation: AsyncStream<Result<WindowServerEvent, WindowServerError>>.Continuation)] = [:]
+        var subscribers: [UUID: (stop: @Sendable () -> Void, continuation: ResultStream<WindowServerEvent, WindowServerError>.Continuation)] = [:]
     }
 
     @TaskLocal private static var activeTransactions: [ObjectIdentifier: ServerTransaction] = [:]
@@ -446,9 +446,9 @@ public final class ServerConnection: Sendable {
     package func flushScheduledWindowNotifications() throws(WindowServerError) { _ = try eventThread.runLoop.run { [self] () throws(WindowServerError) -> Set<CGWindowID> in try submit().get() } }
 
     public func notifications(for kinds: Set<WindowServerNotification>) throws(WindowServerError) -> some AsyncSequence<WindowServerEvent, WindowServerError> & Sendable {
-        let stream = try eventThread.runLoop.run { [self] () throws(WindowServerError) -> AsyncStream<Result<WindowServerEvent, WindowServerError>> in
+        try eventThread.runLoop.run { [self] () throws(WindowServerError) -> ResultStream<WindowServerEvent, WindowServerError> in
             _ = try submit().get()
-            let (stream, continuation) = AsyncStream<Result<WindowServerEvent, WindowServerError>>.makeStream()
+            let (stream, continuation) = ResultStream<WindowServerEvent, WindowServerError>.makeStream()
             let id = UUID()
             let stop = try transport.subscribeNotifications(
                 kinds, eventConnection.id, { [weak self] in self?.deliver(to: continuation) { server in .missionControlChanged(active: server.exposeShieldVisible) } },
@@ -457,7 +457,6 @@ public final class ServerConnection: Sendable {
             continuation.onTermination = { [weak self] _ in self?.eventThread.runLoop.perform { [weak self] in self?.state.withLock { held in held.subscribers.removeValue(forKey: id) }?.stop() } }
             return stream
         }
-        return ResultStream(stream)
     }
 
     @discardableResult private func observe(_ change: (Set<CGWindowID>) -> Set<CGWindowID>) -> Set<CGWindowID> {
@@ -486,23 +485,17 @@ public final class ServerConnection: Sendable {
             held.submitted = outcome
             return failure.map { _ in held.subscribers.values.map(\.continuation) } ?? []
         }
-        stranded.forEach { continuation in
-            switch failure {
-            case let error?: continuation.yield(.failure(error))
-            case nil: ()
-            }
-            continuation.finish()
-        }
+        stranded.forEach { continuation in continuation.finish(throwing: failure) }
         return outcome
     }
 
-    private func deliver(to continuation: AsyncStream<Result<WindowServerEvent, WindowServerError>>.Continuation, _ event: @escaping @Sendable (ServerConnection) -> WindowServerEvent) {
+    private func deliver(to continuation: ResultStream<WindowServerEvent, WindowServerError>.Continuation, _ event: @escaping @Sendable (ServerConnection) -> WindowServerEvent) {
         eventThread.runLoop.perform { [weak owner = self] in
             switch owner {
             case let server?:
                 let decoded = event(server)
                 server.recordNotificationState(decoded)
-                _ = continuation.yield(.success(decoded))
+                continuation.yield(decoded)
             case nil: ()
             }
         }

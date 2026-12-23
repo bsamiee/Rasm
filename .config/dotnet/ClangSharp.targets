@@ -4,7 +4,7 @@
 
     <PropertyGroup Label="Bindings">
         <_ClangSharpTargetsImported>true</_ClangSharpTargetsImported>
-        <_BindingOutputDir>$([MSBuild]::NormalizeDirectory('$(BaseIntermediateOutputPath)', 'bindings'))</_BindingOutputDir>
+        <_BindingOutputDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', 'bindings'))</_BindingOutputDir>
     </PropertyGroup>
 
     <PropertyGroup Label="Clang">
@@ -14,7 +14,7 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Interface Digest">
-        <_InterfaceDigestScript>$(RepositoryRoot).config/cmake/digest.cmake</_InterfaceDigestScript>
+        <_InterfaceDigestScript>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'cmake', 'digest.cmake'))</_InterfaceDigestScript>
     </PropertyGroup>
 
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
@@ -38,9 +38,20 @@
         </BindingRemap>
     </ItemGroup>
 
+    <ItemGroup Label="Numeric Types" Condition="'@(BindingHeader)' != ''">
+        <_BindingNumericType Include="System.Numerics.Vector2" Declaration="packed_float2" />
+        <_BindingNumericType Include="System.Numerics.Vector3" Declaration="packed_float3" />
+        <_BindingNumericType Include="System.Numerics.Vector4" Declaration="packed_float4" />
+        <_BindingNumericType Include="System.Runtime.Intrinsics.Vector64&lt;float&gt;" Declaration="simd_float2" />
+        <_BindingNumericType Include="System.Runtime.Intrinsics.Vector128&lt;float&gt;" Declaration="simd_float4" />
+        <_BindingNumericType Include="System.Numerics.Quaternion" Declaration="metal_packed_quaternion" />
+        <_BindingNumericType Include="System.Numerics.Matrix3x2" Declaration="metal_packed_float3x2" />
+        <_BindingNumericType Include="System.Numerics.Matrix4x4" Declaration="metal_packed_float4x4" />
+    </ItemGroup>
+
     <ItemGroup Label="Bundled Libraries" Condition="'@(BindingHeader->HasMetadata('LibraryPath')->WithMetadataValue(`Bundled`, `true`))' != ''">
         <Compile Include="$(MSBuildThisFileDirectory)ClangSharp.NativeLibrary.cs" />
-        <PackageReference Include="PolySharp" Exclude="@(PackageReference)" PrivateAssets="all" />
+        <Using Include="System;System.IO" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
@@ -53,6 +64,8 @@
             <_BindingLibrary Include="@(_BindingSet->HasMetadata('LibraryPath'))" />
             <_BindingRemap Include="@(BindingRemap->HasMetadata('MethodClassName'))" />
             <_BindingRemap Include="@(BindingRemap->WithMetadataValue('MethodClassName', ''))" MethodClassName="%(_BindingSet.Identity)" />
+            <_BindingNumericRemap Include="@(_BindingNumericType)" MethodClassName="%(_BindingSet.Identity)" />
+            <_BindingNumericRemap Remove="@(_BindingRemap)" MatchOnMetadata="MethodClassName;Declaration" />
         </ItemGroup>
     </Target>
 
@@ -71,9 +84,12 @@
             <_BindingOrphan Remove="@(_BindingSet)" MatchOnMetadata="MethodClassName" />
         </ItemGroup>
         <Error Condition="'@(_BindingSet->Count())' != '@(_BindingSet->Distinct()->Count())'" Text="$(MSBuildProjectName) gives conflicting binding set metadata to BindingHeader rows with the same MethodClassName: @(_BindingSet, ', ')" />
-        <Error Condition="'@(_BindingLibrary->Count())' &gt; '1'" Text="$(MSBuildProjectName) binds libraries in sets @(_BindingLibrary, ', '), and ClangSharp writes [assembly: DisableRuntimeMarshalling] into the file of each, so one set binds the libraries through --with-library-path" />
+        <Error Condition="'@(_BindingLibrary->Count())' &gt; '1'" Text="$(MSBuildProjectName) binds libraries in sets @(_BindingLibrary, ', '), and one set binds every library of an assembly through --with-library-path" />
         <Error Condition="'@(_BindingOrphan)' != ''" Text="$(MSBuildProjectName) states BindingRemap rows of method classes no BindingHeader states: @(_BindingOrphan->'%(Identity) in %(MethodClassName)', ', ')" />
 
+        <PropertyGroup>
+            <_BindingLibraryNamespace>@(_BindingLibrary->'%(Namespace)')</_BindingLibraryNamespace>
+        </PropertyGroup>
         <MakeDir Directories="$(_BindingOutputDir)" />
         <Exec Command="clang++ -print-resource-dir" ConsoleToMSBuild="true" StandardOutputImportance="low">
             <Output TaskParameter="ConsoleOutput" PropertyName="_BindingResources" />
@@ -87,10 +103,12 @@
             <_BindingArgument Include="@(_BindingFlag->'--additional %(Identity)')" MethodClassName="%(_BindingSet.Identity)" />
             <_BindingArgument Include="@(_BindingGeneratorOption)" MethodClassName="%(_BindingSet.Identity)" />
             <_BindingArgument Include="@(_BindingHelper->'--generate helper-types')" MethodClassName="%(_BindingHelper.Identity)" />
-            <_BindingArgument Include="@(_BindingLibrary->'--generate disable-runtime-marshalling --library-path &quot;%(LibraryPath)&quot;')" KeepMetadata="MethodClassName" />
+            <_BindingArgument Include="@(_BindingSet->WithMetadataValue('Namespace', '$(_BindingLibraryNamespace)')->'--generate disable-runtime-marshalling')" KeepMetadata="MethodClassName" />
+            <_BindingArgument Include="@(_BindingLibrary->'--library-path &quot;%(LibraryPath)&quot;')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingSet->HasMetadata('IncludeDirectory')->'--include-directory &quot;%(IncludeDirectory)&quot;')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(BindingHeader->'--file &quot;%(FullPath)&quot;')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
             <_BindingArgument Include="@(_BindingRemap->'--exclude %(Declaration) --remap &quot;%(Declaration)=%(Identity)&quot;')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
+            <_BindingArgument Include="@(_BindingNumericRemap->'--exclude %(Declaration) --remap &quot;%(Declaration)=%(Identity)&quot;')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingRemap->HasMetadata('Namespace')->'--with-using &quot;*=%(Namespace)&quot;')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
             <_BindingArgument Include="@(_BindingSet->HasMetadata('Using')->'--with-using &quot;*=%(Using)&quot;')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
             <_BindingArgument Include="@(_BindingSet->'--namespace %(Namespace) --method-class-name %(Identity) --with-access-specifier &quot;*=%(Access)&quot;')" KeepMetadata="MethodClassName" />

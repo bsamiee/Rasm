@@ -1,10 +1,10 @@
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { Capture } from '@rasm/macos-automation/capture';
+import { Capture, type CaptureFrame } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { Server } from '@rasm/mcp/server';
+import { ServerHandle } from '@rasm/mcp/server';
 import { Array, Config, Context, Effect, Function, HashMap, HashSet, Match, Number, Option, Predicate, Record, Result, Struct, SubscriptionRef, Tuple, UndefinedOr } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
 import { Flag, GlobalFlag } from 'effect/cli';
@@ -22,7 +22,7 @@ const NUMBERS = new Intl.ListFormat('en');
 
 const Side = GlobalFlag.Setting('longest-side')({ flag: Flag.Int('longest-side').pipe(Flag.withSchema(Capture.LongestSide), Flag.withFallbackConfig(Config.schema(Capture.LongestSide, ['longest', 'side'])), Flag.withDefault(1568), Flag.withDescription('Longest side in pixels of each image a view returns')) });
 
-const FrameStore = Context.Reference<HashMap.HashMap<number, Pick<typeof Capture.Frame.Type, 'frame' | 'width' | 'height'> & Pick<Instance, 'instance'> & { readonly image: string; readonly windows: Array.NonEmptyReadonlyArray<number>; readonly bounds: Option.Option<ReturnType<typeof bounds>> }>>(
+const FrameStore = Context.Reference<HashMap.HashMap<number, Pick<CaptureFrame, 'frame' | 'width' | 'height'> & Pick<Instance, 'instance'> & { readonly image: string; readonly windows: Array.NonEmptyReadonlyArray<number>; readonly bounds: Option.Option<ReturnType<typeof bounds>> }>>(
     '@rasm/automation-tools/handlers/view/FrameStore',
     { defaultValue: HashMap.empty },
 );
@@ -40,7 +40,7 @@ const front = (state: Instance['state']) => {
 };
 const point = Effect.fnUntraced(function* (target: Effect.Success<typeof Target.current>, { state, within, space }: Pick<Instance, 'state'> & { readonly within: number | string | undefined; readonly space?: string | undefined }) {
     const { instance } = target.live;
-    const viewed = yield* Server.Handle.use((handle) => handle.get(FrameStore));
+    const viewed = yield* ServerHandle.use((handle) => handle.get(FrameStore));
     const wanted = yield* Option.map(Option.fromUndefinedOr(within), (at) =>
         Option.match(
             Array.findFirst(windows(state), ({ number }) => number === at),
@@ -109,8 +109,9 @@ const point = Effect.fnUntraced(function* (target: Effect.Success<typeof Target.
             }),
         );
 });
-const emitFrames = Effect.fnUntraced(function* ({ instance, state, before }: Pick<Instance, 'instance' | 'state'> & { readonly before: Instance['state'] }, source: Capture['source'], taken: readonly (typeof Capture.Frame.Type)[]) {
-    const [{ add }, handle, random] = yield* Effect.all([ToolCall, Server.Handle, SecureRandom.SecureRandom]);
+const movieAt = (into: URL, index: number) => (index === 0 ? into : new URL(into.href.replace(/(?=\.[^.\/]+$)/v, `-${index}`)));
+const emitFrames = Effect.fnUntraced(function* ({ instance, state, before }: Pick<Instance, 'instance' | 'state'> & { readonly before: Instance['state'] }, source: Capture['source'], taken: readonly CaptureFrame[]) {
+    const [{ add }, handle, random] = yield* Effect.all([ToolCall, ServerHandle, SecureRandom.SecureRandom]);
     const initial = bounds(before);
     const final = bounds(state);
     const images = yield* Effect.forEach(taken, (frame, index) =>
@@ -139,10 +140,13 @@ const View = {
             .flatMap(InterfaceIndex.list)
             .flatMap(({ element }) => (element._tag === 'control' && element.frame !== undefined ? [{ frame: element.frame, label: `${element.ref}` }] : []));
         const named = Effect.fromNullishOr(id);
-        const take = Effect.fnUntraced(function* (snapshot: Instance, source: Capture['source']) {
+        const take = Effect.fnUntraced(function* (snapshot: Instance, source: Capture['source'], index: number = 0) {
             const [server, side] = yield* Effect.all([AutomationClient, Side]);
             const { instance } = snapshot;
-            const mode = UndefinedOr.match(duration, { onDefined: (lasting): Capture['mode'] => ({ _tag: 'recording', keyFrameLimit: frames, duration: lasting, ...UndefinedOr.map(into, (movie) => ({ movie })) }), onUndefined: (): Capture['mode'] => ({ _tag: 'still', annotations: labels, text }) });
+            const mode = UndefinedOr.match(duration, {
+                onDefined: (lasting): Capture['mode'] => ({ _tag: 'recording', keyFrameLimit: frames, duration: lasting, ...UndefinedOr.map(into, (movie) => ({ movie: movieAt(movie, index) })) }),
+                onUndefined: (): Capture['mode'] => ({ _tag: 'still', annotations: labels, text }),
+            });
             const { frames: taken, ...outcome } = yield* server.capture({ instance, source, longestSide: Option.some(side), mode });
             const { state } = Option.getOrElse(Record.get(Instance.byInstance(yield* SubscriptionRef.get(server.running)), instance), () => snapshot);
             const images = yield* emitFrames({ instance, state, before: snapshot.state }, source, Array.getSuccesses(taken));
@@ -160,7 +164,7 @@ const View = {
             Match.when(
                 'all',
                 Effect.fnUntraced(function* () {
-                    const { held } = yield* Server.Handle.use((handle) => handle.get(Target)).pipe(
+                    const { held } = yield* ServerHandle.use((handle) => handle.get(Target)).pipe(
                         Effect.filterOrFail(
                             (found) => Option.isSome(found.held) || (duration === undefined && !text),
                             () => McpSchema.InvalidParams.make({ message: 'of:"all" without a target takes no duration or text' }),
@@ -187,7 +191,7 @@ const View = {
                     });
                     const open = yield* Effect.fromOption(Option.liftPredicate(showing, Array.isReadonlyArrayNonEmpty), () => AutomationError.of({ _tag: 'NotOpen' }, held));
                     yield* Target.hold(open.map(({ each }) => Target.Hold.Using({ instance: each.instance })));
-                    return { captures: yield* Effect.forEach(open, ({ each, numbers }) => take(each, { _tag: 'windows', numbers }), { concurrency: 'unbounded' }) };
+                    return { captures: yield* Effect.forEach(open, ({ each, numbers }, index) => take(each, { _tag: 'windows', numbers }, index), { concurrency: 'unbounded' }) };
                 }),
             ),
             Match.when(
@@ -261,6 +265,7 @@ const View = {
     Side,
     Render,
     emitFrames,
+    movieAt,
     front,
     point,
 } as const;

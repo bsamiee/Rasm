@@ -34,10 +34,9 @@ public enum EffectLibrary: Sendable {
         }
     }
 
-    @concurrent public static func prewarm(_ passes: [InlinePass]? = nil) async -> [RenderingError] {
-        let limit = MTLCreateSystemDefaultDevice()?.maximumConcurrentCompilationTaskCount
+    @concurrent public static func prewarm(_ passes: [InlinePass]? = nil, maxConcurrent: Int? = nil) async -> [RenderingError] {
         let shaders = (passes ?? stitchablePasses).compactMap(\.configuration)
-        let results = await shaders.concurrentMap(maxConcurrent: limit) { shader, _, usage -> RenderingError? in
+        let results = await shaders.concurrentMap(maxConcurrent: maxConcurrent) { shader, _, usage -> RenderingError? in
             do throws(RenderingError) {
                 try await RenderingError.bridging(as: { .pipelineCompilationFailed(shader.function.name, $0) }) { try await shader.compile(as: usage) }
                 return nil

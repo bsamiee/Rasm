@@ -36,7 +36,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Metal">
-        <MetalSource Include="$(NativeIncludeRoot)graphics/imaging/**/*.metal" />
+        <MetalSource Include="$(NativeIncludeRoot)graphics/effects/**/*.metal;$(NativeIncludeRoot)graphics/imaging/**/*.metal" />
         <MetalHeader Include="$(NativeIncludeRoot)graphics/imaging/**/*.h" />
         <BindingHeader Include="$(NativeIncludeRoot)graphics/shading/*.h;$(NativeIncludeRoot)graphics/effects/material.h"
             MethodClassName="MetalTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" />
@@ -51,7 +51,7 @@
 
     <ItemGroup Label="Package Files">
         <None Include="$(NativeIncludeRoot)graphics/**/*.h" Exclude="$(NativeIncludeRoot)graphics/denoising/**;$(NativeIncludeRoot)graphics/vector/**" Pack="true" PackagePath="include/graphics/%(RecursiveDir)" />
-        <None Include="$(RepositoryRoot).config/dotnet/ClangSharp.targets" Pack="true" PackagePath="buildTransitive/ClangSharp.targets" />
-        <None Include="$(MetalConfigFile)" Pack="true" PackagePath="buildTransitive/metal.cfg" />
+        <None Include="$(RepositoryRoot).config/dotnet/ClangSharp.*;$(MetalConfigFile)" Pack="true" PackagePath="buildTransitive/" />
+        <None Include="$(RepositoryRoot).config/cmake/digest.cmake" Pack="true" PackagePath="cmake/" />
     </ItemGroup>
 </Project>

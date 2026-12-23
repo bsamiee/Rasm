@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
 import { ChatDispatchError } from '@rasm/chat/errors';
-import { TenantRouter } from '@rasm/chat/tenant-router';
+import { TenantKey, TenantRouter } from '@rasm/chat/tenant-router';
 import { Context, Effect, Layer, Number, Option, Ref } from 'effect';
 import { Chat, ChatTest, ChatThread } from 'effect/chat';
 import { TestClock } from 'effect/testing';
@@ -12,7 +12,7 @@ class Tenant extends Context.Service<Tenant, string>()('@rasm/test-chat/tenant-r
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const key = (platform: string, tenantId: string) => new TenantRouter.Key({ platform, tenantId });
+const key = (platform: string, tenantId: string) => new TenantKey({ platform, tenantId });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -23,7 +23,7 @@ it.each([
 ])('derives a tenant key from a thread when extraction returns $label', ({ resolved, expected }) => {
     const slack = ChatThread.make('slack', 'workspace/channel');
     assert.deepStrictEqual(
-        TenantRouter.Key.fromThread(slack, () => resolved),
+        TenantKey.fromThread(slack, () => resolved),
         expected,
     );
 });

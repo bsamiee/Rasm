@@ -61,6 +61,20 @@ def _require(conditions: tuple[tuple[bool, str], ...], /) -> None:
             raise RuntimeError("\n".join(failures))
 
 
+def _keep_subnormals() -> None:
+    """Restores the C runtime's default floating-point environment on the main thread, where Blender flushes subnormal values to zero."""
+    match sys.platform:
+        case "darwin":
+            runtime = ctypes.CDLL(None)
+            runtime.fesetenv(ctypes.byref(ctypes.c_char.in_dll(runtime, "_FE_DFL_ENV")))
+        case "win32":
+            save_denormals, denormal_control = 0x00000000, 0x03000000
+            ctypes.CDLL("ucrtbase")["_controlfp"](save_denormals, denormal_control)
+        case _:
+            default_environment = ctypes.c_void_p(-1)
+            ctypes.CDLL(None).fesetenv(default_environment)
+
+
 def collect_ui_cases[**P, R](collector: "pytest.Module | pytest.Class", name: str, function: Callable[P, R], /) -> "list[pytest.Function]":
     """Builds timer-driven cases using pytest's native fixture and parametrization pipeline."""
     return list(collector._genfunctions(name, function))
@@ -332,10 +346,7 @@ def main() -> None:
     started = perf_counter_ns()
     import bpy
 
-    if sys.platform == "darwin":
-        runtime = ctypes.CDLL(None)
-        runtime.fesetenv(ctypes.byref(ctypes.c_char.in_dll(runtime, "_FE_DFL_ENV")))
-
+    _keep_subnormals()
     raw, *pytest_args = sys.argv[sys.argv.index("--") + 1 :]
     launch = Bootstrap(**literal_eval(raw))
     artifacts = Path(launch.artifacts)

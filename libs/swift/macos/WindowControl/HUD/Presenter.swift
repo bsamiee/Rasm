@@ -248,7 +248,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         let items = captures.isEmpty ? items : proxyPaintOrder(items, on: connection)
         let style = settings.proxy
         let bleed = 2 / (NSScreen.screens.map(\.backingScaleFactor).min() ?? 1)
-        let shadowExtent = CGFloat(max(style.shadowFeather, 0.5)) * CGFloat(overlay_standard_falloff_extent) + bleed
+        let shadowExtent = CGFloat(max(style.shadowFeather, 0.5)) * CGFloat(standardFalloffExtent) + bleed
         let canvas = items.reduce(CGRect.null) { bounds, item in
             let frame = item.proxy.bounds.union(item.proxy.targetBounds)
             let pad = CGFloat(item.proxy.shadowPad) + bleed

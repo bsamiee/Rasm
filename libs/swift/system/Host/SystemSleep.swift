@@ -1,4 +1,5 @@
 internal import CDarwin.IOMessage
+internal import Concurrency
 public import Darwin
 internal import Dispatch
 internal import Encoding
@@ -158,8 +159,8 @@ extension SystemSleep {
         return time.tv_sec == 0 ? nil : Date(timeIntervalSince1970: TimeInterval(time.tv_sec) + TimeInterval(time.tv_usec) / TimeInterval(USEC_PER_SEC))
     }
 
-    public static func powerChanges(acknowledgment: Acknowledgment = .automatic) -> some AsyncSequence<Result<PowerChange, HostError>, Never> & Sendable {
-        let (changes, continuation) = AsyncStream<Result<PowerChange, HostError>>.makeStream()
+    public static func powerChanges(acknowledgment: Acknowledgment = .automatic) -> some AsyncSequence<Result<PowerChange, HostError>, HostError> & Sendable {
+        let (changes, continuation) = ResultStream<Result<PowerChange, HostError>, HostError>.makeStream()
         let receiver = Receiver(changes: continuation, acknowledgment: acknowledgment)
         continuation.onTermination = { _ in receiver.enqueue { receiver in receiver.registration = nil } }
         receiver.enqueue { receiver in receiver.start() }
@@ -239,7 +240,7 @@ private final class RootDomain: Sendable {
 @safe private actor Receiver {
     @safe struct Registration: ~Copyable {
         let rootDomain: RootDomain
-        let changes: AsyncStream<Result<SystemSleep.PowerChange, HostError>>.Continuation
+        let changes: ResultStream<Result<SystemSleep.PowerChange, HostError>, HostError>.Continuation
         let port: IONotificationPortRef
         let notifier: io_object_t
 
@@ -309,12 +310,12 @@ private final class RootDomain: Sendable {
         }
     }
 
-    private let changes: AsyncStream<Result<SystemSleep.PowerChange, HostError>>.Continuation
+    private let changes: ResultStream<Result<SystemSleep.PowerChange, HostError>, HostError>.Continuation
     private let acknowledgment: SystemSleep.Acknowledgment
     private let queue = DispatchSerialQueue(label: String(reflecting: SystemSleep.PowerChange.self))
     var registration: Registration?
 
-    init(changes: AsyncStream<Result<SystemSleep.PowerChange, HostError>>.Continuation, acknowledgment: SystemSleep.Acknowledgment) {
+    init(changes: ResultStream<Result<SystemSleep.PowerChange, HostError>, HostError>.Continuation, acknowledgment: SystemSleep.Acknowledgment) {
         self.changes = changes
         self.acknowledgment = acknowledgment
     }
@@ -326,9 +327,7 @@ private final class RootDomain: Sendable {
     func start() {
         registration = Registration(for: self)
         switch registration {
-        case nil:
-            changes.yield(.failure(HostError(.absent(.systemPowerRegistration))))
-            changes.finish()
+        case nil: changes.finish(throwing: HostError(.absent(.systemPowerRegistration)))
         case .some: ()
         }
     }

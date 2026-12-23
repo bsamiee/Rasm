@@ -6,9 +6,9 @@ from mypy.nodes import Expression, NameExpr
 from mypy.types import get_proper_type, Instance
 from refurb.checks.common import extract_typeinfo
 
-from .modules import Module
-from .rules import Form, Rule
-from .symbols import classed, fullname, typed
+from refurb_taraz.modules import Module
+from refurb_taraz.rules import Form, Rule
+from refurb_taraz.symbols import classed, fullname, typed
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

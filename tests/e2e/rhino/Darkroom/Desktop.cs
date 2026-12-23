@@ -161,7 +161,22 @@ internal sealed class Desktop : IDisposable {
 
             string timing = await ObserveAsync(() => {
                 _ = CommandReceipt(report);
-                return InspectProgress(store);
+                return new SqliteAddress(FilePath.From(store).ToOption())
+                    .Use(IO.lift(TimeProvider.System.GetCurrentInstant),
+                        static queue => queue.Run(Work.Inspect("renders", s_record, s_record, new WorkFilter(Status: Some(WorkStatus.Completed)))))
+                    .RunSafe()
+                    .ToOption()
+                    .Bind(static items => items.Head)
+                    .Bind(static item => item.Checkpoint)
+                    .Match<string?>(
+                        Some: static progress => {
+                            JsonElement take = Assert.Single(progress.GetProperty("Batch").GetProperty("Takes").EnumerateArray());
+                            Assert.Equal(Scene.FrameCount - 1, take.GetProperty("Last").GetInt32());
+                            JsonElement frames = take.GetProperty("Frames");
+                            Assert.Equal(Scene.FrameCount, frames.GetArrayLength());
+                            return frames.GetRawText();
+                        },
+                        None: static () => null);
             }, host, cancellation).ConfigureAwait(false);
             Guid[] sessions = [.. Directory.GetFiles(Root, mode + ".*.session").Order(StringComparer.Ordinal).Select(static path => Guid.Parse(File.ReadAllText(path)))];
             Assert.Equal(Scene.FrameCount, sessions.Length);
@@ -295,24 +310,6 @@ internal sealed class Desktop : IDisposable {
             return error.ToString();
         }
     }
-
-    private static string? InspectProgress(string store)
-        => new SqliteAddress(FilePath.From(store).ToOption())
-            .Use(IO.lift(TimeProvider.System.GetCurrentInstant),
-                static queue => queue.Run(Work.Inspect("renders", s_record, s_record, new WorkFilter(Status: Some(WorkStatus.Completed)))))
-            .RunSafe()
-            .ToOption()
-            .Bind(static items => items.Head)
-            .Bind(static item => item.Checkpoint)
-            .Match<string?>(
-                Some: static progress => {
-                    JsonElement take = Assert.Single(progress.GetProperty("Batch").GetProperty("Takes").EnumerateArray());
-                    Assert.Equal(Scene.FrameCount - 1, take.GetProperty("Last").GetInt32());
-                    JsonElement frames = take.GetProperty("Frames");
-                    Assert.Equal(Scene.FrameCount, frames.GetArrayLength());
-                    return frames.GetRawText();
-                },
-                None: static () => null);
 
     // --- [PROCESSES]
 

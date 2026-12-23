@@ -14,7 +14,7 @@ type Extents = Pick<Box, 'minX' | 'minY' | 'maxX' | 'maxY'>;
 
 const Extent = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
-class Size extends Schema.Opaque<Size>()(Schema.Struct({ width: Extent, height: Extent })) {}
+const Size = Schema.Struct({ width: Extent, height: Extent });
 
 class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({ x: Schema.Finite, y: Schema.Finite, ...Size.fields }) {
     static readonly Extent = Extent;
@@ -63,7 +63,7 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({ 
     get center(): Point {
         return Point.of(this.x + this.width / 2, this.y + this.height / 2);
     }
-    get size(): Size {
+    get size(): typeof Size.Type {
         return { width: this.width, height: this.height };
     }
     get area(): number {

@@ -103,19 +103,19 @@ internal sealed record StoredJson(string Address, int Version, int Minimum, stri
            select new StoredJson(address, version, minimum, raw, current);
 
     internal Fin<Option<string>> Changed(Func<StoredJson, Fin<Option<string>>> edit)
-        => Current.Filter(row => row.Version > Version).Match<Fin<Option<string>>>(
+        => Current.Filter(row => row.Version > Version).Match(
             Some: row => Fault.Of(RhinoReason.Unreadable, (Address, Stored: row.Version, Current: Version)),
             None: () => edit(this));
 
     internal Fin<Envelope<T, JsonNode>> Read<T>(Seq<Func<JsonNode, Fin<JsonNode>>> migrations) where T : notnull
-        => Decode<T>(DataField, (node, stored) => StorableCodec.Migrate(Address, node, stored, Version, migrations)
+        => Decode(DataField, (node, stored) => StorableCodec.Migrate(Address, node, stored, Version, migrations)
             .Bind(migrated => DictionaryCodec.Decoded(Address, () => migrated.Deserialize(DictionaryCodec.Info<T>()))));
 
     internal Fin<Option<string>> Modified<T>(Seq<Func<JsonNode, Fin<JsonNode>>> migrations, Func<Option<T>, Fin<Option<T>>> edit) where T : notnull
         => Read<T>(migrations).Bind(current => edit(current.Present)).Bind(next => next.Traverse(Encode).As());
 
     internal Fin<Envelope<ReadOnlyMemory<byte>, JsonNode>> Bytes
-        => Decode<ReadOnlyMemory<byte>>(BytesField, (node, _) => Try.lift(() => (ReadOnlyMemory<byte>)Convert.FromBase64String(node.GetValue<string>())).Run()
+        => Decode(BytesField, (node, _) => Try.lift(() => (ReadOnlyMemory<byte>)Convert.FromBase64String(node.GetValue<string>())).Run()
             .MapFail(error => Fault.Of(RhinoReason.Unreadable, Address, inner: error)));
 
     internal Fin<string> Encode<T>(T value) where T : notnull
@@ -129,7 +129,7 @@ internal sealed record StoredJson(string Address, int Version, int Minimum, stri
     private string Encoded(string field, JsonNode value) => new JsonObject { [VersionField] = Version, [field] = value }.ToJsonString(DictionaryCodec.Options);
 
     private Fin<Envelope<T, JsonNode>> Decode<T>(string field, Func<JsonNode, int, Fin<T>> read)
-        => Current.Match<Fin<Envelope<T, JsonNode>>>(
+        => Current.Match(
             Some: row => Document.Decode<T, JsonNode>(row.Root, _ => Optional(row.Root[field])
                 .ToFin(Fault.Of(RhinoReason.Unreadable, (Address, Field: field)))
                 .Bind(node => read(node, row.Version)), row.Version, Version, Minimum),

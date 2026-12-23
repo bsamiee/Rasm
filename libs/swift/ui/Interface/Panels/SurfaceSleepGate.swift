@@ -1,10 +1,15 @@
 internal import Concurrency
-internal import Desktop
+public import Desktop
 public import Foundation
-internal import Host
+public import Host
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public enum SurfaceMonitoringFailure: Error {
+    case session(DesktopError)
+    case power(HostError)
+}
 
 struct SurfaceSleepState: Equatable, Sendable {
     static let awake = Self()
@@ -32,7 +37,7 @@ struct SurfaceSleepState: Equatable, Sendable {
         }
     }
 
-    private(set) var lastPowerError: HostError?
+    @ObservationIgnored var onFailure: (@MainActor (SurfaceMonitoringFailure) -> Void)?
 
     @ObservationIgnored private var broadcast = Broadcast<RenderActivity>()
     private var monitorTask: Task<Void, Never>?
@@ -51,14 +56,18 @@ struct SurfaceSleepState: Equatable, Sendable {
             monitorTask
             ?? Task { @MainActor [weak self] in
                 await withDiscardingTaskGroup { group in
-                    group.addTask { [weak self] in await LoginSession.changes().forEach { session in await self?.setSession(session.availability) } }
                     group.addTask { [weak self] in
-                        await SystemSleep.powerChanges().forEach { outcome in
-                            switch outcome {
-                            case .success(let change): await self?.applyPowerChange(change)
-                            case .failure(let error): await self?.recordPowerFailure(error)
+                        do throws(DesktopError) { try await LoginSession.changes().forEach { session in await self?.setSession(session.availability) } } catch { await self?.report(.session(error)) }
+                    }
+                    group.addTask { [weak self] in
+                        do throws(HostError) {
+                            try await SystemSleep.powerChanges().forEach { outcome in
+                                switch outcome {
+                                case .success(let change): await self?.applyPowerChange(change)
+                                case .failure(let error): await self?.report(.power(error))
+                                }
                             }
-                        }
+                        } catch { await self?.report(.power(error)) }
                     }
                 }
             }
@@ -72,7 +81,7 @@ struct SurfaceSleepState: Equatable, Sendable {
         }
     }
 
-    private func recordPowerFailure(_ error: HostError) { lastPowerError = error }
+    private func report(_ failure: SurfaceMonitoringFailure) { onFailure?(failure) }
 
     func attach(to observer: WindowObserver) {
         applyWindowState(observer.currentState)

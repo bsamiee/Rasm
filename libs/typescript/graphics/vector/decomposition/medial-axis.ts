@@ -7,9 +7,9 @@ import { Region } from '#/region';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Disk extends Schema.Opaque<Disk>()(Schema.Struct({ center: Point, radius: Schema.Finite })) {}
+const Disk = Schema.Struct({ center: Point, radius: Schema.Finite });
 
-class Radius extends Schema.Opaque<Radius>()(Schema.Struct({ min: Schema.Finite, max: Schema.Finite, mean: Schema.Finite })) {}
+const Radius = Schema.Struct({ min: Schema.Finite, max: Schema.Finite, mean: Schema.Finite });
 
 const Options = Schema.Struct({
     maxCurviness: Schema.optionalKey(Schema.Finite),

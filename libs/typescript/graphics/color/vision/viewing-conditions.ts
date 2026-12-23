@@ -24,7 +24,7 @@ const DEFAULT_MODEL = { _tag: 'Cam16' } as const;
 
 const Share = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
-class Correlates extends Schema.Opaque<Correlates>()(Schema.Struct(Struct.Record(['J', 'C', 'h', 's', 'Q', 'M', 'H'], Schema.Finite))) {}
+const Correlates = Schema.Struct(Struct.Record(['J', 'C', 'h', 's', 'Q', 'M', 'H'], Schema.Finite));
 
 class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand: unique symbol }>('ViewingConditions')({
     white: Color,
@@ -47,7 +47,7 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
 
     // --- [APPEARANCE]
 
-    correlates(color: Color, { _tag }: (typeof ViewingConditions.Model)['Type'] = DEFAULT_MODEL): Correlates {
+    correlates(color: Color, { _tag }: (typeof ViewingConditions.Model)['Type'] = DEFAULT_MODEL): typeof Correlates.Type {
         return Correlates.make(MODELS[_tag].forward(tristimulus(color), viewingEnvironment(this)), { disableChecks: true });
     }
 

@@ -7,7 +7,7 @@ import { findProjectForPath, getCatalogManager, getLockFileName, isRelativePath,
 import { evaluate } from '@rasm/nx/evaluate';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
-import { NxWorkspace } from '@rasm/nx/workspace';
+import { NxWorkspace, WorkspaceDependencies } from '@rasm/nx/workspace';
 import { Array, Cause, Effect, Function, Match, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { Tsconfig } from '#/tsconfig';
 import { handle } from '#/worker';
@@ -86,20 +86,25 @@ const plugin = Plugin({
         const byName = new Map(manifests.entries().flatMap(([root, manifest]) => (manifest.name === undefined ? [] : [[manifest.name, root] as const])));
         const members = new Map(
             manifests.entries().map(([root, manifest]) => {
-                const names = new Set(Struct.keys(NxWorkspace.Dependencies.fields).flatMap((section) => Record.keys(manifest[section] ?? {})));
-                const links = [manifest.dependencies, manifest.devDependencies].flatMap((section) =>
-                    Record.toEntries(section ?? {}).flatMap(([key, value]) => {
+                const names = new Set(Struct.keys(WorkspaceDependencies.fields).flatMap((section) => Record.keys(manifest[section] ?? {})));
+                const linked = (section: Record.ReadonlyRecord<string, string> = {}) =>
+                    Record.toEntries(section).flatMap(([key, value]) => {
                         const name = WORKSPACE_ALIAS.exec(catalogs?.resolveCatalogReference(workspaceRoot, key, value) ?? value)?.groups?.['name'] ?? key;
                         return Array.fromNullishOr(byName.get(name)).map((target) => ({ target, renamed: key !== name }));
-                    }),
-                );
-                return [root, { manifest, names, links }] as const;
+                    });
+                const required = [...linked(manifest.dependencies), ...linked(manifest.devDependencies)];
+                const optional = linked(manifest.optionalDependencies);
+                const compiled = tsRoots.has(root) ? optional.filter(({ target }) => tsRoots.has(target)) : [];
+                return [
+                    root,
+                    { manifest, names, links: [...required, ...optional], limits: [...required, ...compiled].map(Struct.get('target')), sources: [posix.join(root, NxWorkspace.MANIFESTS[0]), ...optional.flatMap(({ target }) => [root, target].map((at) => posix.join(at, Tsconfig.file)))].map(escapeGlob) },
+                ] as const;
             }),
         );
         const catalogFiles = catalogs?.getCatalogDefinitionFilePaths() ?? [];
         const expand = (root: string) =>
             UndefinedOr.map(members.get(root), ({ manifest, names, links }) => {
-                const closure = root === '.' ? [] : Reach.from([root], (from) => members.get(from)?.links.map(Struct.get('target')) ?? []);
+                const closure = root === '.' ? [] : Reach.from([root], (from) => members.get(from)?.limits ?? []);
                 const restrictions = closure.flatMap((at) => Array.fromNullishOr(members.get(at)?.manifest.os));
                 const platforms = NxWorkspace.Platform.literals.filter((system) => restrictions.every((os) => !os.includes(`!${system}`) && (os.includes(system) || os.every((entry) => entry.startsWith('!')))));
                 return {
@@ -108,7 +113,7 @@ const plugin = Plugin({
                     platforms,
                     foreign: !platforms.some((system) => system === platform),
                     publishable: manifest.version !== undefined && manifest.private !== true,
-                    sources: [...catalogFiles, ...closure.map((at) => escapeGlob(posix.join(at, NxWorkspace.MANIFESTS[0])))],
+                    sources: [...catalogFiles, ...closure.flatMap((at) => members.get(at)?.sources ?? [])],
                     edges: Array.dedupe(links.filter(Struct.get('renamed')).map(Struct.get('target'))).map((target) => ({ source: root, target, type: DependencyType.implicit }) as const),
                 };
             });

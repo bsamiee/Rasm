@@ -43,7 +43,7 @@ from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, R
 from rasm.records.fields import AtLeastOne, Finite, NonNegative, Positive, Unit
 from rasm.records.stores import content_hash
 
-from .._cache import PLANES, sampled_plane
+from ..planes import PLANES, sampled_plane
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

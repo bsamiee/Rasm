@@ -96,7 +96,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     private readonly CancellationToken _closed;
     private readonly Lock _gate = new();
     private readonly Conduit<Unit, Unit> _changes = Conduit.make(Buffer<Unit>.Newest(1));
-    private readonly Microsoft.VisualStudio.Threading.AsyncLazy<Option<PixelFrame>> _clean;
+    private readonly AsyncLazy<Option<PixelFrame>> _clean;
     private readonly Lazy<IScopedAsyncCache<(long Generation, PixelExtent Size), GradedFrame>> _proxies = new(static () =>
         new ConcurrentLruBuilder<(long Generation, PixelExtent Size), GradedFrame>().WithCapacity(RetainedProxySizes)
             .AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build());

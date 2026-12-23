@@ -23,17 +23,15 @@ interface NodeEncoded {
 const Flag = Schema.Literals(['true', 'false'])
     .transform([true, false])
     .pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false)));
-class Attributes extends Schema.Opaque<Attributes>()(
-    Schema.Struct({
-        name: Schema.optionalKey(Schema.String),
-        type: Schema.optionalKey(Schema.Literals(['class', 'instance', 'constructor', 'event'])),
-        enumeration: Flag,
-        optional: Flag,
-        rwaccess: Schema.Literals(['readonly', 'readwrite'])
-            .transform([true, false])
-            .pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false))),
-    }),
-) {}
+const Attributes = Schema.Struct({
+    name: Schema.optionalKey(Schema.String),
+    type: Schema.optionalKey(Schema.Literals(['class', 'instance', 'constructor', 'event'])),
+    enumeration: Flag,
+    optional: Flag,
+    rwaccess: Schema.Literals(['readonly', 'readwrite'])
+        .transform([true, false])
+        .pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false))),
+});
 class Node extends Schema.Opaque<Node>()(Schema.Struct({ name: Schema.String, attributes: Attributes, children: Schema.Array(Schema.Union([Schema.String, Schema.suspend((): Schema.Codec<Node, NodeEncoded> => Node)])) })) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -70,7 +68,10 @@ const readDeclarations = Effect.fn('readDeclarations')(function* (installed: str
             Effect.gen(function* () {
                 const { name } = path.parse(CORE.image);
                 const mount = path.join(yield* fs.makeTempDirectoryScoped(), name);
-                yield* Effect.acquireRelease(run(['diskutil', 'image', 'attach', '--nobrowse', '--mountPoint', mount, CORE.image]), () => Effect.orDie(run(['diskutil', 'eject', mount])));
+                yield* Effect.acquireRelease(
+                    Effect.catchTag(run(['diskutil', 'image', 'attach', '--nobrowse', '--mountPoint', mount, CORE.image]), 'ExitError', (cause) => PlatformError.systemError({ _tag: 'Unknown', module: 'diskutil', method: 'attach', pathOrDescriptor: CORE.image, description: cause.message, cause })),
+                    () => Effect.orDie(run(['diskutil', 'eject', mount])),
+                );
                 const archivePath = path.join(mount, 'payloads', name, path.format({ name, ext: '.zip' }));
                 const archive = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => ZipFile.open(archivePath), catch: (cause) => PlatformError.systemError({ _tag: 'Unknown', module: 'ZipFile', method: 'open', pathOrDescriptor: archivePath, cause }) }));
                 yield* fs.makeDirectory(folder, { recursive: true });

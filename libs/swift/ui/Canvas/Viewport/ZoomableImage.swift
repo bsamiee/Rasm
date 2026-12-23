@@ -39,6 +39,12 @@ private struct ImageLayoutInput: Equatable {
 }
 
 public struct ZoomableImage: View {
+    public enum PixelGrid: Equatable, Sendable {
+        case automatic
+        case hidden
+        case custom(CanvasGridPolicy)
+    }
+
     private enum Source {
         case display(Image)
         case raster(RasterRevision, maximumPixelDimension: Int)
@@ -64,8 +70,7 @@ public struct ZoomableImage: View {
     private let source: Source
     private let layoutPolicy: ImageLayoutPolicy
     private let pixelSize: CGSize?
-    private let showsPixelGrid: Bool
-    private let requestedPixelGrid: CanvasGridPolicy?
+    private let pixelGrid: PixelGrid
     private let shortcuts: CanvasZoomShortcuts
     private let requestedStepFactor: CGFloat?
     private let requestedDoubleClickScale: CGFloat?
@@ -73,32 +78,32 @@ public struct ZoomableImage: View {
     public init?(
         _ image: Image, aspectRatio: CGFloat, scale: Binding<CGFloat>, scaleRange: ClosedRange<CGFloat> = CanvasStyle.Image.standard.scaleRange,
         nearestSamplingMinimumZoom: CGFloat = CanvasViewport.defaultNearestSamplingMinimumZoom, pixelGridMinimumZoom: CGFloat = CanvasViewport.defaultPixelGridMinimumZoom, pixelSize: CGSize? = nil,
-        stepFactor: CGFloat? = nil, doubleClickScale: CGFloat? = nil, showsPixelGrid: Bool = true, pixelGrid: CanvasGridPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init()
+        stepFactor: CGFloat? = nil, doubleClickScale: CGFloat? = nil, pixelGrid: PixelGrid = .automatic, shortcuts: CanvasZoomShortcuts = .init()
     ) {
         self.init(
             source: .display(image), aspectRatio: aspectRatio, scale: scale, scaleRange: scaleRange, nearestSamplingMinimumZoom: nearestSamplingMinimumZoom, pixelGridMinimumZoom: pixelGridMinimumZoom,
-            pixelSize: pixelSize, stepFactor: stepFactor, doubleClickScale: doubleClickScale, showsPixelGrid: showsPixelGrid, pixelGrid: pixelGrid, shortcuts: shortcuts)
+            pixelSize: pixelSize, stepFactor: stepFactor, doubleClickScale: doubleClickScale, pixelGrid: pixelGrid, shortcuts: shortcuts)
     }
 
     public init?(
         _ raster: RasterRevision, scale: Binding<CGFloat>, maximumPreviewPixelDimension: Int = RasterCache.Configuration.standard.maxEditBakeDimension,
         scaleRange: ClosedRange<CGFloat> = CanvasStyle.Image.standard.scaleRange, nearestSamplingMinimumZoom: CGFloat = CanvasViewport.defaultNearestSamplingMinimumZoom,
-        pixelGridMinimumZoom: CGFloat = CanvasViewport.defaultPixelGridMinimumZoom, stepFactor: CGFloat? = nil, doubleClickScale: CGFloat? = nil, showsPixelGrid: Bool = true,
-        pixelGrid: CanvasGridPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init()
+        pixelGridMinimumZoom: CGFloat = CanvasViewport.defaultPixelGridMinimumZoom, stepFactor: CGFloat? = nil, doubleClickScale: CGFloat? = nil, pixelGrid: PixelGrid = .automatic,
+        shortcuts: CanvasZoomShortcuts = .init()
     ) {
         switch maximumPreviewPixelDimension {
         case 1...:
             self.init(
                 source: .raster(raster, maximumPixelDimension: maximumPreviewPixelDimension), aspectRatio: raster.bounds.width / raster.bounds.height, scale: scale, scaleRange: scaleRange,
                 nearestSamplingMinimumZoom: nearestSamplingMinimumZoom, pixelGridMinimumZoom: pixelGridMinimumZoom, pixelSize: raster.bounds.size, stepFactor: stepFactor,
-                doubleClickScale: doubleClickScale, showsPixelGrid: showsPixelGrid, pixelGrid: pixelGrid, shortcuts: shortcuts)
+                doubleClickScale: doubleClickScale, pixelGrid: pixelGrid, shortcuts: shortcuts)
         default: return nil
         }
     }
 
     private init?(
         source: Source, aspectRatio: CGFloat, scale: Binding<CGFloat>, scaleRange: ClosedRange<CGFloat>, nearestSamplingMinimumZoom: CGFloat, pixelGridMinimumZoom: CGFloat, pixelSize: CGSize?,
-        stepFactor: CGFloat?, doubleClickScale: CGFloat?, showsPixelGrid: Bool, pixelGrid: CanvasGridPolicy?, shortcuts: CanvasZoomShortcuts
+        stepFactor: CGFloat?, doubleClickScale: CGFloat?, pixelGrid: PixelGrid, shortcuts: CanvasZoomShortcuts
     ) {
         let initialScale = scale.wrappedValue.isFinite ? scale.wrappedValue : 1
         let initialViewport = CanvasViewport(
@@ -110,8 +115,7 @@ public struct ZoomableImage: View {
             self.source = source
             layoutPolicy = ImageLayoutPolicy(aspectRatio: aspectRatio, scaleRange: scaleRange, nearestSamplingMinimumZoom: nearestSamplingMinimumZoom, pixelGridMinimumZoom: pixelGridMinimumZoom)
             self.pixelSize = pixelSize.flatMap { $0.isPositiveFinite ? $0 : nil }
-            self.showsPixelGrid = showsPixelGrid
-            requestedPixelGrid = pixelGrid
+            self.pixelGrid = pixelGrid
             self.shortcuts = shortcuts
             requestedStepFactor = stepFactor
             requestedDoubleClickScale = doubleClickScale
@@ -125,7 +129,13 @@ public struct ZoomableImage: View {
 
     private var doubleClickScale: CGFloat { requestedDoubleClickScale ?? canvasStyle.image.doubleClickScale }
 
-    private var pixelGrid: CanvasGridPolicy? { showsPixelGrid ? requestedPixelGrid ?? canvasStyle.image.pixelGrid : nil }
+    private var pixelGridPolicy: CanvasGridPolicy? {
+        switch pixelGrid {
+        case .automatic: canvasStyle.image.pixelGrid
+        case .hidden: nil
+        case .custom(let policy): policy
+        }
+    }
 
     private var fitsScale: CGFloat { min(viewport.scaleRange.upperBound, max(1, viewport.scaleRange.lowerBound)) }
 
@@ -214,7 +224,7 @@ public struct ZoomableImage: View {
         switch pixelScale {
         case active.pixelGridMinimumZoom... where pixelScale.isFinite:
             let pixels = CanvasViewport(scale: pixelScale, backingScale: active.backingScale, scaleRange: pixelScale...pixelScale, pixelGridMinimumZoom: active.pixelGridMinimumZoom)
-            pixels.flatMap { viewport in pixelGrid.map { CanvasDotGrid(viewport: viewport, policy: $0).canvasPlacement(.bounds(imageBounds)) } }
+            pixels.flatMap { viewport in pixelGridPolicy.map { CanvasDotGrid(viewport: viewport, policy: $0).canvasPlacement(.bounds(imageBounds)) } }
         default: EmptyView()
         }
     }
@@ -303,7 +313,10 @@ public struct ZoomableImage: View {
 
     // --- [ZOOMING]
 
-    private func projected(_ action: CanvasZoomAction) -> CanvasViewport { action.applying(to: viewport, content: imageBounds, fit: fit, step: stepFactor) }
+    private func projected(_ action: CanvasZoomAction) -> CanvasViewport {
+        let destination = zoom.map { active in viewport.transformed(to: active.spring.targetScale, anchoredAt: active.spring.anchor).constrained(to: imageBounds) } ?? viewport
+        return action.applying(to: destination, content: imageBounds, fit: fit, step: stepFactor)
+    }
 
     private func canPerform(_ action: CanvasZoomAction) -> Bool { isEnabled && !imageBounds.isEmpty && projected(action) != viewport }
 

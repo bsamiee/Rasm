@@ -66,7 +66,7 @@ extension ServerConnection {
         }
     }
 
-    private func currentWindow(matching previous: WindowRecord) throws(WindowServerError) -> WindowRecord {
+    func currentWindow(matching previous: WindowRecord) throws(WindowServerError) -> WindowRecord {
         let observed = observedWindows([previous.id], reading: [])
         let current = observed?.first { window in window.id == previous.id }
         return switch (observed, current) {

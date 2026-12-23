@@ -79,6 +79,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino for Mac" Condition="'$(TargetPlatformIdentifier)' == ''">
+        <SupportedPlatform Remove="@(SupportedPlatform->WithoutMetadataValue('Identity', 'macOS'))" />
         <Compile Include="$(MSBuildThisFileDirectory)RhinoProfile.cs" Link="Host/RhinoProfile.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)Darwin.cs;$(MSBuildThisFileDirectory)../MacOSHost/MainRunLoop.cs"
             Link="Host/%(Filename)%(Extension)" Condition="'$(RhinoInProcess)' == 'true'" />

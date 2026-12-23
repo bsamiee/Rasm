@@ -52,20 +52,38 @@ type Toned = { readonly [Mode in keyof typeof ROOM]: Color };
 type Options = Partial<Pick<ColorScheme, 'contrast' | 'distinction' | 'viewing'>> & { readonly seeds?: Partial<typeof Seeds.Encoded> | undefined; readonly variant?: typeof ColorScheme.fields.variant.Encoded | undefined; readonly gamut?: (typeof Color.gamuts)[keyof typeof Color.gamuts] | undefined };
 
 type Finding = Data.TaggedEnum<{
-    Contrast: { readonly mode: keyof typeof ROOM; readonly role: keyof Roles; readonly index: number; readonly backdrop: readonly (keyof Roles)[]; readonly algorithm: Algorithms; readonly contrast: number; readonly minimum: number };
-    Distinction: { readonly mode: keyof typeof ROOM; readonly role: keyof Roles; readonly backdrop: readonly (keyof Roles)[]; readonly distance: number; readonly minimum: number };
+    Contrast: { readonly mode: keyof typeof ROOM; readonly role: keyof ColorRoles; readonly index: number; readonly backdrop: readonly (keyof ColorRoles)[]; readonly algorithm: Algorithms; readonly contrast: number; readonly minimum: number };
+    Distinction: { readonly mode: keyof typeof ROOM; readonly role: keyof ColorRoles; readonly backdrop: readonly (keyof ColorRoles)[]; readonly distance: number; readonly minimum: number };
 }>;
 
 const Finding = Data.taggedEnum<Finding>();
 
-class Seeds extends Schema.Opaque<Seeds>()(
-    Schema.Struct(Record.map({ light: [0.96, 0.008, 260], dark: [0.15, 0.008, 260], accent: [0.6, 0.18, 32], success: [0.6, 0.16, 148], warning: [0.7, 0.16, 80], danger: [0.58, 0.2, 25] } as const, (coords) => Color.FromInput.pipe(Schema.withConstructorDefault(Effect.succeed(Color.of(spaces.OKLCH, coords)))))),
+const Seeds = Schema.Struct(
+    Record.map({ light: [0.96, 0.008, 260], dark: [0.15, 0.008, 260], accent: [0.6, 0.18, 32], success: [0.6, 0.16, 148], warning: [0.7, 0.16, 80], danger: [0.58, 0.2, 25] } as const, (coords) => Color.FromInput.pipe(Schema.withConstructorDefault(Effect.succeed(Color.of(spaces.OKLCH, coords))))),
+);
+
+class ColorRoles extends Schema.Opaque<ColorRoles>()(
+    Schema.Struct({ ...Struct.Record([...GROUNDS, ...Struct.keys(ROLES.washes), ...Struct.keys(ROLES.shadows), ...Struct.keys(ROLES.inks), ...Struct.keys(ROLES.labels), ...Record.values(ROLES.labels).flat(), ...ROLES.decorative], Color), ...Struct.Record(ROLES.series, Schema.NonEmptyArray(Color)) }),
 ) {}
 
-class Roles extends Schema.Opaque<Roles>()(
-    Schema.Struct({ ...Struct.Record([...GROUNDS, ...Struct.keys(ROLES.washes), ...Struct.keys(ROLES.shadows), ...Struct.keys(ROLES.inks), ...Struct.keys(ROLES.labels), ...Record.values(ROLES.labels).flat(), ...ROLES.decorative], Color), ...Struct.Record(ROLES.series, Schema.NonEmptyArray(Color)) }),
-) {
-    static readonly arrange = ({ canvas, pole, hues, contrast, gamut: { space }, distinction, viewing }: Result.Result.Success<ReturnType<typeof resolve>>['sides'][keyof typeof ROOM]) => {
+class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique symbol }>('ColorScheme')({
+    seeds: Seeds,
+    variant: Schema.TaggedUnion({ Fidelity: {}, Tonal: { accent: Schema.optionalKey(Color.FromInput) }, Vibrant: {}, Monochrome: {} }),
+    contrast: Schema.TaggedUnion({ Standard: {}, High: {} }),
+    distinction: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(Color.jnd)),
+    gamut: Color.fields.space,
+    viewing: Schema.Struct(Struct.Record(MODES, ViewingConditions)),
+    ...Struct.Record(MODES, ColorRoles),
+}) {
+    static readonly Ground = Schema.Literals(GROUNDS);
+
+    static readonly Raised = Schema.Literals(ROLES.grounds.raised);
+
+    static get default(): ColorScheme {
+        return standard(ColorScheme);
+    }
+
+    static readonly #arrange = ({ canvas, pole, hues, contrast, gamut: { space }, distinction, viewing }: Result.Result.Success<ReturnType<typeof resolve>>['sides'][keyof typeof ROOM]) => {
         const view = viewing.view();
         const { extreme, opposite } = Record.map(extremes(canvas, pole), (lightness) => Color.of(space, [lightness, lightness, lightness]));
         const white = Color.of(space, [1, 1, 1]);
@@ -133,14 +151,14 @@ class Roles extends Schema.Opaque<Roles>()(
         );
     };
 
-    static readonly derive = (side: Result.Result.Success<ReturnType<typeof resolve>>['sides'][keyof typeof ROOM], lines: { readonly [Hue in keyof Result.Result.Success<ReturnType<typeof resolve>>['hues']]: ReturnType<ViewingConditions['correlates']> }) => {
+    static readonly #solveRoles = (side: Result.Result.Success<ReturnType<typeof resolve>>['sides'][keyof typeof ROOM], lines: { readonly [Hue in keyof Result.Result.Success<ReturnType<typeof resolve>>['hues']]: ReturnType<ViewingConditions['correlates']> }) => {
         const { canvas, pole, hues, contrast, gamut, distinction, viewing } = side;
         const { space } = gamut;
         const { promoted, ladder } = LEVELS[contrast._tag];
         const view = viewing.view();
         const { extreme } = extremes(canvas, pole);
         const black = Color.of(space, [0, 0, 0]);
-        const grounds = Result.merge(Roles.arrange(side));
+        const grounds = Result.merge(ColorScheme.#arrange(side));
         const groundList = Record.values(grounds);
         const inks = { ...hues, pole };
         const layers = { ...grounds, ...Record.map(ROLES.washes, ({ ink, steps }) => viewing.wash(inks[ink], steps * distinction, groundList)) };
@@ -217,29 +235,11 @@ class Roles extends Schema.Opaque<Roles>()(
             },
         };
     };
-}
-
-class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique symbol }>('ColorScheme')({
-    seeds: Seeds,
-    variant: Schema.TaggedUnion({ Fidelity: {}, Tonal: { accent: Schema.optionalKey(Color.FromInput) }, Vibrant: {}, Monochrome: {} }),
-    contrast: Schema.TaggedUnion({ Standard: {}, High: {} }),
-    distinction: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(Color.jnd)),
-    gamut: Color.fields.space,
-    viewing: Schema.Struct(Struct.Record(MODES, ViewingConditions)),
-    ...Struct.Record(MODES, Roles),
-}) {
-    static readonly Ground = Schema.Literals(GROUNDS);
-
-    static readonly Raised = Schema.Literals(ROLES.grounds.raised);
-
-    static get default(): ColorScheme {
-        return standard(ColorScheme);
-    }
 
     static readonly derive = (options: Options = {}): Result.Result<ColorScheme, ColorError> =>
         Result.flatMap(resolve(options), ({ given, variant, contrast, distinction, gamut, viewed, hues, sides }) => {
             const lines = Record.map(hues, (seed) => viewed.light.correlates(seed));
-            const solved = Record.map(sides, (side) => Roles.derive(side, lines));
+            const solved = Record.map(sides, (side) => ColorScheme.#solveRoles(side, lines));
             const bands = LEVELS[contrast._tag].ladder.length;
             const separation = { method: 'OK', minimum: ROLES.washes.hover.steps * distinction } as const;
             const grow = (held: Record<keyof typeof ROOM, Array.NonEmptyArray<Color>>, index = 1, misses = 0): typeof held => {
@@ -248,7 +248,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
                 return missed === bands ? held : grow(missed > 0 ? held : Record.map(held, (colors, mode) => Array.append(colors, next[mode])), index + 1, missed);
             };
             const chart = grow(Record.map(solved, (mode) => Array.of(mode.candidate(0))));
-            const scheme = ColorScheme.make({ seeds: given, variant, contrast, distinction, gamut: gamut.space, viewing: viewed, ...Record.map(solved, ({ roles }, mode) => Roles.make({ ...roles, chart: chart[mode] }, { disableChecks: true })) }, { disableChecks: true });
+            const scheme = ColorScheme.make({ seeds: given, variant, contrast, distinction, gamut: gamut.space, viewing: viewed, ...Record.map(solved, ({ roles }, mode) => ColorRoles.make({ ...roles, chart: chart[mode] }, { disableChecks: true })) }, { disableChecks: true });
             return Array.match(scheme.verify(), {
                 onEmpty: () => Result.succeed(scheme),
                 onNonEmpty: (findings) => {
@@ -278,7 +278,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
                         at,
                         (seed) =>
                             resolve(asked(seed)).pipe(
-                                Result.flatMap(({ sides }) => Roles.arrange(sides[mode])),
+                                Result.flatMap(({ sides }) => ColorScheme.#arrange(sides[mode])),
                                 Result.isSuccess,
                             ),
                         range(given[mode]),
@@ -297,11 +297,11 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
         ),
     ): keyof typeof ROOM => (ink.luminance() > canvas.luminance() ? 'dark' : 'light');
 
-    level(role: keyof Roles): Option.Option<Parameters<Color['margin']>[1]> {
+    level(role: keyof ColorRoles): Option.Option<Parameters<Color['margin']>[1]> {
         return Option.map(Record.get<string, keyof typeof Color.levels>(KINDS, role), (kind) => LEVELS[this.contrast._tag].promoted[kind]);
     }
 
-    separation(role: keyof Roles, ground: (typeof ColorScheme.Ground)['Type']) {
+    separation(role: keyof ColorRoles, ground: (typeof ColorScheme.Ground)['Type']) {
         return pipe(
             Record.get<string, { readonly steps: number }>(ROLES.washes, role),
             Option.orElse(() =>
@@ -314,7 +314,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
         );
     }
 
-    token(role: Exclude<keyof Roles, (typeof ROLES.series)[number]>) {
+    token(role: Exclude<keyof ColorRoles, (typeof ROLES.series)[number]>) {
         return { role, light: this.light[role], dark: this.dark[role], adaptive: !this.light[role].equals(this.dark[role]) } as const;
     }
 
@@ -415,7 +415,7 @@ const resolve = ({ seeds = {}, variant = { _tag: 'Fidelity' }, contrast = { _tag
         return { given, variant: resolvedVariant, contrast, distinction, gamut, viewed, hues, sides: Record.map({ light: tuned.dark, dark: tuned.light }, (pole, mode) => ({ canvas: tuned[mode], pole, hues, contrast, gamut, distinction, viewing: viewed[mode] })) };
     });
 
-const backdrops = (roles: Pick<Roles, (typeof GROUNDS)[number] | keyof typeof ROLES.washes>) =>
+const backdrops = (roles: Pick<ColorRoles, (typeof GROUNDS)[number] | keyof typeof ROLES.washes>) =>
     Array.flatMap(GROUNDS, (ground) =>
         Array.prepend(
             Record.collect(ROLES.washes, (wash) => ({ layers: [wash, ground], color: roles[wash].compositeOver(roles[ground]) })),
@@ -423,7 +423,7 @@ const backdrops = (roles: Pick<Roles, (typeof GROUNDS)[number] | keyof typeof RO
         ),
     );
 
-const tokens = (roles: { readonly [Role in keyof Roles]: Color | readonly Color[] }) => Record.toEntries(roles).flatMap(([role, value]) => (isColor(value) ? [{ name: String.kebabCase(role), color: value }] : value.map((color, index) => ({ name: `${String.kebabCase(role)}-${index + 1}`, color }))));
+const tokens = (roles: { readonly [Role in keyof ColorRoles]: Color | readonly Color[] }) => Record.toEntries(roles).flatMap(([role, value]) => (isColor(value) ? [{ name: String.kebabCase(role), color: value }] : value.map((color, index) => ({ name: `${String.kebabCase(role)}-${index + 1}`, color }))));
 
 const standard = Function.memoize((scheme: typeof ColorScheme) => Result.getOrThrow(scheme.derive()));
 
@@ -463,4 +463,4 @@ const cascade = Function.memoize((scheme: ColorScheme) =>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ColorScheme };
+export { ColorRoles, ColorScheme };

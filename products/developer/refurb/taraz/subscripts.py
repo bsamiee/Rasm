@@ -7,10 +7,10 @@ from typing import override, Self
 
 from mypy.nodes import AssignmentStmt, ClassDef, IndexExpr, NameExpr, RefExpr
 
-from .edits import Edit
-from .modules import Module
-from .rules import Rule
-from .symbols import fullname, named
+from refurb_taraz.edits import Edit
+from refurb_taraz.modules import Module
+from refurb_taraz.rules import Rule
+from refurb_taraz.symbols import fullname, named
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

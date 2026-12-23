@@ -4,8 +4,8 @@
 
 #include <array>
 
-#include "../image.hpp"
 #include "catch2/tolerance.hpp"
+#include "metal/image.hpp"
 
 extern "C" {
 #include "graphics/imaging/optics/flares.h"

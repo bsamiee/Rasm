@@ -1,4 +1,4 @@
-if(NOT TARGET rasm-test-metal OR NOT TARGET rasm-effects-layouts)
+if(NOT TARGET rasm-test-metal OR NOT TARGET rasm-imaging-shaders)
     return()
 endif()
 
@@ -36,14 +36,10 @@ add_executable(
     present/present_test.mm
     procedural/atmosphere_test.mm
     procedural/cells_test.mm
-    procedural/materials_test.mm
     procedural/particles_test.mm
     procedural/patterns_test.mm
 )
-target_sources(rasm-imaging-shader-tests PRIVATE FILE_SET HEADERS FILES image.hpp finish/surface.hpp)
-target_link_libraries(
-    rasm-imaging-shader-tests
-    PRIVATE rasm-test-metal rasm-imaging-shaders rasm-effects-layouts rasm-shading magic_enum::magic_enum
-)
+target_sources(rasm-imaging-shader-tests PRIVATE FILE_SET HEADERS FILES finish/surface.hpp)
+target_link_libraries(rasm-imaging-shader-tests PRIVATE rasm-test-metal rasm-imaging-shaders rasm-shading magic_enum::magic_enum)
 target_metallib(rasm-imaging-shader-tests DEFINITION TEST_METALLIB INCLUDE_TARGETS rasm-imaging-shaders)
 catch2_suite(rasm-imaging-shader-tests GPU TIMEOUT 60)

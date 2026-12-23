@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Runtime.Versioning;
 using Eto.Drawing;
 using Grasshopper2.Components;
 using Grasshopper2.Display;
@@ -161,13 +162,18 @@ public static class ViewportPreview {
             nint identity = Interop.NativeNonConstPointer(pipeline);
             DrawPass pass = new(identity, pipeline.RenderPass, pipeline.StereoProjection, viewport.ChangeCounter, Serial: null);
             return view.Detail.IsNone && identity != Interop.NativeNonConstPointer(view.View.DisplayPipeline) ? None : Native.Available
-                ? MetalFrame.Read(pipeline, RhinoMath.ZeroTolerance).RunSafe().Match(
-                    Succ: frame => Conversions.Present(frame.Viewport == viewport.Id && !frame.RequiresCompleteDraw && !frame.Auxiliary
-                        && !frame.OverlayRedraw && !frame.Printing && !frame.ViewCapture, pass with { Serial = frame.Serial }),
+                ? Presented(pipeline, viewport.Id).Match(
+                    Succ: serial => serial.Map(drawn => pass with { Serial = drawn }),
                     Fail: error => ignore(reached.TrySetResult(error)).Return(Option<DrawPass>.None))
                 : Some(pass);
         }
     }
+
+    [SupportedOSPlatform("macos")]
+    private static Fin<Option<uint>> Presented(DisplayPipeline pipeline, Guid viewport)
+        => MetalFrame.Read(pipeline, RhinoMath.ZeroTolerance).RunSafe()
+            .Map(frame => Conversions.Present(frame.Viewport == viewport && !frame.RequiresCompleteDraw && !frame.Auxiliary
+                && !frame.OverlayRedraw && !frame.Printing && !frame.ViewCapture, frame.Serial));
 
     private static Observation Advanced(Document document, Atom<Observation> pending, DrawPass pass, bool entering) {
         Observation prior = pending.Value;

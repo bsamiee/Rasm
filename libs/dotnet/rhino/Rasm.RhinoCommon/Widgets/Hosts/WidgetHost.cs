@@ -177,7 +177,7 @@ public closed record WidgetHost {
             WidgetNeeds Requested(Widget widget) => requirements | Needs(widget, source.Responses.GripsDeleted.IsSome);
             WidgetNeeds Unserved(Widget widget) => Requested(widget) & ~(WidgetNeeds.OneViewport | WidgetNeeds.Output);
             return Native.Available && this is not (Overlay { UseManaged: true } or Grips { UseManaged: true })
-                ? WidgetPeer<TState>.Mount(source, document, first, define, pictures, readiness, retire, store, adopted).Map(static peer => (peer.Widget, peer.Refreshed))
+                ? WidgetPeer<TState>.Mount(source, document, first, define, pictures, readiness, retire, store, adopted).Map(WidgetPeer<TState>.Mounted)
                 : this switch {
                     DocumentObject or Unselectable => IO.fail<(ShownWidget, IO<Unit>)>(Fault.Of(RhinoReason.Unavailable, Requested(first.Widget))),
                     Grips grips => GripHost.Open(source, grips, first, define, pictures, readiness, Unserved, retire, store, adopted),

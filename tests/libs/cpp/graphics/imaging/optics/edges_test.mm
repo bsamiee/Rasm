@@ -5,7 +5,7 @@
 #include <array>
 #include <bit>
 
-#include "../image.hpp"
+#include "metal/image.hpp"
 
 extern "C" {
 #include "graphics/imaging/optics/edges.h"

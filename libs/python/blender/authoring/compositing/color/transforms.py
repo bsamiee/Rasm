@@ -410,6 +410,7 @@ __all__ = [
     "convert_to_display",
     "converted_color",
     "eetf",
+    "extreme",
     "from_ycc",
     "gamut_compression",
     "hsy",

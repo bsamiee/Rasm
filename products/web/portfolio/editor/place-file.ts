@@ -10,21 +10,21 @@ import { MediaFigure } from '#/media/figure';
 import { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
 import { Placement } from '#/model/placement';
-import { Portfolio } from '#/model/portfolio';
+import { PortfolioComposition } from '#/model/portfolio';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class PlaceFileProps extends Schema.Opaque<PlaceFileProps>()(Schema.Struct({ assets: Schema.toType(Asset.Library.schema), assetId: Schema.NullOr(Asset.Id) })) {}
+const PlaceFileProps = Schema.Struct({ assets: Schema.toType(Asset.Library.schema), assetId: Schema.NullOr(Asset.Id) });
 
 const PlaceFileModel = Schema.Struct({ order: Schema.Array(Schema.String) });
 
 const PlaceFileMessage = UiSchema.TaggedEnum({ SelectedAsset: { assetId: Asset.Id }, UpdatedOrder: { order: Schema.Array(Schema.String) }, ResetOrder: {}, ClickedAdd: {} });
 
-const PlaceFileEvents = UiSchema.TaggedEnum({ SelectedAsset: { assetId: Schema.NullOr(Asset.Id) }, AddedCompositions: { compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array) } });
+const PlaceFileEvents = UiSchema.TaggedEnum({ SelectedAsset: { assetId: Schema.NullOr(Asset.Id) }, AddedCompositions: { compositions: PortfolioComposition.pipe(Schema.toType, Schema.Array) } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const selection = ({ assets, assetId }: PlaceFileProps, order: readonly string[]) => {
+const selection = ({ assets, assetId }: typeof PlaceFileProps.Type, order: readonly string[]) => {
     const file = Option.fromNullOr(assetId).pipe(Option.flatMap((id) => Record.get(assets, id)));
     const placements = Option.toArray(file).flatMap(Placement.fromAsset);
     const pages = placements.filter((placement) => placement.kind === 'pdf');
@@ -42,7 +42,7 @@ const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, mod
         SelectedAsset: ($, { assetId }) => $.evolve({ order: [] }).emit(PlaceFileEvents.SelectedAsset({ assetId })),
         UpdatedOrder: ($, { order }) => $.evolve({ order }),
         ResetOrder: ($) => $.evolve({ order: [] }),
-        ClickedAdd: ($) => $.evolve({ order: [] }).emit(PlaceFileEvents.AddedCompositions({ compositions: selection($.props, $.model.order).chosen.map((placement) => Portfolio.Composition.make({ id: Portfolio.Composition.fields.id.make(SecureRandom.uuidV7Unsafe()), items: [placement] })) })),
+        ClickedAdd: ($) => $.evolve({ order: [] }).emit(PlaceFileEvents.AddedCompositions({ compositions: selection($.props, $.model.order).chosen.map((placement) => PortfolioComposition.make({ id: PortfolioComposition.fields.id.make(SecureRandom.uuidV7Unsafe()), items: [placement] })) })),
     },
     view: (h, model) => {
         const { assets } = h.props;

@@ -363,7 +363,7 @@ public closed record ObjectPlacement {
                     });
 
             Expression Endpoint(Option<int> at, float coordinate)
-                => at.Map<Expression>(index => pivots[index] + ((double)coordinate - Coordinate(index))).IfNone(coordinate);
+                => at.Map(index => pivots[index] + ((double)coordinate - Coordinate(index))).IfNone(coordinate);
 
             bool level = placements.Exists(static item => item is Level);
             bool tidyWires = settings.AlignWires && placements.Exists(static item => item is Tidy);

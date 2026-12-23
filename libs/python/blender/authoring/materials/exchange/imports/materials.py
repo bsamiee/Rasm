@@ -56,7 +56,7 @@ def material_plan(path: str, read: Callable[[str], PortValue | None], /, *, meth
                     return Ok(term)
                 case _:
                     raise MaterialXError("incompatible Blender terminal", name)
-        except (ValueError, KeyError, RuntimeError, TypeError) as cause:
+        except (LookupError, RuntimeError, TypeError, ValueError) as cause:
             return Error(Fault.of(Reason.OUTSIDE, path, cause, member=name))
 
     results = tuple(starmap(terminal, (("surface", bpy.types.NodeSocketShader), ("displacement", bpy.types.NodeSocketVector), ("volume", bpy.types.NodeSocketShader))))

@@ -180,4 +180,4 @@ def owner_key(struct: Native) -> str:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["At", "LocatedMembers", "Member", "ResolvedMember", "bound"]
+__all__ = ["At", "LocatedMembers", "Member", "Reach", "ResolvedMember", "Root", "bound"]

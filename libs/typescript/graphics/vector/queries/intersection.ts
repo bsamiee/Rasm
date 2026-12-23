@@ -14,11 +14,11 @@ const SELF_ACCURACY = 4 * globalThis.Number.EPSILON;
 
 type Curve = ReturnType<typeof curves>[number];
 type Interval = Pick<X['ri1'], 'tS' | 'tE'>;
-type Raw = { readonly tag: typeof Kind.Type; readonly hit: Hit; readonly ri1: Interval; readonly ri2: Interval };
+type Raw = { readonly tag: typeof Kind.Type; readonly hit: typeof Hit.Type; readonly ri1: Interval; readonly ri2: Interval };
 
-class Location extends Schema.Opaque<Location>()(Schema.Struct({ contour: Schema.Int, segment: Schema.Int, t: Schema.Finite })) {}
+const Location = Schema.Struct({ contour: Schema.Int, segment: Schema.Int, t: Schema.Finite });
 
-class Hit extends Schema.Opaque<Hit>()(Schema.Struct({ point: Point, first: Location, second: Location })) {}
+const Hit = Schema.Struct({ point: Point, first: Location, second: Location });
 
 const Kind = Schema.Literals([1, 4, 5, 6]).transform(['Crossing', 'Endpoint', 'Overlap', 'Degenerate']);
 
@@ -49,7 +49,7 @@ const curves = (path: Path) =>
         return (Array.isArrayNonEmpty(drawn) ? drawn : dot).map(({ points, segment }, order, placed) => ({ points, segment, box: Box.fromBounds(CurveKernel.bounds(points)), contour, order, count: placed.length, closed }));
     });
 
-const at = ({ contour, segment }: Curve, t: number): Location => ({ contour, segment, t });
+const at = ({ contour, segment }: Curve, t: number): typeof Location.Type => ({ contour, segment, t });
 
 const nearby = (geometry: readonly Curve[]) => {
     const index = SpatialIndex.of(geometry.map(Struct.get('box')));
@@ -85,7 +85,7 @@ const fold = (found: readonly Raw[], joined: Predicate.Predicate<Raw>): readonly
     const overlapping = found.some(({ tag }) => tag === 'Overlap');
     const [points, bounds] = Array.partition(overlapping ? found : found.filter(Predicate.not(joined)), ({ tag, hit }) =>
         Match.value(tag).pipe(
-            Match.withReturnType<Result.Result<Intersection, Hit>>(),
+            Match.withReturnType<Result.Result<Intersection, typeof Hit.Type>>(),
             Match.when('Overlap', () => Result.fail(hit)),
             Match.when('Crossing', (crossing) => Result.succeed({ _tag: crossing, ...hit })),
             Match.orElse((touch) => (overlapping ? Result.fail(hit) : Result.succeed({ _tag: touch, ...hit }))),

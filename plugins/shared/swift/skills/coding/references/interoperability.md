@@ -15,7 +15,6 @@ func sumCxxBytes<S: CxxSpan>(_ cxxSpan: borrowing S, label: std.string) -> (sum:
 ```
 
 When a dedicated Swift target enables `.interoperabilityMode(.Cxx)` and imports `CxxStdlib`:
-- Annotate the C++ owner's lifetime at the declaration so a `std::span` overload imports as a Swift `Span` or `MutableSpan`
 - When borrowing from an imported `CxxSpan` directly, keep the backing owner's lifetime across the use of the resulting Swift view
 - Pass C++ containers (`borrowing CxxVector` / `std.string`) with `borrowing` to avoid C++ copy-constructor calls at Swift call sites
 - Convert `std.string` via explicit `String(cxxString)` and `std.string(swiftString)` initializers
@@ -26,7 +25,7 @@ When a dedicated Swift target enables `.interoperabilityMode(.Cxx)` and imports 
 
 ## [02]-[OBJC_IMPLEMENTATION_AND_C_EXPORTS]
 
-`@objc @implementation` implements Objective-C `@interface` declarations directly in Swift extensions without `-Swift.h` circularity while allowing Objective-C subclassing. Standardized `@c(symbol)` and `@c @implementation` export compiler-checked C ABI entry points in place of `@_cdecl`:
+`@objc @implementation` implements Objective-C `@interface` declarations directly in Swift extensions without `-Swift.h` circularity while allowing Objective-C subclassing. Standardized `@c(symbol)` and `@c @implementation` export compiler-checked C ABI entry points:
 
 ```swift
 @c(packet_crc32_step) public func packetCRC32Step(_ current: UInt32, _ byte: UInt8) -> UInt32 {
@@ -36,7 +35,10 @@ When a dedicated Swift target enables `.interoperabilityMode(.Cxx)` and imports 
 
 - `@c @implementation` verifies Swift parameter and return types against an imported C23 header prototype at compile time
 - Emit C prototypes from Swift via `-emit-clang-header-path <header>.h` for pure C++ and C consumers
-- `@c` rejects CoreFoundation/CoreGraphics handles (`CFStringRef`); pass `UnsafeMutableRawPointer?` via `Unmanaged.passRetained(...).toOpaque()`
+- Swift 6.5 accepts Core Foundation types under `@c`, pointers to them included (`UnsafeMutablePointer<CFString?>`)
+- Swift 6.4 refuses those types under `@c`, so targets it compiles export them through `@_cdecl("<symbol>") @implementation`
+- Swift objects cross as `OpaquePointer(Unmanaged.passRetained(object).toOpaque())`, which a paired close function releases
+- Result slots take `initialize(to:)`, as assignment releases whatever reference the slot held before the call
 - Stored properties inside `@objc @implementation` extensions must match declared `@property` ownership and types in the Objective-C header
 - `@section("__DATA,<name>")` places a function or global in a named section for a runtime registry, and `@section(default)` stops inference
 

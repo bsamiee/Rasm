@@ -397,4 +397,4 @@ const serveUpstreams = Effect.fnUntraced(function* <Target, R>(sources: Array.No
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Upstream };
+export { Upstream, type UpstreamEvent };

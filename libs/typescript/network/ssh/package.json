@@ -17,6 +17,7 @@
         "./errors": "./errors.ts",
         "./forward": "./forward.ts",
         "./key": "./key.ts",
+        "./protocol/sftp": "./protocol/sftp.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

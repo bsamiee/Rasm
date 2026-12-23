@@ -18,27 +18,27 @@ const LARGEST = Struct.makeReducer<typeof Box.Size.Type>({ width: Number.Reducer
 
 type ServiceId = Parameters<typeof get_service>[0];
 type Stack = { readonly extent: typeof Box.Size.Type; readonly layers: number; readonly panels: readonly { readonly column: number; readonly row: number; readonly x: number; readonly y: number; readonly z: number; readonly mirrored: boolean; readonly inverted: boolean }[] };
-type Slot = Omit<Cell, 'page'> & { readonly offset: number };
+type Slot = Omit<typeof Cell.Type, 'page'> & { readonly offset: number };
 type Placement = { readonly page: number; readonly clip: Box; readonly matrix: Transform };
 
 const Count = Schema.Int.check(Schema.isGreaterThan(0));
 const Folds = Count.check(Schema.makeFilter((count: number) => Number.Number.isInteger(Math.log2(count)), { expected: 'power of 2' }));
 
-class Spacing extends Schema.Opaque<Spacing>()(Schema.Struct({ bleed: Box.Extent, gutter: Box.Extent, margin: Box.Extent })) {}
+const Spacing = Schema.Struct({ bleed: Box.Extent, gutter: Box.Extent, margin: Box.Extent });
 
-class Fit extends Schema.Opaque<Fit>()(Schema.Struct({ columns: Count, rows: Count, rotated: Schema.Boolean, waste: Schema.Finite })) {}
+const Fit = Schema.Struct({ columns: Count, rows: Count, rotated: Schema.Boolean, waste: Schema.Finite });
 
 const Folding = Schema.Literals(['Flat', 'Folded']);
 
 const Side = Schema.Literals(['Front', 'Back']);
 
-class Cell extends Schema.Opaque<Cell>()(Schema.Struct({ page: Schema.Option(Schema.Int), side: Side, column: Schema.Int, row: Schema.Int, turns: Schema.Int })) {}
+const Cell = Schema.Struct({ page: Schema.Option(Schema.Int), side: Side, column: Schema.Int, row: Schema.Int, turns: Schema.Int });
 
-class Plan extends Schema.Opaque<Plan>()(Schema.Struct({ signatures: Count, perSignature: Count, blanks: Schema.Int, order: Cell.pipe(Schema.Array, Schema.Array) })) {}
+const Plan = Schema.Struct({ signatures: Count, perSignature: Count, blanks: Schema.Int, order: Cell.pipe(Schema.Array, Schema.Array) });
 
 const Scheme = Schema.TaggedUnion({ StepAndRepeat: { page: Schema.Natural, layout: Fit }, NUp: { layout: Fit, folding: Folding }, Booklet: { creep: Box.Extent } });
 
-class Job extends Schema.Opaque<Job>()(Schema.Struct({ sheet: Box.Size, scheme: Scheme, spacing: Spacing })) {}
+const Job = Schema.Struct({ sheet: Box.Size, scheme: Scheme, spacing: Spacing });
 
 const Signature = Schema.Struct({ columns: Folds.check(Schema.isGreaterThanOrEqualTo(2)), rows: Folds });
 
@@ -58,9 +58,9 @@ const quarter = (turns: number): Transform => {
     return Transform.make({ a: cos, b: sin, c: -sin, d: cos, e: 0, f: 0 });
 };
 
-const fits = ({ sheet, spacing }: Pick<Job, 'sheet' | 'spacing'>) => Schema.decodeEffect(Schema.Struct({ width: Schema.Finite.check(Schema.isLessThanOrEqualTo(sheet.width - 2 * spacing.margin)), height: Schema.Finite.check(Schema.isLessThanOrEqualTo(sheet.height - 2 * spacing.margin)) }));
+const fits = ({ sheet, spacing }: Pick<typeof Job.Type, 'sheet' | 'spacing'>) => Schema.decodeEffect(Schema.Struct({ width: Schema.Finite.check(Schema.isLessThanOrEqualTo(sheet.width - 2 * spacing.margin)), height: Schema.Finite.check(Schema.isLessThanOrEqualTo(sheet.height - 2 * spacing.margin)) }));
 
-const grid = (job: Pick<Job, 'sheet' | 'spacing'>, layout: Fit, slot: typeof Box.Size.Type): Effect.Effect<(column: number, row: number) => Box, Schema.SchemaError> => {
+const grid = (job: Pick<typeof Job.Type, 'sheet' | 'spacing'>, layout: typeof Fit.Type, slot: typeof Box.Size.Type): Effect.Effect<(column: number, row: number) => Box, Schema.SchemaError> => {
     const { bleed, gutter } = job.spacing;
     const pitch = { width: slot.width + 2 * bleed + gutter, height: slot.height + 2 * bleed + gutter };
     const extent = { width: layout.columns * pitch.width - gutter, height: layout.rows * pitch.height - gutter };
@@ -68,8 +68,8 @@ const grid = (job: Pick<Job, 'sheet' | 'spacing'>, layout: Fit, slot: typeof Box
 };
 
 const FOLDINGS = {
-    Flat: (layout: Fit): Result.Result<readonly Slot[], Schema.SchemaError> => Result.succeed(Array.makeBy(layout.columns * layout.rows, (offset) => ({ offset, side: 'Front', column: offset % layout.columns, row: Math.floor(offset / layout.columns), turns: layout.rotated ? 1 : 0 }))),
-    Folded: (layout: Fit): Result.Result<readonly Slot[], Schema.SchemaError> =>
+    Flat: (layout: typeof Fit.Type): Result.Result<readonly Slot[], Schema.SchemaError> => Result.succeed(Array.makeBy(layout.columns * layout.rows, (offset) => ({ offset, side: 'Front', column: offset % layout.columns, row: Math.floor(offset / layout.columns), turns: layout.rotated ? 1 : 0 }))),
+    Folded: (layout: typeof Fit.Type): Result.Result<readonly Slot[], Schema.SchemaError> =>
         decodeSignature(layout.rotated ? { columns: layout.rows, rows: layout.columns } : { columns: layout.columns, rows: layout.rows }).pipe(
             Result.map(({ columns, rows }) => {
                 const vertical = Math.log2(columns);
@@ -101,9 +101,9 @@ const FOLDINGS = {
                 });
             }),
         ),
-} as const satisfies Record<typeof Folding.Type, (layout: Fit) => Result.Result<readonly Slot[], Schema.SchemaError>>;
+} as const satisfies Record<typeof Folding.Type, (layout: typeof Fit.Type) => Result.Result<readonly Slot[], Schema.SchemaError>>;
 
-const plan = (pages: number, layout: Fit, folding: typeof Folding.Type): Result.Result<Plan, Schema.SchemaError> =>
+const plan = (pages: number, layout: typeof Fit.Type, folding: typeof Folding.Type): Result.Result<typeof Plan.Type, Schema.SchemaError> =>
     Result.all([decodeCount(pages), FOLDINGS[folding](layout)]).pipe(
         Result.map(([count, slots]) => {
             const signatures = Math.ceil(count / slots.length);
@@ -120,7 +120,7 @@ const Imposition = {
     Plan,
     Scheme,
     Job,
-    fit: (trim: typeof Box.Size.Type, sheet: typeof Box.Size.Type, { rotate = true, ...spacing }: Spacing & { readonly rotate?: boolean }): Result.Result<Fit, Schema.SchemaError> =>
+    fit: (trim: typeof Box.Size.Type, sheet: typeof Box.Size.Type, { rotate = true, ...spacing }: typeof Spacing.Type & { readonly rotate?: boolean }): Result.Result<typeof Fit.Type, Schema.SchemaError> =>
         decodeSpacing(spacing).pipe(
             Result.flatMap(({ bleed, gutter, margin }) => {
                 const across = (along: number, extent: number) => Math.floor((extent - 2 * margin + gutter) / (along + 2 * bleed + gutter));
@@ -139,7 +139,7 @@ const Imposition = {
             }),
         ),
     plan,
-    impose: Effect.fn('Imposition.impose')(function* (bytes: Uint8Array, job: Job) {
+    impose: Effect.fn('Imposition.impose')(function* (bytes: Uint8Array, job: typeof Job.Type) {
         const { sheet, scheme, spacing } = yield* decodeJob(job);
         const { PDF, ops } = yield* Libpdf.engine;
         const source = yield* Libpdf.load(bytes, 'imposition source');
@@ -168,7 +168,7 @@ const Imposition = {
                 const { order } = yield* Effect.fromResult(plan(pages.length, layout, folding));
                 const slot = yield* grid({ sheet, spacing }, layout, span(layout.rotated ? 1 : 0, pages));
                 return order.flatMap((cells) =>
-                    Record.values<string, Array.NonEmptyReadonlyArray<Cell>>(Array.groupBy(cells, Struct.get('side'))).map((side) =>
+                    Record.values<string, Array.NonEmptyReadonlyArray<typeof Cell.Type>>(Array.groupBy(cells, Struct.get('side'))).map((side) =>
                         side.flatMap(({ page, turns, column, row }) =>
                             page.pipe(
                                 Option.flatMap((index) => at(index, turns, { target: slot(column, row), clip: slot(column, row).pad(spacing.bleed) })),

@@ -333,7 +333,7 @@ public sealed record TransformRequest(Func<RhinoViewport, PointPick, Transform> 
     public PointRequest Point { get; init; } = new();
 
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<TransformPick, IO<T>> answered)
-        => IO.env.Bind(scope => Objects.Filled.Bind(listed => Point.Asked<TransformGetter, T>(doc, asked,
+        => IO.env.Bind(scope => Objects.Filled.Bind(listed => Point.Asked(doc, asked,
                 hovered => new TransformGetter(doc, Point.Guide, Transform, hovered),
                 (getter, release) => Got(getter, listed, release),
                 (getter, hovered) => new Route<T>(GetResult.Point, Picked(getter, doc, hovered, scope).Bind(answered)),

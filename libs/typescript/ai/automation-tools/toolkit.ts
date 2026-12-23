@@ -10,7 +10,7 @@ import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { Cli } from '@rasm/mcp/cli.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import type { Server } from '@rasm/mcp/server';
+import type { ServerHandle } from '@rasm/mcp/server';
 import { Array, Context, Duration, Effect, type FileSystem, Layer, Option, type Path, type PlatformError } from 'effect';
 import { type McpServer, type Tool, Toolkit } from 'effect/ai';
 import type { Command } from 'effect/cli';
@@ -30,13 +30,9 @@ import { Tools } from '#/tools';
 
 const SEAMS = { script: ExecuteScript.Script, render: View.Render, logs: Diagnostics.Logs, source: InterfaceIndex.Source } as const;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Handle = Context.Service.Identifier<typeof Server.Handle>;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const bind = <P, A, E, R>(run: (given: P) => Effect.Effect<A, E, R | Handle>) => Effect.map(Effect.context<R>(), (built) => (given: P) => Effect.updateContext(run(given), (request: Context.Context<Handle>) => Context.merge(built, request)));
+const bind = <P, A, E, R>(run: (given: P) => Effect.Effect<A, E, R | ServerHandle>) => Effect.map(Effect.context<R>(), (built) => (given: P) => Effect.updateContext(run(given), (request: Context.Context<ServerHandle>) => Context.merge(built, request)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -56,7 +52,7 @@ const AutomationTools = {
     }: { readonly descriptions?: Readonly<Partial<Record<Exclude<Extract<(typeof Tools)[keyof typeof Tools], Tool.Any>['name'], typeof Tools.execute_script.name>, string>>> } & { readonly [Name in keyof typeof SEAMS]?: Context.Service.Shape<(typeof SEAMS)[Name]> } = {}): Layer.Layer<
         never,
         Layer.Error<ReturnType<typeof InterfaceMap.layer>>,
-        Layer.Services<ReturnType<typeof InterfaceMap.layer>> | Layer.Services<typeof Target.layer> | Context.Service.Identifier<typeof View.Side> | Cli | Host | Path.Path | McpServer.McpServer | McpServer.McpRequest.From<'Requires', Handle>
+        Layer.Services<ReturnType<typeof InterfaceMap.layer>> | Layer.Services<typeof Target.layer> | Context.Service.Identifier<typeof View.Side> | Cli | Host | Path.Path | McpServer.McpServer | McpServer.McpRequest.From<'Requires', ServerHandle>
     > => {
         const options = { descriptions: { ...descriptions, [Tools.execute_script.name]: (seams.script ?? ExecuteScript.Script.defaultValue()).description }, alwaysLoad: [Tools.applications.name, Tools.view.name, Tools.inspect.name, Tools.act.name] };
         return Layer.merge(seams.render === undefined ? Layer.effectDiscard(ToolCall.register(tools, options)).pipe(Layer.provide(tools.toLayer(handlers))) : Layer.effectDiscard(ToolCall.register(rendering, options)).pipe(Layer.provide(rendering.toLayer(handlers))), Notices.layer).pipe(

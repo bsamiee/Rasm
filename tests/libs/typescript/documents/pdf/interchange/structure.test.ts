@@ -4,7 +4,7 @@ import { Document } from '@rasm/pdf/document';
 import { PdfError } from '@rasm/pdf/errors';
 import { Annotations } from '@rasm/pdf/interactive/annotations';
 import { Role } from '@rasm/pdf/interchange/role';
-import { Structure } from '@rasm/pdf/interchange/structure';
+import { Structure, StructureElement } from '@rasm/pdf/interchange/structure';
 import { Recognition } from '@rasm/pdf/ocr/recognition';
 import { Recognizer } from '@rasm/pdf/ocr/recognizer';
 import { Box } from '@rasm/vector/primitives/box';
@@ -17,8 +17,8 @@ import { samplePdf } from '#/sample-pdf';
 
 const standard = (type: (typeof Role.cases.Standard.Type)['type']) => Role.cases.Standard.make({ type });
 
-const element = (name: string, role: Role, kids: readonly (typeof Structure.Node.Type)[], rest: Partial<typeof Structure.Element.Type> = {}) =>
-    Structure.Element.make({ name, role: Option.some(role), kids, namespace: Option.none(), title: Option.none(), alt: Option.none(), actualText: Option.none(), expansion: Option.none(), language: Option.none(), id: Option.none(), attributes: [], ...rest });
+const element = (name: string, role: Role, kids: readonly (typeof Structure.Node.Type)[], rest: Partial<StructureElement> = {}) =>
+    StructureElement.make({ name, role: Option.some(role), kids, namespace: Option.none(), title: Option.none(), alt: Option.none(), actualText: Option.none(), expansion: Option.none(), language: Option.none(), id: Option.none(), attributes: [], ...rest });
 
 const marked = (mcid: number, page = 0) => Structure.Node.cases.Content.make({ page, mcid, stream: Option.none() });
 

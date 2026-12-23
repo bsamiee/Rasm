@@ -41,7 +41,7 @@ const FIELDS = {
     CreationDate: { prefix: 'xmp', name: 'CreateDate', container: Option.none(), entry: 'Text' },
     ModDate: { prefix: 'xmp', name: 'ModifyDate', container: Option.none(), entry: 'Text' },
     Trapped: { prefix: 'pdf', name: 'Trapped', container: Option.none(), entry: 'Name' },
-} as const satisfies Record<keyof Info, { readonly prefix: keyof typeof NAMESPACES; readonly name: string; readonly container: Option.Option<keyof typeof CONTAINERS>; readonly entry: keyof typeof ENTRIES }>;
+} as const satisfies Record<keyof typeof Info.Type, { readonly prefix: keyof typeof NAMESPACES; readonly name: string; readonly container: Option.Option<keyof typeof CONTAINERS>; readonly entry: keyof typeof ENTRIES }>;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -79,32 +79,28 @@ const spelled = <D extends Schema.Codec<DateTime.Utc, unknown>>(date: D) => ({
     Trapped,
 });
 
-class Info extends Schema.Opaque<Info>()(Schema.DateTimeUtc.pipe(spelled, Schema.Struct)) {}
+const Info = Schema.DateTimeUtc.pipe(spelled, Schema.Struct);
 
 const Entries = PdfDate.pipe(spelled, Schema.Struct);
 const Statements = XmpDate.pipe(spelled, Schema.Struct);
 
-class OutputIntent extends Schema.Opaque<OutputIntent>()(
-    Schema.Struct({ subtype: Schema.String, condition: Schema.Option(Schema.String), identifier: Schema.Option(Schema.String), registry: Schema.Option(Schema.String), info: Schema.Option(Schema.String), profile: Schema.Option(Schema.Struct({ components: Schema.Int })) }),
-) {}
+const OutputIntent = Schema.Struct({ subtype: Schema.String, condition: Schema.Option(Schema.String), identifier: Schema.Option(Schema.String), registry: Schema.Option(Schema.String), info: Schema.Option(Schema.String), profile: Schema.Option(Schema.Struct({ components: Schema.Int })) });
 
-class Properties extends Schema.Opaque<Properties>()(
-    Schema.Struct({
-        info: Info,
-        language: Schema.Option(Locale),
-        version: Schema.Finite,
-        claims: Schema.Array(Standard),
-        displayTitle: Schema.Boolean,
-        outputIntents: Schema.Array(OutputIntent),
-        encryption: Schema.Option(Schema.String),
-        permissions: Schema.ReadonlySet(Schema.Literals(Struct.keys(PERMISSIONS))),
-        repaired: Schema.Boolean,
-        versions: Schema.Int,
-        pages: Schema.Int,
-    }),
-) {}
+const Properties = Schema.Struct({
+    info: Info,
+    language: Schema.Option(Locale),
+    version: Schema.Finite,
+    claims: Schema.Array(Standard),
+    displayTitle: Schema.Boolean,
+    outputIntents: Schema.Array(OutputIntent),
+    encryption: Schema.Option(Schema.String),
+    permissions: Schema.ReadonlySet(Schema.Literals(Struct.keys(PERMISSIONS))),
+    repaired: Schema.Boolean,
+    versions: Schema.Int,
+    pages: Schema.Int,
+});
 
-class Changes extends Schema.Opaque<Changes>()(Schema.Struct({ info: Schema.optionalKey(Info), language: Schema.optionalKey(Locale), claims: Standard.pipe(Schema.Array, Schema.optionalKey), displayTitle: Schema.optionalKey(Schema.Boolean) })) {}
+const Changes = Schema.Struct({ info: Schema.optionalKey(Info), language: Schema.optionalKey(Locale), claims: Standard.pipe(Schema.Array, Schema.optionalKey), displayTitle: Schema.optionalKey(Schema.Boolean) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -319,8 +315,8 @@ const Metadata = {
         });
         return Properties.make({ ...facts, info, claims: identifications(described).map(({ standard }) => standard) });
     }),
-    write: Effect.fn('Metadata.write')(function* (document: PDFDocument, { info, language, claims, displayTitle }: Changes) {
-        const identify = Effect.fnUntraced(function* (given: Info) {
+    write: Effect.fn('Metadata.write')(function* (document: PDFDocument, { info, language, claims, displayTitle }: typeof Changes.Type) {
+        const identify = Effect.fnUntraced(function* (given: typeof Info.Type) {
             const { packet, size, described, info: stored } = yield* current(document);
             const at = yield* Option.match(Option.firstSomeOf([Option.fromUndefinedOr(given.ModDate), Option.fromUndefinedOr(stored.ModDate)]), { onNone: () => DateTime.now, onSome: Effect.succeed });
             const entries = yield* encodeEntries(given).pipe(Effect.orDie);

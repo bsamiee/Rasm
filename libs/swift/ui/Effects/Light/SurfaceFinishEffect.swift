@@ -141,7 +141,7 @@ public enum SurfaceFinishEffect: DrawnEffect {
             let scatter = flakes.record(at: context.time)
             let record = GlitterRecord(
                 flakes: scatter, light: light.bearing(offset: (orientation.resolve(context) - 0.5) * 1.4), tilt: min(max(0, Float(tilt.radians)), .pi / 2), roughness: min(max(roughness, 0.02), 1),
-                opacity: Float(min(max(opacity, 0), 1)), softness: min(max(softness, 0), 1), spike_gain: max(spikeGain, 0), spike_reach: max(spikeReach, 0), spike_angle: Float(spikeAngle.radians))
+                opacity: Float(min(max(opacity, 0), 1)), softness: min(max(softness, 0), 1), spikeGain: max(spikeGain, 0), spikeReach: max(spikeReach, 0), spikeAngle: Float(spikeAngle.radians))
             return EffectDraw(FinishFunction.glitter, record, colors: [beam(light, ink(tint))], images: flakes.pictures, reach: samples(scatter))
         case .metallicCoat(let preset, let roughness, let metalness, let brush, let tint, let specular, let highlight, let frequency, let angle, let strength, let light, let seed):
             let base = preset?.parameters

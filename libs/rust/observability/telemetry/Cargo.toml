@@ -1,11 +1,13 @@
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 [package]
-name              = "rasm-telemetry"
-version           = "0.1.0"
-edition.workspace = true
-publish           = false
-description       = "Telemetry over tracing and OpenTelemetry: measured call spans, an environment carrier, a panic record, a JSON log record formatter, one rotating log file every process of a program appends to, its rotated files expiring by count and age, OTLP providers with their resource, process metrics, and the settings rows running them for a process"
+name                 = "rasm-telemetry"
+version              = "0.1.0"
+edition.workspace    = true
+license.workspace    = true
+repository.workspace = true
+publish              = false
+description          = "Telemetry over tracing and OpenTelemetry: measured call spans, an environment carrier, a panic record, a JSON log record formatter, one rotating log file every process of a program appends to, its rotated files expiring by count and age, OTLP providers with their resource, process metrics, and the settings rows running them for a process"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -20,7 +22,7 @@ bench   = false
 [features]
 logs     = ["dep:indexmap", "dep:serde", "dep:serde_json", "dep:serde_with", "dep:jiff", "dep:tracing-core", "dep:tracing-log", "dep:tracing-subscriber"]
 rotation = ["dep:nutype", "dep:jiff", "dep:camino", "dep:file-id", "dep:fs-err"]
-export   = ["dep:nonempty-collections", "dep:sysexits", "dep:thiserror", "dep:validated", "dep:derive_more", "dep:enum-map", "dep:opentelemetry-appender-tracing", "dep:opentelemetry-otlp", "dep:opentelemetry-resource-detectors", "dep:opentelemetry_sdk", "dep:tracing-subscriber"]
+export   = ["dep:nonempty-collections", "dep:sysexits", "dep:thiserror", "dep:validated", "dep:derive_more", "dep:enum-map", "dep:opentelemetry-appender-tracing", "dep:opentelemetry-otlp", "dep:opentelemetry-resource-detectors", "dep:opentelemetry_sdk", "dep:tracing-core", "dep:tracing-subscriber"]
 metrics  = ["dep:libproc", "dep:nix", "dep:sysinfo"]
 process  = ["logs", "rotation", "export", "metrics", "dep:itertools", "dep:bytesize", "dep:opentelemetry-instrumentation-tokio", "dep:anstream", "dep:clap", "dep:clap_builder", "dep:either", "dep:log", "tokio/rt"]
 
@@ -35,7 +37,7 @@ validated                           = { workspace = true, optional = true }
 derive_more                         = { workspace = true, optional = true }
 enum-map                            = { workspace = true, public = true, optional = true }
 indexmap                            = { workspace = true, optional = true }
-itertools                           = { workspace = true, public = true, optional = true }
+itertools                           = { workspace = true, optional = true }
 either                              = { workspace = true, public = true, optional = true }
 nutype                              = { workspace = true, optional = true }
 bytesize                            = { workspace = true, optional = true }

@@ -6,8 +6,8 @@ import { Act } from '@rasm/automation-tools/handlers/act';
 import { Inspect } from '@rasm/automation-tools/handlers/inspect';
 import { Target } from '@rasm/automation-tools/target';
 import { Tools } from '@rasm/automation-tools/tools';
-import { Action } from '@rasm/macos-automation/action';
-import { Event } from '@rasm/macos-automation/application/event';
+import { Action, StepOutcome } from '@rasm/macos-automation/action';
+import { InstanceEvent } from '@rasm/macos-automation/application/event';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import type { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
@@ -105,7 +105,7 @@ it.effect('returns the latest unchanged read without attributing it to a wake on
         const waiting = yield* Effect.forkChild(run(Inspect.run({ wait: Duration.seconds(10) })));
         yield* Deferred.await(started);
         yield* Ref.update(reads, (read) => ({ ...read, sequence: 2 }));
-        yield* PubSub.publish(events, Event.InstanceEvent.make({ instance: instance.instance, sequence: 2, at: DateTime.makeUnsafe(2000), change: { _tag: 'hidden', hidden: false } }));
+        yield* PubSub.publish(events, InstanceEvent.make({ instance: instance.instance, sequence: 2, at: DateTime.makeUnsafe(2000), change: { _tag: 'hidden', hidden: false } }));
         yield* Deferred.await(reread);
         yield* TestClock.adjust(Duration.millis(9999));
         assertUndefined(waiting.pollUnsafe());
@@ -137,7 +137,7 @@ it.effect('re-reads an unchanged interface after a matching synthetic instance e
         const waiting = yield* Effect.forkChild(run(Inspect.run({ wait: Duration.seconds(20) })));
         yield* Deferred.await(started);
         yield* Ref.set(reads, { sequence: 2, elements: [container(1, 'main', { title: 'Canvas', children: [control(2, 'fill', { text: 'Fill' })] })] });
-        const changed = Event.InstanceEvent.make({ instance: instance.instance, sequence: 2, at: DateTime.makeUnsafe(2000), change: { _tag: 'focused', control: 2, kind: 'action' } });
+        const changed = InstanceEvent.make({ instance: instance.instance, sequence: 2, at: DateTime.makeUnsafe(2000), change: { _tag: 'focused', control: 2, kind: 'action' } });
         yield* PubSub.publish(events, changed);
         const { value } = yield* Fiber.join(waiting);
         assert.strictEqual(value.tree?.sequence, 2);
@@ -167,9 +167,9 @@ it.effect('inspect with wait right after launch waits past a sequence bump with 
         yield* Ref.set(armed, true);
         const waiting = yield* Effect.forkChild(run(Inspect.run({ wait: Duration.seconds(20) })));
         yield* Deferred.await(started);
-        yield* PubSub.publish(events, Event.InstanceEvent.make({ instance: instance.instance, sequence: 2, at: DateTime.makeUnsafe(1000), change: { _tag: 'started', name: installation.name, url: installation.url } }));
+        yield* PubSub.publish(events, InstanceEvent.make({ instance: instance.instance, sequence: 2, at: DateTime.makeUnsafe(1000), change: { _tag: 'started', name: installation.name, url: installation.url } }));
         yield* Ref.set(reads, { sequence: 3, elements: [container(1, 'main', { title: 'Canvas', children: [control(2, 'ready', { text: 'Ready' })] })] });
-        const changed = Event.InstanceEvent.make({ instance: instance.instance, sequence: 3, at: DateTime.makeUnsafe(2000), change: { _tag: 'opened', container: 1, kind: 'window', title: 'Canvas', buttons: [], text: [] } });
+        const changed = InstanceEvent.make({ instance: instance.instance, sequence: 3, at: DateTime.makeUnsafe(2000), change: { _tag: 'opened', container: 1, kind: 'window', title: 'Canvas', buttons: [], text: [] } });
         yield* PubSub.publish(events, changed);
         const { value } = yield* Fiber.join(waiting);
         assert.strictEqual(value.tree?.sequence, 3);
@@ -194,8 +194,8 @@ it.effect('inspect with wait keeps waiting through unanswered launch reads until
         yield* run(Target.set({ row: installation, instance: instance.instance }));
         const waiting = yield* Effect.forkChild(run(Inspect.run({ wait: Duration.seconds(20) })));
         yield* Deferred.await(entered);
-        yield* PubSub.publish(events, Event.InstanceEvent.make({ instance: instance.instance, sequence: 1, at: DateTime.makeUnsafe(1000), change: { _tag: 'hidden', hidden: false } }));
-        const ready = Event.InstanceEvent.make({ instance: instance.instance, sequence: 4, at: DateTime.makeUnsafe(2000), change: { _tag: 'opened', container: 1, kind: 'window', title: 'Canvas', buttons: [], text: [] } });
+        yield* PubSub.publish(events, InstanceEvent.make({ instance: instance.instance, sequence: 1, at: DateTime.makeUnsafe(1000), change: { _tag: 'hidden', hidden: false } }));
+        const ready = InstanceEvent.make({ instance: instance.instance, sequence: 4, at: DateTime.makeUnsafe(2000), change: { _tag: 'opened', container: 1, kind: 'window', title: 'Canvas', buttons: [], text: [] } });
         yield* PubSub.publish(events, ready);
         const { value } = yield* Fiber.join(waiting);
         assert.strictEqual(value.tree?.sequence, 4);
@@ -239,7 +239,7 @@ it.effect('groups remembered search matches under their container path with inte
             read: (scope) => Effect.succeed({ sequence: 1, elements: scope._tag === 'application' ? [container(1, 'main', { title: 'Canvas', children: [control(10, 'prefs', { text: 'Preferences' })] })] : [] }),
             client: {
                 intern: ({ locators }) => Effect.succeed(locators.map((loc) => (loc === 'apply' ? 88 : 99))),
-                act: ({ steps }) => Ref.update(sent, (held) => [...held, steps]).pipe(Effect.as({ outcomes: steps.map(() => Result.succeed(Action.StepOutcome.make({ proof: 'accepted' }))), state: instance.state, released: [] })),
+                act: ({ steps }) => Ref.update(sent, (held) => [...held, steps]).pipe(Effect.as({ outcomes: steps.map(() => Result.succeed(StepOutcome.make({ proof: 'accepted' }))), state: instance.state, released: [] })),
             },
         });
         yield* run(Target.set({ row: installation, instance: instance.instance }));

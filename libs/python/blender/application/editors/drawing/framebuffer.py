@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 
 from rasm.datablocks.errors import attempt
 from rasm.editors.drawing.rectangles import Rect
-from rasm.editors.drawing.state import matrices
+from rasm.editors.drawing.state import balanced, matrices
 from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -45,7 +45,7 @@ def _read_pixels(rect: Rect, read: Callable[[gpu.types.GPUFrameBuffer, int, int,
 @contextmanager
 def bound_offscreen(target: gpu.types.GPUOffScreen, /) -> Generator[None]:
     """Make the offscreen current and restore the previous framebuffer on exit."""
-    with target.bind():
+    with balanced(target.bind, target.unbind):
         yield
 
 

@@ -8,14 +8,14 @@ import { Button, Slider } from 'effect/ui/kit';
 import { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
 import { Placement } from '#/model/placement';
-import type { Portfolio } from '#/model/portfolio';
+import type { PortfolioComposition } from '#/model/portfolio';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const roles = [
     { value: 'drawing', label: 'Drawing (full sheet)' },
     { value: 'photograph', label: 'Photograph' },
-] as const satisfies Array.NonEmptyReadonlyArray<{ readonly value: Extract<(typeof Portfolio.Composition)['Type']['items'][number], { readonly kind: 'image' }>['role']; readonly label: string }>;
+] as const satisfies Array.NonEmptyReadonlyArray<{ readonly value: Extract<PortfolioComposition['items'][number], { readonly kind: 'image' }>['role']; readonly label: string }>;
 
 const framings = [
     { value: 'contain', label: 'Fit whole image', framing: { mode: 'contain' } },
@@ -34,10 +34,7 @@ const RoleChoice = Choice.of(Schema.Literals(Array.map(roles, Struct.get('value'
 
 const FramingChoice = Choice.of(Schema.Literals(Array.map(framings, Struct.get('value'))));
 
-const PlacementFields = <Msg, R = never>(
-    h: Html.H<Msg>,
-    options: { readonly prefix: string; readonly value: (typeof Portfolio.Composition)['Type']['items'][number]; readonly assets: typeof Asset.Library.Service; readonly onChange: (value: (typeof Portfolio.Composition)['Type']['items'][number]) => Msg; readonly children?: View.Content<Msg, R> },
-) => {
+const PlacementFields = <Msg, R = never>(h: Html.H<Msg>, options: { readonly prefix: string; readonly value: PortfolioComposition['items'][number]; readonly assets: typeof Asset.Library.Service; readonly onChange: (value: PortfolioComposition['items'][number]) => Msg; readonly children?: View.Content<Msg, R> }) => {
     const { prefix, value, assets, onChange, children } = options;
     const specific = Match.value(value).pipe(
         Match.discriminatorsExhaustive('kind')({

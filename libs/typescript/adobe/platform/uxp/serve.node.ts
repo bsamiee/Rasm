@@ -11,9 +11,9 @@ const SERVICE = { server: NetAddress.ipv4Loopback, port: 14_001, path: '/socket/
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class App extends Schema.Opaque<App>()(Schema.Struct({ appId: Schema.String, appName: Schema.String, appVersion: Schema.String })) {}
+const App = Schema.Struct({ appId: Schema.String, appName: Schema.String, appVersion: Schema.String });
 const ReplyError = Schema.OptionFromOptionalKey(Schema.String).pipe(Schema.decode({ decode: SchemaGetter.transform(Option.filter(String.isNonEmpty)), encode: SchemaGetter.passthrough() }));
-class Reply extends Schema.Opaque<Reply>()(Schema.StructWithRest(Schema.Struct({ command: Schema.Literal('reply'), requestId: Schema.Int, error: ReplyError }), [Schema.Record(Schema.String, Schema.Json)])) {}
+const Reply = Schema.StructWithRest(Schema.Struct({ command: Schema.Literal('reply'), requestId: Schema.Int, error: ReplyError }), [Schema.Record(Schema.String, Schema.Json)]);
 const Frame = Schema.fromJsonString(
     Schema.Union([
         Schema.Struct({ command: Schema.Literal('didAddRuntimeClient'), id: Schema.Int, app: App }),
@@ -56,26 +56,26 @@ const serve = Effect.fn('serve')(function* (folder: string) {
     const socket = yield* Effect.provide(Socket.makeWebSocket(service), Socket.layerWebSocketConstructorGlobal);
     const [writer, pending, counter, sessions, loaders, ready] = yield* Effect.all([
         socket.writer,
-        Ref.make(HashMap.empty<number, { readonly client: number; readonly answer: Deferred.Deferred<Reply, ObjectModelError> }>()),
+        Ref.make(HashMap.empty<number, { readonly client: number; readonly answer: Deferred.Deferred<typeof Reply.Type, ObjectModelError> }>()),
         Ref.make(0),
-        Ref.make(HashMap.empty<number, { readonly app: App; readonly id: string }>()),
+        Ref.make(HashMap.empty<number, { readonly app: typeof App.Type; readonly id: string }>()),
         FiberMap.make<number>(),
         Latch.make(),
     ]);
     const nextRequestId = Ref.updateAndGet(counter, Number.increment);
     const current = sessions.pipe(Ref.get, Effect.map(HashMap.toEntries));
-    const forHost = (app: App) => Effect.when(Effect.succeed(hosts.has(app.appId)));
+    const forHost = (app: typeof App.Type) => Effect.when(Effect.succeed(hosts.has(app.appId)));
     const sendPluginAction = (client: number, message: Record.ReadonlyRecord<string, Schema.Json> & { readonly action: 'load' | 'debug' | 'reload' | 'unload' }) => (requestId: number) =>
         encodeMessage({ command: 'proxy', clientId: client, requestId, message: { ...message, command: 'Plugin' } }).pipe(Effect.orDie, Effect.flatMap(writer.write));
     const fail = (matches: Predicate.Predicate<{ readonly client: number }>, error: ObjectModelError) =>
         Ref.modify(pending, (requests) => [requests.pipe(HashMap.filter(matches), HashMap.toValues), HashMap.filter(requests, Predicate.not(matches))] as const).pipe(Effect.flatMap(Effect.forEach(({ answer }) => Deferred.fail(answer, error), { concurrency: 'unbounded', discard: true })));
     const closed = fail(Function.constTrue, unavailable());
     const request = Effect.fnUntraced(function* (client: number, message: Parameters<typeof sendPluginAction>[1]) {
-        const [requestId, answer] = yield* Effect.all([nextRequestId, Deferred.make<Reply, ObjectModelError>()]);
+        const [requestId, answer] = yield* Effect.all([nextRequestId, Deferred.make<typeof Reply.Type, ObjectModelError>()]);
         const reply = yield* Ref.update(pending, HashMap.set(requestId, { client, answer })).pipe(Effect.andThen(sendPluginAction(client, message)(requestId)), Effect.andThen(Deferred.await(answer)), Effect.ensuring(Ref.update(pending, HashMap.remove(requestId))));
         return yield* Option.match(reply.error, { onNone: () => Effect.succeed(reply), onSome: ObjectModelError.refused(`Plugin/${message.action}`) });
     });
-    const attach = (client: number, app: App, message: Parameters<typeof sendPluginAction>[1]) =>
+    const attach = (client: number, app: typeof App.Type, message: Parameters<typeof sendPluginAction>[1]) =>
         request(client, message).pipe(
             Effect.flatMap(decodeLoadReply),
             Effect.tap(({ pluginSessionId }) => Ref.update(sessions, HashMap.set(client, { app, id: pluginSessionId }))),

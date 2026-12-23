@@ -9,32 +9,22 @@ internal import Synchronization
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct BackgroundRenderSnapshot<State: Equatable & Sendable>: Sendable {
-    enum Program: Sendable {
-        case direct(@Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget) throws(RenderingError) -> Void)
-        case session(@Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget, ComputeEffectSession) throws(RenderingError) -> Void)
-        case passes(Renderer, Bundle?, @Sendable (Frame, State, EffectContext, EffectBudget) throws(RenderingError) -> [Pass])
-    }
+    let state: State
+    let cadence: EffectPass.Cadence
+    let program: MetalSurfaceProgram<State>.Background
+    let execution: MetalSurfaceExecutionPolicy
+    let context: EffectContext
+    let budget: EffectBudget
+    let renderActivity: RenderActivity
+    let configuration: MetalSurfaceConfiguration
+    let visibleExtent: CGSize?
+    let prepared: (renderer: Renderer, library: PipelineLibrary?)?
+    let nominalInterval: TimeInterval?
+    let observePresentation: (@Sendable (State, any CAMetalDrawable, SurfaceAttempt) -> Void)?
 
-    var state: State
-    var context: EffectContext
-    var budget: EffectBudget
-    var renderActivity: RenderActivity
-    var configuration: MetalSurfaceConfiguration
-    var visibleExtent: CGSize?
-    var preparedLibrary: PipelineLibrary?
-    var cadence: EffectPass.Cadence
-    var nominalInterval: TimeInterval?
-    var program: Program
-    var observePresentation: (@Sendable (State, any CAMetalDrawable, SurfaceAttempt) -> Void)?
-
-    var isActive: Bool { visibleExtent != nil && !renderActivity.isPaused && budget.permitsShaders && configuration.presentation != .onRequest(nil) }
-    var residencyPolicy: ComputeEffectSession.ResidencyPolicy {
-        switch (isActive, cadence) {
-        case (false, _): .dormant
-        case (true, .demand): .onDemand
-        case (true, .display): .resident
-        }
-    }
+    var isActive: Bool { visibleExtent != nil && !renderActivity.isPaused && budget.permitsShaders && cadence != .request(nil) }
+    var isContinuous: Bool { cadence.resolved(in: budget) == .display }
+    var residencyPolicy: ComputeEffectSession.ResidencyPolicy { cadence.resolved(in: budget).residencyPolicy(isActive: isActive) }
 }
 
 final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAMetalDisplayLinkDelegate, Sendable {
@@ -63,7 +53,7 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
         var workers: [Task<Void, Never>] = []
         var isStopped = false
 
-        var needsFrame: Bool { !isStopped && snapshot.isActive && encoding == nil && recovery == nil && (snapshot.cadence == .display || demand.needsFrame) }
+        var needsFrame: Bool { !isStopped && snapshot.isActive && encoding == nil && recovery == nil && (snapshot.isContinuous || demand.needsFrame) }
 
         mutating func advanceGeneration() {
             generation &+= 1
@@ -127,10 +117,9 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
             current.snapshot = snapshot
             let budget = snapshot.configuration.frameBudgetSeconds
             current.circuitBreaker = budget == previous.configuration.frameBudgetSeconds ? current.circuitBreaker : GPUCircuitBreaker(frameBudgetSeconds: budget)
-            let targetChanged =
-                invalidatingPresentation || previous.visibleExtent != snapshot.visibleExtent || previous.configuration.presentation.normalized != snapshot.configuration.presentation.normalized
+            let targetChanged = invalidatingPresentation || previous.visibleExtent != snapshot.visibleExtent
             current.clock = targetChanged || snapshot.budget.isPaused ? current.clock.paused : current.clock
-            switch (targetChanged || !snapshot.isActive, invalidatingFrame || previous.cadence != snapshot.cadence) {
+            switch (targetChanged || !snapshot.isActive, invalidatingFrame) {
             case (true, _): current.advanceGeneration()
             case (false, true): current.demand.invalidate()
             case (false, false): ()
@@ -158,7 +147,7 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
 
     func needsDisplayTick() -> Bool {
         lifecycle.withLock { current in
-            let wantsFrame = current.needsFrame && requests.needsFrame(for: current.snapshot.configuration.presentation)
+            let wantsFrame = current.needsFrame && requests.needsFrame(for: current.snapshot.cadence)
             let full = frameRing.inFlightCount >= current.snapshot.configuration.ringDepth.rawValue
             current.waitingForCapacity = wantsFrame && full
             return wantsFrame && !full
@@ -169,16 +158,16 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
         let tick = SurfaceTick(update)
         let work = lifecycle.withLock { current -> (BackgroundRenderSnapshot<State>, SurfaceRenderClock, SurfaceAttempt)? in
             let active = current.snapshot
-            let wantsFrame = current.needsFrame && requests.needsFrame(for: active.configuration.presentation)
+            let wantsFrame = current.needsFrame && requests.needsFrame(for: active.cadence)
             let atCapacity = wantsFrame && frameRing.inFlightCount >= active.configuration.ringDepth.rawValue
             let canStart =
                 wantsFrame && !atCapacity && !tick.isStale && active.visibleExtent == tick.extent && current.clock.admits(tick, configuration: active.configuration)
-                && (active.cadence == .demand || current.circuitBreaker.shouldAttemptFrame())
-                && scheduler?.admit(id: surfaceID, targetTimestamp: tick.presentation, maxTicksPerTurn: active.configuration.executionPolicy.maxTicksPerTurn) != false
+                && (!active.isContinuous || current.circuitBreaker.shouldAttemptFrame())
+                && scheduler?.admit(id: surfaceID, targetTimestamp: tick.presentation, maxTicksPerTurn: active.execution.maxTicksPerTurn) != false
             let attempt = canStart ? SurfaceAttempt(generation: current.generation, revision: current.demand.revision) : nil
             current.encoding = attempt ?? current.encoding
             current.waitingForCapacity = atCapacity || (attempt == nil && current.waitingForCapacity)
-            let pause = !wantsFrame || atCapacity ? true : attempt.map { _ in active.cadence == .demand }
+            let pause = !wantsFrame || atCapacity ? true : attempt.map { _ in !active.isContinuous }
             pause.map { link.isPaused = $0 }
             return attempt.map { (active, current.clock, $0) }
         }
@@ -186,19 +175,20 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
         case (let active, let clock, let attempt)?:
             let (nextClock, context) = clock.advancing(to: tick, context: active.context, configuration: active.configuration, budget: active.budget, nominalInterval: active.nominalInterval)
             do throws(RenderingError) {
-                let validate = { [requests] () throws(RenderingError) in try attempt.validate(tick, for: active.configuration.presentation, requests: requests) }
+                let validate = { [requests] () throws(RenderingError) in try attempt.validate(tick, for: active.cadence, requests: requests) }
                 func submitFrame(_ encode: (inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) {
-                    let ticket = try tick.submit(on: frameRing, library: active.preparedLibrary, label: "Effects.MetalSurface.Background", validate: validate, encode: encode)
+                    let ticket = try tick.submit(on: frameRing, library: active.prepared?.library, label: "Effects.MetalSurface.Background", validate: validate, encode: encode)
                     finishSubmission(ticket, active: active, tick: tick, clock: nextClock, attempt: attempt)
                 }
-                switch active.program {
-                case .direct(let encode): try submitFrame { graph throws(RenderingError) in try encode(&graph, tick.drawable, tick.extent, tick.presentation, active.state, context, active.budget) }
-                case .session(let encode):
+                switch (active.program, active.prepared?.renderer) {
+                case (.encoder(let encode), _):
+                    try submitFrame { graph throws(RenderingError) in try encode(&graph, tick.drawable, tick.extent, tick.presentation, active.state, context, active.budget) }
+                case (.session(let encode), _):
                     try submitFrame { graph throws(RenderingError) in
                         try session.useResidency(in: graph)
                         try encode(&graph, tick.drawable, tick.extent, tick.presentation, active.state, context, active.budget, session)
                     }
-                case .passes(let renderer, let bundle, let make):
+                case (.passes(let bundle, let make), let renderer?):
                     let target = renderer.frame(for: tick.drawable.texture, at: context.time, on: frameRing)
                     let passes = try make(target, active.state, context, active.budget)
                     switch (passes.isEmpty, active.configuration.emptyFrame) {
@@ -210,6 +200,7 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
                         finishSubmission(ticket, active: active, tick: tick, clock: nextClock, attempt: attempt)
                     case (false, _): passContinuation.yield(PassJob(passes: passes, renderer: renderer, bundle: bundle, tick: tick, active: active, clock: nextClock, attempt: attempt))
                     }
+                case (.passes, nil): finishAttempt(attempt)
                 }
             } catch {
                 recordFailure(error, attempt: attempt)
@@ -221,8 +212,7 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
 
     private func executePassJob(_ job: PassJob) async {
         do throws(RenderingError) {
-            let presentation = job.active.configuration.presentation
-            let validate = { @Sendable [requests] () throws(RenderingError) in try job.attempt.validate(job.tick, for: presentation, requests: requests) }
+            let validate = { @Sendable [requests] () throws(RenderingError) in try job.attempt.validate(job.tick, for: job.active.cadence, requests: requests) }
             try validate()
             let ticket = try await job.renderer.submit(
                 job.passes, on: frameRing, bundle: job.bundle, drawable: job.tick.drawable, presentation: .manual, label: "Effects.MetalSurface.Background", validate: validate)
@@ -237,7 +227,7 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
         switch ticket {
         case let ticket?:
             let accepted = lifecycle.withLock { current in
-                requests.claim(attempt, during: current.encoding, tick: tick, for: active.configuration.presentation).map { claimed in
+                requests.claim(attempt, during: current.encoding, tick: tick, for: active.cadence).map { claimed in
                     current.clock = clock
                     current.demand.accept(claimed)
                     return claimed
@@ -278,7 +268,7 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
                 current.circuitBreaker.recordCommitDuration(max(0, metrics.gpuEndTime - metrics.gpuStartTime), available: job.available)
             case .success: ()
             }
-            let wake = current.waitingForCapacity || current.snapshot.cadence == .demand && current.demand.needsFrame ? current.wakeLink : nil
+            let wake = current.waitingForCapacity || !current.snapshot.isContinuous && current.demand.needsFrame ? current.wakeLink : nil
             return (wake, current.error != previousError)
         }
         switch result {

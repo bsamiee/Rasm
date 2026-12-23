@@ -49,9 +49,12 @@ public static class MainLoop {
             true when Application.Instance is { } app => IO.lift(() => app.AsyncInvoke(DrainPosted)),
             true => IO.lift(static () => ignore(Task.Run(DrainPosted, CancellationToken.None))),
             false => IO.lift(static () => RhinoApp.Idle += Drained) >> (OperatingSystem.IsMacOS()
-                ? IO.lift(static () => DispatchQueue.MainQueue.DispatchAsync(DrainPosted))
+                ? IO.lift(DispatchDrain)
                 : Application.Instance is { } app ? IO.lift(() => app.AsyncInvoke(DrainPosted)) : IO.lift(static () => RhinoApp.InvokeOnUiThread(DrainPosted))),
         };
+
+    [SupportedOSPlatform("macos")]
+    private static void DispatchDrain() => DispatchQueue.MainQueue.DispatchAsync(DrainPosted);
 
     private static void Drained(object? sender, EventArgs args) => DrainPosted();
 
@@ -86,11 +89,5 @@ public static class MainLoop {
 
     // --- [HOLDS]
 
-    public static unsafe IO<T> Continuous<T>(IO<T> body) => unitIO.Bind(_ => Native.Available ? (Native.Acquire(nameof(Continuous), Held) >> body).Bracket() : body);
-
-    [SupportedOSPlatform("macos")]
-    private static unsafe rhino_status Held(rhino_session* session, rhino_handle* handle) {
-        rhino_hold hold = new() { kind = rhino_hold_kind.main_loop };
-        return DocumentNative.rhino_hold_add(session, &hold, handle);
-    }
+    public static unsafe IO<T> Continuous<T>(IO<T> body) => unitIO.Bind(_ => Native.Available ? (Native.Acquire(nameof(Continuous), DocumentNative.rhino_main_loop_hold_add) >> body).Bracket() : body);
 }

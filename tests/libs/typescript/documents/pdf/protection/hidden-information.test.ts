@@ -3,7 +3,7 @@ import { OptionalContent } from '@rasm/pdf/content/optional-content';
 import { Document } from '@rasm/pdf/document';
 import { Annotations } from '@rasm/pdf/interactive/annotations';
 import { Forms } from '@rasm/pdf/interactive/forms';
-import { Navigation } from '@rasm/pdf/interactive/navigation';
+import { Navigation, NavigationItem } from '@rasm/pdf/interactive/navigation';
 import { Attachments } from '@rasm/pdf/interchange/attachments';
 import { Metadata } from '@rasm/pdf/interchange/metadata';
 import { HiddenInformation } from '@rasm/pdf/protection/hidden-information';
@@ -32,7 +32,7 @@ const laden = Effect.gen(function* () {
     yield* Metadata.write(document, { info: { Title: 'Hidden' } });
     yield* Attachments.add(document, { name: 'secret.txt', media: new MIMEType('text/plain'), bytes: new Uint8Array([1]) });
     yield* Annotations.add(document, { page: 0 }, Annotations.Annotation.cases.Text.make({ rect: BOUNDS, contents: 'Review note' }));
-    yield* Navigation.setOutline(document, [Navigation.Item.make({ title: 'Chapter', target: Navigation.Target.cases.Internal.make({ page: 0, view: Navigation.View.cases.Fit.make({}) }), open: true, children: [] })]);
+    yield* Navigation.setOutline(document, [NavigationItem.make({ title: 'Chapter', target: Navigation.Target.cases.Internal.make({ page: 0, view: Navigation.View.cases.Fit.make({}) }), open: true, children: [] })]);
     yield* Navigation.link(document, 0, { bounds: BOUNDS, target: Navigation.Target.cases.External.make({ uri: new URL('https://example.com') }) });
     yield* OptionalContent.create(document, { name: 'Draft', visible: false });
     const catalog = document.getTrailer().get('Root');

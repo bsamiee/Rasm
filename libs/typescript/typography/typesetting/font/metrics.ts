@@ -15,7 +15,7 @@ const IDEOGRAPHIC = { script: 'Hani', edges: { ascender: BaselineTag.IDEO_EMBOX_
 
 const Extents = Schema.Struct(Struct.Record(['ascender', 'descender', 'lineGap'], Schema.Finite));
 const Edges = Extents.mapFields(Struct.omit(['lineGap']));
-class Stroke extends Schema.Opaque<Stroke>()(Schema.Struct(Struct.Record(['position', 'thickness'], Schema.Finite))) {}
+const Stroke = Schema.Struct(Struct.Record(['position', 'thickness'], Schema.Finite));
 class Metrics extends Schema.Class<Metrics, { readonly brand: unique symbol }>('Metrics')({
     extents: Schema.Struct({ horizontal: Extents, ...Struct.Record(['clipping', 'typo', 'ideographic'], Schema.OptionFromOptionalKey(Edges)), vertical: Schema.OptionFromOptionalKey(Extents) }),
     ...Struct.Record(['xHeight', 'capHeight'], Schema.OptionFromOptionalKey(Schema.Finite)),

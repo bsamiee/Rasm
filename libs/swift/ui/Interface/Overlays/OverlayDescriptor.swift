@@ -122,7 +122,7 @@ public struct OverlayLayout: Equatable, Hashable, Sendable {
     public var maxHeight: CGFloat?
     public var panelSize: CGSize?
 
-    public init(placement: OverlayPlacement = .center, maxWidth: CGFloat? = nil, maxHeight: CGFloat? = nil, panelSize: CGSize? = nil) {
+    public init(placement: OverlayPlacement, maxWidth: CGFloat? = nil, maxHeight: CGFloat? = nil, panelSize: CGSize? = nil) {
         self.placement = placement
         self.maxWidth = maxWidth.flatMap { value in value.isFinite && value > 0 ? value : nil }
         self.maxHeight = maxHeight.flatMap { value in value.isFinite && value > 0 ? value : nil }
@@ -479,16 +479,17 @@ public struct OverlayDescriptor<Output: Sendable>: Sendable {
     public var closeVeto: (@MainActor @Sendable (OverlayCloseReason) async -> OverlayCloseDecision)?
 
     public init(
-        lane: OverlayLane = .toast, band: OverlayBand? = nil, backend: OverlayBackend? = nil, layout: OverlayLayout? = nil, placement: OverlayPlacement? = nil, priority: Int = 0,
-        delay: Duration = .zero, debounce: Duration = .zero, debounceKey: String? = nil, refillDelay: Duration = .zero, queue: OverlayQueue? = nil, timeout: Duration? = nil,
-        interaction: OverlayInteraction? = nil, allowsInteractiveDismissal: Bool = true, requiresTwoStageEscape: Bool = false, transition: OverlayReplacementTransition = .crossfade,
-        gesture: OverlayGesture? = nil, announcement: AttributedString? = nil, closeVeto: (@MainActor @Sendable (OverlayCloseReason) async -> OverlayCloseDecision)? = nil
+        lane: OverlayLane = .toast, band: OverlayBand? = nil, backend: OverlayBackend? = nil, placement: OverlayPlacement? = nil, maxWidth: CGFloat? = nil, maxHeight: CGFloat? = nil,
+        panelSize: CGSize? = nil, priority: Int = 0, delay: Duration = .zero, debounce: Duration = .zero, debounceKey: String? = nil, refillDelay: Duration = .zero, queue: OverlayQueue? = nil,
+        timeout: Duration? = nil, interaction: OverlayInteraction? = nil, allowsInteractiveDismissal: Bool = true, requiresTwoStageEscape: Bool = false,
+        transition: OverlayReplacementTransition = .crossfade, gesture: OverlayGesture? = nil, announcement: AttributedString? = nil,
+        closeVeto: (@MainActor @Sendable (OverlayCloseReason) async -> OverlayCloseDecision)? = nil
     ) {
         let defaults = lane.defaults
         self.lane = lane
         self.band = band ?? defaults.band
         self.backend = backend ?? defaults.backend
-        self.layout = OverlayLayout(placement: placement ?? layout?.placement ?? defaults.placement, maxWidth: layout?.maxWidth, maxHeight: layout?.maxHeight, panelSize: layout?.panelSize)
+        self.layout = OverlayLayout(placement: placement ?? defaults.placement, maxWidth: maxWidth, maxHeight: maxHeight, panelSize: panelSize)
         self.priority = priority
         self.delay = max(.zero, delay)
         self.debounce = max(.zero, debounce)

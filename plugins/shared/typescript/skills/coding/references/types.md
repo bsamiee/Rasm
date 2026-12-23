@@ -115,14 +115,18 @@ Types derive from the declaration owning them:
 
 | [INDEX] | [DECLARATION]                                  | [TYPE_FORM]                                        | [REPLACES]                  |
 | :-----: | :--------------------------------------------- | :------------------------------------------------- | :-------------------------- |
-|  [01]   | `class Item extends Schema.Opaque<Item>()(…)`  | `Item`, `Item['lines'][number]`                    | `typeof Item.Type`          |
-|  [02]   | `const Event = Schema.TaggedUnion({ … })`      | `typeof Event.Type`, `typeof Event.cases.Tag.Type` | Interface per case          |
-|  [03]   | `type U = Data.TaggedEnum<{ … }>`              | `Data.TaggedEnum.Value<U, 'Tag'>`                  | `Extract<U, …>`             |
-|  [04]   | `class Store extends Context.Service<Store>()` | `Store['Service']`                                 | `Context.Service.Shape`     |
-|  [05]   | `const Modes = Schema.Literals([ … ])`         | `typeof Modes.Type`                                | Repeated union `'a' \| 'b'` |
-|  [06]   | `const Table = { … } as const`                 | `keyof typeof Table`                               | Separate key list           |
+|  [01]   | `const Page = Schema.Struct({ … })`            | `typeof Page.Type`, `typeof Page.fields.id.Type`   | Interface beside a schema   |
+|  [02]   | `class Item extends Schema.Opaque<Item>()(…)`  | `Item`, `Item['lines'][number]`                    | Copy of a record's fields   |
+|  [03]   | `const Event = Schema.TaggedUnion({ … })`      | `typeof Event.Type`, `typeof Event.cases.Tag.Type` | Interface per case          |
+|  [04]   | `type U = Data.TaggedEnum<{ … }>`              | `Data.TaggedEnum.Value<U, 'Tag'>`                  | `Extract<U, …>`             |
+|  [05]   | `class Store extends Context.Service<Store>()` | `Store['Service']`                                 | `Context.Service.Shape`     |
+|  [06]   | `const Modes = Schema.Literals([ … ])`         | `typeof Modes.Type`                                | Repeated union `'a' \| 'b'` |
+|  [07]   | `const Table = { … } as const`                 | `keyof typeof Table`                               | Separate key list           |
 
 - Companion type and value share one name (`type Modes = typeof Modes.Type`), so one `export { Modes }` serves both positions
+- Declaration files name an exported class (`typeof Item`) and repeat the fields of a schema value wherever a consumer composes it
+- Private classes behind another class's static have no name to import, so consumers' declarations copy each member and a brand symbol fails (TS2527)
+- Exported values state a dependency's public type where inference would name one of its unexported modules
 - Typed host values take the host's own type, indexed where it nests (`NonNullable<RegExpExecArray['groups']>`)
 - Untyped host objects take an interface of the members called, refined once at the boundary
 

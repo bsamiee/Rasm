@@ -3,7 +3,7 @@ import { assert, describe, it, layer } from '@effect/vitest';
 import { type PDFPage, rgb } from '@libpdf/core';
 import { Kura } from '@rasm/pdf/conformance/kura';
 import { KuraNative } from '@rasm/pdf/conformance/kura-native.node';
-import { Preflight } from '@rasm/pdf/conformance/preflight';
+import { Preflight, PreflightProfile } from '@rasm/pdf/conformance/preflight';
 import { Encryption } from '@rasm/pdf/protection/encryption';
 import { Effect, Layer, Option, Struct } from 'effect';
 import { qpdf } from '#/qpdf';
@@ -62,7 +62,7 @@ describe.each([
             'reports the pages a preflight profile hits, with its variables and beside document findings',
             Effect.fnUntraced(function* () {
                 const bytes = yield* samplePdf(...[4, 12, 8].map((size) => ({ draw: (page: PDFPage) => page.drawText('Text', { x: 72, y: 72, size }) })));
-                const profile = Preflight.Profile.make({
+                const profile = PreflightProfile.make({
                     'kura-profile': 1,
                     variables: [{ name: 'least', type: 'text', default: '5pt' }],
                     checks: [

@@ -113,6 +113,8 @@ public struct GraphPortPlacement: Equatable, Hashable, Sendable {
         self.center = center
         self.edge = edge
     }
+
+    func offset(by delta: CGVector) -> Self { Self(center: CGPoint(x: center.x + delta.dx, y: center.y + delta.dy), edge: edge) }
 }
 
 public struct GraphPortGeometry: Equatable, Hashable, Sendable {
@@ -144,6 +146,18 @@ private struct GraphPortAnchorKey<ID: Hashable>: PreferenceKey, Sendable {
     static func reduce(value: inout [ID: Entry], nextValue: () -> [ID: Entry]) { value.merge(nextValue(), uniquingKeysWith: { _, _ in .duplicate }) }
 }
 
+public enum GraphPortActivation<ID: Hashable & Sendable>: Sendable {
+    case action(@MainActor () -> Void)
+    case connection(pending: Binding<GraphPort<ID>?>, connect: @MainActor (_ source: ID, _ destination: ID) -> Void)
+
+    var pending: Binding<GraphPort<ID>?>? {
+        switch self {
+        case .action: nil
+        case .connection(let pending, _): pending
+        }
+    }
+}
+
 public struct GraphPortView<ID: Hashable & Sendable, Space: CoordinateSpaceProtocol>: View {
     @Environment(\.graphStyle) private var graphStyle
     @Environment(\.theme) private var theme
@@ -158,37 +172,32 @@ public struct GraphPortView<ID: Hashable & Sendable, Space: CoordinateSpaceProto
     private let isHighlighted: Bool
     private let coordinateSpace: Space
     private let onDrag: (@MainActor (Drag.Transition) -> Void)?
-    private let pendingConnection: Binding<GraphPort<ID>?>?
-    private let onConnect: (@MainActor (ID, ID) -> Void)?
+    private let activation: GraphPortActivation<ID>?
     private let onDetach: (@MainActor () -> Void)?
-    private let onAction: (() -> Void)?
 
     public init(
-        _ port: GraphPort<ID>, diameter: CGFloat? = nil, isHighlighted: Bool = false, coordinateSpace: Space = .local, onDrag: (@MainActor (Drag.Transition) -> Void)? = nil,
-        pendingConnection: Binding<GraphPort<ID>?>? = nil, onConnect: (@MainActor (_ source: ID, _ destination: ID) -> Void)? = nil, onDetach: (@MainActor () -> Void)? = nil,
-        onAction: (() -> Void)? = nil
+        _ port: GraphPort<ID>, diameter: CGFloat? = nil, isHighlighted: Bool = false, coordinateSpace: Space = .local, activation: GraphPortActivation<ID>? = nil,
+        onDrag: (@MainActor (Drag.Transition) -> Void)? = nil, onDetach: (@MainActor () -> Void)? = nil
     ) {
         self.port = port
         requestedDiameter = diameter
         self.isHighlighted = isHighlighted
         self.coordinateSpace = coordinateSpace
+        self.activation = activation
         self.onDrag = onDrag
-        self.pendingConnection = pendingConnection
-        self.onConnect = onConnect
         self.onDetach = onDetach
-        self.onAction = onAction
     }
 
     public var body: some View {
         let portStyle = graphStyle.port
         let diameter = requestedDiameter.flatMap { value in value.isFinite ? max(portStyle.minimumDiameter, value) : nil } ?? portStyle.diameter
-        let selected = pendingConnection?.wrappedValue?.id == port.id
-        let linkable = pendingConnection != nil && onConnect != nil
+        let pending = activation?.pending
+        let selected = pending?.wrappedValue?.id == port.id
         let active = selected || port.isConnected || isHighlighted || isHovered || isDragging
         let fillColor = active ? theme.colors.accent : theme.colors.surface
         let borderColor = active ? theme.colors.accent : theme.colors.border
         let pointerStyle: PointerStyle? =
-            switch (isEnabled && !suppressesPointerHover, onDrag != nil, isDragging, linkable || onAction != nil) {
+            switch (isEnabled && !suppressesPointerHover, onDrag != nil, isDragging, activation != nil) {
             case (true, true, true, _): .grabActive
             case (true, true, false, _): .grabIdle
             case (true, false, _, true): .link
@@ -207,8 +216,8 @@ public struct GraphPortView<ID: Hashable & Sendable, Space: CoordinateSpaceProto
         ).pointerStyle(pointerStyle).anchorPreference(key: GraphPortAnchorKey<ID>.self, value: .center) { anchor in [port.id: .location(anchor, port.edge.physical(in: layoutDirection))] }.onKeyPress(
             keys: [.escape, .delete, .deleteForward]) { press in
                 switch (press.key, port.isConnected, onDetach) {
-                case (.escape, _, _) where pendingConnection?.wrappedValue != nil:
-                    pendingConnection?.wrappedValue = nil
+                case (.escape, _, _) where pending?.wrappedValue != nil:
+                    pending?.wrappedValue = nil
                     return .handled
                 case (.delete, true, let detach?), (.deleteForward, true, let detach?):
                     detach()
@@ -221,7 +230,7 @@ public struct GraphPortView<ID: Hashable & Sendable, Space: CoordinateSpaceProto
                 case (true, let detach?): Button(action: detach) { Text("Detach Connections", bundle: .module) }
                 default: EmptyView()
                 }
-                switch (pendingConnection?.wrappedValue != nil, pendingConnection) {
+                switch (pending?.wrappedValue != nil, pending) {
                 case (true, let pending?):
                     Button {
                         pending.wrappedValue = nil
@@ -232,8 +241,8 @@ public struct GraphPortView<ID: Hashable & Sendable, Space: CoordinateSpaceProto
                 }
             }
 
-        switch (pendingConnection, onConnect, onAction) {
-        case (let pending?, let connect?, _):
+        switch activation {
+        case .connection(let pending, let connect)?:
             Button {
                 switch pending.wrappedValue {
                 case let first? where first.id == port.id: pending.wrappedValue = nil
@@ -249,8 +258,8 @@ public struct GraphPortView<ID: Hashable & Sendable, Space: CoordinateSpaceProto
             } label: {
                 glyph
             }.buttonStyle(.plain)
-        case (_, _, let action?): Button(action: action) { glyph }.buttonStyle(.plain)
-        default: glyph
+        case .action(let action)?: Button(action: action) { glyph }.buttonStyle(.plain)
+        case nil: glyph
         }
     }
 }

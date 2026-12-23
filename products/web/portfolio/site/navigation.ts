@@ -1,6 +1,6 @@
 import { Array, Effect, Equal, Function, Option, Predicate, type Record, Ref, Schema, SchemaTransformation, Stream, Struct } from 'effect';
 import { Command, Component, Mount } from 'effect/ui';
-import { Portfolio } from '#/model/portfolio';
+import { Portfolio, PortfolioComposition } from '#/model/portfolio';
 import { SiteState } from '#/site/state';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -11,7 +11,7 @@ const jump = Symbol('jump');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Position = Schema.Struct({ project: Portfolio.Entry.fields.id, composition: Schema.optional(Portfolio.Composition.fields.id) });
+const Position = Schema.Struct({ project: Portfolio.Entry.fields.id, composition: Schema.optional(PortfolioComposition.fields.id) });
 const Place = Schema.Union([Schema.fromURLSearchParams(Position), Schema.Literals(['top', 'work'])]);
 type Place = typeof Place.Type;
 const Anchor = Schema.TemplateLiteralParser(['entry-', Portfolio.Entry.fields.id]).pipe(Schema.decodeTo(Schema.toType(Portfolio.Entry.fields.id), SchemaTransformation.transform({ decode: ([, id]) => id, encode: (id) => ['entry-', id] as const })));
@@ -131,7 +131,7 @@ const SiteNavigation = Object.assign(Mounted, {
             }),
         ).pipe(Effect.as(Component.noop)),
     ),
-    shownComposition: (entry: (typeof Portfolio.Entry)['Type'], selections: Record.ReadonlyRecord<(typeof Portfolio.Entry)['Type']['id'], (typeof Portfolio.Composition)['Type']['id']>) =>
+    shownComposition: (entry: (typeof Portfolio.Entry)['Type'], selections: Record.ReadonlyRecord<(typeof Portfolio.Entry)['Type']['id'], PortfolioComposition['id']>) =>
         Array.findFirst(entry.compositions, ({ id }) => id === selections[entry.id]).pipe(
             Option.orElse(() => Array.head(entry.compositions)),
             Option.map(Struct.get('id')),

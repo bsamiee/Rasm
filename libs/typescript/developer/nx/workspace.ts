@@ -48,10 +48,10 @@ const STORE_PATH = /^\/nix\/store\/[0-9a-df-np-sv-z]{32}-[^\/]+(?:\/|$)/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Dependencies extends Schema.Opaque<Dependencies>()(
+class WorkspaceDependencies extends Schema.Opaque<WorkspaceDependencies>()(
     Schema.Struct(Struct.Record(['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'] as const satisfies readonly PackageJsonDependencySection[], Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))))),
 ) {
-    static readonly names = (held: Dependencies, collections: readonly PackageJsonDependencySection[] = Struct.keys(Dependencies.fields)): readonly string[] => Array.dedupe(collections.flatMap((collection) => Record.keys(held[collection])));
+    static readonly names = (held: WorkspaceDependencies, collections: readonly PackageJsonDependencySection[] = Struct.keys(WorkspaceDependencies.fields)): readonly string[] => Array.dedupe(collections.flatMap((collection) => Record.keys(held[collection])));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -93,7 +93,6 @@ const NxWorkspace = {
     relativize: (workspaceRoot: string, absolutePath: string): string => normalizePath(relative(workspaceRoot, absolutePath)) || '.',
     readPackageManifest,
     decode,
-    Dependencies,
     dataDirectory: (workspaceRoot: string, ...segments: readonly string[]): string => join(workspaceDataDirectoryForWorkspace(workspaceRoot), ...segments),
     isolatedDirectories: (root: string) => ({ NX_WORKSPACE_DATA_DIRECTORY: join(root, 'workspace-data'), NX_CACHE_DIRECTORY: join(root, 'cache') }),
     restore: ({ root, taskGraph, projectName = '', targetName = '', configurationName }: Pick<ExecutorContext, 'root' | 'taskGraph' | 'projectName' | 'targetName' | 'configurationName'>) => {
@@ -163,4 +162,4 @@ const NxWorkspace = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { NxWorkspace };
+export { NxWorkspace, WorkspaceDependencies };

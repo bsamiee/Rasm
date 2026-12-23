@@ -186,7 +186,7 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     protected internal virtual Fin<Execution<Seq<BlobMeta>>> ListBlobs(Page page) => Refused();
 
-    protected internal virtual Fin<Execution<long>> ScanBlobs(Page page, Func<BlobMeta, IO<bool>> visit) => Refused();
+    protected internal virtual Fin<Execution<long>> ScanBlobs(Page page, Func<BlobMeta, IO<bool>> continueAfter) => Refused();
 
     protected internal virtual Fin<Execution<Uri>> PresignBlob(string key, PresignMethod method, NodaTime.Duration expiry) => Refused();
 

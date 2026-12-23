@@ -1,7 +1,7 @@
 import { basename, join, posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
-import { NxWorkspace } from '@rasm/nx/workspace';
+import { NxWorkspace, WorkspaceDependencies } from '@rasm/nx/workspace';
 import { Listing } from '@rasm/web-extension/listing';
 import { Manifest } from '@rasm/web-extension/manifest';
 import { WebStore } from '@rasm/web-extension/web-store';
@@ -15,7 +15,7 @@ const VISIBLE = { dependentTasksOutputFiles: '**/[!.]*' };
 
 const Inspected = Schema.fromJsonString(Schema.Union([Manifest, Schema.Struct({ manifest_version: Schema.optionalKey(Schema.Unknown.check(Schema.makeFilter((version) => version !== 3))) })]));
 const isManifest = Schema.is(Manifest);
-const PackageSummary = Schema.Struct({ name: Schema.optionalKey(Schema.NonEmptyString), ...NxWorkspace.Dependencies.fields });
+const PackageSummary = Schema.Struct({ name: Schema.optionalKey(Schema.NonEmptyString), ...WorkspaceDependencies.fields });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -31,7 +31,7 @@ const plugin = Plugin({
             Effect.map(([files = []]) =>
                 Array.dedupe(files.flatMap((file) => Option.toArray(Array.findFirst(NxWorkspace.ancestorsOrSelf(posix.dirname(file)), isProject)))).map((root) => {
                     const file = posix.join(root, 'package.json');
-                    return { root, file, names: Option.match(readJson(file, PackageSummary), { onNone: Array.empty<string>, onSome: NxWorkspace.Dependencies.names }) };
+                    return { root, file, names: Option.match(readJson(file, PackageSummary), { onNone: Array.empty<string>, onSome: WorkspaceDependencies.names }) };
                 }),
             ),
             Effect.cached,

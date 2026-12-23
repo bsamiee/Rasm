@@ -21,6 +21,12 @@ public enum ListSelection<ID: Hashable & Sendable>: Sendable {
     }
 }
 
+public enum ListVisibility<Item: Sendable>: Sendable {
+    case all
+    case filtered([Item])
+    case ranked(query: String, candidate: @Sendable (Item) -> SearchableCandidate?)
+}
+
 private struct ListSelectionProjection<Occurrence: Hashable, Key: Hashable> {
     let valid: OrderedSet<Key>
     let visible: OrderedDictionary<Occurrence, Key>
@@ -42,10 +48,15 @@ private struct ListSelectionProjection<Occurrence: Hashable, Key: Hashable> {
         case instance(UUID)
     }
 
+    enum VisibilityKey: Equatable {
+        case all
+        case filtered([Item.ID])
+        case ranked(query: String, locale: Locale, candidates: [SearchableCandidate?])
+    }
+
     struct BaseKey: Equatable {
         let data: DataKey
-        let query: String?
-        let locale: Locale
+        let visibility: VisibilityKey
         let isHierarchical: Bool
     }
 
@@ -55,7 +66,6 @@ private struct ListSelectionProjection<Occurrence: Hashable, Key: Hashable> {
         let matches: [ListHierarchy<Item>.Row]?
         let filteredIDs: Set<Item.ID>?
         let included: Set<Item.ID>?
-        let eligible: OrderedDictionary<Item.ID, SelectionID>
     }
 
     struct ViewKey: Equatable {
@@ -63,6 +73,8 @@ private struct ListSelectionProjection<Occurrence: Hashable, Key: Hashable> {
         let expanded: Set<Item.ID>
         let collapsedMatches: Set<Item.ID>
         let sectionKeys: [Item.ID: SectionConfiguration.ID]
+        let selectionKeys: [SelectionID?]
+        let expandable: [Bool]
     }
 
     struct ViewProjection {
@@ -78,21 +90,30 @@ private struct ListSelectionProjection<Occurrence: Hashable, Key: Hashable> {
     private var base: (key: BaseKey, value: BaseProjection)?
     private var view: (key: ViewKey, value: ViewProjection)?
 
-    func resolveBase(
-        dataKey: DataKey, items: [Item], children: ((Item) -> [Item]?)?, isHierarchical: Bool, query: String?, locale: Locale, match: (ListHierarchy<Item>) -> [ListHierarchy<Item>.Row]?,
-        eligibleKey: (Item) -> SelectionID?
-    ) -> BaseProjection {
-        let key = BaseKey(data: dataKey, query: query, locale: locale, isHierarchical: isHierarchical)
+    func resolveBase(data: DataKey, items: [Item], children: ((Item) -> [Item]?)?, visibility: ListVisibility<Item>, locale: Locale) -> BaseProjection {
+        let isHierarchical = children != nil
+        let hierarchy = base.flatMap { $0.key.data == data && $0.key.isHierarchical == isHierarchical ? $0.value.hierarchy : nil } ?? ListHierarchy(items, children: children)
+        let shown: VisibilityKey =
+            switch visibility {
+            case .all: .all
+            case .filtered(let visible): .filtered(visible.map(\.id))
+            case .ranked(let query, _) where SearchMatcher(query, locale: locale).isEmpty: .all
+            case .ranked(let query, let candidate): .ranked(query: query, locale: locale, candidates: hierarchy.rows.values.map { candidate($0.item) })
+            }
+        let key = BaseKey(data: data, visibility: shown, isHierarchical: isHierarchical)
         switch base {
         case let hit? where hit.key == key: return hit.value
         default:
             generation &+= 1
-            let hierarchy = ListHierarchy(items, children: children)
-            let matches = match(hierarchy)
+            let matches: [ListHierarchy<Item>.Row]? =
+                switch shown {
+                case .all: nil
+                case .filtered(let ids): ids.uniqued().compactMap { id in hierarchy.rows[id] }
+                case .ranked(let query, let locale, let candidates): SearchMatcher(query, locale: locale).ranked(zip(hierarchy.rows.values, candidates)) { _, candidate in candidate }.map(\.0)
+                }
             let filteredIDs = isHierarchical ? matches.map { matches in Set(matches.map(\.id)) } : nil
             let included = filteredIDs.map(hierarchy.includingAncestors)
-            let eligible = hierarchy.rows.compactMapValues { row in eligibleKey(row.item) }
-            let computed = BaseProjection(generation: generation, hierarchy: hierarchy, matches: matches, filteredIDs: filteredIDs, included: included, eligible: eligible)
+            let computed = BaseProjection(generation: generation, hierarchy: hierarchy, matches: matches, filteredIDs: filteredIDs, included: included)
             base = (key, computed)
             return computed
         }
@@ -100,10 +121,14 @@ private struct ListSelectionProjection<Occurrence: Hashable, Key: Hashable> {
 
     func resolveView(
         base: BaseProjection, isHierarchical: Bool, expandedSelection: Set<Item.ID>, collapsedMatches: Set<Item.ID>, sectionsByItem: [Item.ID: SectionConfiguration],
-        canExpand: (ListHierarchy<Item>, Item.ID, Set<Item.ID>?) -> Bool
+        selectionKey: (Item) -> SelectionID?, isExpandable: (Item) -> Bool, canExpand: (ListHierarchy<Item>, Item.ID, Set<Item.ID>?) -> Bool
     ) -> ViewProjection {
         let sectionKeys = sectionsByItem.mapValues(\.id)
-        let key = ViewKey(baseGeneration: base.generation, expanded: expandedSelection, collapsedMatches: collapsedMatches, sectionKeys: sectionKeys)
+        let entries = base.hierarchy.rows
+        let selectionKeys = entries.values.map { selectionKey($0.item) }
+        let key = ViewKey(
+            baseGeneration: base.generation, expanded: expandedSelection, collapsedMatches: collapsedMatches, sectionKeys: sectionKeys, selectionKeys: selectionKeys,
+            expandable: entries.values.map { $0.isBranch && isExpandable($0.item) })
         switch view {
         case let hit? where hit.key == key: return hit.value
         default:
@@ -111,7 +136,8 @@ private struct ListSelectionProjection<Occurrence: Hashable, Key: Hashable> {
             let rows = isHierarchical || base.matches == nil ? base.hierarchy.visible(expanded: expanded, including: base.included) : base.matches ?? []
             let sections = OrderedDictionary(grouping: rows) { row in sectionsByItem[row.root]?.id }
             let shown = sections.values.joined().map(\.id)
-            let projected = ListSelectionProjection(eligible: base.eligible, shown: shown)
+            let eligible = OrderedDictionary(uniqueKeysWithValues: zip(entries.keys, selectionKeys).compactMap { id, key in key.map { (id, $0) } })
+            let projected = ListSelectionProjection(eligible: eligible, shown: shown)
             let disclosures = Set(shown.filter { canExpand(base.hierarchy, $0, base.included) })
             let navigable = OrderedSet(shown.filter { projected.visible[$0] != nil || disclosures.contains($0) })
             let computed = ViewProjection(expanded: expanded, rows: rows, sections: sections, projected: projected, disclosures: disclosures, navigable: navigable)
@@ -122,26 +148,13 @@ private struct ListSelectionProjection<Occurrence: Hashable, Key: Hashable> {
 }
 
 public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashable & Sendable, RowContent: View, EmptyContent: View>: View where Item.ID: Sendable {
-    private enum Visibility {
-        case all
-        case filtered([Item])
-        case ranked(query: String, candidate: (Item) -> SearchableCandidate?)
-
-        var queryText: String? {
-            switch self {
-            case .ranked(let query, _): query
-            case .all, .filtered: nil
-            }
-        }
-    }
-
     private let items: [Item]
     private let children: ((Item) -> [Item]?)?
     private let revision: AnyHashable?
     private let instanceToken = UUID()
     private let isHierarchical: Bool
     private let expanded: Binding<Set<Item.ID>>?
-    private let visibility: Visibility
+    private let visibility: ListVisibility<Item>
     private let isSelectable: (Item) -> Bool
     private let isExpandable: (Item) -> Bool
     private let scrollIndicators: ScrollIndicatorVisibility
@@ -184,12 +197,11 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
 
     public init(
         _ items: [Item], selection: ListSelection<SelectionID>, selectionKey: KeyPath<Item, SelectionID>, revision: AnyHashable? = nil, children: ((Item) -> [Item]?)? = nil,
-        expanded: Binding<Set<Item.ID>>? = nil, visibleItems: [Item]? = nil, query: String = "", candidate: ((Item) -> SearchableCandidate?)? = nil,
-        isSelectable: @escaping (Item) -> Bool = { _ in true }, isExpandable: @escaping (Item) -> Bool = { _ in true }, scrollIndicators: ScrollIndicatorVisibility = .automatic,
-        maxFittedHeight: CGFloat? = nil, highlightedID: Binding<Item.ID?>? = nil, viewport: Binding<ScrollPosition>? = nil, sectionsByItem: [Item.ID: SectionConfiguration] = [:],
-        onActivate: (@MainActor (Item) -> Void)? = nil, onSelectAll: (@MainActor () -> Bool)? = nil, onSelectionChange: (@MainActor (Set<SelectionID>) -> Void)? = nil,
-        onVisibleItemsChange: (@MainActor ([Item.ID]) -> Void)? = nil, canMove: @escaping (Item, Item.ID?, Item.ID?) -> Bool = { _, _, _ in true },
-        onMove: (@MainActor ([Item.ID], ReorderDifference<Item.ID, Item.ID?>.Destination) -> Bool)? = nil,
+        expanded: Binding<Set<Item.ID>>? = nil, visibility: ListVisibility<Item> = .all, isSelectable: @escaping (Item) -> Bool = { _ in true }, isExpandable: @escaping (Item) -> Bool = { _ in true },
+        scrollIndicators: ScrollIndicatorVisibility = .automatic, maxFittedHeight: CGFloat? = nil, highlightedID: Binding<Item.ID?>? = nil, viewport: Binding<ScrollPosition>? = nil,
+        sectionsByItem: [Item.ID: SectionConfiguration] = [:], onActivate: (@MainActor (Item) -> Void)? = nil, onSelectAll: (@MainActor () -> Bool)? = nil,
+        onSelectionChange: (@MainActor (Set<SelectionID>) -> Void)? = nil, onVisibleItemsChange: (@MainActor ([Item.ID]) -> Void)? = nil,
+        canMove: @escaping (Item, Item.ID?, Item.ID?) -> Bool = { _, _, _ in true }, onMove: (@MainActor ([Item.ID], ReorderDifference<Item.ID, Item.ID?>.Destination) -> Bool)? = nil,
         @ContentBuilder row: @escaping (Item, _ isSelected: Bool, _ isHighlighted: Bool) -> RowContent, @ContentBuilder empty: () -> EmptyContent = { ContentUnavailableView.search }
     ) {
         self.items = items
@@ -199,12 +211,7 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
         self.expanded = expanded
         self.selection = selection
         self.selectionKey = selectionKey
-        visibility =
-            switch (visibleItems, candidate) {
-            case (let visible?, _): .filtered(visible)
-            case (nil, let candidate?): .ranked(query: query, candidate: candidate)
-            case (nil, nil): .all
-            }
+        self.visibility = visibility
         self.isSelectable = isSelectable
         self.isExpandable = isExpandable
         self.scrollIndicators = scrollIndicators
@@ -224,15 +231,18 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
 
     public init(
         _ items: Binding<[Item]>, selection: ListSelection<SelectionID>, selectionKey: KeyPath<Item, SelectionID>, revision: AnyHashable? = nil, children: WritableKeyPath<Item, [Item]?>? = nil,
-        expanded: Binding<Set<Item.ID>>? = nil, isSelectable: @escaping (Item) -> Bool = { _ in true }, isExpandable: @escaping (Item) -> Bool = { _ in true }, highlightedID: Binding<Item.ID?>? = nil,
-        viewport: Binding<ScrollPosition>? = nil, canMove: @escaping (Item, Item.ID?, Item.ID?) -> Bool = { _, _, _ in true }, onActivate: (@MainActor (Item) -> Void)? = nil,
-        onSelectionChange: (@MainActor (Set<SelectionID>) -> Void)? = nil, @ContentBuilder row: @escaping (Item, _ isSelected: Bool, _ isHighlighted: Bool) -> RowContent,
+        expanded: Binding<Set<Item.ID>>? = nil, visibility: ListVisibility<Item> = .all, isSelectable: @escaping (Item) -> Bool = { _ in true }, isExpandable: @escaping (Item) -> Bool = { _ in true },
+        scrollIndicators: ScrollIndicatorVisibility = .automatic, maxFittedHeight: CGFloat? = nil, highlightedID: Binding<Item.ID?>? = nil, viewport: Binding<ScrollPosition>? = nil,
+        sectionsByItem: [Item.ID: SectionConfiguration] = [:], onActivate: (@MainActor (Item) -> Void)? = nil, onSelectAll: (@MainActor () -> Bool)? = nil,
+        onSelectionChange: (@MainActor (Set<SelectionID>) -> Void)? = nil, onVisibleItemsChange: (@MainActor ([Item.ID]) -> Void)? = nil,
+        canMove: @escaping (Item, Item.ID?, Item.ID?) -> Bool = { _, _, _ in true }, @ContentBuilder row: @escaping (Item, _ isSelected: Bool, _ isHighlighted: Bool) -> RowContent,
         @ContentBuilder empty: () -> EmptyContent = { ContentUnavailableView.search }
     ) {
         let descendants: ((Item) -> [Item]?)? = children.map { path in { $0[keyPath: path] } }
         self.init(
-            items.wrappedValue, selection: selection, selectionKey: selectionKey, revision: revision, children: descendants, expanded: expanded, isSelectable: isSelectable, isExpandable: isExpandable,
-            highlightedID: highlightedID, viewport: viewport, onActivate: onActivate, onSelectionChange: onSelectionChange, canMove: canMove, row: row, empty: empty)
+            items.wrappedValue, selection: selection, selectionKey: selectionKey, revision: revision, children: descendants, expanded: expanded, visibility: visibility, isSelectable: isSelectable,
+            isExpandable: isExpandable, scrollIndicators: scrollIndicators, maxFittedHeight: maxFittedHeight, highlightedID: highlightedID, viewport: viewport, sectionsByItem: sectionsByItem,
+            onActivate: onActivate, onSelectAll: onSelectAll, onSelectionChange: onSelectionChange, onVisibleItemsChange: onVisibleItemsChange, canMove: canMove, row: row, empty: empty)
         applyMove = { sources, destination in
             let current = ListHierarchy(items.wrappedValue, children: descendants)
             switch current.moving(sources, to: destination, allows: canMove) {
@@ -265,12 +275,10 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
 
     public var body: some View {
         let dataKey: SelectableListProjectionCache<Item, SelectionID>.DataKey = revision.map(SelectableListProjectionCache<Item, SelectionID>.DataKey.explicit) ?? .instance(instanceToken)
-        let base = projectionCache.resolveBase(
-            dataKey: dataKey, items: items, children: children, isHierarchical: isHierarchical, query: visibility.queryText, locale: locale, match: matchedRows(in:),
-            eligibleKey: { item in isSelectable(item) ? item[keyPath: selectionKey] : nil })
+        let base = projectionCache.resolveBase(data: dataKey, items: items, children: children, visibility: visibility, locale: locale)
         let viewProjection = projectionCache.resolveView(
             base: base, isHierarchical: isHierarchical, expandedSelection: expansion.wrappedValue, collapsedMatches: collapsedMatches, sectionsByItem: sectionsByItem,
-            canExpand: canExpand(in:_:filtered:))
+            selectionKey: { item in isSelectable(item) ? item[keyPath: selectionKey] : nil }, isExpandable: isExpandable, canExpand: canExpand(in:_:filtered:))
         let hierarchy = base.hierarchy
         let matches = base.matches
         let filteredIDs = base.filteredIDs
@@ -401,16 +409,6 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
             case nil: break
             }
         }.accessibilityElement(children: .contain).environment(\.collectionRowInteraction, nil)
-    }
-
-    private func matchedRows(in hierarchy: ListHierarchy<Item>) -> [ListHierarchy<Item>.Row]? {
-        switch visibility {
-        case .all: return nil
-        case .filtered(let visible): return visible.uniqued(on: \.id).compactMap { item in hierarchy.rows[item.id] }
-        case .ranked(let query, let candidate):
-            let matcher = SearchMatcher(query, locale: locale)
-            return matcher.isEmpty ? nil : matcher.ranked(Array(hierarchy.rows.values)) { row in candidate(row.item) }
-        }
     }
 
     private func listContent(

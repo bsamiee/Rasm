@@ -74,8 +74,11 @@ class SunPosition(Frozen, frozen=True, kw_only=True, eq=False):
     @classmethod
     def at(cls, site: Site, seconds: NDArray[numpy.float64]) -> Self:
         """Returns topocentric positions shaped as POSIX seconds, with time on the last axis."""
-        _, _, _, elevation, azimuth, _ = spa.solar_position(
-            seconds.ravel(), math.degrees(site.latitude), math.degrees(site.longitude), site.altitude, pressure=0.0, temp=12.0, delta_t=site.delta_t.total_seconds(), atmos_refract=0.5667
+        _, _, _, elevation, azimuth, _ = numpy.asarray(
+            spa.solar_position(
+                seconds.ravel(), math.degrees(site.latitude), math.degrees(site.longitude), site.altitude, pressure=0.0, temp=12.0, delta_t=site.delta_t.total_seconds(), atmos_refract=0.5667
+            ),
+            dtype=numpy.float64,
         )
         bearing = numpy.where(azimuth < 180.0, azimuth, azimuth - 360.0)
         return cls(azimuth=_unwrapped(numpy.radians(bearing).reshape(seconds.shape)), elevation=numpy.radians(elevation).reshape(seconds.shape), north=site.north)
@@ -99,7 +102,9 @@ class SunPosition(Frozen, frozen=True, kw_only=True, eq=False):
     @staticmethod
     def equatorial(longitude: float, seconds: NDArray[numpy.float64], *, delta_t: datetime.timedelta = datetime.timedelta()) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64]]:
         """Returns NREL declination and hour angle in the input shape."""
-        sidereal, ascension, declination = spa.solar_position(seconds.ravel(), 0.0, 0.0, 0.0, 0.0, 0.0, delta_t=delta_t.total_seconds(), atmos_refract=0.0, sst=True)
+        sidereal, ascension, declination = numpy.asarray(
+            spa.solar_position(seconds.ravel(), 0.0, 0.0, 0.0, 0.0, 0.0, delta_t=delta_t.total_seconds(), atmos_refract=0.0, sst=True), dtype=numpy.float64
+        )
         hour = spa.local_hour_angle(sidereal, math.degrees(longitude), ascension)
         return numpy.radians(declination).reshape(seconds.shape), numpy.radians(hour).reshape(seconds.shape)
 
@@ -228,7 +233,7 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def _unwrapped(azimuth: NDArray[numpy.float64], /) -> NDArray[numpy.float64]:
-    return numpy.unwrap(numpy.atleast_1d(azimuth), axis=-1).reshape(azimuth.shape)
+    return numpy.asarray(numpy.unwrap(numpy.atleast_1d(azimuth), axis=-1), dtype=numpy.float64).reshape(azimuth.shape)
 
 
 def _horizontal(latitude: float, declination: NDArray[numpy.float64], hour: NDArray[numpy.float64], /) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64], NDArray[numpy.float64]]:

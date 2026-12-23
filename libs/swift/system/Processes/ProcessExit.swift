@@ -1,3 +1,4 @@
+internal import Concurrency
 internal import Darwin
 internal import Dispatch
 internal import Files
@@ -42,8 +43,8 @@ public enum ProcessExit: Equatable, Sendable {
 }
 
 extension ProcessExit {
-    static func watch(_ process: ProcessInstance) -> AsyncStream<Result<Self, Errno>> {
-        let (exits, exit) = AsyncStream<Result<Self, Errno>>.makeStream(bufferingPolicy: .bufferingOldest(1))
+    static func watch(_ process: ProcessInstance) -> ResultStream<Self, Errno> {
+        let (exits, exit) = ResultStream<Self, Errno>.makeStream(bufferingPolicy: .bufferingOldest(1))
         do throws(Errno) {
             switch try process.presence() {
             case .replaced, .gone: finish(.success(.unobserved(nil)), to: exit)
@@ -78,9 +79,13 @@ extension ProcessExit {
         return exits
     }
 
-    private static func finish(_ outcome: Result<Self, Errno>, to exit: AsyncStream<Result<Self, Errno>>.Continuation) {
-        exit.yield(outcome)
-        exit.finish()
+    private static func finish(_ outcome: Result<Self, Errno>, to exit: ResultStream<Self, Errno>.Continuation) {
+        switch outcome {
+        case .success(let observed):
+            exit.yield(observed)
+            exit.finish()
+        case .failure(let error): exit.finish(throwing: error)
+        }
     }
 
     private static func status(of process: ProcessInstance) throws(Errno) -> TerminationStatus? {

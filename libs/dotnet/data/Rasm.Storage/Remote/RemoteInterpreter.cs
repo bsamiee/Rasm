@@ -217,14 +217,14 @@ internal sealed class RemoteInterpreter(
 
     protected internal override Fin<Execution<Seq<BlobMeta>>> ListBlobs(Page page) => Value(new Command.ListBlobs(page));
 
-    protected internal override Fin<Execution<long>> ScanBlobs(Page page, Func<BlobMeta, IO<bool>> visit)
+    protected internal override Fin<Execution<long>> ScanBlobs(Page page, Func<BlobMeta, IO<bool>> continueAfter)
         => features.HasFlag(WireFeatures.BlobScans)
             ? Streamed(StoreCapabilities.Blobs, new StreamRequest.ScanBlobs(page)).Map(stream => Execution.Direct(
                 OpenedFrames<Frame.Ran>(stream).Bind(source => source.ReduceIO(0L, (count, frame) => IO.lift(frame.Acknowledged<Reply.Blobs>()
                         .Bind(reply => One(reply.Value.Count is 1 ? reply.Value.Head : None)))
-                    .Bind(visit).Map(more => more ? Reduced.Continue(count + 1) : Reduced.Done(count + 1)))).Bracket()))
+                    .Bind(continueAfter).Map(more => more ? Reduced.Continue(count + 1) : Reduced.Done(count + 1)))).Bracket()))
             : ListBlobs(page).Map(plan => plan.Then(blobs => blobs.FoldWhileM(0L, (count, blob) =>
-                visit(blob).Map(more => more ? Next.Loop<long, long>(count + 1) : Next.Done<long, long>(count + 1)))));
+                continueAfter(blob).Map(more => more ? Next.Loop<long, long>(count + 1) : Next.Done<long, long>(count + 1)))));
 
     protected internal override Fin<Execution<Uri>> PresignBlob(string key, PresignMethod method, NodaTime.Duration expiry)
         => Value(new Command.PresignBlob(key, method, expiry));

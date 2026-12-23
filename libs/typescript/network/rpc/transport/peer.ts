@@ -37,7 +37,7 @@ interface ListenIdentified<Rpcs extends Rpc.Any, Identity, RD, Flatten extends b
     readonly peer: Schema.ConstraintCodec<Identity, Record.ReadonlyRecord<string, string | readonly string[] | undefined>, RD, unknown>;
     readonly key: (identity: NoInfer<Identity>) => string;
 }
-interface Listener<Rpcs extends Rpc.Any, Identity, Flatten extends boolean> {
+interface PeerListener<Rpcs extends Rpc.Any, Identity, Flatten extends boolean> {
     readonly peers: Effect.Effect<readonly Peer<Rpcs, Identity, Flatten>[]>;
     readonly changes: Stream.Stream<readonly Peer<Rpcs, Identity, Flatten>[]>;
     readonly get: (key: string) => Effect.Effect<Option.Option<Peer<Rpcs, Identity, Flatten>>>;
@@ -170,15 +170,15 @@ const register = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI
 function listen<Rpcs extends Rpc.Any, Identity, RD, EAuth = never, RAuth = never, const Flatten extends boolean = false, EConnect = never, EDisconnect = never>(
     group: RpcGroup.RpcGroup<Rpcs>,
     options: ListenIdentified<Rpcs, Identity, RD, Flatten, EAuth, RAuth, EConnect, EDisconnect>,
-): Effect.Effect<Listener<Rpcs, Identity, Flatten>, never, RouteRequirements<Rpcs, RD, Schema.SchemaError, RAuth>>;
+): Effect.Effect<PeerListener<Rpcs, Identity, Flatten>, never, RouteRequirements<Rpcs, RD, Schema.SchemaError, RAuth>>;
 function listen<Rpcs extends Rpc.Any, EAuth = never, RAuth = never, const Flatten extends boolean = false, EConnect = never, EDisconnect = never>(
     group: RpcGroup.RpcGroup<Rpcs>,
     options: ListenBase<Rpcs, undefined, Flatten, EAuth, RAuth, EConnect, EDisconnect>,
-): Effect.Effect<Listener<Rpcs, undefined, Flatten>, never, RouteRequirements<Rpcs, never, never, RAuth>>;
+): Effect.Effect<PeerListener<Rpcs, undefined, Flatten>, never, RouteRequirements<Rpcs, never, never, RAuth>>;
 function listen<Rpcs extends Rpc.Any, Identity, RD, EAuth = never, RAuth = never, const Flatten extends boolean = false, EConnect = never, EDisconnect = never>(
     group: RpcGroup.RpcGroup<Rpcs>,
     options: ListenIdentified<Rpcs, Identity, RD, Flatten, EAuth, RAuth, EConnect, EDisconnect> | ListenBase<Rpcs, undefined, Flatten, EAuth, RAuth, EConnect, EDisconnect>,
-): Effect.Effect<Listener<Rpcs, Identity, Flatten> | Listener<Rpcs, undefined, Flatten>, never, RouteRequirements<Rpcs, RD, Schema.SchemaError, RAuth>> {
+): Effect.Effect<PeerListener<Rpcs, Identity, Flatten> | PeerListener<Rpcs, undefined, Flatten>, never, RouteRequirements<Rpcs, RD, Schema.SchemaError, RAuth>> {
     return 'peer' in options ? register(group, options, () => HttpServerRequest.schemaSearchParams(options.peer).pipe(Effect.map((identity) => ({ key: options.key(identity), identity })))) : register(group, options, (nextId) => Effect.map(nextId, (key) => ({ key, identity: undefined })));
 }
 
@@ -265,4 +265,4 @@ const Peer = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Peer };
+export { Peer, type PeerListener };

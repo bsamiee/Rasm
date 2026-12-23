@@ -3,6 +3,7 @@
 from textwrap import dedent
 
 import pytest
+
 from refurb_taraz.bpy_collections import ErrorCollectionTypeTest
 from refurb_taraz.bpy_enum_items import ErrorEnumItemWithoutValue
 from refurb_taraz.bpy_listeners import ErrorUnreleasedListener

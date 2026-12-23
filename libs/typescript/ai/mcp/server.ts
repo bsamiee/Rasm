@@ -23,8 +23,8 @@ const methods = { tools: McpSchema.CallTool._tag, resources: McpSchema.ReadResou
 
 type CallOutcome = McpSchema.CallToolResult | McpSchema.InputRequired;
 type CallExit = Exit.Exit<CallOutcome, McpSchema.InternalError | Cause.NoSuchElementError>;
-type RunningCall = HandleRecord['running'][number] & { readonly fiber: Fiber.Fiber<CallOutcome, McpSchema.InternalError | Cause.NoSuchElementError>; readonly ends: Stream.Stream<Schema.Json> };
-type HandleState = Pick<HandleRecord, (typeof COPIED_FIELDS)[number]> & {
+type RunningCall = (typeof HandleRecord.Type)['running'][number] & { readonly fiber: Fiber.Fiber<CallOutcome, McpSchema.InternalError | Cause.NoSuchElementError>; readonly ends: Stream.Stream<Schema.Json> };
+type HandleState = Pick<typeof HandleRecord.Type, (typeof COPIED_FIELDS)[number]> & {
     readonly state: Context.Context<never>;
     readonly pending: Record.ReadonlyRecord<string, Schema.Json>;
     readonly held: readonly ((slot: HandleState) => HandleState)[];
@@ -36,21 +36,19 @@ interface CallEnd {
     readonly exit: Option.Option<CallExit>;
     readonly detached: Option.Option<RunningCall>;
 }
-type Routed = Option.Option<{ readonly notice?: Pick<Notice, 'event'> & { readonly key?: string }; readonly state?: Context.Context<never> }>;
+type Routed = Option.Option<{ readonly notice?: Pick<typeof Notice.Type, 'event'> & { readonly key?: string }; readonly state?: Context.Context<never> }>;
 type ServerState = Effect.Success<ReturnType<typeof openServerState>>;
 
 const RunningEntry = Schema.Struct({ call: Schema.Natural, tool: Schema.String });
 const RunningList = Schema.Array(RunningEntry);
-class Notice extends Schema.Opaque<Notice>()(Schema.Struct({ sequence: Schema.Natural, event: Schema.Json, key: Schema.OptionFromOptionalKey(Schema.String) })) {}
-class HandleRecord extends Schema.Opaque<HandleRecord>()(
-    Schema.Struct({
-        state: Schema.JsonObject.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-        dropped: Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
-        notices: Schema.Array(Notice).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        calls: Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
-        running: RunningList.pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-    }),
-) {}
+const Notice = Schema.Struct({ sequence: Schema.Natural, event: Schema.Json, key: Schema.OptionFromOptionalKey(Schema.String) });
+const HandleRecord = Schema.Struct({
+    state: Schema.JsonObject.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    dropped: Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
+    notices: Schema.Array(Notice).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+    calls: Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
+    running: RunningList.pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+});
 
 const STORED_FIELDS = [...Struct.keys(HandleRecord.fields), 'pending'] as const;
 const COPIED_FIELDS = Struct.keys(Struct.omit(HandleRecord.fields, ['state', 'running']));
@@ -84,15 +82,15 @@ const handleState = {
         ),
 };
 
-class Handle extends Context.Service<Handle, typeof handleState>()('@rasm/mcp/server/Handle') {
+class ServerHandle extends Context.Service<ServerHandle, typeof handleState>()('@rasm/mcp/server/ServerHandle') {
     static readonly current = Effect.map(
         CurrentHandle,
         Option.map(() => handleState),
     );
 }
 
-class HandleStore extends Context.Service<
-    HandleStore,
+class ServerHandleStore extends Context.Service<
+    ServerHandleStore,
     {
         readonly open: (options: {
             readonly scheme: string;
@@ -101,19 +99,19 @@ class HandleStore extends Context.Service<
             {
                 readonly secret: Redacted.Redacted<Jwk.SecretJwk>;
                 readonly sequence: number;
-                readonly entries: readonly { readonly handle: string; readonly body: HandleRecord }[];
+                readonly entries: readonly { readonly handle: string; readonly body: typeof HandleRecord.Type }[];
                 readonly sync: <Slot>(options: {
                     readonly live: TxSubscriptionRef.TxSubscriptionRef<Record.ReadonlyRecord<string, TxSubscriptionRef.TxSubscriptionRef<Slot>>>;
                     readonly sequence: TxRef.TxRef<number>;
                     readonly unchanged: (before: Slot | undefined, next: Slot) => boolean;
-                    readonly encode: (slot: Slot) => Effect.Effect<HandleRecord>;
+                    readonly encode: (slot: Slot) => Effect.Effect<typeof HandleRecord.Type>;
                 }) => Effect.Effect<void, never, Scope.Scope>;
             },
             Error,
             Scope.Scope
         >;
     }
->()('@rasm/mcp/server/HandleStore') {
+>()('@rasm/mcp/server/ServerHandleStore') {
     static readonly Record = HandleRecord;
 }
 
@@ -132,7 +130,7 @@ const orInternalError = Effect.mapError(({ message }: Error) => McpSchema.Intern
 
 // --- [MIDDLEWARE]
 
-const handleMiddleware = McpServer.middleware<{ provides: Handle }>()((effect) => Effect.provideService(effect, Handle, handleState));
+const handleMiddleware = McpServer.middleware<{ provides: ServerHandle }>()((effect) => Effect.provideService(effect, ServerHandle, handleState));
 const rankCompletions =
     <C, R>(complete: (input: string, context: C) => Effect.Effect<McpSchema.CompleteResult, McpSchema.InternalError, R>) =>
     (input: string, context: C) =>
@@ -151,7 +149,10 @@ const applyRoute =
         Option.match(routed, {
             onNone: () => slot,
             onSome: ({ notice, state = slot.state }) => {
-                const merged = notice === undefined ? slot.notices : Array.sortWith([...Array.filter(slot.notices, (each) => !Option.exists(each.key, (held) => held === notice.key)), Notice.make({ sequence, event: notice.event, key: Option.fromUndefinedOr(notice.key) })], (each: Notice) => each.sequence, Number.Order);
+                const merged =
+                    notice === undefined
+                        ? slot.notices
+                        : Array.sortWith([...Array.filter(slot.notices, (each) => !Option.exists(each.key, (held) => held === notice.key)), Notice.make({ sequence, event: notice.event, key: Option.fromUndefinedOr(notice.key) })], (each: typeof Notice.Type) => each.sequence, Number.Order);
                 const gone = Number.max(merged.length - limit, 0);
                 return state === slot.state && merged === slot.notices ? slot : { ...slot, state, dropped: slot.dropped + gone, notices: Array.drop(merged, gone) };
             },
@@ -419,12 +420,12 @@ const openServerState = Effect.fnUntraced(function* ({
         }),
         idleTimeToLive: retention,
     });
-    const store = yield* Option.match(yield* Effect.serviceOption(HandleStore), {
+    const store = yield* Option.match(yield* Effect.serviceOption(ServerHandleStore), {
         onSome: (provider) => provider.open({ scheme: implementation.name, folder: state }),
         onNone: () =>
             Jwk.generateSecret('dir').pipe(
                 Effect.orDie,
-                Effect.map((secret) => ({ secret, sequence: 0, entries: Array.empty<{ readonly handle: string; readonly body: HandleRecord }>(), sync: () => Effect.void })),
+                Effect.map((secret) => ({ secret, sequence: 0, entries: Array.empty<{ readonly handle: string; readonly body: typeof HandleRecord.Type }>(), sync: () => Effect.void })),
             ),
     });
     const sequence = yield* TxRef.make(store.sequence);
@@ -541,7 +542,7 @@ const make = Effect.fnUntraced(function* (settings: Parameters<typeof openServer
             );
         }),
 
-        install: <E, R>(app: Layer.Layer<never, E, R>): Effect.Effect<void, E, Scope.Scope | Exclude<R, Server | McpServer.McpServer | McpServer.McpRequest.From<'Requires', Handle>>> =>
+        install: <E, R>(app: Layer.Layer<never, E, R>): Effect.Effect<void, E, Scope.Scope | Exclude<R, Server | McpServer.McpServer | McpServer.McpRequest.From<'Requires', ServerHandle>>> =>
             Layer.build(app.pipe(Layer.provide([handleMiddleware.layer, Layer.succeedContext(Context.make(McpServer.McpServer, served).pipe(Context.add(Server, service)))]))).pipe(Effect.andThen(Effect.addFinalizer(() => service.drain))),
     } as const;
     const served = McpServer.McpServer.of({
@@ -621,8 +622,6 @@ const routes = Function.flow(
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 class Server extends Context.Service<Server>()('@rasm/mcp/server', { make }) {
-    static readonly Handle = Handle;
-    static readonly HandleStore = HandleStore;
     static readonly protocols = Option.getOrThrow(
         Option.liftPredicate(
             Array.sortWith(Record.values(McpProtocol), (adapter: McpProtocol.ProtocolAdapter) => adapter.protocolVersion, Order.flip(Order.String)),
@@ -639,4 +638,4 @@ class Server extends Context.Service<Server>()('@rasm/mcp/server', { make }) {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Server };
+export { Server, ServerHandle, ServerHandleStore };

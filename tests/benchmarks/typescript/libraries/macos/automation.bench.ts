@@ -1,7 +1,7 @@
 import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Workload } from '@rasm/bench/workload';
-import { Element } from '@rasm/macos-automation/interface/element';
+import { ElementObservation } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { Array, DateTime, Formatter, Option, Record, Schema, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
@@ -49,7 +49,7 @@ const scan = (count: number, { build, at, relabeled, suffix, shift: [dx, dy] }: 
     return {
         build,
         controls,
-        observation: Schema.decodeSync(Element.Observation)({
+        observation: Schema.decodeSync(ElementObservation)({
             build,
             container: CONTAINER,
             kind: 'window',

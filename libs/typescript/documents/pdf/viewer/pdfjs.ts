@@ -37,9 +37,9 @@ const worker = Atom.make(
 
 const ScaleValue = Schema.Union([Schema.Literals(['auto', 'page-actual', 'page-fit', 'page-height', 'page-width']), Schema.TemplateLiteral([Schema.Finite])]);
 const Editor = Schema.Literals(Struct.keys(EDITORS).map((key) => AnnotationEditorType[key])).transform(Struct.keys(EDITORS).map((key) => EDITORS[key]));
-class MatchesCount extends Schema.Opaque<MatchesCount>()(Schema.Struct({ current: Schema.Int, total: Schema.Int })) {}
-class Snapshot extends Schema.Opaque<Snapshot>()(Schema.Struct({ currentPageNumber: Schema.Int, currentScaleValue: ScaleValue, annotationEditorMode: Editor })) {}
-class Gestures extends Schema.Opaque<Gestures>()(Schema.Struct({ wheel: Schema.Finite, bounds: Schema.optionalKey(Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite })), drawingDelay: Schema.optionalKey(Schema.Duration) })) {}
+const MatchesCount = Schema.Struct({ current: Schema.Int, total: Schema.Int });
+const Snapshot = Schema.Struct({ currentPageNumber: Schema.Int, currentScaleValue: ScaleValue, annotationEditorMode: Editor });
+const Gestures = Schema.Struct({ wheel: Schema.Finite, bounds: Schema.optionalKey(Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite })), drawingDelay: Schema.optionalKey(Schema.Duration) });
 const Action = Schema.TaggedUnion({
     StepScale: { delta: Schema.Literals([-1, 1]) },
     SetScale: { value: ScaleValue },
@@ -120,9 +120,9 @@ const Pdfjs = {
             Partial<Pick<PDFViewer, 'scrollMode' | 'spreadMode'>> & {
                 readonly url: string;
                 readonly initialPage?: number | undefined;
-                readonly initialScale?: Snapshot['currentScaleValue'] | undefined;
+                readonly initialScale?: (typeof Snapshot.Type)['currentScaleValue'] | undefined;
                 readonly text?: keyof typeof TEXT_LAYER | undefined;
-                readonly gestures?: Gestures | undefined;
+                readonly gestures?: typeof Gestures.Type | undefined;
                 readonly pan?: boolean | undefined;
             },
     ) {
@@ -223,7 +223,7 @@ const Pdfjs = {
                 ),
             { discard: true },
         );
-        yield* Effect.forEach(FIND_EVENTS, (name) => Effect.sync(() => eventBus.on(name, ({ matchesCount }: { readonly matchesCount: MatchesCount }) => Queue.offerAllUnsafe(updates, Option.toArray(Event.cases.FindUpdated.makeOption({ matchesCount }))), { signal })), { discard: true });
+        yield* Effect.forEach(FIND_EVENTS, (name) => Effect.sync(() => eventBus.on(name, ({ matchesCount }: { readonly matchesCount: typeof MatchesCount.Type }) => Queue.offerAllUnsafe(updates, Option.toArray(Event.cases.FindUpdated.makeOption({ matchesCount }))), { signal })), { discard: true });
         eventBus.on('pagerendered', ({ pageNumber, error }: { readonly pageNumber: number; readonly error: unknown }) => Queue.offerAllUnsafe(updates, Option.toArray(Event.cases.PageRendered.makeOption({ pageNumber, failed: !Predicate.isNullish(error) }))), { signal });
         linkService.setViewer(viewer);
         linkService.setDocument(document);

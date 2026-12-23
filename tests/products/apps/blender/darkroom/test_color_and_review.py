@@ -5,6 +5,7 @@ from pathlib import Path
 
 import bpy
 from expression import NOTHING, Some
+import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
@@ -27,6 +28,7 @@ from rasm.editors.screens.areas import AreaQuery
 from rasm.image_data.color.views import viewed
 from rasm.rasters.color.calibration import Calibration
 from rasm.rasters.color.charts import PublishedChart
+from rasm.rasters.color.colorimetry import Rgb
 from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import Reason
@@ -199,8 +201,7 @@ def test_chart_calibration_recovers_known_color_matrix_and_restores_primaries_th
 
     skew = numpy.array([[0.85, 0.12, 0.03], [0.05, 0.90, 0.05], [0.04, 0.08, 0.88]], dtype=numpy.float64)
     measured = (reference @ skew.T).astype(numpy.float64)
-    pairs = tuple((tuple(map(float, m)), tuple(map(float, r))) for m, r in zip(measured, reference))
-    fit = settled(Calibration.fit(pairs))
+    fit = settled(Calibration.fit(msgspec.convert(numpy.stack((measured, reference), axis=1).tolist(), tuple[tuple[Rgb, Rgb], ...])))
 
     entry = place_effect(
         camera_scene,

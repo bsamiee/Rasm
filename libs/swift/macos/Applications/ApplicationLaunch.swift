@@ -24,7 +24,7 @@ extension Installation {
         let configuration = NSWorkspace.OpenConfiguration()
         configure(configuration)
         configuration.allowsRunningApplicationSubstitution = false
-        let existing = try RunningApplication.all(matching: runs)
+        let existing = try runningInstances
         let reusesInstance = !configuration.createsNewApplicationInstance && !existing.isEmpty
         switch reusesInstance && (!configuration.arguments.isEmpty || !configuration.environment.isEmpty) ? ApplicationError(.alreadyRunning) : nil {
         case let conflict?: throw conflict
@@ -58,9 +58,9 @@ extension Installation {
             switch Result(catching: { () throws(ApplicationError) in try RunningApplication(opened) }) {
             case .success(let launched): launched
             case .failure(let failure) where failure.reason == .notRunning:
-                switch try RunningApplication.all(matching: runs).filter({ candidate in
-                    !configuration.createsNewApplicationInstance || !existing.contains { prior in prior.process == candidate.process }
-                }).max(by: { first, second in first.process.started < second.process.started }) {
+                switch try runningInstances.filter({ candidate in !configuration.createsNewApplicationInstance || !existing.contains { prior in prior.process == candidate.process } }).max(by: {
+                    first, second in first.process.started < second.process.started
+                }) {
                 case let successor?: successor
                 case nil: throw failure
                 }

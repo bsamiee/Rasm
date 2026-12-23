@@ -11,17 +11,17 @@ namespace Rasm.Storage.Files;
 internal sealed partial class FolderInterpreter {
     private readonly record struct ListedFile(string Key, string Path, bool Directory);
 
-    protected internal override Fin<Execution<long>> ScanBlobs(Page page, Func<BlobMeta, IO<bool>> visit)
-        => page.Validated().Map(valid => Execution.Direct(Visit(valid, visit, ordered: true)));
+    protected internal override Fin<Execution<long>> ScanBlobs(Page page, Func<BlobMeta, IO<bool>> continueAfter)
+        => page.Validated().Map(valid => Execution.Direct(Visit(valid, continueAfter, ordered: true)));
 
-    internal Fin<Execution<long>> ScanBlobsUnordered(Option<string> prefix, Func<BlobMeta, IO<bool>> visit, Option<int> limit)
+    internal Fin<Execution<long>> ScanBlobsUnordered(Option<string> prefix, Func<BlobMeta, IO<bool>> continueAfter, Option<int> limit)
         => Fault.Unless(limit.ForAll(static count => count >= 0), StorageReason.Invalid, limit)
-            .Map(_ => Execution.Direct(Visit(new Page(Prefix: prefix, Limit: limit), visit, ordered: false)));
+            .Map(_ => Execution.Direct(Visit(new Page(Prefix: prefix, Limit: limit), continueAfter, ordered: false)));
 
-    private IO<long> Visit(Page page, Func<BlobMeta, IO<bool>> visit, bool ordered)
+    private IO<long> Visit(Page page, Func<BlobMeta, IO<bool>> continueAfter, bool ordered)
         => InFolder(_address.Root, 0L, page.Limit,
             () => BlobFiles(page, ordered).FoldWhileM(0L, (count, file) => ReadBlobMeta(file).Bind(found => found.Match(
-                Some: row => visit(row).Map(keep => keep && page.Limit.ForAll(max => count + 1 < max)
+                Some: row => continueAfter(row).Map(more => more && page.Limit.ForAll(max => count + 1 < max)
                     ? Next.Loop<long, long>(checked(count + 1))
                     : Next.Done<long, long>(checked(count + 1))),
                 None: () => IO.pure(Next.Loop<long, long>(count))))));

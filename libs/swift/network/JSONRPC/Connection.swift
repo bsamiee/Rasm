@@ -1,7 +1,7 @@
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Clocks
-internal import Concurrency
+public import Concurrency
 internal import Darwin
 public import Encoding
 public import Foundation
@@ -228,8 +228,8 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
 
     public func subscribe<Value: Decodable & Sendable>(
         _ method: Method, to _: Value.Type, bufferingPolicy: AsyncStream<Result<Value, Failure>>.Continuation.BufferingPolicy = .unbounded
-    ) -> AsyncStream<Result<Value, Failure>> {
-        let (values, value) = AsyncStream<Result<Value, Failure>>.makeStream(bufferingPolicy: bufferingPolicy)
+    ) -> ResultStream<Result<Value, Failure>, Failure> {
+        let (values, value) = ResultStream<Result<Value, Failure>, Failure>.makeStream(bufferingPolicy: bufferingPolicy)
         let id = state.withLock { state in
             defer { state.nextListenerID += 1 }
             return state.nextListenerID
@@ -246,9 +246,7 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
                     }
                 }
                 value.yield(decoded.mapError(failure))
-            case .failure(let ending):
-                value.yield(.failure(failure(ending)))
-                value.finish()
+            case .failure(let ending): value.finish(throwing: failure(ending))
             }
         }
         value.onTermination = { [weak self] _ in

@@ -1,4 +1,4 @@
-import { Array, Clock, Duration, Effect, Option, Record, Schema } from 'effect';
+import { Array, Clock, Duration, Effect, Option, Predicate, Record, Schema } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -10,7 +10,7 @@ const ASCII_LAYOUT: ReadonlyMap<string, string> = new Map([
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct({ armDelay: Schema.Duration })) {}
+const Options = Schema.Struct({ armDelay: Schema.Duration });
 
 const State = Schema.TaggedUnion({ Idle: {}, Arming: { startedAt: Schema.Finite }, Holding: { revealedAt: Schema.Finite }, Latched: { query: Schema.String }, Committed: { reason: Schema.Literals(['tap', 'release', 'enter', 'click']) }, Cancelled: { reason: Schema.Literals(['escape', 'blur', 'external']) } });
 
@@ -39,7 +39,7 @@ const KeyboardSession = {
     State,
     Event,
     initial: State.cases.Idle.make({}),
-    transition: (state: typeof State.Type, event: typeof Event.Type, options: Options) => {
+    transition: (state: typeof State.Type, event: typeof Event.Type, options: typeof Options.Type) => {
         const delayMs = Duration.toMillis(options.armDelay);
         return Event.match(event, {
             Reset: () => stay(State.cases.Idle.make({})),
@@ -72,8 +72,8 @@ const KeyboardSession = {
             Effect.andThen(Clock.currentTimeMillis),
             Effect.map((at) => Event.cases.ArmElapsed.make({ at })),
         ),
-    layout: (source: ReadonlyMap<string, string> | Pick<Keyboard, 'getLayoutMap'> = (typeof navigator === 'undefined' ? undefined : navigator.keyboard) ?? ASCII_LAYOUT) => {
-        const map = 'getLayoutMap' in source ? Effect.promise(() => Promise.try(() => source.getLayoutMap()).catch(() => ASCII_LAYOUT)) : Effect.succeed(source);
+    layout: (source: ReadonlyMap<string, string> | (() => Promise<ReadonlyMap<string, string>>) = () => Promise.resolve(navigator.keyboard?.getLayoutMap() ?? ASCII_LAYOUT)) => {
+        const map = Predicate.isFunction(source) ? Effect.promise(() => Promise.try(source).catch(() => ASCII_LAYOUT)) : Effect.succeed(source);
         return Effect.succeed({ map, character: (code: string) => Effect.map(map, (resolved) => Option.fromUndefinedOr(resolved.get(code) ?? ASCII_LAYOUT.get(code))) });
     },
 } as const;

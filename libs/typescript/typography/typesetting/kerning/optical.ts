@@ -27,14 +27,14 @@ type Run = { readonly span: Span; readonly face: Face; readonly synthesis: typeo
 type Subject = Pick<Run, 'face' | 'synthesis' | 'style'> & { readonly script: ScriptRun['code'] };
 type Placed = { readonly span: Span; readonly word: Span; readonly face: Face; readonly run: number; readonly item: ScriptRun; readonly level: number; readonly script: Option.Option<ScriptRun>; readonly cut: boolean };
 type Calibrated = {
-    readonly fit: Option.Option<{ readonly language: string; readonly pairs: number } & Prior>;
+    readonly fit: Option.Option<{ readonly language: string; readonly pairs: number } & typeof Prior.Type>;
     readonly kern: (pair: { readonly text: string; readonly preceding: Placed; readonly following: Placed; readonly left: Profile; readonly right: Profile; readonly side: 'left' | 'right'; readonly stated: number; readonly scale: number }) => Option.Option<{ readonly kerning: number; readonly rise: number }>;
 };
 type Rule = { readonly units: (text: string, word: Span) => readonly Span[]; readonly separators: RegExp; readonly calibrate: (context: Subject & { readonly settings: OpticalKerning }) => Effect.Effect<Calibrated, TypographyError> };
 type Chosen = { readonly rule: Rule; readonly unit: Placed; readonly script: ScriptRun };
 type Facing = { readonly preceding: Placed; readonly following: Placed; readonly point: Span; readonly direction: TextDirection; readonly chosen: Chosen };
 
-class Prior extends Schema.Opaque<Prior>()(Schema.Struct({ depth: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })), scale: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })), residual: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)) })) {}
+const Prior = Schema.Struct({ depth: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })), scale: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })), residual: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)) });
 
 class OpticalKerning extends Schema.Class<OpticalKerning, { readonly brand: unique symbol }>('OpticalKerning')({
     joins: JoinKerning.pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed(JoinKerning.make({})))),

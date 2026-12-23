@@ -26,8 +26,4 @@
     <ItemGroup Label="Rhino Plug-In">
         <ProjectReference Include="../../../../../products/apps/rhino/Arches/Arches.csproj" ReferenceOutputAssembly="false" OutputItemType="RhinoPlugIn" Private="false" ResolvePlugInBody="true" />
     </ItemGroup>
-
-    <ItemGroup Label="Platforms">
-        <SupportedPlatform Remove="Windows" />
-    </ItemGroup>
 </Project>

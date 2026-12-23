@@ -31,9 +31,19 @@ type Program = tuple[gpu.types.GPUShader, Callable[[], None]]
 
 
 @contextmanager
+def balanced(enter: Callable[[], object], leave: Callable[[], None], /) -> Generator[None]:
+    """Enters native drawing state and leaves it at scope exit."""
+    enter()
+    try:
+        yield
+    finally:
+        leave()
+
+
+@contextmanager
 def matrices() -> Generator[None]:
     """Scopes the native model-view and projection stacks."""
-    with gpu.matrix.push_pop(), gpu.matrix.push_pop_projection():
+    with balanced(gpu.matrix.push, gpu.matrix.pop), balanced(gpu.matrix.push_projection, gpu.matrix.pop_projection):
         yield
 
 
@@ -65,7 +75,7 @@ def _restored[T](prior: T, write: Callable[[T], None], value: T) -> Generator[No
 @contextmanager
 def mapped(rect: Rect) -> Generator[None]:
     """Scopes a model matrix mapping the unit square onto a rectangle."""
-    with gpu.matrix.push_pop():
+    with balanced(gpu.matrix.push, gpu.matrix.pop):
         gpu.matrix.translate((rect.x, rect.y))
         gpu.matrix.scale((rect.width, rect.height))
         yield

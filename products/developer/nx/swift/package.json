@@ -29,11 +29,9 @@
     "dependencies": {
         "@rasm/benchmark": "workspace:*",
         "@rasm/color": "workspace:*",
-        "@rasm/darwin": "workspace:*",
         "@rasm/iconography": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
-        "colorjs.io": "catalog:",
         "effect": "catalog:",
         "which": "catalog:"
     },
@@ -45,7 +43,11 @@
     },
     "peerDependencies": {
         "@nx/devkit": "catalog:peers",
+        "@nx/js": "catalog:peers",
         "nx": "catalog:peers"
+    },
+    "optionalDependencies": {
+        "@rasm/darwin": "workspace:*"
     },
     "executors": "./executors.json",
     "generators": "./generators.json"

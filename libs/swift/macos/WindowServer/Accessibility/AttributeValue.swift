@@ -101,6 +101,11 @@ public import Tagged
         }
     }
 
+    package var index: Int? {
+        let position = self.integer ?? self.real.flatMap(Int.init(exactly:))
+        return position.flatMap { (0..<NSNotFound).contains($0) ? $0 : nil }
+    }
+
     package var elements: [AccessibilityElement.ID] {
         switch self {
         case .list(let values): values.compactMap(\.element)

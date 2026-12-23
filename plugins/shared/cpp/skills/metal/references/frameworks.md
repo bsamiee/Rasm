@@ -61,6 +61,7 @@ auto render(CIContext* context, CIImage* image, id<MTLTexture> target, id<MTLCom
 - Signal input readiness on the producer queue. Encode the Core Image wait and render
 - Signal output readiness and commit after task creation succeeds
 - Consumers wait on the output-ready event at the same ticket. Use distinct events so later input signals cannot satisfy earlier output waits
+- `CIContext` made without a queue or device picks its renderer from the machine, and `kCIContextUseSoftwareRenderer: @YES` keeps it on the CPU
 - With a nil destination command buffer, Core Image submits its own work outside waits encoded on the application's buffer
 - `kCIContextCacheIntermediates: @NO` disables caching intermediate results, and `kCIContextCVMetalTextureCache` shares a host's texture cache
 - Set output color space and alpha mode on `CIRenderDestination` so a texture consumer receives its declared color and coverage representation

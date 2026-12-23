@@ -457,7 +457,7 @@ where S: ServerHandler + Publisher
 #[macro_export]
 macro_rules! implementation {
     () => {
-        ::rmcp::model::Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")).with_description(env!("CARGO_PKG_DESCRIPTION"))
+        $crate::Implementation::new(::core::env!("CARGO_PKG_NAME"), ::core::env!("CARGO_PKG_VERSION")).with_description(::core::env!("CARGO_PKG_DESCRIPTION"))
     };
 }
 

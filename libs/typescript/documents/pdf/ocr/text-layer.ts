@@ -50,7 +50,7 @@ const GlyphName = Schema.String.check(Schema.makeFilter((name) => name.split('_'
     ),
 );
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct({ recognition: Recognition, resolution: Raster.Options.fields.resolution, box: Schema.optionalKey(Document.Boundary) })) {}
+const Options = Schema.Struct({ recognition: Recognition, resolution: Raster.Options.fields.resolution, box: Schema.optionalKey(Document.Boundary) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -36,7 +36,7 @@ internal import SwiftUI
             autosaveName: AppIdentity.current.identifier,
             presentation: { [self] in
                 let attention = requiresAttention
-                return StatusItemPresentation(artwork: .glyph(.init(resource: .mark, hasStatusDot: attention)), accessibilityValue: attention ? "Attention required" : nil)
+                return StatusItemPresentation(artwork: .glyph(.init(artwork: .resource(.mark), hasStatusDot: attention)), accessibilityValue: attention ? "Attention required" : nil)
             }, menu: { RelayMenuItems(store: { [self] in store?[case: \.success] }) },
             content: { MenuBarExtraContent(store: { [self] in store }, isPresented: { [self] in isPresented }, signInObservedAt: { [self] in signInObservedAt }) })
         NSApplication.shared.unhideWithoutActivation()

@@ -84,14 +84,14 @@ def relinked(
         location = target / absolute.relative_to(source)
         return bpy.path.relpath(str(location), start=start) if path.startswith("//") and location.anchor == absolute.anchor else str(location)
 
-    destination: Callable[[bpy.types.ID, str, int, bpy.types.BlendDataPathMeta], str | None]
+    destination: Callable[[bpy.types.ID, str, int, bpy.types.BlendDataPathMeta], object]
     match relink:
         case Rebased(source=source, target=target):
             destination = partial(moved, Path(os.path.abspath(source)), Path(os.path.abspath(target)))
-        case rewrite if callable(rewrite):
-            destination = lambda owner, path, _slot, meta: rewrite(owner, path, meta)
-        case lookup:
+        case Mapping() as lookup:
             destination = lambda owner, path, slot, _meta: lookup.get((identified(owner), path, slot))
+        case rewrite:
+            destination = lambda owner, path, _slot, meta: rewrite(owner, path, meta)
 
     def visited(owner: bpy.types.ID, path: str, meta: bpy.types.BlendDataPathMeta) -> str | None:
         slot = slots[owner]

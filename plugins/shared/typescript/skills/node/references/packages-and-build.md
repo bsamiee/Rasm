@@ -10,7 +10,10 @@ Packages run from source in the workspace and from compiled files once published
 - `exports` is a closed one-to-one map of public modules, and no internal folder exists to close
 - `pnpmfile`’s `beforePacking` hook rewrites each `.ts` leaf to `./dist/*.js` and sets `repository` from git `origin` and `license` during packing
 - `access` and `gitChecks` sit in `pnpm-workspace.yaml`, and trusted publishing (`id-token: write`) attaches provenance
-- Private packages list imports in `devDependencies` and declare no peers, apart from a harness whose peer names its host tool (`vitest`)
+- Packages an exported declaration names are `dependencies` or peers, `@types/*` included, as consumers resolve them from the `.d.ts`
+- Inferred export types can name a package no source imports, which fails with `TS2883` until the manifest lists it or the export states its type
+- Packages limited by `os` go in `optionalDependencies` of a portable package, as npm fails elsewhere (`EBADPLATFORM`), and load on that system alone
+- Declare a peer when the host supplies the dependency, including in private packages. Put tools used only during development in `devDependencies`
 
 ```json
 {
@@ -47,7 +50,7 @@ One root `tsconfig.base.json` holds every shared option, and each program extend
 - Packages compiled by one program with `types: ["node"]` run on Node alone and take no `.node.ts` suffix
 - `extends` arrays add only a multi-option runtime layer a package publishes: `["../../tsconfig.base.json", "@scope/host/tsconfig.base.json"]`
 - Published layers extend nothing outside their tarball, as a relative path into the workspace fails with `TS5083` for every consumer
-- Package solution `tsconfig.json` files hold `"files": []` and `references` alone, and only the root solution extends the base (`@nx/js` detection)
+- Package solution `tsconfig.json` files hold `"files": []` and `references`, extending the base for its `composite` (`TS6306`) and `outDir`
 - Preset files holding one flag are never a layer, since `extends` replaces array options such as `types` and `lib` and consumers restate them anyway
 - Root `tsconfig.base.json` holds `erasableSyntaxOnly`, `verbatimModuleSyntax`, `composite`, `module: "nodenext"`, and `esnext` target and lib
 - `erasableSyntaxOnly` keeps sources runnable under Node's own type stripping

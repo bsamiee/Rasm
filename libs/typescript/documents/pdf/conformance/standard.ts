@@ -35,7 +35,7 @@ const FAMILIES = {
         ]),
         extended: [],
     },
-    E: { spelling: 'e', parts: { 1: [''] }, namespace: 'http://www.aiim.org/pdfe/ns/id/', prefix: 'pdfe', properties: { ISO_PDFEVersion: 'Version' }, modified: Option.none<string>(), editions: new Map(), extended: [] },
+    E: { spelling: 'e', parts: { 1: [''] }, namespace: 'http://www.aiim.org/pdfe/ns/id/', prefix: 'pdfe', properties: { ISO_PDFEVersion: 'Version' }, modified: Option.none<string>(), editions: new Map<number, number>(), extended: [] },
     VT: { spelling: 'vt', parts: { 1: [''], 2: [''], 3: [''] }, namespace: 'http://www.npes.org/pdfvt/ns/id/', prefix: 'pdfvtid', properties: { GTS_PDFVTVersion: 'Version', GTS_PDFVTRev: 'Revision', rev: 'Revision' }, modified: Option.some('GTS_PDFVTModDate'), editions: new Map([[3, 2020]]), extended: [] },
     UA: { spelling: 'ua', parts: { 1: [''], 2: [''] }, namespace: 'http://www.aiim.org/pdfua/ns/id/', prefix: 'pdfuaid', properties: { part: 'Part', rev: 'Revision' }, modified: Option.none<string>(), editions: new Map([[2, 2024]]), extended: [] },
 } as const satisfies Record<string, Families[string] & { readonly namespace: string; readonly prefix: string; readonly properties: Record.ReadonlyRecord<string, keyof typeof ROLES>; readonly modified: Option.Option<string>; readonly editions: ReadonlyMap<number, number>; readonly extended: readonly number[] }>;

@@ -74,7 +74,11 @@ class SliceView[K: Hashable](SliceLayout, frozen=True, kw_only=True, dict=True):
                 if isinstance(at := session.live(), Some):
                     with at.value.override:
                         if session.current(bpy.context):
-                            return self.read(identity, bpy.context).bind(session.loaded).map_error(lambda faults: (*faults, *session.loaded(()).swap().default_value(())))
+                            match self.read(identity, bpy.context).bind(session.loaded):
+                                case Error(faults):
+                                    return Error((*faults, *session.loaded(()).swap().default_value(())))
+                                case held:
+                                    return held
                 return session.loaded(())
 
             return accumulated(map(reload, tuple(sessions.values()))).map(lambda _: None)

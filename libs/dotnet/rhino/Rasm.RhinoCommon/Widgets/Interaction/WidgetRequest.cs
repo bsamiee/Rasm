@@ -80,7 +80,7 @@ public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, 
     internal IO<TState> Asked(RhinoDoc doc) => Prompt.Of("Press Enter when done", this).Ask(doc);
 
     private IO<T> Asking<T>(RhinoDoc doc, Asked<T> asked, Func<TState, IO<T>> answered, ShownWidget shown)
-        => Monad.recur<IO, Unit, T>(unit, _ => Awaiting(doc, asked, answered, shown)).As();
+        => Monad.recur(unit, _ => Awaiting(doc, asked, answered, shown)).As();
 
     private IO<Next<Unit, T>> Awaiting<T>(RhinoDoc doc, Asked<T> asked, Func<TState, IO<T>> answered, ShownWidget shown) {
         Asked<IO<Next<Unit, T>>> routes = asked.Bind(static result => IO.pure(IO.pure(Next.Done<Unit, T>(result))));

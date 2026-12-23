@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from functools import partial
 from itertools import starmap
 from types import MappingProxyType
-from typing import final, Literal, override, TYPE_CHECKING
+from typing import final, Literal, override, TYPE_CHECKING, TypeIs
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -219,7 +219,7 @@ def _setup[S](model: Gizmo[S], identity: Identity) -> Outcome[Callable[[bpy.type
     placements: tuple[tuple[str, Pairs], ...] = ()
     named: Iterable[tuple[str, Target[S]]] = ()
     binding = model.bind
-    if isinstance(binding, tuple):
+    if _is_operated(binding):
         placements = tuple(placement.resolved(identity) for placement in binding)
     elif isinstance(binding, Member | TargetHandler):
         match tuple(defaults):
@@ -270,8 +270,12 @@ def _setup[S](model: Gizmo[S], identity: Identity) -> Outcome[Callable[[bpy.type
     return combined(lambda targets, icon: partial(added, targets, icon), accumulated(starmap(prepared, named)), Icons.value(identity, model.icon))
 
 
+def _is_operated[S](binding: Target[S] | Mapping[str, Target[S]] | tuple[Placement, ...], /) -> TypeIs[tuple[Placement, ...]]:
+    return isinstance(binding, tuple)
+
+
 def _declarations[S](binding: Target[S] | Mapping[str, Target[S]] | tuple[Placement, ...]) -> Iterable[object]:
-    if isinstance(binding, tuple):
+    if _is_operated(binding):
         return binding
     return (binding,) if isinstance(binding, Member | TargetHandler) else binding.values()
 

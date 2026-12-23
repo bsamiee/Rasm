@@ -7,7 +7,7 @@ import type { Catalog } from '#/catalog';
 import { Engine } from '#/engine';
 import { ReconciliationError } from '#/errors';
 import type { Column } from '#/schema/column';
-import { Reconciliation } from '#/schema/reconciliation';
+import { Reconciliation, ReconciliationIdentity } from '#/schema/reconciliation';
 import { Table } from '#/schema/table';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -58,7 +58,7 @@ const Environment = Schema.Struct({
 });
 class PgObject extends Schema.Class<PgObject, { readonly brand: unique symbol }>('PgObject')({ name: Schema.String, comment: Schema.OptionFromNullOr(Schema.String) }) {
     get identity() {
-        return Option.flatMap(this.comment, Reconciliation.Identity.decode);
+        return Option.flatMap(this.comment, ReconciliationIdentity.decode);
     }
 }
 class PgAttribute extends PgObject.extend<PgAttribute>('PgAttribute')({ type: Schema.String, textual: Schema.Boolean, expression: Schema.OptionFromNullOr(Schema.String), generated: Schema.OptionFromNullOr(Schema.Literals(['STORED', 'VIRTUAL'])), required: Schema.Boolean, sources: Schema.Array(Schema.String) }) {

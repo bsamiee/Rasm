@@ -116,7 +116,7 @@ Macros of names, protocols, properties, concurrency, access, and safety:
 
 ## [04]-[BOUNDS_AND_LIFETIME]
 
-Annotate C buffers and C++ views for `Span` or `MutableSpan` overloads. Pass `-enable-experimental-feature SafeInteropWrappers` for synthesized C++ span projections and `-strict-memory-safety` to diagnose unsafe uses when type-checking the Swift client.
+Annotate C buffers and C++ views for `Span` or `MutableSpan` overloads, which Swift synthesizes with no feature flag. Pass `-strict-memory-safety` to diagnose unsafe uses when type-checking the Swift client.
 
 ```c
 #include <stddef.h>
@@ -128,11 +128,14 @@ Annotate C buffers and C++ views for `Span` or `MutableSpan` overloads. Pass `-e
 ```
 
 - Pair `__counted_by(count)` with `__noescape` when the callee accesses the input only during the call
+- `_Nullable` pointers with `__counted_by` import as a nonoptional `Span`, and null then stands for a zero count alone
 - Use `__sized_by(byte_count)` for byte extents and `__counted_by_or_null(n)` when null stands for an absent buffer regardless of count
-- Tie a returned `std::span` to its owner with `__lifetimebound`, so Swift can synthesize a borrowed `Span` result
+- Tie a returned `std::span` to its owner with `__lifetimebound`, which removes the default overload of its whole function
 - Use `__lifetime_capture_by` when an argument's borrow is stored in another argument or in `this`
 - Safe Swift overloads read bounds on parameters, results, and `this` alone, so record fields and output pointers need their own accessor
 - Keep storage from moving or disappearing through aliases while a borrowed span is live
+
+Targets wrapping lifetime-bound functions enable experimental feature `SafeInteropWrappers`, which imports `__lifetimebound` results as borrowed `Span` values and keeps a `_Nullable` pointer's `Span` optional. Swift will not stabilize it, so other targets leave it off:
 
 ```swift
 func hashBytes(_ buffer: borrowing Native_buffer) -> UInt64 {
@@ -162,7 +165,8 @@ Functions:
 - `SwiftSafety: safe` or `unsafe` overrides `.strictMemorySafety()` checks for audited C/C++ declarations
 - `Availability: nonswift` hides incompatible C++ overloads (variadic functions, raw owning pointers) from Swift cleanly
 - `SwiftCopyable: false` and `SwiftDestroyOp` project non-intrusive `~Copyable` C/C++ resource types without modifying vendor headers
-- For a method's `Lifetimebound: true` parameter entry, `Position: -1` denotes `this`. API notes cannot distinguish C++ overloads
+- For a method's `Lifetimebound: true` parameter entry, `Position: -1` denotes `this`
+- `Where: { Parameters: [int, float] }` on an entry selects one C++ overload under Swift 6.5, and fails the whole module under Swift 6.4
 
 ## [06]-[REVERSE_INTEROP]
 

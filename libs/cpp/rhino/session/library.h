@@ -1,6 +1,5 @@
 #pragma once
 
-#include <stdbool.h>
 #include <stdint.h>
 
 #include "rhino/values/errors.h"
@@ -19,29 +18,9 @@ typedef struct rhino_documents {
     uint32_t target;
 } rhino_documents;
 
-typedef enum rhino_hold_kind : uint32_t { rhino_hold_kind_snapshot, rhino_hold_kind_history_recording, rhino_hold_kind_content_changes, rhino_hold_kind_main_loop } rhino_hold_kind;
-
-typedef struct rhino_content_hold {
-    int32_t expected_changes;
-    bool wait_cursor;
-    uint8_t reserved[3];
-} rhino_content_hold;
-
-typedef union rhino_hold_data {
-    uint32_t document;
-    rhino_content_hold contents;
-} rhino_hold_data;
-
-typedef struct rhino_hold {
-    rhino_hold_kind kind;
-    rhino_hold_data data;
-} rhino_hold;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [LIBRARY]
-
-[[gnu::nothrow]] rhino_status rhino_interface_verify(uint64_t digest);
+// --- [SESSIONS]
 
 [[gnu::nothrow]] rhino_status rhino_open(rhino_uuid product, rhino_session* _Nullable* _Nonnull session);
 
@@ -57,9 +36,13 @@ typedef struct rhino_hold {
 
 // --- [HOLDS]
 
-[[gnu::nothrow]] rhino_status rhino_hold_add(rhino_session* session, const rhino_hold* hold, rhino_handle* handle);
+[[gnu::nothrow]] rhino_status rhino_snapshot_hold_add(rhino_session* session, uint32_t document, rhino_handle* handle);
 
-[[gnu::nothrow]] rhino_status rhino_hold_restore(rhino_session* session, rhino_handle handle);
+[[gnu::nothrow]] rhino_status rhino_snapshot_hold_restore(rhino_session* session, rhino_handle handle);
+
+[[gnu::nothrow]] rhino_status rhino_history_hold_add(rhino_session* session, uint32_t document, rhino_handle* handle);
+
+[[gnu::nothrow]] rhino_status rhino_main_loop_hold_add(rhino_session* session, rhino_handle* handle);
 
 #pragma clang assume_nonnull end
 

@@ -192,25 +192,23 @@ struct ServerAndSpaceTests {
         let (triggers, trigger) = AsyncStream<Void>.makeStream()
 
         let counter = Mutex(0)
-        let topology = DisplayTopology.changes(
-            { triggers },
-            read: {
-                let count = counter.withLock { c -> Int in
-                    c += 1
-                    return c
-                }
-                let area = Display.WorkArea(
-                    displayFrame: DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), uuid: displayUUID, usableBounds: CGRect(x: 0, y: 24, width: 1440, height: 876)),
-                    frame: CGRect(x: 0, y: 0, width: 1440, height: 900))
-                return DisplayTopology(workAreas: [area], spacesByDisplay: [displayUUID: count >= 3 ? 2 : 1], activeDisplayID: 1)
-            })
+        let topology = DisplayTopology.changes(on: triggers) {
+            let count = counter.withLock { c -> Int in
+                c += 1
+                return c
+            }
+            let area = Display.WorkArea(
+                displayFrame: DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), uuid: displayUUID, usableBounds: CGRect(x: 0, y: 24, width: 1440, height: 876)),
+                frame: CGRect(x: 0, y: 0, width: 1440, height: 900))
+            return DisplayTopology(workAreas: [area], spacesByDisplay: [displayUUID: count >= 3 ? 2 : 1], activeDisplayID: 1)
+        }
 
         async let emitted = Array(topology.prefix(2))
         trigger.yield(())
         trigger.yield(())
         trigger.finish()
 
-        let recorded = try await emitted
+        let recorded = await emitted
         expectNoDifference(recorded.count, 2)
         expectNoDifference(recorded.first?.spacesByDisplay[displayUUID], 1)
         expectNoDifference(recorded.last?.spacesByDisplay[displayUUID], 2)

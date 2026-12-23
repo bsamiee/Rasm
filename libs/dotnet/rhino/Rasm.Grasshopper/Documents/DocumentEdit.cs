@@ -171,7 +171,7 @@ public closed record DocumentEdit {
                select published with { Merges = merges, ActionCount = actions.Count };
 
         IO<Unit> Reverted(ActionList actions)
-            => IO.lift(() => toSeq(actions.Actions.Reverse()).Map(action => Try.lift<Unit>(() =>
+            => IO.lift(() => toSeq(actions.Actions.Reverse()).Map(action => Try.lift(() =>
                     Fault.Unless(action.PrepareUndo(document) & action.PerformUndo(document), RhinoReason.Unfinished, action))
                     .Run()).Strict().Traverse(identity).As().Map(static _ => unit))
                 .Ensuring(IO.lift(() => Respond(document, actions, modified: false)))

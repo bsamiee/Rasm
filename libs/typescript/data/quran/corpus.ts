@@ -196,4 +196,4 @@ const counted = Effect.fnUntraced(function* (corpus: Corpus, { part, number, ...
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Corpus };
+export { Ayah, Corpus, Surah };

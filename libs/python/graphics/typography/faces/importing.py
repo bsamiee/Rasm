@@ -23,14 +23,13 @@ lazy from fontTools.unicodedata import script_extension
 lazy from uharfbuzz import OTNameIdPredefined
 
 lazy from rasm.records.faults import Fault, Outcome, Reason
-
-lazy from ..shaping.runs import Binary
-lazy from .declaration import Face, Faces, Genre
-lazy from .glyphs import Anchor, Glyph, Info, Ornament, role, Side, Source, traced, VerticalMetrics
-lazy from .joining import Joinings
-lazy from .layout import Chain, Contextual, Ligatures, native_layout, Single, subtables
-lazy from .names import Form, GlyphName
-lazy from .tables import Header
+lazy from rasm.typography.faces.declaration import Face, Faces, Genre
+lazy from rasm.typography.faces.glyphs import Anchor, Glyph, Info, Ornament, role, Side, Source, traced, VerticalMetrics
+lazy from rasm.typography.faces.joining import Joinings
+lazy from rasm.typography.faces.layout import Chain, Contextual, Ligatures, native_layout, Single, subtables
+lazy from rasm.typography.faces.names import Form, GlyphName
+lazy from rasm.typography.faces.tables import Header
+lazy from rasm.typography.shaping.runs import Binary
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -352,3 +351,8 @@ def _placed(sub: BaseTable, /, *, named: dict[str, GlyphName]) -> Iterator[tuple
             ((base, f"{sides[klass]}{suffix}", point) for base, suffix, points in attached for klass, point in enumerate(points) if point and klass in sides),
         )
     )
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["imported"]

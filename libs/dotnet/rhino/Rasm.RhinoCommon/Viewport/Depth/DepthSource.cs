@@ -57,7 +57,7 @@ public closed record DepthSource {
 
         private static IO<DepthObject> Detached(DepthObject entry)
             => entry.Geometry.IsDocumentControlled
-                ? Scopes.Acquired(Calls.Of<GeometryBase>(entry.Geometry.Duplicate)).Map(copy => entry with { Geometry = copy })
+                ? Scopes.Acquired(Calls.Of(entry.Geometry.Duplicate)).Map(copy => entry with { Geometry = copy })
                 : IO.pure(entry);
     }
 

@@ -1,18 +1,17 @@
 import { Host } from '@rasm/darwin/host';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
-import { Event } from '@rasm/macos-automation/application/event';
+import { Event, InstanceEvent } from '@rasm/macos-automation/application/event';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { omitDefault } from '@rasm/macos-automation/omit-default';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { Server } from '@rasm/mcp/server';
+import { Server, ServerHandle } from '@rasm/mcp/server';
 import { Array, Context, Data, Effect, Equal, Equivalence, FiberMap, Function, HashMap, HashSet, Layer, Number, Option, Predicate, PubSub, Record, Result, Schema, SchemaGetter, Stream, Struct, SubscriptionRef } from 'effect';
 import { AutomationToolsError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Target = State;
 type Listed = Effect.Success<ApplicationCatalog['Service']['entries']>[number];
 type Unwatched = Effect.Error<ReturnType<AutomationClient['Service']['watch']>> | AutomationToolsError;
 type Hold = Data.TaggedEnum<{ Using: Pick<Instance, 'instance'>; Launching: Pick<Instance, 'instance'> & Pick<Listed, 'name'>; Quitting: Pick<Instance, 'instance'> }>;
@@ -29,7 +28,7 @@ class Stored extends Schema.Opaque<Stored>()(
         opened: Instance.fields.instance.pipe(Schema.Array),
     }),
 ) {}
-class State extends Data.Class<{
+class TargetState extends Data.Class<{
     readonly held: Option.Option<{ readonly bundle: string; readonly instance: Instance['instance'] }>;
     readonly named: Option.Option<string>;
     readonly attached: HashSet.HashSet<string>;
@@ -74,7 +73,7 @@ class State extends Data.Class<{
     without(gone: Iterable<Instance['instance']>) {
         const left = HashSet.fromIterable(gone);
         const ended = Option.filter(this.held, ({ instance }) => HashSet.has(left, instance));
-        return new State({
+        return new TargetState({
             held: Option.isSome(ended) ? Option.none() : this.held,
             named: Option.firstSomeOf([Option.map(ended, Struct.get('bundle')), this.named]),
             attached: this.attached,
@@ -85,14 +84,14 @@ class State extends Data.Class<{
     }
 }
 
-const Key = Context.Reference<State>('@rasm/automation-tools/target/Target', { defaultValue: () => new State({ held: Option.none(), named: Option.none(), attached: HashSet.empty(), seen: HashMap.empty(), departed: HashMap.empty(), holds: [], opened: HashSet.empty() }) });
-class Watches extends Context.Service<Watches, (instance: Instance['instance']) => Effect.Effect<typeof Instance.Watched.Type, Unwatched>>()('@rasm/automation-tools/target/Watches') {}
+const Key = Context.Reference<TargetState>('@rasm/automation-tools/target/Target', { defaultValue: () => new TargetState({ held: Option.none(), named: Option.none(), attached: HashSet.empty(), seen: HashMap.empty(), departed: HashMap.empty(), holds: [], opened: HashSet.empty() }) });
+class TargetWatches extends Context.Service<TargetWatches, (instance: Instance['instance']) => Effect.Effect<typeof Instance.Watched.Type, Unwatched>>()('@rasm/automation-tools/target/TargetWatches') {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CODECS]
 
-const encodeEnded = Schema.encodeEffect(Schema.toCodecJson(Schema.Struct({ application: Schema.String, container: Schema.optionalKey(Event.InstanceEvent.fields.change.cases.prompting.fields.container), state: Schema.optionalKey(Instance.State) })));
+const encodeEnded = Schema.encodeEffect(Schema.toCodecJson(Schema.Struct({ application: Schema.String, container: Schema.optionalKey(InstanceEvent.fields.change.cases.prompting.fields.container), state: Schema.optionalKey(Instance.State) })));
 const decodeInstance = Schema.decodeOption(Instance.fields.instance);
 const isWatched = Schema.is(Instance.Watched);
 const entriesOf = (held: HashMap.HashMap<Instance['instance'], string>) => Array.fromIterable(held).map(([instance, bundle]) => ({ instance, bundle }));
@@ -100,10 +99,10 @@ const fromEntries = (listed: readonly (typeof InstanceBundle.Type)[]) => HashMap
 
 // --- [ATTACHMENT]
 
-const retarget = (change: (target: State) => Partial<Pick<State, 'held' | 'named' | 'attached' | 'seen' | 'departed' | 'holds' | 'opened'>>) => Server.Handle.use((handle) => handle.update(Key, (target) => new State({ ...target, ...change(target) })));
+const retarget = (change: (target: TargetState) => Partial<Pick<TargetState, 'held' | 'named' | 'attached' | 'seen' | 'departed' | 'holds' | 'opened'>>) => ServerHandle.use((handle) => handle.update(Key, (target) => new TargetState({ ...target, ...change(target) })));
 const attach = <E, R>(lookup: (catalog: ApplicationCatalog['Service']) => (given: string, prefer?: HashSet.HashSet<string>) => Effect.Effect<Listed, E, R>) =>
     Effect.fnUntraced(function* (given: string) {
-        const [catalog, handle, server] = yield* Effect.all([ApplicationCatalog, Server.Handle, AutomationClient]);
+        const [catalog, handle, server] = yield* Effect.all([ApplicationCatalog, ServerHandle, AutomationClient]);
         const current = yield* handle.get(Key);
         const row = yield* lookup(catalog)(
             Option.getOrElse(current.bundleOf(given), () => given),
@@ -112,7 +111,7 @@ const attach = <E, R>(lookup: (catalog: ApplicationCatalog['Service']) => (given
         const listed = yield* SubscriptionRef.get(server.running);
         yield* retarget((target) => {
             const next = Option.isNone(row.drivenBy) ? HashSet.add(target.attached, row.url.href) : target.attached;
-            return { named: Option.some(row.url.href), attached: next, ...new State({ ...target, attached: next }).withSeen(listed) };
+            return { named: Option.some(row.url.href), attached: next, ...new TargetState({ ...target, attached: next }).withSeen(listed) };
         });
         return row;
     });
@@ -129,7 +128,7 @@ const ended =
         );
 const prompted = ({ changes, running }: AutomationClient['Service'], application: string, instance: Instance['instance']) =>
     changes.pipe(
-        Stream.filterMap((event) => (event.instance === instance && Event.InstanceEvent.fields.change.guards.prompting(event.change) ? Result.succeed(event.change.container) : Result.failVoid)),
+        Stream.filterMap((event) => (event.instance === instance && InstanceEvent.fields.change.guards.prompting(event.change) ? Result.succeed(event.change.container) : Result.failVoid)),
         Stream.mapEffect((container) =>
             SubscriptionRef.get(running).pipe(
                 Effect.flatMap((rows) => encodeEnded({ application, container, ...Record.getSomes({ state: Option.map(Record.get(Instance.byInstance(rows), instance), Struct.get('state')) }) })),
@@ -178,15 +177,15 @@ const Target = Object.assign(Key, {
             Key.key,
             Key,
             Stored.pipe(
-                Schema.decodeTo(Schema.instanceOf(State), {
-                    decode: SchemaGetter.transform(({ held, named, attached, seen, departed, opened }: Stored) => new State({ held, named, attached: HashSet.fromIterable(attached), seen: fromEntries(seen), departed: fromEntries(departed), holds: [], opened: HashSet.fromIterable(opened) })),
-                    encode: SchemaGetter.transform(({ held, named, attached, seen, departed, opened }: State) => ({ held, named, attached: Array.fromIterable(attached), seen: entriesOf(seen), departed: entriesOf(departed), opened: Array.fromIterable(opened) })),
+                Schema.decodeTo(Schema.instanceOf(TargetState), {
+                    decode: SchemaGetter.transform(({ held, named, attached, seen, departed, opened }: Stored) => new TargetState({ held, named, attached: HashSet.fromIterable(attached), seen: fromEntries(seen), departed: fromEntries(departed), holds: [], opened: HashSet.fromIterable(opened) })),
+                    encode: SchemaGetter.transform(({ held, named, attached, seen, departed, opened }: TargetState) => ({ held, named, attached: Array.fromIterable(attached), seen: entriesOf(seen), departed: entriesOf(departed), opened: Array.fromIterable(opened) })),
                 }),
             ),
         );
         const [restored, rows, bundles] = yield* Effect.all([Stream.runHead(served.states(Key)), SubscriptionRef.get(server.running), catalog.byBundle]);
         const running = Instance.running(rows);
-        const gone = Option.getOrElse(restored, Array.empty<State>)
+        const gone = Option.getOrElse(restored, Array.empty<TargetState>)
             .flatMap(({ known }) => Array.fromIterable(known))
             .filter(([instance]) => !Record.has(running, instance));
         yield* served.events({
@@ -217,7 +216,7 @@ const Target = Object.assign(Key, {
             route: ({ appeared, disappeared }, state) => {
                 const target = Context.get(state, Key);
                 const { seen, departed } = target.settle(target.seen.pipe(HashMap.removeMany(disappeared), HashMap.union(HashMap.fromIterable(appeared.filter((row) => target.attaches(row)).map((row) => [row.instance, row.url.href] as const)))));
-                return Equal.equals(seen, target.seen) && Equal.equals(departed, target.departed) ? Option.none() : Option.some({ state: Context.add(state, Key, new State({ ...target, seen, departed })) });
+                return Equal.equals(seen, target.seen) && Equal.equals(departed, target.departed) ? Option.none() : Option.some({ state: Context.add(state, Key, new TargetState({ ...target, seen, departed })) });
             },
         });
         const [plan, replies, attempts, failed, fibers] = yield* Effect.all([
@@ -302,10 +301,10 @@ const Target = Object.assign(Key, {
                     Effect.flatMap(Option.match({ onNone: () => Effect.fail(AutomationToolsError.of({ _tag: 'WatchEnded', beforeReady: false }, instance)), onSome: Effect.fromResult })),
                 );
             });
-    }).pipe(Layer.effect(Watches)),
+    }).pipe(Layer.effect(TargetWatches)),
     Hold,
     current: Effect.gen(function* () {
-        const [catalog, { running }, handle] = yield* Effect.all([ApplicationCatalog, AutomationClient, Server.Handle]);
+        const [catalog, { running }, handle] = yield* Effect.all([ApplicationCatalog, AutomationClient, ServerHandle]);
         const [target, rows, listed] = yield* Effect.all([handle.get(Key), SubscriptionRef.get(running), catalog.byBundle]);
         const { held, named } = target;
         const found = Option.flatMap(held, ({ bundle, instance }) => Option.zipWith(Record.get(listed, bundle), Record.get(Instance.running(rows), instance), (row, seen) => ({ row, seen })));
@@ -323,7 +322,7 @@ const Target = Object.assign(Key, {
         });
         const live = isWatched(aimed.seen)
             ? aimed.seen
-            : yield* Option.match(yield* Effect.serviceOption(Watches), {
+            : yield* Option.match(yield* Effect.serviceOption(TargetWatches), {
                   onSome: (watched) => Effect.map(watched(aimed.seen.instance), (reply) => ({ ...reply, state: aimed.seen.state })),
                   onNone: () =>
                       SubscriptionRef.changes(running).pipe(
@@ -340,13 +339,13 @@ const Target = Object.assign(Key, {
     find: attach((catalog) => catalog.find),
     resolve: attach((catalog) => catalog.resolve),
     set: Effect.fnUntraced(function* ({ row, instance }: { readonly row: Listed; readonly instance: Instance['instance'] }) {
-        const [server, handle] = yield* Effect.all([AutomationClient, Server.Handle]);
+        const [server, handle] = yield* Effect.all([AutomationClient, ServerHandle]);
         const before = yield* handle.get(Key);
         yield* retarget((target) => ({ held: Option.some({ bundle: row.url.href, instance }), named: Option.some(row.url.href), attached: HashSet.add(target.attached, row.url.href), ...target.settle(HashMap.set(target.seen, instance, row.url.href)), opened: HashSet.add(target.opened, instance) }));
         return yield* Effect.onError(server.watch({ instance, mode: 'active' }), () => retarget(() => Struct.pick(before, ['held', 'named', 'attached', 'seen', 'departed', 'opened'])));
     }),
     hold,
-    ends: Effect.flatMap(Effect.all([Server.Handle.use((handle) => handle.get(Key)), ApplicationCatalog.use(Struct.get('byBundle'))]), ([{ held }, bundles]) =>
+    ends: Effect.flatMap(Effect.all([ServerHandle.use((handle) => handle.get(Key)), ApplicationCatalog.use(Struct.get('byBundle'))]), ([{ held }, bundles]) =>
         Option.flatMap(held, ({ bundle, instance }) => Option.map(Record.get(bundles, bundle), ({ name }) => ({ name, instance }))).pipe(
             Option.match({
                 onNone: () => Effect.succeed(Stream.never),
@@ -371,4 +370,4 @@ const Target = Object.assign(Key, {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Target };
+export { Target, TargetState, TargetWatches };

@@ -11,12 +11,12 @@ import { EditorState } from '#/editor/state';
 import { Api, type UploadRefusedError } from '#/model/api';
 import { Asset } from '#/model/asset';
 import { Placement } from '#/model/placement';
-import { Portfolio } from '#/model/portfolio';
+import { PortfolioComposition } from '#/model/portfolio';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const assetCodec: Schema.Codec<typeof Asset.Type> = Schema.toType(Asset);
-const compositionsCodec: Schema.Codec<readonly (typeof Portfolio.Composition.Type)[]> = Portfolio.Composition.pipe(Schema.toType, Schema.Array);
+const compositionsCodec: Schema.Codec<readonly PortfolioComposition[]> = PortfolioComposition.pipe(Schema.toType, Schema.Array);
 
 const Event = Schema.Union([EditorState.UploadStatus.cases.Uploading, EditorState.UploadStatus.cases.Saving, Schema.TaggedStruct('Completed', { asset: assetCodec, compositions: compositionsCodec }), Schema.TaggedStruct('Failed', { message: Schema.String })]).pipe(Schema.toTaggedUnion('_tag'));
 
@@ -39,7 +39,7 @@ const UploadFile: Command.Factory<Pick<typeof EditorState.UploadItem.Type, 'file
             const { attempt, objects } = yield* api.assets.begin({ payload: asset });
             yield* Effect.forEach(Array.zip(objects, renditions), ([{ key }, rendition]) => Stream.runDrain(uploadObject({ key, file: rendition, sign })), { concurrency: 'unbounded', discard: true });
             const located = yield* decodeAsset(Api.locate(asset)).pipe(Effect.orDie);
-            const compositions = yield* Effect.forEach(destination._tag === 'Entry' && !Asset.guards.pdf(located) ? Placement.fromAsset(located) : [], (placement) => Effect.map(random.uuidV7(), (id) => Portfolio.Composition.make({ id: Portfolio.Composition.fields.id.make(id), items: [placement] })));
+            const compositions = yield* Effect.forEach(destination._tag === 'Entry' && !Asset.guards.pdf(located) ? Placement.fromAsset(located) : [], (placement) => Effect.map(random.uuidV7(), (id) => PortfolioComposition.make({ id: PortfolioComposition.fields.id.make(id), items: [placement] })));
             return uploadObject({ key: attempt, file: original, sign, concurrency: 3 }).pipe(
                 Stream.map(({ uploaded }) => Event.cases.Uploading.make({ asset: asset.id, uploaded, total: ByteSize.bytes(original.size) })),
                 Stream.concat(Stream.make(Event.cases.Saving.make({ asset: asset.id }))),

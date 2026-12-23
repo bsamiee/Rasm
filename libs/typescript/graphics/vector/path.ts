@@ -19,7 +19,7 @@ const ROUND_TRIP_DIGITS = Math.ceil(1 + Math.log10(2 / Number.Number.EPSILON));
 
 const Segment = Schema.TaggedUnion({ Line: { to: Point }, Quad: { control: Point, to: Point }, Cubic: { control1: Point, control2: Point, to: Point } });
 
-type Command = Contour['segments'][number] | Data.TaggedEnum<{ Move: { readonly to: Point }; Arc: { readonly rx: number; readonly ry: number; readonly rotation: number; readonly largeArc: boolean; readonly sweep: boolean; readonly to: Point }; Close: object }>;
+type Command = (typeof Contour.Type)['segments'][number] | Data.TaggedEnum<{ Move: { readonly to: Point }; Arc: { readonly rx: number; readonly ry: number; readonly rotation: number; readonly largeArc: boolean; readonly sweep: boolean; readonly to: Point }; Close: object }>;
 
 const Command = Data.taggedEnum<Command>();
 
@@ -34,7 +34,7 @@ const Shape = Schema.TaggedUnion({
 
 const Tolerance = Object.assign(Schema.Finite.check(Schema.isGreaterThan(0)), { binary32: (reach: number): number => reach * 2 ** -24 });
 
-class Contour extends Schema.Opaque<Contour>()(Schema.Struct({ start: Point, segments: Schema.Array(Segment), closed: Schema.Boolean })) {}
+const Contour = Schema.Struct({ start: Point, segments: Schema.Array(Segment), closed: Schema.Boolean });
 
 class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')({ contours: Schema.Array(Contour) }) {
     static readonly Segment = Segment;
@@ -76,7 +76,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     static readonly empty = Path.make({ contours: [] });
 
     static readonly fromCommands = (commands: Iterable<Command>): Path => {
-        const [, pieces] = Array.mapAccum(commands, { subpath: { start: Point.zero }, segments: Array.empty<Contour['segments'][number]>(), cursor: Point.zero, closed: true }, (state, command) => {
+        const [, pieces] = Array.mapAccum(commands, { subpath: { start: Point.zero }, segments: Array.empty<(typeof Contour.Type)['segments'][number]>(), cursor: Point.zero, closed: true }, (state, command) => {
             const subpath = state.closed ? { start: state.cursor } : state.subpath;
             const piece = Match.value(command).pipe(
                 Match.tags({
@@ -263,7 +263,7 @@ const samples = (curve: number[][], tolerance: number) =>
         .slice(1)
         .map((t) => ({ t, point: Point.fromTuple(evalDeCasteljau(curve, t)) }));
 
-const contourCurves = ({ start, segments, closed }: Contour): number[][][] => {
+const contourCurves = ({ start, segments, closed }: typeof Contour.Type): number[][][] => {
     const [end, curves] = Array.mapAccum(segments, start, (from, segment) => [segment.to, segmentCurve(from, segment)]);
     return closed && Point.distance(end, start) > 0 ? [...curves, [Point.toTuple(end), Point.toTuple(start)]] : curves;
 };
@@ -286,7 +286,7 @@ const turning = ([before, vertex, after]: readonly [{ readonly point: Point }, {
     return { angle, corner: angle > 4 * half * (1 / Point.distance(before.point, vertex.point) + 1 / Point.distance(vertex.point, after.point)) };
 };
 
-const fitted = (run: readonly { readonly point: Point; readonly index: number; readonly t: number }[], cycle: readonly number[][][], half: number): Contour['segments'] =>
+const fitted = (run: readonly { readonly point: Point; readonly index: number; readonly t: number }[], cycle: readonly number[][][], half: number): (typeof Contour.Type)['segments'] =>
     pipe(
         Option.zipWith(Array.head(run), Array.last(run), (from, to) => {
             const points = run.map(Struct.get('point'));

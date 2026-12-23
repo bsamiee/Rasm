@@ -1,5 +1,5 @@
 import { Record, String } from 'effect';
-import type { Usage } from '#/programs/usage';
+import type { Usage, UsageFlag } from '#/programs/usage';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -49,7 +49,7 @@ const fdExec = { ...findOk, holes: placeholders.fd, appends: true } as const;
 
 type Row = typeof Usage.Encoded;
 type Slot = NonNullable<Row['input']>;
-type Arity = Usage['flags'][number]['arity'];
+type Arity = UsageFlag['arity'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

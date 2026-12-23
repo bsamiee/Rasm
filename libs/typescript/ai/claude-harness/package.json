@@ -40,6 +40,19 @@
         "effect": "catalog:",
         "vite": "catalog:"
     },
+    "peerDependencies": {
+        "@effect/platform-node": "catalog:peers",
+        "effect": "catalog:peers",
+        "vite": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@effect/platform-node": {
+            "optional": true
+        },
+        "vite": {
+            "optional": true
+        }
+    },
     "nx": {
         "targets": {
             "typegen": {

@@ -1,14 +1,22 @@
 import { dirname, join } from 'node:path';
-import { Effect, FileSystem, Layer, Record } from 'effect';
+import { Effect, FileSystem, Layer, Record, type Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 import { Icon } from '#/icon';
 import { IconComposer } from '#/platforms/apple';
 import { ResvgRenderer } from '#/rendition/renderer.node';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface AppleIconsOptions extends Schema.Schema.Type<typeof IconComposer.Options> {
+    readonly iconsDir: string;
+    readonly stem: string;
+    readonly documents: readonly string[];
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const AppleIcons = {
-    write: Effect.fn('AppleIcons.write')(function* ({ iconsDir, stem, documents, ...options }: { readonly iconsDir: string; readonly stem: string; readonly documents: readonly string[] } & Parameters<typeof IconComposer.build>[1]) {
+    write: Effect.fn('AppleIcons.write')(function* ({ iconsDir, stem, documents, ...options }: AppleIconsOptions) {
         const fs = yield* FileSystem.FileSystem;
         const files = Record.toEntries(
             yield* Icon.fromDirectory(iconsDir, stem).pipe(
@@ -27,4 +35,4 @@ const AppleIcons = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { AppleIcons };
+export { AppleIcons, type AppleIconsOptions };

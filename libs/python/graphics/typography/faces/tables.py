@@ -45,3 +45,8 @@ class Header(msgspec.Struct, frozen=True, kw_only=True):
             },
             type=cls,
         )
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Header"]

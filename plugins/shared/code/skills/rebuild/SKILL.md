@@ -70,8 +70,8 @@ Each edit takes its rebuild over its bad form:
 |  [05]   | `sd` or a script reshaping code a pass rebuilds                    | Write of a reshaped file, Edit per hunk                       |
 |  [06]   | `sd -F` over sites no read covered                                 | `sd -F` for one literal after each site was read              |
 |  [07]   | Form a compiler or host validator refused, base restored           | Language skill's form for it, else next form it accepts       |
-|  [08]   | Operation missing from a package's public contract               | Implement the capability and expose it directly               |
-|  [09]   | Another entry duplicating a variant of the same operation        | One operation that preserves the full range of choices        |
+|  [08]   | Operation missing from a package's public contract                 | Implement the capability and expose it directly               |
+|  [09]   | Another entry duplicating a variant of the same operation          | One operation that preserves the full range of choices        |
 |  [10]   | Shared member changed for every consumer, consumers named after    | Every consumer read and rebuilt in the diff, or change scoped |
 |  [11]   | Probe file in a tracked folder                                     | Probe in scratch                                              |
 |  [12]   | Hook patching a host call the code itself made with short input    | Call made once with the full input its member takes           |
@@ -145,7 +145,7 @@ Each kind goes on its criterion and takes its replacement:
 |  [07]   | Helper                 | Any reader count, its need a consumer or upstream               | Callers and upstream rebuilt, helper deleted |
 |  [08]   | Interface              | One implementation and no seam a caller fills                   | Concrete type                                |
 |  [09]   | Parameter              | Private and passed alike or never, or target derives it         | Folded into owner, derivation                |
-|  [10]   | Re-export              | Forwards a whole crate or a member no public signature exposes  | Own capability, exposed type, import         |
+|  [10]   | Re-export              | Mirrors a module or crate, or forwards an unrelated dependency  | Direct import, selected items alone          |
 |  [11]   | Error variant          | Repeats the same failure contract and behavior                  | Owner's error                                |
 |  [12]   | Guard, fallback, retry | Proves own state, no reader reaches it, or hides a cause        | Construction refusing it, cause fixed        |
 |  [13]   | File                   | Alone in or named for its folder, or one helper                 | Sibling file, fact at its owner              |

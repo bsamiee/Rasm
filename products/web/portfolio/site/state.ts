@@ -6,7 +6,7 @@ import { Portfolio } from '#/model/portfolio';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Bootstrap extends Schema.Opaque<Bootstrap>()(Schema.Struct({ published: Portfolio.Data, session: Session.State })) {}
+const Bootstrap = Schema.Struct({ published: Portfolio.Data, session: Session.State });
 
 const Shared = Schema.Struct({ ...Bootstrap.fields, reducedMotion: Schema.Boolean });
 

@@ -11,9 +11,9 @@
 #include "rhino/library_session.hpp"
 #include "rhino/render/contents.h"
 #include "rhino/session/display.h"
-#include "rhino/session/library.h"
 #include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
+#include "rhino/values/events.h"
 #include "rhino/values/identities.h"
 #include "rhino/viewport/pipelines.h"
 #include "rhino/viewport/realtime.h"
@@ -111,8 +111,9 @@ TEST_CASE_METHOD(test::Headless_document, "Every RDK entry refuses in a process 
     CHECK_FALSE(need.needed);
     CHECK_FALSE(need.double_sided);
 
-    const rhino_hold hold{.kind = rhino_hold_kind_content_changes, .data = {.contents = {.expected_changes = 0, .wait_cursor = false, .reserved = {}}}};
-    check_refusal(library, rhino_status_declined, rhino_hold_add, hold);
+    rhino_handle hold{.index = 1U, .generation = 2U, .pool = 3U};
+    CHECK(rhino_content_hold_add(library.ownership.get(), 0, false, &hold) == rhino_status_declined);
+    CHECK(hold == rhino_handle{});
 
     constexpr auto audience = static_cast<rhino_headless_flags>(rhino_headless_flags_application | rhino_headless_flags_documents);
     const rhino_watch watch{.kinds = std::uint64_t{1} << rhino_event_kind_render_window_channel, .subject = test::new_uuid(), .headless = audience, .answers = false, .reserved = {}};

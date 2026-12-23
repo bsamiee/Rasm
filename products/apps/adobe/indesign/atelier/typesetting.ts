@@ -1,5 +1,5 @@
 import { events } from '@rasm/indesign/events';
-import type { RequestPayloads } from '@rasm/indesign/requests/payloads';
+import type { AdjustRequest } from '@rasm/indesign/requests/payloads';
 import { InDesign } from '@rasm/indesign/scripting/application';
 import { Properties } from '@rasm/indesign/scripting/properties';
 import { adjust } from '@rasm/indesign/text/adjust';
@@ -13,7 +13,7 @@ import { Array, Cause, Effect, flow, Match, Number, Option, Predicate, Record, S
 
 type Requested = Option.Option<Parameters<typeof TextSettings.change>[1]>;
 
-class Steps extends Schema.Opaque<Steps>()(Schema.Struct({ kerning: TextSettings.thousandths, baselineShift: Schema.Finite })) {}
+const Steps = Schema.Struct({ kerning: TextSettings.thousandths, baselineShift: Schema.Finite });
 const isElongated = ParagraphStyle.fields.kashida.schema.elongated;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -28,7 +28,7 @@ const typesetting = (dialogs: Effect.Effect<void, ObjectModelError, Scope.Scope 
                 Marks: { horizontal: ({ kerning }) => ({ marks: { x: kerning, y: 0 } }), vertical: ({ kerning }) => ({ marks: { x: 0, y: kerning } }) },
                 Kerning: { horizontal: ({ kerning }) => ({ kerning }), vertical: ({ baselineShift }) => ({ baselineShift }) },
                 Tracking: { horizontal: ({ kerning }) => ({ tracking: kerning }), vertical: ({ baselineShift }) => ({ baselineShift }) },
-            } as const satisfies Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, (steps: Steps) => RequestPayloads['Adjust']['deltas']>>),
+            } as const satisfies Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, (steps: typeof Steps.Type) => AdjustRequest['deltas']>>),
         );
         const elongation = Spectrum.picker(
             'Elongation',

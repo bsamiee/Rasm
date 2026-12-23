@@ -82,7 +82,8 @@ Python takes these forms:
 - `snake_case`: functions, methods, variables, and modules (`render_queue`)
 - `PascalCase`: classes, exceptions, and type variables (`RenderQueue`)
 - `UPPER_CASE`: module constants (`MAX_SAMPLES`)
-- `_` prefix: class-private attributes and package-private modules and folders, once at the narrowest scope, as `__all__` hides module names
+- `_` prefix: attributes private to a class, names private to a module, and modules and folders private to a distribution (`_sample_count`)
+- Names only sibling modules import take no `_` and stay out of `__all__`
 
 ## [07]-[RUST]
 
@@ -113,7 +114,7 @@ Java takes these forms, enforced by `pmd check` and `javac`:
 ## [10]-[BASH]
 
 Bash has no language guide, and takes the forms of `docs/functional/Bash.md`, which no checker enforces:
-- `<Record>.<verb>`: functions grouped by the record or module they serve, `main` for the entry point (`Order.sync`)
+- `<Record>.<verb>`: functions grouped by the record or module they serve (`Order.sync`), subcommands under `Cmd` (`Cmd.build`)
 - `PascalCase`: `declare -A` and `declare -a` tables named for their record (`Fault`)
 - `UPPER_CASE`: `readonly` scalars and exported variables (`REVISION`)
 - `snake_case`: locals, and `_` prefixes combinator locals a caller's name can shadow (`_ref`)
@@ -124,6 +125,6 @@ Bash has no language guide, and takes the forms of `docs/functional/Bash.md`, wh
 Rule identifiers name the defect shape their checker reports, in the form each host takes:
 - `ast-grep` ids take `no-<shape>`, with a `-<language>` suffix only when more than one language checks the shape (`no-type-alias-swift`)
 - Oxlint and Stylelint product rules take `taraz/<kebab-case>` from their module (`taraz/error-class-name`)
-- Roslyn descriptors take a `TRZ<NNNN>` ID in their category's range, and their documentation page the descriptor's name (`NestingDepth.md`)
+- Roslyn descriptors take an ID in their category's range, `TNET<NNNN>` for C# and `TRH<NNNN>` for Rhino, which names their page (`TNET0501.md`)
 - Dylint lints take the `UPPER_SNAKE_CASE` constant their module declares, reported in `snake_case` (`nested_logic`)
-- Refurb checks take a `TRZ<NNN>` code and a `kebab-case` name from their module (`control-statements`)
+- Refurb checks take a `TRZ<NNN>` code and a `kebab-case` name from their module (`module-cells`)

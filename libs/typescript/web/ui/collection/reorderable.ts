@@ -82,7 +82,8 @@ const Reorderable = {
                 const cellAt = (held: string, col: number) => Option.fromUndefinedOr(order.get(held)).pipe(Option.map((at) => col * items.length + at));
                 const focused = Option.match(model.focused, { onNone: () => 0, onSome: ({ key: held, column }) => Option.getOrElse(cellAt(held, column), () => 0) });
                 const build = (sortable: Component.Headless.Parts<typeof SortableList>, navigation?: Component.Headless.Parts<typeof SpatialNavigation>) => {
-                    const picked = p.part('button', (b) => b.on('click', Message.Picked()));
+                    const labelled = p.part((b, e: A) => b.attrs({ role: row.row, 'aria-label': grid ? label(e) : undefined }));
+                    const picked = p.part('button', (b, e: A) => b.attr('aria-label', messages.reorder({ label: label(e) })).on('click', Message.Picked()));
                     const listed = p.part(sortable.list, (b) => b.attrs({ role, 'aria-label': p.props.label }));
                     const celled = p.part('div', (b) => b.attrs({ role: row.cell }));
                     const movedNote = Option.flatMap(model.moved, (keys) => {
@@ -95,16 +96,12 @@ const Reorderable = {
                         selected,
                         positions: unavailable ? [] : Array.range(0, items.length - selected.length),
                         list: View.wrapPart(listed, <B extends View.PartTarget<'div'>>(el: B) => listed(navigation === undefined ? el : navigation.grid(el))),
-                        row: View.wrapPart(sortable.item, <B extends Parameters<typeof sortable.item>[0]['element'] & { readonly attrs: (a: Html.Attributes) => B }>({ element, item: e }: { readonly element: B; readonly item: A }) =>
-                            sortable.item({ element: element.attrs({ role: row.row, 'aria-label': grid ? label(e) : undefined }), id: key(e) }),
-                        ),
+                        row: View.wrapPart(labelled, <B extends View.PartTarget<string> & { readonly key: (key: string) => View.PartTarget<string> }>({ element, item: e }: { readonly element: B; readonly item: A }) => sortable.item({ element: labelled(element, e), id: key(e) })),
                         cell: View.wrapPart(celled, <B extends View.PartTarget<'div'>>(el: B, e: A, col: number) => celled(navigation === undefined ? el : Option.match(cellAt(key(e), col), { onNone: () => el, onSome: (at) => navigation.item(el, at) }))),
                         widget: <B extends View.PartTarget<string>>(el: B, e: A, col: number) => (navigation === undefined ? el : Option.match(cellAt(key(e), col), { onNone: () => el, onSome: (at) => navigation.widget(el, at) })),
                         select: <Msg>(h: Html.H<Msg>, { item: e, view }: { readonly item: A; readonly view: (cb: { readonly checked: boolean; readonly root: View.Part<'button', [], never>; readonly indicator: View.Part<'span', [], never> }) => View.Content<Msg> }) =>
                             Checkbox(h, { key: `select-${key(e)}`, props: { value: key(e), disabled: p.props.disabled }, view: (cb) => view({ checked: cb.checked, root: p.part(cb.root, (b) => b.attr('aria-label', messages.select({ label: label(e) }))), indicator: cb.indicator }) }),
-                        handle: View.wrapPart(sortable.handle, <B extends Parameters<typeof sortable.handle>[0]['element'] & { readonly attrs: (a: Html.Attributes) => B }>({ element, item: e }: { readonly element: B; readonly item: A }) =>
-                            sortable.handle({ element: picked(element.attrs({ 'aria-label': messages.reorder({ label: label(e) }) })), id: key(e) }),
-                        ),
+                        handle: View.wrapPart(picked, <B extends View.PartTarget<'button'>>({ element, item: e }: { readonly element: B; readonly item: A }) => sortable.handle({ element: picked(element, e), id: key(e) })),
                         actions: p.part((b) => b.attrs({ role: 'group', 'aria-label': messages.selected(selected.length) })),
                         move: p.part('button', (b, toward: 'earlier' | 'later') => {
                             const earlier = toward === 'earlier';

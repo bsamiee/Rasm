@@ -15,13 +15,12 @@ lazy from fontTools.misc.transform import Offset
 lazy from pathops import PathOp
 lazy from scipy.optimize import root_scalar
 
+from rasm.typography.faces.declaration import Code, Em, Ratio
+from rasm.typography.rules import measures
 lazy from rasm.records.faults import Outcome
-
-from ..faces.declaration import Code, Em, Ratio
-from . import measures
-lazy from ..faces.glyphs import Glyph, Letter, Point, Source
-lazy from ..faces.names import Form, GlyphName
-lazy from ..outlines import measure, paths
+lazy from rasm.typography.faces.glyphs import Glyph, Letter, Point, Source
+lazy from rasm.typography.faces.names import Form, GlyphName
+lazy from rasm.typography.outlines import measure, paths
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -151,3 +150,8 @@ def _levels(values: Iterable[float], tolerance: float, /) -> frozendict[float, f
     ordered = sorted(set(values))
     starts = dict(zip(ordered, accumulate(ordered[1:], lambda start, value: start if value - start <= tolerance else value, initial=ordered[0]), strict=True))
     return frozendict({value: centre for _, run in groupby(ordered, key=starts.__getitem__) for held in (tuple(run),) for centre in (fmean(held),) for value in held})
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Outlines"]

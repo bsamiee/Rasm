@@ -1,5 +1,6 @@
-#include "graphics/effects/reprojection.h"
+#include "graphics/effects/finishing.h"
 #include "graphics/effects/viewport_operations.h"
+#include "graphics/imaging/finish/reprojection.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/primitives.h"
 

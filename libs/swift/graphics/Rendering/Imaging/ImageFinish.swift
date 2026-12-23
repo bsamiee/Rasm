@@ -150,13 +150,13 @@ public enum ImageQuantization: Sendable {
 
     private static func wavefront(_ function: String, from inputs: [any MTLTexture], into target: any MTLTexture, record: Pass.Argument, diffusion: Diffusion) throws(RenderingError) -> [Pass] {
         try RenderingError.require(target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float, .pixelFormat(.rgba16Float))
-        let tileWidth = Int(dither_tile_width.rawValue)
-        let tileHeight = Int(dither_tile_height.rawValue)
+        let tileWidth = Int(DitherTile.width.rawValue)
+        let tileHeight = Int(DitherTile.height.rawValue)
         let groups = Pass.Grid.threadgroups(
             MTLSize(width: (target.width + tileWidth - 1) / tileWidth, height: (target.height + tileHeight - 1) / tileHeight, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
         let weights = diffusion.weights.texture
-        let rows = min(Int(dither_tile_rows.rawValue), weights.height)
-        let bytes = rows * Int(dither_tile_span.rawValue) * 3 * MemoryLayout<Float>.stride
+        let rows = min(Int(DitherTile.rows.rawValue), weights.height)
+        let bytes = rows * Int(DitherTile.span.rawValue) * 3 * MemoryLayout<Float>.stride
         let argument = record.declaringAccesses([PassResourceUsage(resource: weights, access: .read(stages: .dispatch))])
         let bindings = Pass.bindings([target] + inputs, buffers: [argument]).merging([.threadgroupMemory(0): .threadgroupMemory(bytes)]) { _, length in length }
         return [Pass(function, bindings: bindings, library: .rendering, grid: groups)]

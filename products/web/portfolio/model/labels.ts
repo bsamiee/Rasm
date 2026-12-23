@@ -2,7 +2,7 @@ import { Format } from '@rasm/format/format';
 import { Array, Function, Option, Predicate, Result, String } from 'effect';
 import type { Asset } from '#/model/asset';
 import type { Placement } from '#/model/placement';
-import type { Portfolio } from '#/model/portfolio';
+import type { Portfolio, PortfolioComposition } from '#/model/portfolio';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -17,8 +17,8 @@ const placementTitle = (placement: typeof Placement.Type) => joinDetails([placem
 
 const Labels = {
     confirm: (title: string, body = 'Source files stay in library. Published work changes on next publish') => ({ title, body, accept: title, reject: 'Keep', destructive: true }),
-    compositionCaption: ({ items }: (typeof Portfolio.Composition)['Type']) => Option.liftPredicate(format.list(Array.filterMap(items, ({ caption }) => Result.fromNullishOr(caption, Function.constVoid))), String.isNonEmpty),
-    compositionLabel: ({ items }: (typeof Portfolio.Composition)['Type']) => format.list(items.map(placementTitle)),
+    compositionCaption: ({ items }: PortfolioComposition) => Option.liftPredicate(format.list(Array.filterMap(items, ({ caption }) => Result.fromNullishOr(caption, Function.constVoid))), String.isNonEmpty),
+    compositionLabel: ({ items }: PortfolioComposition) => format.list(items.map(placementTitle)),
     descriptionLabel: ({ kind }: typeof Placement.Type) => (kind === 'video' ? 'Description or transcript' : 'Detailed description'),
     entryTitle: ({ title }: (typeof Portfolio.Entry)['Type']) => title ?? 'Untitled entry',
     format,

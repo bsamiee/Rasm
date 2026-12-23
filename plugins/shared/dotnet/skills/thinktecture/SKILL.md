@@ -163,7 +163,7 @@ internal sealed partial class Kind {
 
 Generator emits one private constructor per base constructor with parameters in a fixed order: the key, the own fields and properties in declaration order, the base constructor parameters, and one delegate per `[UseDelegateFromConstructor]` method last. Declaration rules the analyzer and generator enforce:
 - Items are `public static readonly` fields (002), static properties are not items (101), a set without items is 100, non-public items are rejected
-- Sets one assembly reads are `internal` types with `public` items
+- Sets a library keeps from its clients are `internal` types with `public` items
 - Items sharing one key throw `ArgumentException` on the first lookup
 - Instance fields and properties are read-only (001, 003, and 034, 035 on a plain base class), `[IgnoreMember]` hides a member from the generator
 - Type has no primary constructor (043), and the generator seals a smart enum that declares no derived class

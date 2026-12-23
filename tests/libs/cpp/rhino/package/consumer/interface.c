@@ -1,10 +1,11 @@
+#include "rhino/session/interface.h"
+
 #include <inttypes.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "rhino/session/library.h"
 #include "rhino/values/errors.h"
 
 // --- [TESTS] ---------------------------------------------------------------------------

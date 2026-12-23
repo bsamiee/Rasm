@@ -274,14 +274,7 @@ public static class Contents {
     public static unsafe IO<T> Batch<T>(IO<T> work, Option<int> expectedChanges = default, bool waitCursor = false)
         => iff(
             IO.lift(static () => Native.Available),
-            Native.Acquire((expectedChanges, waitCursor), (session, handle) => Held(session, handle, expectedChanges, waitCursor)).Bind(_ => work).Bracket(),
+            Native.Acquire((expectedChanges, waitCursor), (session, handle) => HostNative.rhino_content_hold_add(session, Conversions.Unset(expectedChanges), waitCursor, handle))
+                .Bind(_ => work).Bracket(),
             work).As();
-
-    private static unsafe rhino_status Held(rhino_session* session, rhino_handle* handle, Option<int> expectedChanges, bool waitCursor) {
-        rhino_hold hold = new() {
-            kind = rhino_hold_kind.content_changes,
-            data = new() { contents = new() { expected_changes = Conversions.Unset(expectedChanges), wait_cursor = waitCursor } },
-        };
-        return DocumentNative.rhino_hold_add(session, &hold, handle);
-    }
 }

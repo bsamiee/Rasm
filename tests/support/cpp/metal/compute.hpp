@@ -373,7 +373,7 @@ auto present(Handle value, Compute_failure kind, std::string_view detail, NSErro
     return value != nil ? std::expected<Handle, Compute_error>{value} : failure(kind, detail, error);
 }
 
-auto select_device() -> std::expected<id<MTLDevice>, Compute_error>;
+auto default_device() -> std::expected<id<MTLDevice>, Compute_error>;
 
 auto supporting(id<MTLDevice> _Nonnull device, std::string_view capability, bool holds) -> std::expected<void, Compute_error>;
 

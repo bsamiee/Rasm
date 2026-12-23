@@ -40,10 +40,12 @@ ACES_RGC_FUNCTION: Final = PyOpenColorIO.FIXED_FUNCTION_ACES_GAMUT_COMP_13
     if isinstance(operation, PyOpenColorIO.FixedFunctionTransform) and operation.getStyle() == ACES_RGC_FUNCTION
 )
 WHITE_POINT_TYPE: Final = "White Point"
-WHITE_POINT_INPUTS: Final = tuple(tuple(StockInput(node=bpy.types.CompositorNodeColorBalance, input=f"{side} {field}") for field in ("Temperature", "Tint")) for side in ("Input", "Output"))
+WHITE_POINT_INPUTS: Final = tuple(
+    (side, tuple((field, StockInput(node=bpy.types.CompositorNodeColorBalance, input=f"{side} {field}")) for field in ("Temperature", "Tint"))) for side in ("Input", "Output")
+)
 WHITES: Final = tuple(
-    InterfacePanel.of(key, Interface(inputs=tuple(Socket(key=stock.input.split()[-1].lower(), kind=stock) for stock in stocks)), description=description)
-    for (key, description), stocks in zip((("source", "Frame white"), ("target", "Output white")), WHITE_POINT_INPUTS)
+    InterfacePanel.of(key, Interface(inputs=tuple(Socket(key=field.lower(), kind=stock) for field, stock in stocks)), description=description)
+    for (key, description), (_, stocks) in zip((("source", "Frame white"), ("target", "Output white")), WHITE_POINT_INPUTS)
 )
 TEMPERATURE: Final = WHITES[0].inputs[0]
 MIXER: Final = InterfacePanel.of(

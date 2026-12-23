@@ -4,7 +4,7 @@ import { Binding } from '#/evaluation/binding';
 import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
 import { Scope } from '#/evaluation/scope';
-import { Usage } from '#/programs/usage';
+import { Usage, type UsageFlag, type UsageSlot } from '#/programs/usage';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -15,10 +15,8 @@ const valued = /^--?[^\-=][^=]*=/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Flag = Usage['flags'][number];
-type Slot = Usage['values'][string];
 type WordInput = { readonly field: Field; readonly exact: boolean; readonly node: Option.Option<Word> };
-type Argument = { readonly slot: Slot; readonly words: readonly CommandWord[] };
+type Argument = { readonly slot: UsageSlot; readonly words: readonly CommandWord[] };
 type Occurrence = Pick<FlagBinding, 'spelling' | 'spelled'> & { readonly attached: Option.Option<CommandWord> };
 type Reading = Pick<Arguments, 'subcommands' | 'flags' | 'ambiguous'> & { readonly usage: Usage; readonly operands: readonly CommandWord[]; readonly dashed: Option.Option<number>; readonly ended: boolean; readonly doubted: boolean; readonly taking: number; readonly ends: readonly string[] };
 
@@ -44,7 +42,7 @@ class CommandWord extends Data.Class<WordInput> {
     }
 }
 
-class FlagBinding extends Data.Class<{ readonly spellings: Flag['spellings']; readonly spelling: string; readonly spelled: CommandWord; readonly values: readonly CommandWord[]; readonly slot: Option.Option<Slot>; readonly depth: number }> {
+class FlagBinding extends Data.Class<{ readonly spellings: UsageFlag['spellings']; readonly spelling: string; readonly spelled: CommandWord; readonly values: readonly CommandWord[]; readonly slot: Option.Option<UsageSlot>; readonly depth: number }> {
     spells(...names: readonly string[]): boolean {
         return this.spellings.some((spelling) => names.includes(spelling));
     }
@@ -121,7 +119,7 @@ class Arguments extends Data.Class<{
 
     // --- [WORDS]
 
-    get operands(): readonly { readonly word: CommandWord; readonly roles: Slot['roles'] }[] {
+    get operands(): readonly { readonly word: CommandWord; readonly roles: UsageSlot['roles'] }[] {
         return [...this.positional.flatMap(({ slot, words }) => words.map((word) => ({ word, roles: slot.roles }))), ...this.extras.map((word) => ({ word, roles: [] }))];
     }
 
@@ -129,20 +127,20 @@ class Arguments extends Data.Class<{
         return gather(this);
     }
 
-    get input(): Option.Option<Slot> {
+    get input(): Option.Option<UsageSlot> {
         const fed = this.operands.some(({ word, roles }) => (roles.includes('read') && !word.spells('-')) || roles.includes('script') || roles.includes('shell'));
         return fed ? Option.none() : this.usage.pipe(Option.flatMap(Struct.get('input')), Option.filter(meets(this.flags)));
     }
 
-    get output(): Option.Option<Slot> {
+    get output(): Option.Option<UsageSlot> {
         return this.usage.pipe(Option.flatMap(Struct.get('output')), Option.filter(meets(this.flags)));
     }
 
-    collect(...roles: Slot['roles']): readonly { readonly slot: Slot; readonly words: Array.NonEmptyReadonlyArray<CommandWord> }[] {
+    collect(...roles: UsageSlot['roles']): readonly { readonly slot: UsageSlot; readonly words: Array.NonEmptyReadonlyArray<CommandWord> }[] {
         return this.all.flatMap(({ slot, words }) => (Array.isReadonlyArrayNonEmpty(words) && slot.roles.some((role) => roles.includes(role)) ? [{ slot, words }] : []));
     }
 
-    follow(slot: Slot): readonly CommandWord[] {
+    follow(slot: UsageSlot): readonly CommandWord[] {
         const at = this.positional.findIndex((argument) => argument.slot === slot);
         return at === -1 ? [] : [...this.positional.slice(at + 1).flatMap(({ words }) => words), ...this.extras];
     }
@@ -220,7 +218,7 @@ class Arguments extends Data.Class<{
 const toWord = (input: WordInput): CommandWord => (input instanceof CommandWord ? input : new CommandWord(input));
 const meets = (flags: Arguments['flags']) => {
     const spelled = (names: readonly string[]) => flags.some((bound) => bound.spells(...names));
-    return (slot: Slot) => (Array.isReadonlyArrayEmpty(slot.when) || spelled(slot.when)) && !spelled(slot.unless);
+    return (slot: UsageSlot) => (Array.isReadonlyArrayEmpty(slot.when) || spelled(slot.when)) && !spelled(slot.unless);
 };
 const gather = Function.memoize((held: Arguments): readonly Argument[] => [...held.positional, ...held.flags.flatMap((bound) => Option.match(bound.slot, { onNone: Array.empty<Argument>, onSome: (slot) => [{ slot, words: bound.values }] }))]);
 const touch = Function.memoize((held: Arguments) =>
@@ -234,7 +232,7 @@ const touch = Function.memoize((held: Arguments) =>
             }),
     ),
 );
-const open = (state: Reading, flag: Flag, { spelling, spelled, attached }: Occurrence): Reading => {
+const open = (state: Reading, flag: UsageFlag, { spelling, spelled, attached }: Occurrence): Reading => {
     const values = attached.pipe(Option.toArray, Array.take(arities[flag.arity].attached));
     const slot = state.usage.value(flag);
     const ends = Option.match(slot, { onNone: () => [], onSome: (held) => held.ends });
@@ -269,4 +267,4 @@ const uncluster = (state: Reading, spelled: CommandWord): Reading => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Arguments };
+export { Arguments, type CommandWord, type FlagBinding };

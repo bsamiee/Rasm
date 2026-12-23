@@ -39,6 +39,7 @@ record Item(Id<Item> sku, long cents) {}
 - Cases nested in a sealed interface infer `permits`, and one `switch (this)` per operation replaces overrides in cases or enum constants
 - Record components generate accessors, so an interface member named like a component returns its exact type, and other projections take a new name
 - Component types hold invariants before constructors do (`first` beside `rest`), and compact constructors refuse by throwing calls (`checkIndex`)
+- Canonical constructors are at least as visible as their record, so a type only its factory can build is a `final class`
 - Records hold immutable values copied at construction, and state a call fills, opens, or closes is a private field of a `final class`
 - Kind enums beside `Optional` components become one case per kind holding its required fields, and `Optional` stays a return or independent fact
 - Constructors validate and derive before `super(...)`, in place of a static factory building collaborators for a private constructor

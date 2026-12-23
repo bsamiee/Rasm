@@ -19,17 +19,15 @@ const line: Xml.Text = { _tag: 'Text', text: '\n' };
 const ContainerPath = Schema.TemplateLiteralParser(['container:', Schema.String]);
 const TargetDependencyTuple = Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.Unknown]), [Schema.Unknown]);
 const TargetDependency = Schema.Struct({ byName: Schema.optionalKey(TargetDependencyTuple), target: Schema.optionalKey(TargetDependencyTuple) });
-class PackageDump extends Schema.Opaque<PackageDump>()(
-    Schema.Struct({
-        products: Schema.Array(Schema.Struct({ targets: Schema.Array(Schema.String) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        targets: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String, dependencies: Schema.Array(TargetDependency).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) })),
-    }),
-) {}
+const PackageDump = Schema.Struct({
+    products: Schema.Array(Schema.Struct({ targets: Schema.Array(Schema.String) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+    targets: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String, dependencies: Schema.Array(TargetDependency).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) })),
+});
 const decodePackageDump = Schema.decodeEffect(Schema.fromJsonString(PackageDump));
 const decodeBuildableReferences = Schema.decodeUnknownOption(Schema.Array(Schema.Struct({ attributes: Schema.Struct({ BlueprintIdentifier: Schema.String, ReferencedContainer: ContainerPath }) })));
 const decodeTestPlanReference = Schema.decodeUnknownResult(Schema.Struct({ attributes: Schema.Struct({ reference: ContainerPath, default: Schema.optionalKey(Schema.String) }) }));
 const decodePlan = Schema.decodeEffect(Schema.Struct({ testTargets: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
-const decodeTestTarget = Schema.decodeUnknownOption(Schema.Struct({ target: Schema.Struct({ containerPath: ContainerPath, name: Schema.String }), selectedTags: Schema.optionalKey(Schema.Struct({ tags: Schema.Array(Schema.String) })) }));
+const decodeTestTarget = Schema.decodeUnknownOption(Schema.Struct({ target: Schema.Struct({ containerPath: ContainerPath, name: Schema.String }) }));
 const decodeProject = Schema.decodeEffect(Schema.Struct({ packages: Schema.Array(Schema.Struct({ path: Schema.optionalKey(Schema.String) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
 const decodeFileRefs = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ attributes: Schema.Struct({ location: Schema.String }) })));
 
@@ -42,7 +40,7 @@ const withBuildForFlags = (entry: Xml.Element, flags: Record.ReadonlyRecord<stri
 
 const serializeEvents = (list: readonly Xml.Event[]) => Stream.fromIterable(list).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString);
 
-const sync = Effect.fnUntraced(function* <E>(tree: Tree, dumped: (folder: string) => Effect.Effect<PackageDump, E>, file: string) {
+const sync = Effect.fnUntraced(function* <E>(tree: Tree, dumped: (folder: string) => Effect.Effect<typeof PackageDump.Type, E>, file: string) {
     const base = join(file, '..', '..', '..', '..');
     const text = yield* Effect.fromNullishOr(tree.read(file, 'utf-8'));
     const events = yield* decodeEvents(text);
@@ -100,38 +98,25 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, dumped: (folder: string
               const located = Array.filterMap(planned, (reference) => decodeTestPlanReference(reference)).map(({ attributes }) => ({ at: join(base, attributes.reference[1]), primary: attributes.default === 'YES' }));
               const read = yield* Effect.forEach(located, ({ at }) => decodePlan(readJson<object>(tree, at)));
               const plans = Iterator.zip([located, read])
-                  .map(([{ at, primary }, { testTargets }]) => {
-                      const owned = testTargets.map((entry) => ({ entry, tested: Option.getOrUndefined(decodeTestTarget(entry)) }));
-                      return { at, primary, rows: owned.map(({ entry, tested }) => ({ entry, id: tested && join(base, tested.target.containerPath[1], tested.target.name), selected: tested?.selectedTags?.tags ?? [] })) };
-                  })
+                  .map(([{ at, primary }, { testTargets }]) => ({
+                      at,
+                      primary,
+                      rows: testTargets.map((entry) => ({
+                          entry,
+                          id: decodeTestTarget(entry).pipe(
+                              Option.map(({ target }) => join(base, target.containerPath[1], target.name)),
+                              Option.getOrUndefined,
+                          ),
+                      })),
+                  }))
                   .toArray();
-              const complementary = plans.flatMap(({ primary, rows }) => (primary ? [] : rows));
-              const claimed = new Set(complementary.filter(({ selected }) => selected.length === 0).map(Struct.get('id')));
-              const skipped = Record.map(
-                  Array.groupBy(
-                      complementary.flatMap(({ id, selected }) => (id === undefined || selected.length === 0 ? [] : [{ id, selected }])),
-                      Struct.get('id'),
-                  ),
-                  (rows) => Array.sort(Array.dedupe(rows.flatMap(Struct.get('selected'))), Order.String),
-              );
+              const claimed = new Set(plans.flatMap(({ primary, rows }) => (primary ? [] : rows.map(Struct.get('id')))));
               const tests = declared.filter(({ type, id }) => type === 'test' && !claimed.has(id));
               const folders = new Set(packages.map(Struct.get('folder')));
               const updates = plans.filter(Struct.get('primary')).flatMap(({ at, rows }) => {
                   const stated = new Map(rows.map(({ id, entry }) => [id, entry]));
                   const foreign = rows.filter(({ id }) => id === undefined || !folders.has(dirname(id))).map(Struct.get('entry'));
-                  const next = [
-                      ...tests.map(({ id, name, container }) => {
-                          const kept = Record.remove(stated.get(id) ?? { target: { containerPath: container, identifier: name, name } }, 'skippedTags');
-                          const shaped = Option.match(Record.get(skipped, id), { onNone: () => kept, onSome: (tags) => ({ ...kept, skippedTags: { tags } }) });
-                          return Record.fromEntries(
-                              Array.sort(
-                                  Record.toEntries(shaped),
-                                  Order.mapInput(Order.String, ([key]: readonly [string, unknown]) => key),
-                              ),
-                          );
-                      }),
-                      ...foreign,
-                  ];
+                  const next = [...tests.map(({ id, name, container }) => stated.get(id) ?? { target: { containerPath: container, identifier: name, name } }), ...foreign];
                   return Equal.equals(next, rows.map(Struct.get('entry'))) ? [] : [{ at, next }];
               });
               const open = events.at(start - 1);

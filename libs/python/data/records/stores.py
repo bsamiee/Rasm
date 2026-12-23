@@ -22,7 +22,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from .faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 if sys.platform == "darwin":
     import fcntl
@@ -319,3 +319,8 @@ def mirrored(root: Path, path: Path) -> Path:
 def existing(path: Path) -> Path:
     """Returns deepest existing folder on absolute path."""
     return next(filter(Path.is_dir, (path, *path.parents)))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["ContentHash", "Provider", "RecordFile", "committed", "content_hash", "existing", "files_copied", "folder_made", "mirrored", "no_clobber_move", "read", "removed"]

@@ -1,0 +1,138 @@
+internal import CoreGraphics
+internal import CustomDump
+internal import Rendering
+internal import Synchronization
+internal import TestSupport
+internal import Testing
+
+@testable internal import WindowServer
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private final class TestCaptureState: Sendable {
+    struct State: Sendable {
+        var backingStoreImages: [CGImage] = []
+        var scImage: CGImage?
+        var markedTransientCount = 0
+        var backingStoreCalls = 0
+        var backingStoreRequests: [[CGWindowID]] = []
+        var scCalls = 0
+    }
+
+    let state = Mutex(State())
+
+    func makeSource() -> WindowCaptureSource {
+        WindowCaptureSource(
+            backingStore: { [self] ids, _, _ in
+                state.withLock { current in
+                    current.backingStoreCalls += 1
+                    current.backingStoreRequests.append(ids)
+                    return current.backingStoreImages
+                }
+            },
+            screenCaptureKit: { [self] _, area, shot async throws(WindowServerError) -> (image: CGImage, bounds: CGRect) in
+                let image = state.withLock { current -> CGImage? in
+                    current.scCalls += 1
+                    return current.scImage
+                }
+                return switch image {
+                case let image?: (image, area ?? shot.family.map(\.bounds).reduce(CGRect.null) { joint, bounds in joint.union(bounds) })
+                case nil: throw WindowServerError(.noBackingStore)
+                }
+            }, markTransient: { [self] _ in state.withLock { current in current.markedTransientCount += 1 } })
+    }
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+struct CaptureTests {
+    @Test func captureServicePrefersScreenCaptureKitFallsBackToBackingStoreAndUnionsChildSheets() async throws {
+        let transparent = try CGImage.bitmap(width: 16, height: 16)
+        let visible = try CGImage.bitmap(width: 16, height: 16, fill: CGColor(srgbRed: 0.2, green: 0.6, blue: 0.9, alpha: 1))
+
+        let windows = [
+            WindowRecord(id: 10, ownerPID: 50, bounds: CGRect(x: 100, y: 100, width: 600, height: 400)),
+            WindowRecord(id: 11, ownerPID: 50, bounds: CGRect(x: 150, y: 80, width: 400, height: 500), parentID: 10)
+        ]
+        let connection = try ServerConnection(transport: ServerTransport(openConnection: { 10 }, windows: { _, _, _ in windows }))
+        let captureDouble = TestCaptureState()
+        captureDouble.state.withLock { current in
+            current.backingStoreImages = [transparent]
+            current.scImage = visible
+        }
+
+        let service = CaptureService(connection: connection, source: captureDouble.makeSource())
+        let captured = try await service.captureWindow(10)
+
+        expectNoDifference(captureDouble.state.withLock(\.scCalls), 1)
+        expectNoDifference(captureDouble.state.withLock(\.backingStoreCalls), 0)
+        expectNoDifference(captureDouble.state.withLock(\.markedTransientCount), 1)
+        expectNoDifference(captured.children, [11])
+        expectNoDifference(captured.bounds, CGRect(x: 100, y: 80, width: 600, height: 500))
+
+        captureDouble.state.withLock { current in
+            current.scImage = nil
+            current.backingStoreImages = [visible]
+        }
+        let fallbackCaptured = try await service.captureWindow(10)
+        expectNoDifference(captureDouble.state.withLock(\.scCalls), 2)
+        expectNoDifference(captureDouble.state.withLock(\.backingStoreCalls), 3)
+        expectNoDifference(captureDouble.state.withLock(\.backingStoreRequests), [[10, 11], [10], [11]])
+        expectNoDifference(fallbackCaptured.children, [11])
+
+        captureDouble.state.withLock { current in current.backingStoreImages = [transparent] }
+        let failure = await #expect(throws: WindowServerError.self) { _ = try await service.captureWindow(10) }
+        let attemptCount: Int? =
+            switch failure?.reason {
+            case .attempts(let attempts): attempts.count
+            default: nil
+            }
+        expectNoDifference(attemptCount, 2)
+    }
+
+    @Test func capturePreservesChildStackingAndQuartzCoordinates() async throws {
+        let rootImage = try CGImage.bitmap(width: 200, height: 100, fill: CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        let childImage = try CGImage.bitmap(width: 50, height: 40, fill: CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+        let behind = try CGImage.bitmap(width: 40, height: 40, fill: CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
+
+        let windows = [
+            WindowRecord(id: 11, ownerPID: 50, bounds: CGRect(x: 150, y: 60, width: 100, height: 80), parentID: 10),
+            WindowRecord(id: 12, ownerPID: 50, bounds: CGRect(x: 125, y: 50, width: 80, height: 80), parentID: 10),
+            WindowRecord(id: 10, ownerPID: 50, bounds: CGRect(x: 0, y: 0, width: 200, height: 100))
+        ]
+        let connection = try ServerConnection(transport: ServerTransport(openConnection: { 10 }, windows: { _, _, _ in windows }))
+        let captureDouble = TestCaptureState()
+        captureDouble.state.withLock { current in current.backingStoreImages = [rootImage, childImage, behind] }
+
+        let service = CaptureService(connection: connection, method: .backingStore, source: captureDouble.makeSource())
+        let captured = try await service.captureWindow(10)
+        expectNoDifference(captured.bounds, CGRect(x: 0, y: 0, width: 250, height: 140))
+        try #require(captured.image.width == 250 && captured.image.height == 140)
+        let pixels = try captured.image.premultipliedRGBA8(in: CGColorSpace.sRGB)
+        expectNoDifference(pixels[175, 80], SIMD4(0, 0, 255, 255))
+        expectNoDifference(pixels[135, 80], SIMD4(0, 255, 0, 255))
+        expectNoDifference(pixels[175, 20], SIMD4(255, 0, 0, 255))
+        expectNoDifference(pixels[235, 20], .zero)
+    }
+
+    @Test func wallpaperPaletteExpiresAtItsMaximumAge() async throws {
+        let wallpaper = try CGImage.bitmap(width: 32, height: 32, fill: CGColor(srgbRed: 0.1, green: 0.4, blue: 0.9, alpha: 1))
+        let captureCount = Mutex(0)
+        let clock = ScheduledClock()
+        let maximumAge = Duration.seconds(2)
+        let service = WallpaperPaletteService(
+            captureWallpaper: { _ in
+                captureCount.withLock { count in count += 1 }
+                return (700, wallpaper)
+            }, systemAccent: { ImagePalette.Swatch(linearRGB: SIMD3(0, 0.5, 1), weight: 1) }, imagingQueue: nil, currentInstant: { clock.now }, swatchCount: 4)
+
+        let first = try await service.palette(for: .wallpaper, maximumAge: maximumAge)
+        let second = try await service.palette(for: .wallpaper, maximumAge: maximumAge)
+        expectNoDifference(captureCount.withLock { $0 }, 1)
+        expectNoDifference(first, second)
+
+        clock.advance(by: maximumAge)
+        _ = try await service.palette(for: .wallpaper, maximumAge: maximumAge)
+        expectNoDifference(captureCount.withLock { $0 }, 2)
+    }
+}

@@ -10,15 +10,13 @@ const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 const Extent = Schema.Struct({ width: Positive, height: Positive });
 const Refusal = Schema.Struct({ message: Schema.String.check(Schema.isStartingWith('cannot find document handler')) });
 
-class Source extends Schema.Opaque<Source>()(Schema.Struct({ bytes: Schema.Uint8Array, media: Schema.instanceOf(MIMEType) })) {}
+const Source = Schema.Struct({ bytes: Schema.Uint8Array, media: Schema.instanceOf(MIMEType) });
 
-class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({
-        layout: Schema.optionalKey(Schema.Struct({ size: Extent, em: Positive })),
-        style: Schema.optionalKey(Schema.Struct({ publisher: Schema.Boolean, css: Schema.optionalKey(Schema.String) })),
-        page: Schema.optionalKey(Schema.Struct({ size: Extent, alignment: Schema.optionalKey(Transform.Alignment) })),
-    }),
-) {}
+const Options = Schema.Struct({
+    layout: Schema.optionalKey(Schema.Struct({ size: Extent, em: Positive })),
+    style: Schema.optionalKey(Schema.Struct({ publisher: Schema.Boolean, css: Schema.optionalKey(Schema.String) })),
+    page: Schema.optionalKey(Schema.Struct({ size: Extent, alignment: Schema.optionalKey(Transform.Alignment) })),
+});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -28,7 +26,7 @@ const isRefusal = Schema.is(Refusal);
 const Formats = {
     Source,
     Options,
-    document: Effect.fn('Formats.document')(function* (sources: Array.NonEmptyReadonlyArray<Source>, options: Options = {}) {
+    document: Effect.fn('Formats.document')(function* (sources: Array.NonEmptyReadonlyArray<typeof Source.Type>, options: typeof Options.Type = {}) {
         const { layout, style, page } = yield* decodeOptions(options);
         const mupdf = yield* Document.mupdf;
         const output = yield* Document.acquire(() => new mupdf.Buffer(), 'conversion output');

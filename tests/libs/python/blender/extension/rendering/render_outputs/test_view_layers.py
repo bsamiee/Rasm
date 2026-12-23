@@ -11,6 +11,7 @@ from rasm.blender_host.plugin import BlendFile, CallOp, Registered
 from rasm.compositing.render_layers.routing import RoutingRow
 from rasm.datablocks.rna.enums import flagged
 from rasm.datablocks.rna.writes import written
+from rasm.nodes.trees.links import endpoints
 from rasm.records.faults import Reason
 from rasm.render_outputs.paths.templates import OutputPath, ScenePaths
 from rasm.render_outputs.view_layers.collections import collection_state, view_layer_split
@@ -123,11 +124,11 @@ def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal
     assert tree.is_some()
     (source,) = (node for node in tree.value.nodes if isinstance(node, bpy.types.CompositorNodeRLayers))
     assert (source.scene, source.layer) == (scene, layer.name)
-    before = {(link.from_socket, link.to_socket) for link in tree.value.links}
+    before = set(map(endpoints, tree.value.links))
     destinations = {node for node in tree.value.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile)}
     assert destinations
-    assert destinations <= {link.to_node for link in tree.value.links}
-    assert any(socket.node == source and socket.name == "Depth" for socket, _ in before)
+    assert destinations <= {target for _, _, target, _ in before}
+    assert any(origin == source and outlet.name == "Depth" for origin, outlet, _, _ in before)
     assert layer.use_pass_z
     assert layer.use_pass_diffuse_direct
 
@@ -136,7 +137,7 @@ def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal
     layer_routing.ids = {"OBJECT"}
     refused(routing.reconciled(scene, bpy.context, Ok(explicit)), Reason.INVALID)
     assert routing.held(scene) == tree
-    assert {(link.from_socket, link.to_socket) for link in tree.value.links} == before
+    assert set(map(endpoints, tree.value.links)) == before
     assert not layer.use_pass_cryptomatte_object
 
 

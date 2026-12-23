@@ -101,6 +101,8 @@ Checks:
     - -misc-multiple-inheritance
     # Recursion holds a depth bound
     - -misc-no-recursion
+    # Before C23 an empty parameter list declares no prototype, and Clang drops the `swift_name` of a function without one
+    - -modernize-redundant-void-arg
     # `performance-unnecessary-value-param` reports a parameter moved into a designated initializer of a type-dependent braced list as only read, and no option exempts that form
     - -performance-unnecessary-value-param
     # Supported compilers accept headers starting with `#pragma once`

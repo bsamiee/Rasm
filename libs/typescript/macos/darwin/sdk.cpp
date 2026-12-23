@@ -194,7 +194,7 @@ auto main() -> int {
             })
             .value_or("null");
     };
-    const auto signature = [&image]<typename Result, typename... Parameters>(const std::string_view name, Result (&symbol)(Parameters...)) {
+    const auto signature = [&image]<typename Result, bool Nonthrowing, typename... Parameters>(const std::string_view name, Result (&symbol)(Parameters...) noexcept(Nonthrowing)) {
         return object(entry("arguments", std::format("[{:n}]", std::tuple_cat(ffi_arguments<Parameters>...))),
             entry("return", text(ffi<Result>)),
             entry("image", image(name, symbol)),

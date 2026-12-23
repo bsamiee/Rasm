@@ -21,5 +21,8 @@
         "@adobe-uxp-types/uxp": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
     }
 }

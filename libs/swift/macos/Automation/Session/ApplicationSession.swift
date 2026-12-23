@@ -1,6 +1,6 @@
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
-internal import Applications
+public import Applications
 internal import CasePaths
 internal import CasePathsCore
 internal import Concurrency
@@ -63,7 +63,9 @@ public struct SessionPolicy: Sendable {
     public var recognition = Recognition.Policy.standard
     public var stateDirectory: URL?
     public var grantDirectory: URL?
-    var cachedDefinition: @Sendable (Installation) -> URL? = { _ in nil }
+    public var dictionaryLimit = 64
+    public var scriptingDiscovery = ScriptingDictionary.Discovery(
+        cacheDirectory: Bundle.main.bundleIdentifier.map { identifier in URL.cachesDirectory.appending(component: identifier, directoryHint: .isDirectory) })
 
     public init() {}
 }
@@ -175,7 +177,7 @@ public actor ApplicationSession {
 
     @TaskLocal static var stepping = false
 
-    nonisolated let instance: RunningApplication
+    public nonisolated let instance: RunningApplication
     let connection: ServerConnection
     let axWorkers: ProcessAXWorkerPool
     let actionTurns = TurnQueue<Int>()

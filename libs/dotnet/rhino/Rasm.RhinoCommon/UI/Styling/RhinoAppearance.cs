@@ -47,7 +47,7 @@ public sealed record HostFont(Rhino.UI.Fonts.Style Style, Rhino.UI.Fonts.Size Si
 }
 
 public sealed record AppearanceInputs(
-    Rasm.Skia.Styling.Palette Palette,
+    Skia.Styling.Palette Palette,
     TextFace Face,
     float TextSize,
     float Scale,
@@ -141,14 +141,12 @@ public static class RhinoAppearance {
     public static IO<AppearanceInputs> Inputs(Option<Control> owner = default, Option<RhinoDoc> doc = default)
         => (from scale in Scale(owner, doc)
             from metrics in s_normalFont.Metrics
-            from snapshot in IO.lift(() => {
-                Rasm.Skia.Styling.Palette palette = new(
-                    RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.PanelBackground)),
+            from snapshot in IO.lift(() => new AppearanceInputs(
+                new(RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.PanelBackground)),
                     RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.TextEnabled)),
-                    RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.ActiveCaption)));
-                QuantityFormat format = doc.Map(static held => RhinoQuantities.Of(held)).IfNone(static () => new QuantityFormat(LocalText.Culture));
-                return new AppearanceInputs(palette, metrics.Face, metrics.Size, scale, HostUtils.RunningInDarkMode, Optional(Skin.ActiveSkin), format);
-            })
+                    RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.ActiveCaption))),
+                metrics.Face, metrics.Size, scale, HostUtils.RunningInDarkMode, Optional(Skin.ActiveSkin),
+                doc.Map(static held => RhinoQuantities.Of(held)).IfNone(static () => new QuantityFormat(LocalText.Culture))))
             select snapshot).OnMainThread;
 
     public static IO<HostAppearance> Early(Shaping shaping, Option<RhinoDoc> doc = default)

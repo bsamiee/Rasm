@@ -8,9 +8,9 @@ from typing import override, Self
 from mypy.nodes import Decorator, FuncDef, OverloadedFuncDef, TypeAlias, TypeInfo
 from mypy.types import CallableType, get_proper_type, Instance, TupleType, Type, TypeAliasType, UnionType, UnpackType
 
-from .modules import Module
-from .rules import Rule
-from .symbols import EMPTY, fullname
+from refurb_taraz.modules import Module
+from refurb_taraz.rules import Rule
+from refurb_taraz.symbols import EMPTY, fullname
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

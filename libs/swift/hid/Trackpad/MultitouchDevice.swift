@@ -11,8 +11,11 @@ public enum MultitouchDevice: Sendable {
         public let id: UInt64
         public let registryID: UInt64?
         public let senderID: UInt64?
+        public let supportsForce: Bool?
 
-        public init(id: UInt64, registryID: UInt64? = nil, senderID: UInt64? = nil) { (self.id, self.registryID, self.senderID) = (id, registryID, senderID) }
+        public init(id: UInt64, registryID: UInt64? = nil, senderID: UInt64? = nil, supportsForce: Bool? = nil) {
+            (self.id, self.registryID, self.senderID, self.supportsForce) = (id, registryID, senderID, supportsForce)
+        }
     }
 
     private enum LeaseState: Sendable {
@@ -45,7 +48,7 @@ public enum MultitouchDevice: Sendable {
             (unsafe MTDeviceCreateList?()?.takeRetainedValue() as? [MTDevice]).flatMap { devices in
                 let attachments = devices.lazy.filter { device in !builtInOnly || builtIn?(device) == true }.map { device in
                     written(0) { id in unsafe read(device, &id) }.map { deviceID in
-                        Attachment(id: deviceID, registryID: registryID(for: device), senderID: senderID(for: device, maxAncestryDepth: depth))
+                        Attachment(id: deviceID, registryID: registryID(for: device), senderID: senderID(for: device, maxAncestryDepth: depth), supportsForce: MTDeviceSupportsForce?(device))
                     }
                 }
                 let identified = Array(attachments)

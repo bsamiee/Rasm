@@ -30,7 +30,6 @@ package struct TemporaryDirectory: TestTrait, SuiteTrait, TestScoping {
 package final class MetalDevice: TestTrait, SuiteTrait, TestScoping {
     @TaskLocal private static var selected: (any MTLDevice)?
 
-    private static let devices = MTLCopyAllDevices().filter { $0.supportsFamily(.metal4) }
     private let capability: Comment?
     private let supports: @Sendable (any MTLDevice) -> Bool
 
@@ -47,7 +46,7 @@ package final class MetalDevice: TestTrait, SuiteTrait, TestScoping {
 
     package func provideScope(for test: Test, testCase _: Test.Case?, performing body: @concurrent @Sendable () async throws -> Void) async throws {
         let requirements = test.traits.compactMap { $0 as? MetalDevice }
-        let compatible = Self.devices.first { device in requirements.allSatisfy { $0.supports(device) } }
+        let compatible = MTLCreateSystemDefaultDevice().flatMap { device in device.supportsFamily(.metal4) && requirements.allSatisfy { $0.supports(device) } ? device : nil }
         let features = requirements.compactMap { $0.capability?.rawValue }
         let reason: Comment = features.isEmpty ? "Requires a Metal 4 device" : "Requires a Metal 4 device supporting \(features.joined(separator: ", "))"
         let device = try #require(compatible, reason, sourceLocation: test.sourceLocation)
@@ -68,5 +67,3 @@ extension Trait where Self == MetalDevice {
 
     package static func metal4(_ capability: Comment, supporting supports: @escaping @Sendable (any MTLDevice) -> Bool) -> Self { Self(capability, supporting: supports) }
 }
-
-extension Tag { @Tag package static var metal: Self }

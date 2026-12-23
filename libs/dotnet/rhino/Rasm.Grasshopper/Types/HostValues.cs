@@ -21,13 +21,13 @@ namespace Rasm.Grasshopper.Types;
 
 internal static class HostValues {
     private static readonly HashMap<Type, Wire> s_wires = toHashMap(Seq<Wire>(
-        new Wire<Grasshopper2.Types.Shapes.Region>().Map<PlanarRegion>(
+        new Wire<Grasshopper2.Types.Shapes.Region>().Map(
             static region => Fault.Unless(region.OuterCount is 1, RhinoReason.Mismatched, region.OuterCount).Bind(_ => ReadRegion(region, 0)),
             static planar => CheckedRegion(Grasshopper2.Types.Shapes.Region.CreateFromCurves(planar.Boundary, [.. planar.Holes]), 1, planar.Holes.Count)),
-        new Wire<Transform>().Map<Decomposition>(
+        new Wire<Transform>().Map(
             static value => Decomposition.Of(value, RhinoMath.ZeroTolerance),
             static value => Matrix(value.Composed)),
-        new Wire<Cage>().Map<BezierVolume>(
+        new Wire<Cage>().Map(
             static cage => BezierVolume.Validated(cage.UCount - 1, cage.VCount - 1, cage.WCount - 1, toSeq(
                 from w in Enumerable.Range(0, cage.WCount)
                 from v in Enumerable.Range(0, cage.VCount)
@@ -41,7 +41,7 @@ internal static class HostValues {
         new Wire<Grasshopper2.Types.Numeric.Angle>().Map<UnitsNet.Angle>(
             static angle => UnitsNet.Angle.FromRadians(Quantities.Exact(angle.Radians)),
             static angle => Grasshopper2.Types.Numeric.Angle.FromRadians(angle.Radians.ToDouble())),
-        new Wire<Transform>().Map<Quaternion>(
+        new Wire<Transform>().Map(
             static transform => transform is { IsValid: true, IsRotation: true } ? Conversions.Turn(transform) : Fault.Of(RhinoReason.Mismatched, transform),
             static rotation => rotation is { IsValid: true, IsZero: false } && rotation.GetRotation(out Transform transform)
                 ? Matrix(transform) : Fault.Of(RhinoReason.Mismatched, rotation)),
@@ -50,21 +50,21 @@ internal static class HostValues {
         new Wire<Colour>().Map<System.Drawing.Color>(
             static colour => System.Drawing.Color.FromArgb(colour.ToEto().ToArgb()),
             static color => Colour.FromGdi(color)),
-        new Wire<Grasshopper2.Types.Shapes.Region> { Pins = [AbsoluteTolerancePin.Id] }.Map<PlanarSubject>(
+        new Wire<Grasshopper2.Types.Shapes.Region> { Pins = [AbsoluteTolerancePin.Id] }.Map(
             static (_, region) => ReadSubject(region),
             static (at, planar) => at.Tolerance.Bind(tolerance => WriteRegion(planar, tolerance.Absolute))),
         Quantity(1, UnitsNet.Length.FromMeters, static length => length.Meters),
         Quantity(2, UnitsNet.Area.FromSquareMeters, static area => area.SquareMeters),
         Quantity(3, UnitsNet.Volume.FromCubicMeters, static volume => volume.CubicMeters),
-        new Wire<Function>().ReadAs<Func<double, double>>(static function => Fin.Succ(function.Y)),
+        new Wire<Function>().ReadAs(static function => Fin.Succ(function.Y)),
         new Wire<Function>().ReadAs<Law>(static function => new Law.Function(function.Y)),
-        new Wire<Field>().ReadAs<Func<Point3d, double>>(static field => Capable(field, FieldType.Scalar).Map(static held => new Func<Point3d, double>(held.ScalarAt))),
-        new Wire<Field>().ReadAs<Func<Point3d, Vector3d>>(static field => Capable(field, FieldType.Vector).Map(static held => new Func<Point3d, Vector3d>(held.VectorAt))),
-        new Wire<Field>().ReadAs<Geometry.Fields.ScalarField>(static field => Capable(field, FieldType.Scalar)
+        new Wire<Field>().ReadAs(static field => Capable(field, FieldType.Scalar).Map(static held => new Func<Point3d, double>(held.ScalarAt))),
+        new Wire<Field>().ReadAs(static field => Capable(field, FieldType.Vector).Map(static held => new Func<Point3d, Vector3d>(held.VectorAt))),
+        new Wire<Field>().ReadAs(static field => Capable(field, FieldType.Scalar)
             .Map(static Geometry.Fields.ScalarField (held) => new Geometry.Fields.ScalarField.Measured(point => held.ScalarAt(point.ToPoint3d()), None))),
-        new Wire<Deform>().ReadAs<SpaceMorph>(static deform => Morphed(deform)),
-        new Wire<Deform>().ReadAs<Func<Point3d, Point3d>>(static deform => Morphed(deform).Map(static morph => new Func<Point3d, Point3d>(morph.MorphPoint))),
-        new Wire<Deform>().ReadAs<RhinoCommon.Modeling.Deformation.Morph>(static deform => Morphed(deform)
+        new Wire<Deform>().ReadAs(static deform => Morphed(deform)),
+        new Wire<Deform>().ReadAs(static deform => Morphed(deform).Map(static morph => new Func<Point3d, Point3d>(morph.MorphPoint))),
+        new Wire<Deform>().ReadAs(static deform => Morphed(deform)
             .Map(static RhinoCommon.Modeling.Deformation.Morph (morph) => new RhinoCommon.Modeling.Deformation.Morph.Host(morph))))
         .Map(static wire => (wire.Item, wire)));
 

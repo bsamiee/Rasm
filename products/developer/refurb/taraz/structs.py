@@ -7,9 +7,9 @@ from mypy.nodes import AssignmentStmt, ClassDef, Context, NameExpr, TypeAlias, V
 from mypy.types import get_proper_type, Instance, TupleType, Type, TypeAliasType, UnionType, UnpackType
 from refurb.checks.common import is_true_literal
 
-from .modules import Module
-from .rules import Rule
-from .symbols import STRUCT
+from refurb_taraz.modules import Module
+from refurb_taraz.rules import Rule
+from refurb_taraz.symbols import STRUCT
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

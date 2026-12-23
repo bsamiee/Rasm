@@ -1,3 +1,4 @@
+public import Concurrency
 internal import Darwin
 public import Dispatch
 internal import Encoding
@@ -51,7 +52,7 @@ private final class ChunkReader: Sendable {
     private enum State {
         case inactive
         case suspended
-        case reading(CheckedContinuation<Result<Data, Errno>?, Never>)
+        case reading(CheckedContinuation<Result<Data?, Errno>, Never>)
         case ended
     }
 
@@ -70,9 +71,9 @@ private final class ChunkReader: Sendable {
 
     deinit { stop() }
 
-    func next() async -> Result<Data, Errno>? {
-        await withCheckedContinuation { reply in
-            let closed = state.withLock { state -> CheckedContinuation<Result<Data, Errno>?, Never>? in
+    func next() async throws(Errno) -> Data? {
+        try await withCheckedContinuation { (reply: CheckedContinuation<Result<Data?, Errno>, Never>) in
+            let closed = state.withLock { state -> CheckedContinuation<Result<Data?, Errno>, Never>? in
                 switch state {
                 case .inactive:
                     state = .reading(reply)
@@ -86,8 +87,8 @@ private final class ChunkReader: Sendable {
                 case .reading: preconditionFailure("A descriptor stream has one reader")
                 }
             }
-            closed?.resume(returning: nil)
-        }
+            closed?.resume(returning: .success(nil))
+        }.get()
     }
 
     private func readAvailable() {
@@ -97,42 +98,37 @@ private final class ChunkReader: Sendable {
             case .inactive, .suspended, .ended: false
             }
         }
-        let completion: (CheckedContinuation<Result<Data, Errno>?, Never>, Result<Data, Errno>?)? = waiting ? readNextChunk() : nil
-        switch completion {
-        case .some((let reply, let outcome)): reply.resume(returning: outcome)
+        switch waiting ? readNextChunk() : nil {
+        case let completion?: completion.reply.resume(returning: completion.outcome)
         case nil: ()
         }
     }
 
-    private func readNextChunk() -> (CheckedContinuation<Result<Data, Errno>?, Never>, Result<Data, Errno>?)? {
+    private func readNextChunk() -> (reply: CheckedContinuation<Result<Data?, Errno>, Never>, outcome: Result<Data?, Errno>)? {
         let result = Result { () throws(Errno) -> Data? in
             var chunk = Data(count: max(1, min(Int(clamping: source.data), chunkSize)))
             let count = try unsafe chunk.withUnsafeMutableBytes { buffer throws(Errno) in try fileCall(retryingInterrupts: true) { unsafe Darwin.read(descriptor, buffer.baseAddress, buffer.count) } }
             chunk.count = count
             return count == 0 ? nil : chunk
         }
-        return state.withLock { state -> (CheckedContinuation<Result<Data, Errno>?, Never>, Result<Data, Errno>?)? in
+        let reply = state.withLock { state -> CheckedContinuation<Result<Data?, Errno>, Never>? in
             switch (state, result) {
-            case (.reading, .failure(.wouldBlock)): return nil
-            case (.reading(let reply), .success(let data?)):
+            case (.reading, .failure(.wouldBlock)), (.inactive, _), (.suspended, _), (.ended, _): return nil
+            case (.reading(let reply), .success(.some)):
                 state = .suspended
                 source.suspend()
-                return (reply, .success(data))
-            case (.reading(let reply), .success(nil)):
+                return reply
+            case (.reading(let reply), .success(nil)), (.reading(let reply), .failure):
                 state = .ended
                 source.cancel()
-                return (reply, nil)
-            case (.reading(let reply), .failure(let error)):
-                state = .ended
-                source.cancel()
-                return (reply, .failure(error))
-            case (.inactive, _), (.suspended, _), (.ended, _): return nil
+                return reply
             }
         }
+        return reply.map { reply in (reply, result) }
     }
 
     func stop() {
-        let pending = state.withLock { state -> CheckedContinuation<Result<Data, Errno>?, Never>? in
+        let pending = state.withLock { state -> CheckedContinuation<Result<Data?, Errno>, Never>? in
             switch exchange(&state, with: .ended) {
             case .inactive:
                 source.cancel()
@@ -148,7 +144,7 @@ private final class ChunkReader: Sendable {
             case .ended: return nil
             }
         }
-        pending?.resume(returning: nil)
+        pending?.resume(returning: .success(nil))
     }
 }
 
@@ -254,17 +250,12 @@ extension FileDescriptor {
         }
     }
 
-    public func chunks(ofSize chunkSize: Int = 64 << 10, queue: DispatchQueue = .global()) -> AsyncStream<Result<Data, Errno>> {
+    public func chunks(ofSize chunkSize: Int = 64 << 10, queue: DispatchQueue = .global()) -> ResultStream<Data, Errno> {
         do throws(Errno) {
             let descriptor = try fileCall(retryingInterrupts: true) { fcntl(rawValue, F_DUPFD_CLOEXEC, 0) }
             let reader = ChunkReader(descriptor: descriptor, chunkSize: max(1, chunkSize), queue: queue)
-            return AsyncStream(unfolding: reader.next, onCancel: reader.stop)
-        } catch {
-            let (stream, continuation) = AsyncStream<Result<Data, Errno>>.makeStream(bufferingPolicy: .bufferingOldest(1))
-            continuation.yield(.failure(error))
-            continuation.finish()
-            return stream
-        }
+            return ResultStream(unfolding: reader.next, onCancel: reader.stop)
+        } catch { return ResultStream(unfolding: { () throws(Errno) in throw error }) }
     }
 
     public func clone(to destination: FilePath, relativeTo directory: FileDescriptor? = nil, options: CloneOptions = []) throws(Errno) {

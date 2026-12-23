@@ -12,6 +12,13 @@ extern "C" {
 
 typedef uint32_t rhino_object_type;
 
+typedef enum rhino_content_kind : uint32_t {
+    rhino_content_kind_unset = 0U,
+    rhino_content_kind_material = 1U << 0U,
+    rhino_content_kind_environment = 1U << 1U,
+    rhino_content_kind_texture = 1U << 2U
+} rhino_content_kind;
+
 typedef struct rhino_uuid {
     uint32_t data1;
     uint16_t data2;

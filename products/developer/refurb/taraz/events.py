@@ -14,10 +14,10 @@ import structlog
 from structlog.stdlib import AsyncBoundLogger
 from structlog.typing import BindableLogger, FilteringBoundLogger
 
-from .modules import Module
-from .rules import Rule
-from .symbols import fullname, typed
-from .traversal import descended
+from refurb_taraz.modules import Module
+from refurb_taraz.rules import Rule
+from refurb_taraz.symbols import fullname, typed
+from refurb_taraz.traversal import descended
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

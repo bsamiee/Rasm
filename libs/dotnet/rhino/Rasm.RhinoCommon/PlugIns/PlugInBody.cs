@@ -37,7 +37,7 @@ public sealed class PlugInBody {
         (_members, _definition, _registered) = (members, definition, registered);
         Owner = Telemetry.Open(host, assembly, definition.Instrumentation, owner =>
             Licensing.Held(owner, members, definition.License)
-            >> _stop.Exchange(_ => Some<Func<Fin<Unit>>>(() => owner.Shutdown(Calls.Each(definition.Stopping).Map(unit), $"{nameof(PlugIn)}.{nameof(OnShutdown)}"))).Map(unit)
+            >> _stop.Exchange(_ => Some(() => owner.Shutdown(Calls.Each(definition.Stopping).Map(unit), $"{nameof(PlugIn)}.{nameof(OnShutdown)}"))).Map(unit)
             >> HostLifecycle.Closing.Subscribe(_ => ignore(Stop()))
             >> HostLifecycle.RegisterShutdownGuard(new ShutdownTrigger(Stop))).ThrowIfFail();
     }

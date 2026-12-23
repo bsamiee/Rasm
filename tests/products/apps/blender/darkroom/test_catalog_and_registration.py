@@ -14,6 +14,7 @@ from rasm.blender_host.sampling import EffectPlacement
 from rasm.compositing.effects.entries import Toward
 from rasm.compositing.effects.records import Entry
 from rasm.compositing.effects.registration import SceneEffects
+from rasm.datablocks.rna.writes import written
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
@@ -76,7 +77,7 @@ def test_catalog_orders_effects_inserted_out_of_order(installed: Installed, iden
     dither = installed("effects.finish.dither").dither
     formation = installed("effects.formation.display").formation
     exposure = installed("effects.grade.exposure").exposure
-    camera_scene.render.engine = "CYCLES"
+    settled(written(camera_scene.render, ("engine",), "CYCLES"))
     top, border, grade, base = (place_effect(camera_scene, effect) for effect in (dither, formation, exposure, detail.spatial_denoise))
     assert tuple(camera_scene.compositor_effects) == (base, grade, border, top)
     refused(offered.moved(identity, camera_scene, border.name, Some(Toward.UP)), installed.symbol(Reason).OUTSIDE)

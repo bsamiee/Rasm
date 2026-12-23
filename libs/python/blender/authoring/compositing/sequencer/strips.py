@@ -237,4 +237,15 @@ def sequencer_node_editor_state() -> Outcome[EditorState]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CompositorStripHolder", "EffectStripPlacement", "Strips", "placed_compositor", "placed_effect", "sequencer_compositor_groups", "sequencer_node_editor_state"]
+__all__ = [
+    "CompositorStripHolder",
+    "EffectStripPlacement",
+    "StripChoice",
+    "StripCollection",
+    "StripHolder",
+    "Strips",
+    "placed_compositor",
+    "placed_effect",
+    "sequencer_compositor_groups",
+    "sequencer_node_editor_state",
+]

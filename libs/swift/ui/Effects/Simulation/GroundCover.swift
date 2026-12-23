@@ -106,7 +106,7 @@ public struct GroundCover: Sendable {
         try RenderingError.require(destination.width == depth.width && destination.height == depth.height, .matchingExtent)
         try RenderingError.require(
             !StorageIdentity.overlaps(destination, depth) && !inputs.contains { texture in targets.contains { target in StorageIdentity.overlaps(texture, target) } }, .disjointStorage)
-        let threads = min(pipeline.meshThreadExecutionWidth, pipeline.maxTotalThreadsPerMeshThreadgroup, Int(shader_ground_cover_capacity))
+        let threads = min(pipeline.meshThreadExecutionWidth, pipeline.maxTotalThreadsPerMeshThreadgroup, GroundCoverRecord.bladeCapacity)
         let blades = bladesPerPatch ?? threads
         let validSpecies =
             UInt32(exactly: species.count) != nil

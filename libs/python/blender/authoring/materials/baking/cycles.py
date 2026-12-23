@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from functools import cache, partial
 from itertools import chain
-from typing import overload, Unpack
+from typing import overload, TypeIs, Unpack
 
 import bpy
 from expression import Error, identity, Ok, Option, option, Some
@@ -44,7 +44,7 @@ def bake_maps(
         Images in request order with their original map keys. A fault removes
         newly allocated images and preserves writes to caller-supplied images.
     """
-    named = isinstance(passes, Mapping)
+    named = _is_named(passes)
     requests = tuple(passes.items()) if named else tuple((receiver.name, item) for item in passes)
     if not requests:
         return Ok({} if named else ())
@@ -95,6 +95,10 @@ def bake_maps(
             return retained(images, allocation)
 
     return attempt(receiver, run).bind(identity).map(lambda images: dict(zip((name for name, _ in requests), images, strict=True)) if named else images)
+
+
+def _is_named(passes: Iterable[Bake] | Mapping[str, Bake], /) -> TypeIs[Mapping[str, Bake]]:
+    return isinstance(passes, Mapping) and all(isinstance(key, str) for key in passes)
 
 
 def _mount_materials[T](

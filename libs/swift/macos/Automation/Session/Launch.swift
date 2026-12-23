@@ -47,7 +47,7 @@ extension SessionRegistry {
         let work = { @Sendable () async -> [LaunchEvent] in
             let launched = await Result { () async throws(AutomationError) -> ApplicationSession? in
                 try AutomationError.checkCancellation()
-                let running = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in try RunningApplication.all(matching: installation.runs) }
+                let running = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in try installation.runningInstances }
                 switch (newInstance, running.count) {
                 case (false, 2...): throw .init(.unmatched(SearchError(subject: "running process", reason: .ambiguous, candidates: running.map(\.process.rawValue).sorted())))
                 case (_, _): ()
@@ -143,7 +143,7 @@ extension SessionRegistry {
             case (.success(let session?), let arguments?):
                 await Task.race { () async -> [LaunchEvent] in
                     let sent = await Result { () async throws(AutomationError) -> Result<AppleEventValue, AggregateError<ApplicationError>> in
-                        let dictionary = try await self.dictionaries.dictionary(of: installation)
+                        let dictionary = try await self.scriptingDictionary(of: installation)
                         let left = expires.map { end in clock.now.duration(to: end) }
                         switch (left, expired) {
                         case (let left?, let expired?) where left <= .zero: throw expired

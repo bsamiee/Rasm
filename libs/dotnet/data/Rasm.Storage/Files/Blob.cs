@@ -198,11 +198,11 @@ public static class Blob {
                staged => BlobSource.Copy(() => IO.lift(staged.OpenRead))(destination))
            select unit;
 
-    public static Operation<long> Scan(Page page, Func<BlobMeta, IO<bool>> visit)
+    public static Operation<long> Scan(Page page, Func<BlobMeta, IO<bool>> continueAfter)
         => new(Replay.Once, (target, scope, _) =>
             from valid in page.Validated()
             from supported in Streaming(target, scope, None)
-            from plan in target.ScanBlobs(valid, visit)
+            from plan in target.ScanBlobs(valid, continueAfter)
             select plan);
 
     public static Operation<bool> Delete(string key, Option<Precondition> when = default) => Precondition.Delete(when, target => target.DeleteBlob(key, when));

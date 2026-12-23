@@ -38,7 +38,7 @@ interface Node {
 const Node: Schema.Codec<Node> = Schema.Struct({ identity: Schema.String, version: Schema.String, path: Schema.String, dependencies: Schema.Array(Schema.suspend((): Schema.Codec<Node> => Node)) });
 const decodeGraph = Schema.decodeEffect(Schema.fromJsonString(Node));
 
-class ContainerUpgrade extends Schema.Opaque<ContainerUpgrade>()(Schema.Struct({ lock: Schema.String, seed: Schema.optionalKey(Schema.String), resolve: Schema.NonEmptyArray(Schema.String) })) {}
+const ContainerUpgrade = Schema.Struct({ lock: Schema.String, seed: Schema.optionalKey(Schema.String), resolve: Schema.NonEmptyArray(Schema.String) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

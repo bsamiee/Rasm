@@ -9,6 +9,7 @@ import { Array, Cause, Config, Effect, Option, Record, Result, Schema, String, S
 // --- [VALUES] --------------------------------------------------------------------------
 
 const PROJECTS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
+const WORKLOADS = { variable: 'DOTNET_CLI_HOME', links: ['.dotnet/{*packs,sdk-manifests}'], copies: ['.dotnet/metadata/workloads/*/*/InstallState/default.json'] } as const;
 const TEST_ENVIRONMENT = ['TESTINGPLATFORM_EXITCODE_IGNORE', 'TESTINGPLATFORM_EXIT_PROCESS_ON_UNHANDLED_EXCEPTION', 'TESTINGPLATFORM_DEADLINE', 'TESTINGPLATFORM_DEADLINE_STOP_MARGIN', 'TESTINGPLATFORM_DEADLINE_DUMP_MARGIN'];
 const SAMPLE_ENVIRONMENT = ['CsCheck_Iter', 'CsCheck_Time', 'CsCheck_Replay', 'CsCheck_Threads', 'CsCheck_Seed', 'CsCheck_Sigma', 'CsCheck_Timeout', 'CsCheck_Ulps', 'CsCheck_WhereLimit', 'CsCheck_SingleLimit', 'CsCheck_AllocAll', 'CsCheck_WarmUp'];
 
@@ -49,15 +50,12 @@ const plugin = Plugin({
             }),
             onSuccess: Effect.fnUntraced(function* ({ report, upgrade: upgradeSolution }) {
                 const buildWeight = Option.getOrElse(yield* MSBuild.maxCpuCount, () => context.cores);
-                const foreign = new Set(report.nodes.filter(({ platforms }) => platforms.length > 0 && !platforms.some((supported) => supported === platform)).map(({ file }) => posix.dirname(file)));
                 const nodes = report.nodes.map((node) => {
-                    const root = posix.dirname(node.file);
-                    const host = !foreign.has(root);
+                    const host = node.platforms.length === 0 || node.platforms.some((supported) => supported === platform);
                     return {
                         ...node,
-                        root,
+                        root: posix.dirname(node.file),
                         released: node.version !== null && node.packable,
-                        references: node.references.filter(({ linked, root: target }) => linked || !foreign.has(target)),
                         test: node.test && host,
                         benchmarks: node.test || !host ? [] : node.benchmarks.filter(({ platform: target }) => target === '' || NxWorkspace.platform(target).pipe(Option.getOrUndefined) === platform),
                     };
@@ -249,6 +247,7 @@ const plugin = Plugin({
                                                           {
                                                               verb: hosted ? 'test-host' : 'test',
                                                               sampling: { flags: ['--seed'] },
+                                                              toolchain: WORKLOADS,
                                                               ...containers,
                                                               target: {
                                                                   executor: context.executor('test'),
@@ -275,6 +274,7 @@ const plugin = Plugin({
                                                         });
                                                         const row = Plugin.bench(context, {
                                                             weight: context.cores,
+                                                            toolchain: WORKLOADS,
                                                             ...containers,
                                                             dependsOn: [buildName],
                                                             inputs: readInputs(inputs, 'default', '^default', context.platformInput),

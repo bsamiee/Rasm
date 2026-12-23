@@ -13,7 +13,6 @@
 #include <string_view>
 #include <utility>
 
-#include "rhino/events/events.h"
 #include "rhino/render/holds.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"

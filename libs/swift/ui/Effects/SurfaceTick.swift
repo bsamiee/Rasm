@@ -80,7 +80,7 @@ struct SurfaceRenderClock: Sendable {
     }
 
     func admits(presentation: CFTimeInterval, configuration: MetalSurfaceConfiguration) -> Bool {
-        let interval = configuration.minimumPresentationInterval
+        let interval = configuration.minimumPresentationInterval.isFinite ? max(0, configuration.minimumPresentationInterval) : 0
         let tolerance = min(0.0005, interval * 0.05)
         return lastSubmission.map { previous in presentation - previous + tolerance >= interval } ?? true
     }
@@ -163,9 +163,9 @@ final class SurfaceAttempt: Sendable {
 
     func invalidate() { invalidated.store(true, ordering: .releasing) }
 
-    func validate(_ tick: SurfaceTick, for presentation: MetalSurfaceConfiguration.Presentation, requests: SurfacePresentationRequests) throws(RenderingError) {
+    func validate(_ tick: SurfaceTick, for cadence: EffectPass.Cadence, requests: SurfacePresentationRequests) throws(RenderingError) {
         switch tick.deadline {
-        case let deadline where deadline > CACurrentMediaTime() && isValid && !Task.isCancelled && requests.needsFrame(for: presentation): ()
+        case let deadline where deadline > CACurrentMediaTime() && isValid && !Task.isCancelled && requests.needsFrame(for: cadence): ()
         default: throw .init(.cancelled)
         }
     }
@@ -195,23 +195,21 @@ struct SurfaceDemand: Sendable {
 }
 
 final class SurfacePresentationRequests: Sendable {
-    private let state = Mutex<(presentation: MetalSurfaceConfiguration.Presentation, attempt: SurfaceAttempt?)>((.immediate, nil))
+    private let state: Mutex<(cadence: EffectPass.Cadence, attempt: SurfaceAttempt?)>
 
-    func update(_ presentation: MetalSurfaceConfiguration.Presentation) {
-        let presentation = presentation.normalized
-        state.withLock { current in current = current.presentation == presentation ? current : (presentation, nil) }
+    init(_ cadence: EffectPass.Cadence) { state = Mutex((cadence, nil)) }
+
+    func update(_ cadence: EffectPass.Cadence) { state.withLock { current in current = current.cadence == cadence ? current : (cadence, nil) } }
+
+    func claim(_ attempt: SurfaceAttempt, during encoding: SurfaceAttempt?, tick: SurfaceTick, for cadence: EffectPass.Cadence) -> SurfaceAttempt? {
+        encoding === attempt && !tick.isStale && !Task.isCancelled && needsFrame(for: cadence, claiming: attempt) ? attempt : nil
     }
 
-    func claim(_ attempt: SurfaceAttempt, during encoding: SurfaceAttempt?, tick: SurfaceTick, for presentation: MetalSurfaceConfiguration.Presentation) -> SurfaceAttempt? {
-        encoding === attempt && !tick.isStale && !Task.isCancelled && needsFrame(for: presentation, claiming: attempt) ? attempt : nil
-    }
-
-    func needsFrame(for presentation: MetalSurfaceConfiguration.Presentation, claiming attempt: SurfaceAttempt? = nil) -> Bool {
-        let presentation = presentation.normalized
-        return state.withLock { current in
-            switch (current.presentation == presentation, presentation, current.attempt) {
-            case (true, .immediate, _), (true, .afterMinimumDuration, _): return true
-            case (true, .onRequest(.some), nil):
+    func needsFrame(for cadence: EffectPass.Cadence, claiming attempt: SurfaceAttempt? = nil) -> Bool {
+        state.withLock { current in
+            switch (current.cadence == cadence, cadence, current.attempt) {
+            case (true, .display, _), (true, .demand, _): return true
+            case (true, .request(.some), nil):
                 current.attempt = attempt
                 return true
             default: return false

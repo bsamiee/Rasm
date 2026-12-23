@@ -3,7 +3,7 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
 import type { InDesignDOMObject } from 'adobe:indesign';
 import { Array, Effect, Function, flow, Match, Option, Predicate, Record, Schema, Struct } from 'effect';
-import { RequestPayloads } from '#/requests/payloads';
+import { AdjustRequest, CallRequest, ChangeRequest, Enumerated, type FindChangeRequest, Located } from '#/requests/payloads';
 import { InDesign } from '#/scripting/application';
 import { Properties } from '#/scripting/properties';
 import { findChange } from '#/search/find-change';
@@ -11,8 +11,8 @@ import { adjust } from '#/text/adjust';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isLocated = Schema.is(RequestPayloads.Located);
-const isEnumerated = Schema.is(RequestPayloads.Enumerated);
+const isLocated = Schema.is(Located);
+const isEnumerated = Schema.is(Enumerated);
 const native = (value: unknown): ReturnType<ReturnType<typeof Properties.decode>> =>
     Match.value(value).pipe(
         Match.when(isLocated, ({ specifier }) => InDesign.resolve(specifier)),
@@ -24,12 +24,12 @@ const native = (value: unknown): ReturnType<ReturnType<typeof Properties.decode>
 const nativeFields = (values: Record.ReadonlyRecord<string, unknown>) => Effect.all(Record.map(values, native));
 
 const Handlers = {
-    change: Effect.fn('change')(function* (request: RequestPayloads['Change']) {
+    change: Effect.fn('change')(function* (request: ChangeRequest) {
         const [located, values] = yield* Effect.all([InDesign.locate(request.target), nativeFields(request.values)]);
-        const written = yield* InDesign.commit(RequestPayloads.Change.label(request), yield* Properties.write(located, values));
-        return RequestPayloads.Change.Result.make({ ...(yield* InDesign.reference(located)), written });
+        const written = yield* InDesign.commit(ChangeRequest.label(request), yield* Properties.write(located, values));
+        return ChangeRequest.Result.make({ ...(yield* InDesign.reference(located)), written });
     }),
-    call: Effect.fn('call')(function* (request: RequestPayloads['Call']) {
+    call: Effect.fn('call')(function* (request: CallRequest) {
         const [host, found] = yield* Effect.all([InDesign, InDesign.locate(request.target)]);
         const before = yield* InDesign.reference(found);
         const { method } = request;
@@ -55,26 +55,26 @@ const Handlers = {
                 Effect.flatMap((returned: InDesignDOMObject<unknown>) => Effect.flatten(Properties.write(returned, values))),
             ),
         );
-        const label = RequestPayloads.Call.label(request);
+        const label = CallRequest.label(request);
         return yield* InDesign.commit(
             label,
             Effect.try({ try: (): unknown => Reflect.apply(invoked, receiver, positioned), catch: refused }).pipe(
                 Effect.tap((returned) => properties.pipe(Option.map(Function.apply(returned)), Effect.transposeOption)),
-                Effect.flatMap((returned) => Properties.read(RequestPayloads.Call.Result, label, () => ({ ...before, result: Option.fromUndefinedOr(returned), valid: found.isValid }))),
+                Effect.flatMap((returned) => Properties.read(CallRequest.Result, label, () => ({ ...before, result: Option.fromUndefinedOr(returned), valid: found.isValid }))),
             ),
         );
     }),
-    findChange: Effect.fn('findChange')(function* (request: RequestPayloads['FindChange']) {
+    findChange: Effect.fn('findChange')(function* (request: FindChangeRequest) {
         const found: InDesignDOMObject<unknown> | readonly InDesignDOMObject<unknown>[] = yield* Option.match(request.scope, { onSome: InDesign.resolve, onNone: () => InDesign.current });
         const values = yield* Effect.all(Record.map(Struct.pick(request, ['find', 'change', 'options']), (fields) => fields.pipe(Option.map(nativeFields), Effect.transposeOption)));
         const { count, matches } = yield* findChange({ mode: request.mode, ...values }, Array.ensure(found));
         return { count, matches: request.slice.of(matches) };
     }),
-    adjust: Effect.fn('adjust')(function* ({ target, deltas }: RequestPayloads['Adjust']) {
+    adjust: Effect.fn('adjust')(function* ({ target, deltas }: AdjustRequest) {
         const [{ app }, specifier] = yield* Effect.all([InDesign, Specifier.parse(target)]);
         const text = yield* specifier.root ? Effect.succeed(app.textDefaults) : Effect.flatMap(InDesign.locate(specifier), InDesign.textOf);
         const written = yield* adjust(text, deltas);
-        return RequestPayloads.Adjust.Result.make({ ...(yield* InDesign.reference(text)), written });
+        return AdjustRequest.Result.make({ ...(yield* InDesign.reference(text)), written });
     }),
 } as const;
 

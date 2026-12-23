@@ -7,11 +7,11 @@ from typing import override, Self
 
 from mypy.nodes import AssignmentStmt, CallExpr, ClassDef, Decorator, DictExpr, Expression, FUNC_NO_INFO, FuncDef, MemberExpr, NameExpr, RefExpr, TypeInfo, Var
 
-from .edits import Edit
-from .modules import Module
-from .rules import Rule
-from .symbols import based, fullname
-from .traversal import bound, walked
+from refurb_taraz.edits import Edit
+from refurb_taraz.modules import Module
+from refurb_taraz.rules import Rule
+from refurb_taraz.symbols import based, fullname
+from refurb_taraz.traversal import bound, walked
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

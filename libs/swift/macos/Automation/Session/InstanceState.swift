@@ -353,7 +353,7 @@ extension RunningApplication {
         terminating.onTermination = { _ in NSWorkspace.shared.notificationCenter.removeObserver(token) }
         terminating.yield(application.isTerminated)
         return InstanceState.lifetime(
-            exits: process.exits(), terminated: terminated,
+            exits: process.exits().results(), terminated: terminated,
             reportLookup: { [process] in
                 CrashReport.reports(since: Date(timeIntervalSince1970: TimeInterval(process.started / USEC_PER_SEC)), limit: 1) { report in report.kind == .crash && report.isWritten(by: process) }
                     .reports.first.map(Result.success)

@@ -41,10 +41,14 @@ def named_entities(layer: bpy.types.ViewLayer, entity: CryptomatteKind) -> tuple
         case CryptomatteKind.OBJECT:
             blocks = {item.name: item for item in shown}
         case CryptomatteKind.ASSET:
-            blocks = {root.name: root for item in shown for root in (item.parent_recursive[-1:] or (item,))}
+            blocks = {root.name: root for root in map(_topmost, shown)}
         case _:
             blocks = {held.name: held for held in ((layer.material_override,) if layer.material_override else (slot.material for item in shown for slot in item.material_slots if slot.material))}
     return tuple((name, block, (color[0], color[1], color[2])) for name, block in sorted(blocks.items()) for color in (block.diffuse_color if isinstance(block, bpy.types.Material) else block.color,))
+
+
+def _topmost(item: bpy.types.Object, /) -> bpy.types.Object:
+    return item if item.parent is None else _topmost(item.parent)
 
 
 def located_matte(scene: bpy.types.Scene, matte: Matte, layer: Option[str] = NOTHING) -> Outcome[tuple[bpy.types.ViewLayer, CryptomatteKind]]:

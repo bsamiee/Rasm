@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { Encoder } from '@rasm/web-media/ingest/encoder';
+import { Encoder, EncoderSurface } from '@rasm/web-media/ingest/encoder';
 import { Rendition } from '@rasm/web-media/rendition';
 import { Array, ByteSize, Effect } from 'effect';
 
@@ -82,7 +82,7 @@ it.effect(
 it.effect(
     'leaves nothing of an opaque render under a transparent one on the same surface',
     Effect.fnUntraced(function* () {
-        const surface = yield* Encoder.Surface.make({ colorSpace: 'srgb' });
+        const surface = yield* EncoderSurface.make({ colorSpace: 'srgb' });
         const empty = yield* Effect.fromNullishOr(new OffscreenCanvas(40, 20).getContext('2d'));
         const target = { width: 40, mime: 'image/png', colorSpace: 'srgb', surface, subject: 'reused' } as const;
         yield* Encoder.transcode(yield* redThenBlue(40, 20), target);
@@ -95,7 +95,7 @@ it.effect(
 it.effect(
     'gives each of two concurrent renders the dimensions it asked for until it ends',
     Effect.fnUntraced(function* () {
-        const surface = yield* Encoder.Surface.make();
+        const surface = yield* EncoderSurface.make();
         const extents = [
             [8, 4],
             [4, 8],
@@ -132,7 +132,7 @@ it.effect(
     'refuses bytes that hold no image, a surface of another color space and a format no encoder writes',
     Effect.fnUntraced(function* () {
         const canvas = yield* redThenBlue(8, 4);
-        const surface = yield* Encoder.Surface.make({ colorSpace: 'display-p3' });
+        const surface = yield* EncoderSurface.make({ colorSpace: 'display-p3' });
         const refused = yield* Effect.all([
             Effect.flip(Encoder.decode(new Blob(['no image']), 'broken.png')),
             Effect.flip(Encoder.transcode(canvas, { width: 8, mime: 'image/png', colorSpace: 'srgb', surface, subject: 'mismatch.png' })),

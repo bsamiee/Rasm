@@ -1,6 +1,6 @@
 public import AppKit
 public import CoreGraphics
-internal import Desktop
+public import Desktop
 internal import Foundation
 internal import Keyboard
 internal import Observation
@@ -21,6 +21,7 @@ public enum PointerLockReleaseReason: Equatable, Hashable, Sendable {
     case cursorInUse
     case viewDetached
     case associationFailed(CGError)
+    case sessionObservationFailed(DesktopError)
 }
 
 public struct PointerLockDriver: Sendable {
@@ -38,12 +39,12 @@ public struct PointerLockDriver: Sendable {
     public let unhideCursor: @MainActor @Sendable () -> Void
     public let readDelta: (@MainActor @Sendable () -> (x: Int32, y: Int32))?
     public let isSessionAvailable: @MainActor @Sendable () -> Bool
-    public let sessionAvailabilityChanges: (@Sendable () -> any AsyncSequence<Bool, Never> & Sendable)?
+    public let sessionAvailabilityChanges: (@Sendable () throws(DesktopError) -> any AsyncSequence<Bool, Never> & Sendable)?
 
     public init(
         events: PointerEventSource = .appKit, associateCursor: @escaping @MainActor @Sendable (Bool) -> CGError, hideCursor: @escaping @MainActor @Sendable () -> Void,
         unhideCursor: @escaping @MainActor @Sendable () -> Void, readDelta: (@MainActor @Sendable () -> (x: Int32, y: Int32))? = nil, isSessionAvailable: (@MainActor @Sendable () -> Bool)? = nil,
-        sessionAvailabilityChanges: (@Sendable () -> any AsyncSequence<Bool, Never> & Sendable)? = nil
+        sessionAvailabilityChanges: (@Sendable () throws(DesktopError) -> any AsyncSequence<Bool, Never> & Sendable)? = nil
     ) {
         self.events = events
         self.associateCursor = associateCursor
@@ -52,9 +53,10 @@ public struct PointerLockDriver: Sendable {
         self.readDelta = readDelta
         self.isSessionAvailable = isSessionAvailable ?? { events == .owner || LoginSession.current().availability == .available }
         self.sessionAvailabilityChanges =
-            switch events {
-            case .appKit: sessionAvailabilityChanges ?? { LoginSession.changes().map { $0.availability == .available } }
-            case .owner: sessionAvailabilityChanges
+            switch (events, sessionAvailabilityChanges) {
+            case (.appKit, nil): { () throws(DesktopError) in try LoginSession.changes().map { $0.availability == .available } }
+            case (.appKit, let changes?), (.owner, let changes?): changes
+            case (.owner, nil): nil
             }
     }
 }
@@ -175,8 +177,10 @@ public struct PointerLockDriver: Sendable {
         switch rejection {
         case let reason?: return fail(reason)
         case nil:
-            switch driver.associateCursor(false) {
-            case .success:
+            let observed = Result { () throws(DesktopError) in try driver.sessionAvailabilityChanges?() }
+            switch observed.map({ availability in (availability, driver.associateCursor(false)) }) {
+            case .failure(let error): return fail(.sessionObservationFailed(error))
+            case .success((let availability, .success)):
                 _ = coordinator?.claim(self, window: targetWindow)
                 driver.hideCursor()
                 _ = driver.readDelta?()
@@ -190,9 +194,9 @@ public struct PointerLockDriver: Sendable {
                     active.pacer = makeFramePacer(view: view ?? targetWindow?.contentView, window: targetWindow, activity: activity, session: active)
                 case .owner: break
                 }
-                active.availabilityTask = driver.sessionAvailabilityChanges.map { changes in
+                active.availabilityTask = availability.map { changes in
                     Task { [weak self, weak active] in
-                        let unavailable = await changes().first { @Sendable available in !available }
+                        let unavailable = await changes.first { @Sendable available in !available }
                         switch (unavailable, active) {
                         case (.some, let active?) where !Task.isCancelled && self?.session === active: self?.unlock(reason: .sessionUnavailable)
                         default: break
@@ -200,7 +204,7 @@ public struct PointerLockDriver: Sendable {
                     }
                 }
                 return true
-            case let error: return fail(.associationFailed(error))
+            case .success((_, let error)): return fail(.associationFailed(error))
             }
         }
     }

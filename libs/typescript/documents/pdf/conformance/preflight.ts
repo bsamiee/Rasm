@@ -7,7 +7,7 @@ import { Kura } from '#/conformance/kura';
 const Rest = [Schema.Record(Schema.String, Schema.Unknown)] as const;
 const Condition = Schema.StructWithRest(Schema.Struct({ check: Schema.NonEmptyString, op: Schema.NonEmptyString }), Rest);
 
-class Profile extends Schema.Opaque<Profile>()(
+class PreflightProfile extends Schema.Opaque<PreflightProfile>()(
     Schema.StructWithRest(
         Schema.Struct({
             'kura-profile': Schema.Literal(1),
@@ -26,7 +26,7 @@ class Profile extends Schema.Opaque<Profile>()(
     static readonly json = Schema.fromJsonString(this);
 }
 
-class Report extends Schema.Class<Report, { readonly brand: unique symbol }>('Report')({ profile: Profile, findings: Schema.Array(Finding) }) {
+class PreflightReport extends Schema.Class<PreflightReport, { readonly brand: unique symbol }>('Report')({ profile: PreflightProfile, findings: Schema.Array(Finding) }) {
     passed(): boolean {
         return this.findings.every(({ severity }) => severity !== 'Error');
     }
@@ -38,19 +38,17 @@ class Report extends Schema.Class<Report, { readonly brand: unique symbol }>('Re
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encodeProfile = Schema.encodeEffect(Profile.json);
+const encodeProfile = Schema.encodeEffect(PreflightProfile.json);
 
 const Preflight = {
-    Profile,
-    Report,
-    run: Effect.fn('Preflight.run')(function* (bytes: Uint8Array, profile: Profile, { pages, ...options }: { readonly variables?: Readonly<Record<string, string>>; readonly pages?: readonly number[]; readonly password?: string } = {}) {
+    run: Effect.fn('Preflight.run')(function* (bytes: Uint8Array, profile: PreflightProfile, { pages, ...options }: { readonly variables?: Readonly<Record<string, string>>; readonly pages?: readonly number[]; readonly password?: string } = {}) {
         const kura = yield* Kura;
         const text = yield* encodeProfile(profile).pipe(Effect.orDie);
         const { findings } = yield* kura.check(bytes, Option.none(), { ...Struct.renameKeys(options, { variables: 'vars' }), profile: text });
-        return Report.make({ profile, findings: UndefinedOr.match(pages, { onUndefined: () => findings, onDefined: (selected) => findings.filter((finding) => Array.isReadonlyArrayEmpty(finding.pages) || Array.isReadonlyArrayNonEmpty(Array.intersection(finding.pages, selected))) }) });
+        return PreflightReport.make({ profile, findings: UndefinedOr.match(pages, { onUndefined: () => findings, onDefined: (selected) => findings.filter((finding) => Array.isReadonlyArrayEmpty(finding.pages) || Array.isReadonlyArrayNonEmpty(Array.intersection(finding.pages, selected))) }) });
     }),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Preflight };
+export { Preflight, PreflightProfile, PreflightReport };

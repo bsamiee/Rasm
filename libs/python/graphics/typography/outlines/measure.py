@@ -11,13 +11,13 @@ lazy from pathops import PathOp
 lazy from scipy.optimize import minimize_scalar
 lazy from shapely import build_area, distance, from_ragged_array, GeometryType, linestrings, maximum_inscribed_circle, MultiPolygon, node, points, Polygon, STRtree
 
-lazy from ..faces.glyphs import Point
-lazy from . import paths
+lazy from rasm.typography.faces.glyphs import Point
+lazy from rasm.typography.outlines import paths
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class _Moments(msgspec.Struct, frozen=True, kw_only=True):
+class Moments(msgspec.Struct, frozen=True, kw_only=True):
     """Outline center of mass, principal axis direction in degrees within [-90, 90], and elongation, the spread along that axis over the spread across it."""
 
     centre: tuple[float, float]
@@ -61,12 +61,12 @@ def counters(outline: tuple[tuple[Point, ...], ...], /) -> tuple[tuple[tuple[Poi
     return paths.pieces(paths.combined(holes, outline, PathOp.DIFFERENCE))
 
 
-def moments(outline: tuple[tuple[Point, ...], ...], /) -> _Moments:
+def moments(outline: tuple[tuple[Point, ...], ...], /) -> Moments:
     """Returns the center of mass, principal axis, and elongation of the outline's filled area from its first and second moments, an elongation infinite for a filled line."""
     pen = StatisticsPen()
     paths.filled(pen, outline)
     middle, spread = (pen.varianceX + pen.varianceY) / 2, math.hypot((pen.varianceX - pen.varianceY) / 2, pen.covariance)
-    return _Moments(
+    return Moments(
         centre=(float(pen.meanX), float(pen.meanY)),
         angle=math.degrees(0.5 * math.atan2(2 * pen.covariance, pen.varianceX - pen.varianceY)),
         elongation=math.sqrt((middle + spread) / (middle - spread)) if middle > spread else math.inf,
@@ -145,3 +145,8 @@ def _axis_distance(vertices: NDArray[numpy.float64], target: NDArray[numpy.float
 def column_coverage(outline: tuple[tuple[Point, ...], ...], box: paths.Box, columns: int, /, axis: paths.Axis = 0) -> tuple[float, ...]:
     """Returns the filled fraction of each of `columns` equal strips laid across a box along an axis, left to right or bottom to top."""
     return tuple(paths.area(paths.combined(outline, (strip.contour,), PathOp.INTERSECTION)) / (strip.width * strip.height) for strip in box.strips(columns, axis))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Moments", "column_coverage", "counters", "gap", "inradius", "moments", "perimeter", "restroked", "stroke"]

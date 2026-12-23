@@ -15,11 +15,8 @@ class RequireAllowed extends HttpApiMiddleware.Service<RequireAllowed, { provide
 
 class CurrentUser extends Context.Service<CurrentUser, typeof User.Type>()('@rasm/web-hosting/auth/current-user/CurrentUser') {
     static readonly User = User;
-
-    static readonly RequireSignedIn = RequireSignedIn;
-    static readonly RequireAllowed = RequireAllowed;
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { CurrentUser };
+export { CurrentUser, RequireAllowed, RequireSignedIn };

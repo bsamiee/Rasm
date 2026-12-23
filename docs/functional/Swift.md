@@ -52,16 +52,15 @@ struct Rule<Subject>: Sendable {
 - Use `Span` for borrowed elements and `RawSpan` for borrowed bytes. Use `~Escapable` for a domain view that holds one or more spans
 - Call borrowed methods inside nonescaping closures (`map { operation($0) }`). Bound method values can capture `self` beyond its borrow
 - One-use bodies stay at the call unless the operation belongs to the type or expresses a recursive or generic relation
-- Declarations stay `internal`, `package` crosses modules, `public` states the library contract, and memberwise `init` is at most `internal`
 
-`@lifetime(copy self)` gives a subview the dependencies of its source view. Use `@lifetime(borrow owner)` when the result borrows an owning parameter.
+`@_lifetime(copy self)` gives a subview the dependencies of its source view. Use `@_lifetime(borrow owner)` when the result borrows an owning parameter.
 
 ```swift
 struct TriangleMeshView: ~Escapable {
     let positions: Span<SIMD3<Float>>
     let indices: Span<UInt32>
 
-    @lifetime(copy self)
+    @_lifetime(copy self)
     func vertexIndices(for triangle: Int) -> Span<UInt32> {
         let start = 3 * triangle
         return indices.extracting(start..<(start + 3))

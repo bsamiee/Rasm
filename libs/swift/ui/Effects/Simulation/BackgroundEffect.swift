@@ -250,7 +250,7 @@ public enum BackgroundEffect: DrawnEffect, FiniteSurfaceEffect {
             let record = RidgesRecord(
                 sky: color(sky), terrain: color(terrain), roughness: unit(roughness), haze: max(haze, 0), frequency: max(frequency, least), sun: max(sun, 0), travel: turned(drift),
                 layers: UInt32(min(max(layers, 1), 16)), seed: seed, horizon: horizon, rise: rise, relief: max(relief, 0), parallax: max(parallax, 0), shade: unit(shade),
-                crest_width: max(crestWidth, 0), crest_gain: max(crestGain, 0))
+                crestWidth: max(crestWidth, 0), crestGain: max(crestGain, 0))
             return EffectDraw(function, record)
         }
     }

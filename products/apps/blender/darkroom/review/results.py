@@ -5,7 +5,7 @@ from contextlib import nullcontext
 from functools import cache, cached_property, partial
 from typing import Annotated, ClassVar, Final
 
-from bl_ui.space_image import IMAGE_HT_header, IMAGE_PT_render_slots, IMAGE_PT_view_histogram
+from bl_ui.space_image import IMAGE_HT_header, IMAGE_PT_image_properties, IMAGE_PT_view_histogram
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import seq
@@ -368,7 +368,7 @@ rows: Final = (
     Append(target=IMAGE_PT_view_histogram, rows=(charts.clips,)),
     Panel(section=scopes, at=Beside(IMAGE_PT_view_histogram)),
     history,
-    RenderView(at=Beside(IMAGE_PT_render_slots)),
+    RenderView(at=Beside(IMAGE_PT_image_properties)),
     Keymap(
         keymap="Image",
         bindings=(
@@ -385,7 +385,7 @@ rows: Final = (
         ),
     ),
     Append(target=IMAGE_HT_header, rows=history.compare.header),
-    Panel(section=history.section(), at=Beside(IMAGE_PT_render_slots)),
+    Panel(section=history.section(), at=Beside(IMAGE_PT_image_properties)),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

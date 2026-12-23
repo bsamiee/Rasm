@@ -126,10 +126,10 @@ private struct CanvasInertia {
     private let vertical: Edge?
     let duration: TimeInterval
 
-    init?(from viewport: CanvasViewport, at time: TimeInterval, velocity: CGVector, contentBounds: CGRect?, rubberBand: RubberBand?) {
+    init?(from viewport: CanvasViewport, at time: TimeInterval, velocity: CGVector, region: CGRect?, rubberBand: RubberBand?) {
         let speed = velocity.finiteOrZero
         let coast = CanvasCoast(initialVelocity: speed)
-        let limits = viewport.offsetLimits(for: contentBounds)
+        let limits = viewport.offsetLimits(for: region)
         let epsilon = 0.5 / viewport.backingScale
         let horizontal = Edge(
             start: viewport.offset.x, velocity: speed.dx, limits: limits?.x, dimension: viewport.viewportSize.width, axis: .horizontal, coast: coast, rubberBand: rubberBand, epsilon: epsilon)
@@ -167,6 +167,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     @State private var inertia: CanvasInertia?
     @State private var zoomFlight: CanvasZoomFlight?
     @State private var wheel: (mode: CanvasWheelMode, policy: CanvasWheelPolicy)?
+    @State private var wheelTravel: (position: CanvasViewport, applied: CanvasViewport)?
     @Environment(\.canvasStyle) private var canvasStyle
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
@@ -175,6 +176,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     @Environment(\.motionPolicy) private var motionPolicy
 
     private let contentBounds: CGRect?
+    private let limits: CanvasLimits
     private let presentation: CanvasViewportPresentation
     private let fit: CanvasFit
     private let rubberBand: RubberBand?
@@ -182,38 +184,42 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     private let navigation: CanvasNavigation
     private let requestedWheelPolicy: CanvasWheelPolicy?
     private let shortcuts: CanvasZoomShortcuts
-    private let snapToGrid: Bool
+    private let requestedGrid: CanvasGridPolicy?
+    private let snapping: CanvasSnapping
     private let onSelection: ((CGPoint) -> Void)?
     private let onNavigation: (() -> Void)?
     private let background: (CanvasViewport) -> Background
     private let content: (CanvasViewport) -> Content
 
     public init(
-        viewport: Binding<CanvasViewport>, contentBounds: CGRect? = nil, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil, isNavigationEnabled: Bool = true,
-        navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init(), snapToGrid: Bool = false, onNavigation: (() -> Void)? = nil,
-        onSelection: ((CGPoint) -> Void)? = nil, @ContentBuilder background: @escaping (CanvasViewport) -> Background, @ContentBuilder content: @escaping (CanvasViewport) -> Content
+        viewport: Binding<CanvasViewport>, contentBounds: CGRect? = nil, limits: CanvasLimits = .content, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil, isNavigationEnabled: Bool = true,
+        navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init(), grid: CanvasGridPolicy? = nil, snapping: CanvasSnapping = .free,
+        onNavigation: (() -> Void)? = nil, onSelection: ((CGPoint) -> Void)? = nil, @ContentBuilder background: @escaping (CanvasViewport) -> Background,
+        @ContentBuilder content: @escaping (CanvasViewport) -> Content
     ) {
         self.init(
-            viewport: viewport, presentation: .live, contentBounds: contentBounds, fit: fit, rubberBand: rubberBand, isNavigationEnabled: isNavigationEnabled, navigation: navigation,
-            wheelPolicy: wheelPolicy, shortcuts: shortcuts, snapToGrid: snapToGrid, onNavigation: onNavigation, onSelection: onSelection, background: background, content: content)
+            viewport: viewport, presentation: .live, contentBounds: contentBounds, limits: limits, fit: fit, rubberBand: rubberBand, isNavigationEnabled: isNavigationEnabled, navigation: navigation,
+            wheelPolicy: wheelPolicy, shortcuts: shortcuts, grid: grid, snapping: snapping, onNavigation: onNavigation, onSelection: onSelection, background: background, content: content)
     }
 
     init(
-        viewport: Binding<CanvasViewport>, presentation: CanvasViewportPresentation, contentBounds: CGRect? = nil, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil,
-        isNavigationEnabled: Bool = true, navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init(), snapToGrid: Bool = false,
-        onNavigation: (() -> Void)? = nil, onSelection: ((CGPoint) -> Void)? = nil, @ContentBuilder background: @escaping (CanvasViewport) -> Background,
-        @ContentBuilder content: @escaping (CanvasViewport) -> Content
+        viewport: Binding<CanvasViewport>, presentation: CanvasViewportPresentation, contentBounds: CGRect? = nil, limits: CanvasLimits = .content, fit: CanvasFit = .init(),
+        rubberBand: RubberBand? = nil, isNavigationEnabled: Bool = true, navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init(),
+        grid: CanvasGridPolicy? = nil, snapping: CanvasSnapping = .free, onNavigation: (() -> Void)? = nil, onSelection: ((CGPoint) -> Void)? = nil,
+        @ContentBuilder background: @escaping (CanvasViewport) -> Background, @ContentBuilder content: @escaping (CanvasViewport) -> Content
     ) {
         _viewport = viewport
         self.presentation = presentation
         self.contentBounds = contentBounds
+        self.limits = limits
         self.fit = fit
         self.rubberBand = rubberBand
         self.isNavigationEnabled = isNavigationEnabled
         self.navigation = navigation
         requestedWheelPolicy = wheelPolicy
         self.shortcuts = shortcuts
-        self.snapToGrid = snapToGrid
+        requestedGrid = grid
+        self.snapping = snapping
         self.onSelection = onSelection
         self.onNavigation = onNavigation
         self.background = background
@@ -230,7 +236,9 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 
     private var allowsAnimatedZoom: Bool { navigable && navigation.contains(.magnify) && motionPolicy == .system && !renderActivity.isPaused }
 
-    private var activeViewport: CanvasViewport { navigable && drag?.origin == viewport ? drag?.preview ?? viewport : viewport }
+    private var region: CGRect? { limits.region(around: contentBounds) }
+
+    private var activeViewport: CanvasViewport { navigable && drag?.origin == viewport ? drag.map(rendered) ?? viewport : viewport }
 
     private var contentViewport: CanvasViewport? {
         switch presentation {
@@ -239,6 +247,17 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         }
     }
 
+    private func worldStep(in position: CanvasViewport) -> CGFloat? { snapping.worldStep(in: position, grid: requestedGrid ?? canvasStyle.grid) }
+
+    private func snapped(_ position: CanvasViewport) -> CanvasViewport { worldStep(in: position).map { position.snapped(to: $0, within: region) } ?? position }
+
+    private func stepped(toward target: CanvasViewport) -> CanvasViewport {
+        let reached = worldStep(in: viewport).map { viewport.advanced(toward: target, covering: $0) } ?? target
+        return snapped(reached.constrained(to: region)).keepingFit(of: viewport)
+    }
+
+    private func rendered(_ drag: CanvasDrag) -> CanvasViewport { drag.source == .transform ? drag.preview : snapped(drag.preview) }
+
     // --- [PRESENTATION]
 
     public var body: some View {
@@ -246,7 +265,9 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         TimelineView(.animation(minimumInterval: renderActivity.frameInterval, paused: !animating)) { timeline in
             let displayed = contentViewport
             let requested = activeViewport
-            CanvasPlacementLayout(viewport: displayed ?? requested) { displayed.map(content) }.environment(\.canvasPlacementViewport, displayed).environment(\.canvasFit, fit).background {
+            CanvasPlacementLayout(viewport: displayed ?? requested) { displayed.map(content) }.environment(\.canvasPlacementViewport, displayed).environment(\.canvasFit, fit).environment(
+                \.canvasLimits, limits
+            ).background {
                 Color.clear.overlay { background(requested) }.contentShape(.interaction, Rectangle()).pointerDrag(
                     .init(minimumDistance: canvasStyle.panDragMinimumDistance), coordinateSpace: .canvasViewport, isEnabled: navigable && navigation.contains(.pan), onTransition: receivePointerDrag
                 ).gesture(touchPanGesture, isEnabled: navigable && navigation.contains(.pan)).simultaneousGesture(selectionGesture, isEnabled: navigable && onSelection != nil)
@@ -269,7 +290,8 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
             }.onGeometryChange(for: CGSize.self, of: \.size) { size in resize(to: size, backingScale: displayScale) }.onChange(of: displayScale) { _, scale in
                 resize(to: viewport.viewportSize, backingScale: scale)
             }.onChange(of: contentBounds) { resize(to: viewport.viewportSize, backingScale: displayScale) }.onChange(of: fit) { resize(to: viewport.viewportSize, backingScale: displayScale) }
-            .onChange(of: touchOwner, endReleasedGesture).onChange(of: transformOwner, endReleasedGesture).onChange(of: allowsInertia) { _, allowed in
+            .onChange(of: limits) { resize(to: viewport.viewportSize, backingScale: displayScale) }.onChange(of: touchOwner, endReleasedGesture).onChange(of: transformOwner, endReleasedGesture)
+            .onChange(of: allowsInertia) { _, allowed in
                 switch inertia {
                 case .some where !allowed: cancelInertia()
                 default: break
@@ -289,7 +311,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
             }).onDisappear(perform: cancelNavigation)
     }
 
-    private func resize(to size: CGSize, backingScale: CGFloat) { viewport = viewport.resized(to: size, backingScale: backingScale, contentBounds: contentBounds, fit: fit) }
+    private func resize(to size: CGSize, backingScale: CGFloat) { viewport = viewport.resized(to: size, backingScale: backingScale, contentBounds: contentBounds, limits: limits, fit: fit) }
 
     // --- [GESTURES]
 
@@ -355,12 +377,12 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
                 case let previous?:
                     {
                         _ = interruptedSources.insert(previous.source)
-                        return previous.preview
+                        return rendered(previous)
                     }()
                 case nil: viewport
                 }
             (starting == viewport ? nil : $viewport)?.wrappedValue = starting
-            let base = starting.removingRubberBand(rubberBand, within: contentBounds)
+            let base = starting.removingRubberBand(rubberBand, within: region)
             inertia = nil
             zoomFlight = nil
             wheel = nil
@@ -381,18 +403,14 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
             switch viewport {
             case current.origin where navigable:
                 switch input {
-                case .pan(_, _, let velocity, let time) where allowsInertia:
-                    let resolvedVelocity = effectiveReleaseVelocity(release: velocity, at: time, recent: current.recentVelocity)
-                    let settled = CanvasInertia(from: current.preview, at: time, velocity: resolvedVelocity, contentBounds: contentBounds, rubberBand: rubberBand)
-                    inertia = settled
-                    let destination = settled?.applied ?? current.preview.constrained(to: contentBounds)
-                    viewport = snapToGrid && settled == nil ? destination.snapped(to: canvasStyle.grid.spacing) : destination
-                case .pan:
-                    let destination = current.preview.constrained(to: contentBounds)
-                    viewport = snapToGrid ? destination.snapped(to: canvasStyle.grid.spacing) : destination
-                case .transform:
-                    let projected = projectTransform(input, from: current)
-                    viewport = projected.constrained(to: contentBounds)
+                case .pan(_, _, let velocity, let time):
+                    let released = effectiveReleaseVelocity(release: velocity, at: time, recent: current.recentVelocity)
+                    var coast = allowsInertia ? CanvasInertia(from: current.preview, at: time, velocity: released, region: region, rubberBand: rubberBand) : nil
+                    let destination = snapped(coast == nil ? current.preview.constrained(to: region) : current.preview)
+                    coast?.applied = destination
+                    inertia = coast
+                    viewport = destination
+                case .transform: viewport = projectTransform(input, from: current).constrained(to: region)
                 }
             default: break
             }
@@ -417,8 +435,8 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
             source: current.source, origin: current.origin, base: current.base, preview: current.preview, anchor: anchor, worldAnchor: worldAnchor, recentVelocity: current.recentVelocity)
         let preview =
             switch input {
-            case .pan: input.projected(from: current.base, anchor: anchor).constrained(to: contentBounds, rubberBand: rubberBand)
-            case .transform: projectTransform(input, from: updated).constrained(to: contentBounds, rubberBand: rubberBand)
+            case .pan: input.projected(from: current.base, anchor: anchor).constrained(to: region, rubberBand: rubberBand)
+            case .transform: projectTransform(input, from: updated).constrained(to: region, rubberBand: rubberBand)
             }
         let velocitySample: (vector: CGVector, timestamp: TimeInterval)? =
             switch input {
@@ -468,10 +486,10 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
             return false
         case .packet(let sample, _, let anchor, let onset?) where navigable && drag == nil && navigation.contains(.wheel):
             let mode = CanvasWheelMode(onset, at: anchor, policy: wheelPolicy)
-            let proposed = mode.applying(sample, to: viewport, policy: wheelPolicy).constrained(to: contentBounds)
+            let travel = traveled(by: sample, mode: mode, policy: wheelPolicy)
             let accepted: CanvasWheelMode? =
                 switch mode {
-                case .pan where navigation.contains(.pan) && proposed != viewport: mode
+                case .pan where navigation.contains(.pan) && travel.moves: mode
                 case .zoom where navigation.contains(.magnify) && sample.hasMotion && sample.delta.dy != 0: mode
                 default: nil
                 }
@@ -485,19 +503,21 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
                 zoomFlight = nil
                 focused = canNavigateWithKeyboard
                 onNavigation?()
-                viewport = proposed
+                wheelTravel = (travel.position, travel.applied)
+                viewport = travel.applied
                 return true
             case nil: return false
             }
         case .packet(let sample, _, _, nil):
             switch wheel {
             case let active? where navigable:
-                let proposed = active.mode.applying(sample, to: viewport, policy: active.policy).constrained(to: contentBounds)
+                let travel = traveled(by: sample, mode: active.mode, policy: active.policy)
                 switch (sample.timing.stage, active.mode) {
                 case (.cancel, _), (.momentumEnd, _), (.momentumCancel, _), (.release, .zoom): wheel = nil
                 default: break
                 }
-                switch proposed == viewport ? nil : proposed {
+                wheelTravel = (travel.position, travel.applied)
+                switch travel.applied == viewport ? nil : travel.applied {
                 case let updated?: viewport = updated
                 case nil: break
                 }
@@ -511,6 +531,21 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         }
     }
 
+    private func traveled(by sample: WheelEvent, mode: CanvasWheelMode, policy: CanvasWheelPolicy) -> (position: CanvasViewport, applied: CanvasViewport, moves: Bool) {
+        switch (mode, sample.unit, sample.timing.stage) {
+        case (.pan, .lines, .impulse):
+            let applied = stepped(toward: mode.applying(sample, to: viewport, policy: policy))
+            return (applied, applied, applied != viewport)
+        case (.pan, _, _):
+            let origin = wheelTravel.flatMap { $0.applied == viewport ? $0.position : nil } ?? viewport
+            let position = mode.applying(sample, to: origin, policy: policy).constrained(to: region).keepingFit(of: origin)
+            return (position, snapped(position), position != origin)
+        case (.zoom, _, _):
+            let position = mode.applying(sample, to: viewport, policy: policy).constrained(to: region)
+            return (position, position, position != viewport)
+        }
+    }
+
     // --- [COMMANDS]
 
     private func handleKey(_ key: KeyPress) -> KeyPress.Result {
@@ -521,31 +556,29 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         case (true, _, let action?) where action.isAvailable(in: navigation) && drag == nil: return triggerZoomAction(action) ? .handled : .ignored
         case (true, .home, _) where drag == nil:
             let homeTarget = contentBounds.flatMap { viewport.fitted(to: $0, policy: fit) } ?? viewport.centering(on: .zero, scale: 1)
-            return navigate(to: homeTarget.constrained(to: contentBounds)) ? .handled : .ignored
+            return navigate(to: homeTarget.constrained(to: region)) ? .handled : .ignored
         case (true, _, _) where navigation.contains(.pan) && drag == nil && key.modifiers.isSubset(of: [.shift, .numericPad]):
             let multiplier: CGFloat = key.modifiers.contains(.shift) ? 5 : 1
             let line = wheelPolicy.panPointsPerLine
-            let translation: CGSize =
+            let translation: CGSize? =
                 switch key.key {
                 case .leftArrow: CGSize(width: line.width * multiplier, height: 0)
                 case .rightArrow: CGSize(width: -line.width * multiplier, height: 0)
                 case .upArrow: CGSize(width: 0, height: line.height * multiplier)
                 case .downArrow: CGSize(width: 0, height: -line.height * multiplier)
-                default: .zero
+                default: nil
                 }
-            let destination = viewport.translated(by: translation).constrained(to: contentBounds)
-            return navigate(to: snapToGrid ? destination.snapped(to: canvasStyle.grid.spacing) : destination) ? .handled : .ignored
+            return translation.map { navigate(to: stepped(toward: viewport.translated(by: $0))) } == true ? .handled : .ignored
         default: return .ignored
         }
     }
 
-    private func target(for action: CanvasZoomAction, anchor: CGPoint? = nil) -> CanvasViewport {
-        action.applying(to: viewport, content: contentBounds, fit: fit, step: canvasStyle.zoomStepFactor, anchor: anchor)
+    private func target(for action: CanvasZoomAction) -> CanvasViewport {
+        action.applying(to: zoomFlight?.targetViewport ?? viewport, content: contentBounds, limits: limits, fit: fit, step: canvasStyle.zoomStepFactor)
     }
 
-    @discardableResult private func triggerZoomAction(_ action: CanvasZoomAction, anchor: CGPoint? = nil) -> Bool {
-        let baseViewport = zoomFlight?.targetViewport ?? viewport
-        let destination = action.applying(to: baseViewport, content: contentBounds, fit: fit, step: canvasStyle.zoomStepFactor, anchor: anchor)
+    @discardableResult private func triggerZoomAction(_ action: CanvasZoomAction) -> Bool {
+        let destination = target(for: action)
         let animates = allowsAnimatedZoom && destination != viewport && destination.scale != viewport.scale
         switch (action, animates) {
         case (.zoomIn, true), (.zoomOut, true), (.fit, true):
@@ -555,8 +588,8 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
                 case let active?: active.spring.logVelocity(at: max(0, now - active.startedAt))
                 case nil: 0
                 }
-            let zoomAnchor = anchor.flatMap { $0.isFinite ? $0 : nil } ?? viewport.center
-            switch LogZoomSpring(startScale: viewport.scale, targetScale: destination.scale, anchor: zoomAnchor, initialLogVelocity: inheritedVelocity, spring: theme.motion.snappy) {
+            let anchor = viewport.fixedPoint(scalingTo: destination)
+            switch LogZoomSpring(startScale: viewport.scale, targetScale: destination.scale, anchor: anchor, initialLogVelocity: inheritedVelocity, spring: theme.motion.snappy) {
             case let spring? where spring.settlingDuration > 0:
                 inertia = nil
                 wheel = nil
@@ -586,9 +619,10 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         switch inertia {
         case var active? where allowsInertia && active.applied == viewport:
             let elapsed = max(0, timestamp - active.startedAt)
-            let next = active.viewport(at: elapsed)
-            active.applied = elapsed >= active.duration && snapToGrid ? next.snapped(to: canvasStyle.grid.spacing) : next
-            inertia = elapsed >= active.duration ? nil : active
+            let settled = elapsed >= active.duration
+            let position = active.viewport(at: elapsed)
+            active.applied = snapped(settled ? position.constrained(to: region) : position)
+            inertia = settled ? nil : active
             viewport = active.applied
         case .some: cancelInertia()
         case nil: break
@@ -600,7 +634,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         case var active? where allowsAnimatedZoom && active.applied == viewport:
             let elapsed = max(0, timestamp - active.startedAt)
             let settled = active.spring.isSettled(at: elapsed)
-            let next = settled ? active.targetViewport : viewport.transformed(to: active.spring.scale(at: elapsed), anchoredAt: active.spring.anchor).constrained(to: contentBounds)
+            let next = settled ? active.targetViewport : active.targetViewport.transformed(to: active.spring.scale(at: elapsed), anchoredAt: active.spring.anchor).constrained(to: region)
             active.applied = next
             zoomFlight = settled ? nil : active
             viewport = next
@@ -630,7 +664,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     }
 
     private func constrainViewport(replacing previous: CanvasViewport) {
-        let constrained = previous.constrained(to: contentBounds)
+        let constrained = previous.constrained(to: region)
         switch viewport == previous && constrained != previous ? constrained : nil {
         case let updated?: viewport = updated
         case nil: break
@@ -640,13 +674,14 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 
 extension InfiniteCanvas where Background == CanvasDotGrid {
     public init(
-        viewport: Binding<CanvasViewport>, contentBounds: CGRect? = nil, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil, isNavigationEnabled: Bool = true,
-        navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy? = nil, grid: CanvasGridPolicy? = nil, snapToGrid: Bool = false, onNavigation: (() -> Void)? = nil,
-        onSelection: ((CGPoint) -> Void)? = nil, @ContentBuilder content: @escaping (CanvasViewport) -> Content
+        viewport: Binding<CanvasViewport>, contentBounds: CGRect? = nil, limits: CanvasLimits = .content, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil, isNavigationEnabled: Bool = true,
+        navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init(), grid: CanvasGridPolicy? = nil, snapping: CanvasSnapping = .free,
+        onNavigation: (() -> Void)? = nil, onSelection: ((CGPoint) -> Void)? = nil, @ContentBuilder content: @escaping (CanvasViewport) -> Content
     ) {
         self.init(
-            viewport: viewport, contentBounds: contentBounds, fit: fit, rubberBand: rubberBand, isNavigationEnabled: isNavigationEnabled, navigation: navigation, wheelPolicy: wheelPolicy,
-            snapToGrid: snapToGrid, onNavigation: onNavigation, onSelection: onSelection, background: { CanvasDotGrid(viewport: $0, policy: grid) }, content: content)
+            viewport: viewport, contentBounds: contentBounds, limits: limits, fit: fit, rubberBand: rubberBand, isNavigationEnabled: isNavigationEnabled, navigation: navigation,
+            wheelPolicy: wheelPolicy, shortcuts: shortcuts, grid: grid, snapping: snapping, onNavigation: onNavigation, onSelection: onSelection,
+            background: { CanvasDotGrid(viewport: $0, policy: grid) }, content: content)
     }
 }
 
@@ -667,9 +702,8 @@ public struct CanvasDotGrid: View {
 
     public var body: some View {
         let activePolicy = policy
-        let pixels = viewport.showsPixelGrid
-        let pattern: FieldEffect.GridPattern = pixels ? .grid : activePolicy.pattern
-        let worldStep = pixels ? CGFloat(1) : resolvedWorldStep(for: activePolicy)
+        let pattern: FieldEffect.GridPattern = viewport.showsPixelGrid ? .grid : activePolicy.pattern
+        let worldStep = activePolicy.worldStep(in: viewport)
         let screenStep = worldStep * viewport.scale
         let radius = min(activePolicy.diameter, screenStep) / 2
         let baseColor = activePolicy.color ?? theme.colors.border.color(for: colorScheme, contrast: contrast).swiftUIColor
@@ -688,17 +722,6 @@ public struct CanvasDotGrid: View {
                 }
             }
         }.clipped().allowsHitTesting(false).accessibilityHidden(true)
-    }
-
-    private func resolvedWorldStep(for activePolicy: CanvasGridPolicy) -> CGFloat {
-        let base = activePolicy.spacing * viewport.scale
-        switch base {
-        case _ where base.isFinite && base > 0:
-            let power = max(0, ceil(log2(activePolicy.minimumSpacing) - log2(base)))
-            let step = activePolicy.spacing * exp2(power)
-            return step.isFinite && step > 0 ? step : activePolicy.spacing
-        default: return activePolicy.spacing
-        }
     }
 
     private static func drawPattern(
@@ -780,17 +803,23 @@ public struct CanvasZoomControls: View {
     @Environment(\.canvasStyle) private var canvasStyle
     @Environment(\.theme) private var theme
     @Environment(\.canvasFit) private var inheritedFit
+    @Environment(\.canvasLimits) private var inheritedLimits
     @Binding private var viewport: CanvasViewport
     private let bounds: CGRect?
     private let contentBounds: CGRect?
+    private let limits: CanvasLimits?
     private let fit: CanvasFit?
     private let requestedPresets: [CGFloat]?
     private let requestedStepFactor: CGFloat?
 
-    public init(viewport: Binding<CanvasViewport>, bounds: CGRect? = nil, contentBounds: CGRect? = nil, fit: CanvasFit? = nil, presets: [CGFloat]? = nil, stepFactor: CGFloat? = nil) {
+    public init(
+        viewport: Binding<CanvasViewport>, bounds: CGRect? = nil, contentBounds: CGRect? = nil, limits: CanvasLimits? = nil, fit: CanvasFit? = nil, presets: [CGFloat]? = nil,
+        stepFactor: CGFloat? = nil
+    ) {
         _viewport = viewport
         self.bounds = bounds
         self.contentBounds = contentBounds
+        self.limits = limits
         self.fit = fit
         requestedPresets = presets
         requestedStepFactor = stepFactor.flatMap { factor in factor.isFinite && factor > 1 ? factor : nil }
@@ -818,7 +847,7 @@ public struct CanvasZoomControls: View {
                         }
                         ForEach(Array(validPresets.uniqued()), id: \.self) { scale in
                             Button {
-                                viewport = viewport.transformed(to: scale, anchoredAt: center).constrained(to: contentBounds, in: bounds)
+                                viewport = viewport.transformed(to: scale, anchoredAt: center).constrained(to: (limits ?? inheritedLimits).region(around: contentBounds), in: bounds)
                             } label: {
                                 Text(Double(scale), format: .percent)
                             }
@@ -840,7 +869,7 @@ public struct CanvasZoomControls: View {
 
     private func button(_ action: CanvasZoomAction) -> some View {
         let controls = action.controls
-        let target = action.applying(to: viewport, in: bounds, content: contentBounds, fit: fit ?? inheritedFit, step: activeStepFactor)
+        let target = action.applying(to: viewport, in: bounds, content: contentBounds, limits: limits ?? inheritedLimits, fit: fit ?? inheritedFit, step: activeStepFactor)
         return Button(controls.title, systemImage: controls.symbol) { viewport = target }.disabled(target == viewport)
     }
 
@@ -852,4 +881,7 @@ public struct CanvasZoomControls: View {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry var canvasFit = CanvasFit() }
+extension EnvironmentValues {
+    @Entry var canvasFit = CanvasFit()
+    @Entry var canvasLimits = CanvasLimits.content
+}

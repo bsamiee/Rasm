@@ -6,10 +6,10 @@ from typing import override, Self
 
 from mypy.nodes import ClassDef, Expression, ListExpr, RefExpr, SymbolTableNode, TupleExpr, TypeInfo
 
-from .edits import dotted
-from .modules import Module
-from .rules import Rule
-from .symbols import special
+from refurb_taraz.edits import dotted
+from refurb_taraz.modules import Module
+from refurb_taraz.rules import Rule
+from refurb_taraz.symbols import special
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
 

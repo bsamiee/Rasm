@@ -111,6 +111,12 @@
         <PackageReference Include="RhinoCommon" GeneratePathProperty="true" PrivateAssets="all">
             <ExcludeAssets Condition="$([MSBuild]::IsOSUnixLike())">compile;runtime</ExcludeAssets>
         </PackageReference>
+        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute">
+            <_Parameter1>macos$(MacOSDeploymentTarget)</_Parameter1>
+        </AssemblyAttribute>
+        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute">
+            <_Parameter1>windows</_Parameter1>
+        </AssemblyAttribute>
     </ItemGroup>
 
     <ItemGroup Label="Rhino for Mac" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' and '$(_RhinoApplicationBuild)' != '' and $([MSBuild]::VersionGreaterThanOrEquals('$(_RhinoApplicationBuild)', '$(RhinoSdkBuild)'))">
@@ -126,10 +132,15 @@
         <Reference Include="@(_RhinoSdkMetadata);@(_RhinoMonoMetadata)" Private="true" />
     </ItemGroup>
 
+    <ItemGroup Label="Rhino Mac Assemblies" Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''">
+        <_RhinoMacAssembly Include="$(RhinoMacAssemblies)/System.Drawing.Common.dll" />
+        <Reference Include="@(_RhinoMacAssembly)" ExternallyResolved="true" Private="false" />
+    </ItemGroup>
+
     <ItemGroup Label="Rhino Fingerprint">
         <_RhinoCacheFile Include="$(_RhinoPropertyList)" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoPropertyList)' != '' and $([MSBuild]::IsOSPlatform(`OSX`))" />
         <_RhinoCacheFile Include="$(_RhinoResources);$(_RhinoResources)RhinoCommon.dll" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true' and '$(_RhinoResources)' != ''" />
-        <_RhinoCacheFile Include="$(_RhinoRuntimeConfiguration);@(_RhinoMetadataCandidate);@(_RhinoMonoMetadata)" />
+        <_RhinoCacheFile Include="$(_RhinoRuntimeConfiguration);@(_RhinoMetadataCandidate);@(_RhinoMonoMetadata);@(_RhinoMacAssembly)" />
         <_RhinoCacheFile Update="@(_RhinoCacheFile)" EncodedPath="$([MSBuild]::ConvertToBase64('%(FullPath)'))" />
         <_RhinoCacheArguments Include="Rhino" Paths="@(_RhinoCacheFile->Distinct()->'%(EncodedPath)', ' ')" Condition="'@(_RhinoCacheFile)' != ''" />
         <NxRuntimeInput Include="@(_RhinoCacheArguments->'$(_RhinoFingerprintCommand) %(Paths)')" />

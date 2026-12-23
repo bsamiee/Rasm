@@ -27,21 +27,22 @@ public struct MultitouchContact: Hashable, Sendable {
     public let state: State
     public let x: Double
     public let y: Double
-    public internal(set) var majorAxis: Double
-    public internal(set) var minorAxis: Double
-    public internal(set) var angle: Double
-    public internal(set) var pressure: Double
+    public let majorAxis: Double
+    public let minorAxis: Double
+    public let angle: Double
+    public let zTotal: Double
+    public let forceGrams: Double
 
-    public init(pathID: Int32, fingerID: Int32, state: State, x: Double, y: Double, majorAxis: Double = 0, minorAxis: Double = 0, angle: Double = 0, pressure: Double = 1) {
+    public init(pathID: Int32, fingerID: Int32, state: State, x: Double, y: Double, majorAxis: Double = 0, minorAxis: Double = 0, angle: Double = 0, zTotal: Double = 0, forceGrams: Double = 0) {
         (self.pathID, self.fingerID, self.state, self.x, self.y) = (pathID, fingerID, state, x, y)
-        (self.majorAxis, self.minorAxis, self.angle, self.pressure) = (majorAxis, minorAxis, angle, pressure)
+        (self.majorAxis, self.minorAxis, self.angle, self.zTotal, self.forceGrams) = (majorAxis, minorAxis, angle, zTotal, forceGrams)
     }
 }
 
 extension MultitouchContact {
     init(_ touch: MTTouch) {
         self.init(
-            pathID: touch.path_index, fingerID: touch.finger_id, state: State(rawValue: UInt32(bitPattern: touch.state)), x: Double(touch.normalized.position.x),
-            y: Double(touch.normalized.position.y), majorAxis: Double(touch.major_axis), minorAxis: Double(touch.minor_axis), angle: Double(touch.angle), pressure: Double(touch.z_total))
+            pathID: touch.pathIndex, fingerID: touch.fingerID, state: State(rawValue: UInt32(bitPattern: touch.state)), x: Double(touch.normalized.position.x), y: Double(touch.normalized.position.y),
+            majorAxis: Double(touch.majorAxis), minorAxis: Double(touch.minorAxis), angle: Double(touch.angle), zTotal: Double(touch.zTotal), forceGrams: Double(touch.force))
     }
 }

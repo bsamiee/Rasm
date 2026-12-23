@@ -148,7 +148,7 @@ public struct FinishingStipple: ComputeEffect, Equatable {
                 ink: EffectDraw.stored(context.resolveRGBA(ink), in: context, for: destination.pixelFormat),
                 paper: EffectDraw.stored(context.resolveRGBA(paper), in: context, for: destination.pixelFormat), image: SIMD2(UInt32(width), UInt32(height)),
                 grid: SIMD2(UInt32(columns), UInt32(1 + (dotCount - 1) / columns)), radius: SIMD2(min(radius.lowerBound, maximum), min(radius.upperBound, maximum)), seed: seed, jitter: jitter,
-                relaxation: relaxation, density_power: densityPower, faint_dot_threshold: faintDotThreshold))
+                relaxation: relaxation, densityPower: densityPower, faintDotThreshold: faintDotThreshold))
         let (positions, cells, sums) = (Pass.Argument.buffer(storage.positions), Pass.Argument.buffer(storage.cells), Pass.Argument.buffer(storage.sums))
         let dots = Pass.Grid.threads(MTLSize(width: dotCount, height: 1, depth: 1))
         let flood =

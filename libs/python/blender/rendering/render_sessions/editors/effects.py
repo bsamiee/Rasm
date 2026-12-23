@@ -442,4 +442,4 @@ def scened_draw(struct: Callable[[bpy.types.Scene], Struct], draw: RowDraw, layo
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["EntryEditor"]
+__all__ = ["EntryEditor", "FieldEdit"]

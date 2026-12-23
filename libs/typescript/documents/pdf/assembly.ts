@@ -15,7 +15,7 @@ const SINGULAR = ['Annots', 'B', 'StructParents'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Source extends Schema.Opaque<Source>()(Schema.Struct({ bytes: Schema.Uint8Array, password: Schema.optionalKey(Schema.String), pages: Schema.Int.pipe(Schema.NonEmptyArray, Schema.optionalKey) })) {}
+const Source = Schema.Struct({ bytes: Schema.Uint8Array, password: Schema.optionalKey(Schema.String), pages: Schema.Int.pipe(Schema.NonEmptyArray, Schema.optionalKey) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -118,11 +118,11 @@ const compose = Effect.fnUntraced(function* (parts: readonly { readonly document
 
 const Assembly = {
     Source,
-    merge: Effect.fn('Assembly.merge')(function* (sources: Array.NonEmptyReadonlyArray<Source>, options?: typeof Document.WriteOptions.cases.Full.Type) {
+    merge: Effect.fn('Assembly.merge')(function* (sources: Array.NonEmptyReadonlyArray<typeof Source.Type>, options?: typeof Document.WriteOptions.cases.Full.Type) {
         const parts = yield* Effect.forEach(sources, ({ bytes, password, pages }) => Effect.map(Document.open(bytes, password), (document) => ({ document, pages: pages ?? Document.indices(document) })));
         return yield* compose(parts, options);
     }, Effect.scoped),
-    split: Effect.fn('Assembly.split')(function* ({ bytes, password }: Omit<Source, 'pages'>, groups: Array.NonEmptyReadonlyArray<Array.NonEmptyReadonlyArray<number>>, options?: typeof Document.WriteOptions.cases.Full.Type) {
+    split: Effect.fn('Assembly.split')(function* ({ bytes, password }: Omit<typeof Source.Type, 'pages'>, groups: Array.NonEmptyReadonlyArray<Array.NonEmptyReadonlyArray<number>>, options?: typeof Document.WriteOptions.cases.Full.Type) {
         const document = yield* Document.open(bytes, password);
         return yield* Effect.forEach(groups, (pages) => compose([{ document, pages }], options));
     }, Effect.scoped),

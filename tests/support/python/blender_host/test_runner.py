@@ -96,14 +96,15 @@ verdict.write_text('{"exit_code":', encoding='utf-8')
 print('host aborted during verdict write', flush=True)
 sys.exit(23)
 """)
-    result = run_blender_pytest(artifacts=tmp_path / "evidence", blender_bin=binary, echo=False)
+    artifacts = tmp_path / "evidence"
+    result = run_blender_pytest(artifacts=artifacts, blender_bin=binary, echo=False)
 
     assert result.exit_code == 23
     assert result.verdict is None
     assert result.verdict_fault is not None
     assert "session-exit.json" in result.verdict_fault
-    assert result.artifacts == tmp_path / "evidence"
-    assert (result.artifacts / "session-exit.json").read_text(encoding="utf-8") == '{"exit_code":'
+    assert result.artifacts == artifacts
+    assert (artifacts / "session-exit.json").read_text(encoding="utf-8") == '{"exit_code":'
 
 
 def test_runner_requests_both_native_log_categories_for_cycles_metrics(tmp_path: Path, child_program: Callable[[str], str]) -> None:

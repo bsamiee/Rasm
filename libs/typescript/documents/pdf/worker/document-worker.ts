@@ -4,9 +4,9 @@ import { SecureRandom } from 'effect/crypto';
 import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcServer, RpcWorker } from 'effect/rpc';
 import { Transferable, type WorkerRunner } from 'effect/workers';
 import type { PDFDocument } from 'mupdf';
-import { Inspection } from '#/content/inspection';
+import { Inspection, InspectionInventory } from '#/content/inspection';
 import { Raster } from '#/content/raster';
-import { Text } from '#/content/text';
+import { Text, TextLayout, TextMatching } from '#/content/text';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
 import { Recognizer } from '#/ocr/recognizer';
@@ -52,10 +52,10 @@ const Rpcs = RpcGroup.make(
     Rpc.make('Close', { payload: Id }),
     Rpc.make('Render', { payload: { ...Id, index: Index, options: Raster.Options }, success: Raster.Bitmap, error: Failure }),
     Rpc.make('Encode', { payload: { ...Id, index: Index, options: Raster.Options, format: Raster.Format }, success: Bytes, error: Failure }),
-    Rpc.make('Extract', { payload: { ...Id, index: Index, options: Schema.optional(Text.Options) }, success: Text.Layout, error: Failure }),
-    Rpc.make('Inspect', { payload: { ...Id, index: Index }, success: Inspection.Inventory, error: Failure }),
+    Rpc.make('Extract', { payload: { ...Id, index: Index, options: Schema.optional(Text.Options) }, success: TextLayout, error: Failure }),
+    Rpc.make('Inspect', { payload: { ...Id, index: Index }, success: InspectionInventory, error: Failure }),
     Rpc.make('Search', {
-        payload: { ...Id, query: Schema.Union([Schema.String, Schema.RegExp]), options: Schema.optional(Schema.Struct({ ...Text.Options.fields, ...Text.Matching.fields, pages: Index.pipe(Schema.Array, Schema.optionalKey) })) },
+        payload: { ...Id, query: Schema.Union([Schema.String, Schema.RegExp]), options: Schema.optional(Schema.Struct({ ...Text.Options.fields, ...TextMatching.fields, pages: Index.pipe(Schema.Array, Schema.optionalKey) })) },
         success: Schema.Struct({ page: Index, quads: Schema.NonEmptyArray(Quad) }),
         error: Failure,
         stream: true,
@@ -83,8 +83,8 @@ const make = Effect.fnUntraced(function* (sizing: Omit<Parameters<typeof Pool.ma
                     pages,
                     render: (index: number, options: typeof Raster.Options.Type): PageResult<typeof Raster.Bitmap> => client.Render({ id, index, options }),
                     encode: (index: number, options: typeof Raster.Options.Type, format: typeof Raster.Format.Type) => client.Encode({ id, index, options, format }),
-                    extract: (index: number, options?: typeof Text.Options.Type): PageResult<typeof Text.Layout> => client.Extract({ id, index, options }),
-                    inspect: (index: number): PageResult<typeof Inspection.Inventory> => client.Inspect({ id, index }),
+                    extract: (index: number, options?: typeof Text.Options.Type): PageResult<typeof TextLayout> => client.Extract({ id, index, options }),
+                    inspect: (index: number): PageResult<typeof InspectionInventory> => client.Inspect({ id, index }),
                     search: (query: string | RegExp, options?: Parameters<typeof Text.search>[2]) => client.Search({ id, query, options }),
                     recognize: (options: Parameters<typeof TextLayer.recognize>[1]) => client.Recognize({ id, options }),
                     save: (options?: typeof Document.WriteOptions.Type) => client.Save({ id, options }),

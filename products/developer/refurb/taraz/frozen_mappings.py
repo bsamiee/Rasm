@@ -6,9 +6,9 @@ from itertools import chain
 from mypy.nodes import AssignmentStmt, DictExpr, DictionaryComprehension, Expression, FuncDef, NameExpr, ReturnStmt, Var
 from mypy.types import CallableType, get_proper_type, Instance
 
-from .modules import Module
-from .rules import Form, Rule
-from .traversal import evaluated
+from refurb_taraz.modules import Module
+from refurb_taraz.rules import Form, Rule
+from refurb_taraz.traversal import evaluated
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

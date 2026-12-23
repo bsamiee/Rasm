@@ -23,9 +23,8 @@ class Manifest extends Schema.Opaque<Manifest>()(Schema.Struct({ name: Schema.No
     static readonly file = posix.join('.claude-plugin', 'plugin.json');
     static readonly Json = Schema.fromJsonString(Manifest);
     static readonly root = rootOf;
-    static readonly Marketplace = Marketplace;
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Manifest };
+export { Manifest, Marketplace };

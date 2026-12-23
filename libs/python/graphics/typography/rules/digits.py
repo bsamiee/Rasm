@@ -6,13 +6,12 @@ import msgspec
 lazy from expression import Ok
 lazy from fontTools.misc.transform import Identity, Offset
 
+from rasm.typography.faces.declaration import Advance, Em, Ratio, Script
+from rasm.typography.rules import measures
 lazy from rasm.records.faults import Outcome
-
-from ..faces.declaration import Advance, Em, Ratio, Script
-from . import measures
-lazy from ..faces.glyphs import Digit, Source
-lazy from ..faces.layout import Lookups, Single
-lazy from ..outlines import measure, paths
+lazy from rasm.typography.faces.glyphs import Digit, Source
+lazy from rasm.typography.faces.layout import Lookups, Single
+lazy from rasm.typography.outlines import measure, paths
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -101,3 +100,8 @@ class Digits(measures.Rule, frozen=True, kw_only=True):
                     return (lookup,)
 
         return Ok(msgspec.structs.replace(source.replaced(*glyphs), lookups=(*(*retained(lookup) for lookup in source.lookups), *lookups)))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Digits"]

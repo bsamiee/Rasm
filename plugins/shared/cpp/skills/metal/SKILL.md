@@ -16,27 +16,12 @@ Use `cpp:interoperability` for host language bindings and `cpp:testing` for GPU 
 
 ## [01]-[DEVICES_AND_FAMILIES]
 
-Rank the default device and each device `MTLCopyAllDevices()` lists by the GPU families they report, as a virtual machine lists none:
+Use the device the caller supplies, and create queues, libraries, and resources on it. Command-line hosts without one call `MTLCreateSystemDefaultDevice()` and report nil as a missing device:
+- `MTLCreateSystemDefaultDevice()` needs CoreGraphics linked into the process
+- `-dead_strip_dylibs` drops CoreGraphics from a host using none of its symbols, and `-needed_framework CoreGraphics` keeps it
+- Pass the framework path from `find_library` to CMake's `$<LINK_LIBRARY:NEEDED_FRAMEWORK,...>` when links require targets or absolute paths
 
-```objcpp
-auto family_rank(id<MTLDevice> _Nullable device) -> std::ptrdiff_t {
-    return std::ranges::count_if(ranked_families, [device](MTLGPUFamily family) { return [device supportsFamily:family]; });
-}
-
-auto select_device() -> id<MTLDevice> _Nullable {
-    NSArray<id<MTLDevice>>* const listed = MTLCopyAllDevices();
-    const id<MTLDevice> fallback = MTLCreateSystemDefaultDevice();
-    const auto candidates = std::views::indices(listed.count + 1U)
-                          | std::views::transform([listed, fallback](NSUInteger at) -> id<MTLDevice> { return at == 0U ? fallback : listed[at - 1U]; });
-    return std::ranges::max(candidates, {}, family_rank);
-}
-```
-
-- `ranked_families` lists `MTLGPUFamilyApple1` through the newest Apple family, then `MTLGPUFamilyMetal3` and `MTLGPUFamilyMetal4`
-- `ranges::max` returns the leftmost of equal ranks, so the default device wins a tie, and nil means no Metal device
-- Ranks and gates read Apple and Metal families, as the macOS 27 SDK deprecates `MTLGPUFamilyMac2` and the `MTLGPUFamilyCommon` cases
-
-Gate each kernel on the family its functions need through `supportsFamily:`, as Apple's Metal Feature Set Tables assign them, and never on a device name, as paravirtual GPUs of virtual machines can report families below Apple7 and no Metal3:
+Gate each kernel on the family Apple's Metal Feature Set Tables assign its functions, through `supportsFamily:` and never a device name. Paravirtual GPUs of virtual machines can report families below Apple7 and no Metal3, and the macOS 27 SDK deprecates `MTLGPUFamilyMac2` and the `MTLGPUFamilyCommon` cases:
 
 | [INDEX] | [CAPABILITY]                                                              | [FAMILY]             |
 | :-----: | :------------------------------------------------------------------------ | :------------------- |
@@ -82,6 +67,7 @@ static_assert(__builtin_offsetof(Record, image) == 88 && __builtin_offsetof(Reco
 ```
 
 - `reserved` makes the record's tail padding explicit. Use `__builtin_offsetof` for assertions compiled by MSL
+- Aligned vector fields take a type holding its own alignment, as a binding generator can drop `alignas` on a field and shift every later offset
 - For direct encoding with Tier 2 argument buffers, assign `buffer.gpuAddress` to `weights` and copy the bytes of `texture.gpuResourceID` to `image`
 - Make both referenced resources resident
 
@@ -89,15 +75,16 @@ Metal scalar and vector layouts map to these host types:
 
 | [INDEX] | [METAL]         | [SIZE] | [C_AND_SWIFT]        | [CSHARP]                      |
 | :-----: | :-------------- | :----: | :------------------- | :---------------------------- |
-|  [01]   | `packed_float3` |   12   | `MTLPackedFloat3`    | `Vector3`                     |
-|  [02]   | `float3`        |   16   | `simd_float3`        | `Vector128<float>`            |
-|  [03]   | `float4`        |   16   | `simd_float4`        | `Vector128<float>`            |
-|  [04]   | `packed_float4` |   16   | `simd_packed_float4` | `Vector4`                     |
-|  [05]   | `float3x3`      |   48   | `simd_float3x3`      | `Vector128<float>` per column |
-|  [06]   | `bool`          |   1    | `bool`               | `byte`                        |
+|  [01]   | `float2`        |   8    | `simd_float2`        | `Vector64<float>`             |
+|  [02]   | `packed_float3` |   12   | `MTLPackedFloat3`    | `Vector3`                     |
+|  [03]   | `float3`        |   16   | `simd_float3`        | `Vector128<float>`            |
+|  [04]   | `float4`        |   16   | `simd_float4`        | `Vector128<float>`            |
+|  [05]   | `packed_float4` |   16   | `simd_packed_float4` | `Vector4`                     |
+|  [06]   | `float3x3`      |   48   | `simd_float3x3`      | `Vector128<float>` per column |
+|  [07]   | `bool`          |   1    | `bool`               | `byte`                        |
 
 - Native Swift structs can reuse a nested struct's tail padding. Import the C declaration to preserve its layout
-- `Vector4` can misalign a C# field that expects `float4`
+- `Vector2` and `Vector4` can misalign a C# field that expects `float2` or `float4`
 
 ## [03]-[SHADING_LANGUAGE]
 
@@ -185,6 +172,7 @@ Partitions reserve a contiguous range per SIMD-group at each end of the output, 
 
 - Whole-group collectives run before divergent branches. A reduction inside a branch includes only active lanes
 - `threads_per_simdgroup` stays full in a partial SIMD-group, where `simd_sum(1U)` counts the threads that run
+- Mask `simd_ballot` to `[[threads_per_simdgroup]]` before counting votes or selecting broadcast lanes. Bits above the group width are undefined
 - Preserve a pipeline's nonzero `requiredThreadsPerThreadgroup` in every dimension, including indirect dispatches
 - Size flexible groups from the pipeline's `threadExecutionWidth`, `maxTotalThreadsPerThreadgroup`, and scratch requirements
 - Dispatch independent elements with `dispatchThreads:threadsPerThreadgroup:` where the device supports nonuniform groups
@@ -212,7 +200,8 @@ xcrun -sdk macosx metal --config "$metal_config" -frecord-sources "$air" -o "$me
 - Use `<CFGDIR>` in a config path relative to the config file. Compile runtime source offline with options matching its `MTLCompileOptions`
 - Record sources when compiling and linking. Use `-frecord-sources=flat` at link time to write a separate `.metallibsym` companion
 - Use `static inline` for unexported functions. Inspect optimized AIR with `-S -emit-llvm` for surviving self-calls
-- Keep variable-length folds at constant stack depth. A tail call can survive in a pipeline with shader instrumentation even when the optimized library inlines it. Pass the state transition into one bounded traversal and keep collective steps uniform
+- Keep variable-length folds at constant stack depth, as Shader Validation sets its own inlining and can keep a tail call the library build inlines
+- Pass a fold's state transition into one bounded traversal and keep collective steps uniform
 
 Inspect target GPU code with `metal-tt`. Compare the same specialization and architecture, and measure execution time separately.
 

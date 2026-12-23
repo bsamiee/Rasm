@@ -8,9 +8,9 @@ const NOTIFIED_TASK = /<task-id>(?<task>[^<]+)<\/task-id>/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Facts = Partial<Pick<Use, 'commit' | 'background' | 'programs' | 'changes'>>;
+type Facts = Partial<Pick<LedgerUse, 'commit' | 'background' | 'programs' | 'changes'>>;
 
-class Use extends Data.Class<{
+class LedgerUse extends Data.Class<{
     readonly call: string;
     readonly agent: Option.Option<string>;
     readonly tool: string;
@@ -30,13 +30,13 @@ const ToolAnswer = Schema.Union([
 
 class Ledger extends Context.Service<Ledger>()('@rasm/claude-harness/session/ledger', {
     make: Effect.gen(function* () {
-        const uses = yield* SubscriptionRef.make(HashMap.empty<string, Use>());
+        const uses = yield* SubscriptionRef.make(HashMap.empty<string, LedgerUse>());
         return {
             uses,
             track: Effect.fnUntraced(function* <E, R>(e: Frozen<ToolCallInput>, run: Effect.Effect<ToolCallResult, E, R>) {
                 const [start, captured] = yield* Effect.all([DateTime.now, Ref.make(Option.none<ToolCallResult>())]);
                 const command = e.tool === 'Bash' ? Option.some(e.command) : Option.none<string>();
-                const use = new Use({ call: e.tool_use_id, agent: Option.fromUndefinedOr(e.agentId), tool: e.tool, command, start, end: Option.none(), commit: Option.none(), background: Option.none(), programs: [], changes: [] });
+                const use = new LedgerUse({ call: e.tool_use_id, agent: Option.fromUndefinedOr(e.agentId), tool: e.tool, command, start, end: Option.none(), commit: Option.none(), background: Option.none(), programs: [], changes: [] });
                 yield* Effect.acquireRelease(
                     SubscriptionRef.modify(uses, (held) => (HashMap.has(held, use.call) ? [false, held] : [true, HashMap.set(held, use.call, use)])),
                     (owned) =>
@@ -86,7 +86,7 @@ class Ledger extends Context.Service<Ledger>()('@rasm/claude-harness/session/led
                                   );
                                   yield* SubscriptionRef.update(
                                       uses,
-                                      HashMap.modify(use.call, (was) => new Use({ ...was, ...parsed, ...reported, end: Option.isSome(reported.background ?? Option.none()) ? Option.none() : Option.some(end), changes: [...(reported.changes ?? []), ...(parsed.changes ?? [])] })),
+                                      HashMap.modify(use.call, (was) => new LedgerUse({ ...was, ...parsed, ...reported, end: Option.isSome(reported.background ?? Option.none()) ? Option.none() : Option.some(end), changes: [...(reported.changes ?? []), ...(parsed.changes ?? [])] })),
                                   );
                               })
                             : Effect.void,
@@ -99,7 +99,7 @@ class Ledger extends Context.Service<Ledger>()('@rasm/claude-harness/session/led
                         Effect.flatMap(DateTime.now, (end) =>
                             SubscriptionRef.update(
                                 uses,
-                                HashMap.map((use) => (Option.isNone(use.end) && Option.exists(use.background, (held) => held.task === task) ? new Use({ ...use, end: Option.some(end) }) : use)),
+                                HashMap.map((use) => (Option.isNone(use.end) && Option.exists(use.background, (held) => held.task === task) ? new LedgerUse({ ...use, end: Option.some(end) }) : use)),
                             ),
                         ),
                     ),
@@ -116,4 +116,4 @@ const decodeToolAnswer = Schema.decodeUnknownOption(ToolAnswer);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Ledger };
+export { Ledger, type LedgerUse };

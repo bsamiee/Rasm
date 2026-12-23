@@ -3,7 +3,6 @@ internal import AppKit
 internal import AsyncAlgorithms
 internal import Concurrency
 internal import CoreGraphics
-public import CoreServices.AE
 public import Darwin
 internal import Encoding
 public import Foundation
@@ -74,8 +73,6 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
 
     private static let hid: [IOHIDAccessType: Status] = [kIOHIDAccessTypeGranted: .granted, kIOHIDAccessTypeDenied: .denied]
 
-    private static let automation: [OSStatus: Status] = [noErr: .granted, OSStatus(errAEEventNotPermitted): .denied, OSStatus(errAEEventWouldRequireUserConsent): .notDetermined]
-
     private static let requests = TurnQueue<ObjectIdentifier>()
 
     public var settingsURL: URL { URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(traits.anchor)") ?? URL(filePath: "/System/Applications/System Settings.app") }
@@ -140,10 +137,6 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
         ax_is_process_trusted(bundleIdentifier as CFString?, prompt) ? .granted : accessibility.restricting(accessibility.preflight)
     }
 
-    public static func appleEventsStatus(
-        of target: NSAppleEventDescriptor, eventClass: AEEventClass = AEEventClass(typeWildCard), eventID: AEEventID = AEEventID(typeWildCard), prompt: Bool = false
-    ) -> Status { appleEvents.restricting(automation[unsafe AEDeterminePermissionToAutomateTarget(target.aeDesc, eventClass, eventID, prompt)] ?? appleEvents.preflight) }
-
     private var preflight: Status {
         let status = traits.service.name.flatMap { key in if #_hasSymbol(TCCAccessPreflight) { Status(TCCAccessPreflight(key, nil)) } else { nil } } ?? .notDetermined
         return switch status {
@@ -152,7 +145,7 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    private func restricting(_ status: Status) -> Status { status != .granted && isRestricted ? .restricted : status }
+    package func restricting(_ status: Status) -> Status { status != .granted && isRestricted ? .restricted : status }
 
     public static func changes(of permissions: [Self]) throws(PrivacyError) -> some AsyncSequence<[Self: Status], Never> & Sendable {
         let requested = Set(permissions)

@@ -68,3 +68,8 @@ class Settings:
                 return platform.user_log_path
             case _:
                 return platform.user_cache_path / kind
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Folder", "LogTarget", "Settings"]

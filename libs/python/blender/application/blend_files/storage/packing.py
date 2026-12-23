@@ -41,12 +41,24 @@ class PackReport(BATPackReporter):
         self.faults.extend(Fault.of(Reason.FAILED, message, exception))
 
     @override
+    def on_copy_start(self, src: Path, dest: PurePath) -> None:
+        """Leaves a transfer unrecorded until its last attempt succeeds or fails."""
+
+    @override
     def on_copy_done(self, src: Path, dest: PurePath) -> None:
         self.copied.add(Path(dest))
 
     @override
     def on_copy_error(self, src: Path, dest: PurePath, errormsg: str) -> None:
         self.faults.extend(Fault.of(Reason.UNWRITABLE, dest, errormsg, member=src))
+
+    @override
+    def on_rewrite_start(self, blendfile: Path, save_to: Path) -> None:
+        """Leaves a rewrite unrecorded until it succeeds or fails."""
+
+    @override
+    def on_rewrite_done(self, blendfile: Path, save_to: Path) -> None:
+        """Leaves the rewritten file to its own transfer."""
 
     @override
     def on_rewrite_error(self, blendfile: Path, save_to: Path, errormsg: str) -> None:

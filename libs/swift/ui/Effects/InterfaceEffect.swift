@@ -375,8 +375,8 @@ public enum InterfaceEffect: DrawnEffect {
                 color: color(listening) * mix.x + color(thinking) * mix.y + color(speaking) * mix.z, bands: SIMD4(SIMD3<Float>(state.bands), 0), ribbon: color(appearance.ribbon),
                 highlight: color(appearance.highlight), glint: SIMD2(Float(2 * origin.x - 1), Float(2 * origin.y - 1)), opacity: SIMD2(appearance.opacity.lowerBound, appearance.opacity.upperBound),
                 agitation: mix.y, phase: Float(state.phase.truncatingRemainder(dividingBy: 1)), level: Float(state.level), rim: positive(rim), frequency: positive(frequency),
-                turbulence: positive(turbulence), emission: positive(emission), seed: seed, gloss: max(1, appearance.gloss), highlight_gain: max(0, appearance.highlightGain),
-                ribbon_gain: max(0, appearance.ribbonGain), halo_gain: max(0, appearance.haloGain))
+                turbulence: positive(turbulence), emission: positive(emission), seed: seed, gloss: max(1, appearance.gloss), highlightGain: max(0, appearance.highlightGain),
+                ribbonGain: max(0, appearance.ribbonGain), haloGain: max(0, appearance.haloGain))
             return EffectDraw(InterfaceFunction.voiceOrb, record)
         case .pixelLoupe(let center, let magnification, let region, let marked, let grid, let mark):
             let region = region ?? fallback
@@ -396,7 +396,7 @@ public enum InterfaceEffect: DrawnEffect {
                 return SIMD2(Float(angle.x.truncatingRemainder(dividingBy: 1)), Float(angle.y.truncatingRemainder(dividingBy: 1)))
             }
             let record = LiquidLevelRecord(
-                region: resolved(region ?? fallback), top: color(top), bottom: color(bottom), rim: color(rim), waves: waves, phase: turns(rate), back_phase: turns(back ?? -0.72 * rate),
+                region: resolved(region ?? fallback), top: color(top), bottom: color(bottom), rim: color(rim), waves: waves, phase: turns(rate), backPhase: turns(back ?? -0.72 * rate),
                 value: unit(level.value), tilt: Float(level.tilt), amplitude: positive(amplitude), meniscus: positive(meniscus), noise: positive(noise), seed: seed)
             return EffectDraw(InterfaceFunction.liquidLevel, record)
         case .holdFill(let progress, let press, let region, let fill, let rim, let edgeWidth):

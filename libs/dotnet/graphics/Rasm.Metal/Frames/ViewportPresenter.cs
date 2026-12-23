@@ -47,7 +47,7 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
         IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source,
         float opacity = 1f, bool flipY = false, Option<HalfPlane> halfPlane = default, Option<UnitRect> clip = default,
         Option<(ColorMetadata Source, ColorMetadata Destination)> color = default, Option<Vector4> destinationClip = default)
-        => Submit(encoder, target, source, Presentation(source, opacity, flipY, halfPlane, clip), 3, color, destinationClip: destinationClip);
+        => Submit(encoder, target, source, Presentation(source, opacity, flipY, halfPlane, clip), destinationClip.IsSome ? 6u : 3u, color, destinationClip: destinationClip);
 
     public Fin<Unit> DrawProjected(
         IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source,
@@ -121,14 +121,17 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
                     using Lifetime<IMTLDepthStencilState> state = depth;
                     return DrawTriangles(encoder, vertices, clipping, () => {
                         encoder.SetDepthStencilState(state.Value);
-                        projectedDepth.Iter(texture => encoder.SetVertexTexture(texture, 0));
                         encoder.SetRenderPipelineState(pipeline.Value);
                         encoder.SetCullMode(MTLCullMode.None);
                         encoder.SetFragmentTexture(source, 0);
                         unsafe {
                             T uniforms = parameters;
-                            encoder.SetVertexBytes((nint)(&uniforms), (nuint)sizeof(T), 0);
-                            encoder.SetFragmentBytes((nint)(&uniforms), (nuint)sizeof(T), 0);
+                            nint record = (nint)(&uniforms);
+                            encoder.SetFragmentBytes(record, (nuint)sizeof(T), 0);
+                            projectedDepth.Iter(texture => {
+                                encoder.SetVertexTexture(texture, 0);
+                                encoder.SetVertexBytes(record, (nuint)sizeof(T), 0);
+                            });
                             destinationClip.Iter(destination => encoder.SetVertexBytes((nint)(&destination), (nuint)sizeof(Vector4), 1));
                             held.Color.Iter(payload => encoder.SetFragmentBytes((nint)(&payload), (nuint)sizeof(Present_color), 1));
                         }

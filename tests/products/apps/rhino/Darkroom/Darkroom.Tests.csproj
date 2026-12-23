@@ -29,10 +29,6 @@
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
     </ItemGroup>
 
-    <ItemGroup Label="Platforms">
-        <SupportedPlatform Remove="Windows" />
-    </ItemGroup>
-
     <ItemGroup Label="Fixtures">
         <Compile Include="../../../../support/dotnet/Imaging/EffectSamples.cs" />
     </ItemGroup>

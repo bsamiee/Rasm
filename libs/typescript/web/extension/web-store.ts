@@ -9,7 +9,7 @@ const Revision = Schema.optionalKey(Schema.Struct({ state: Schema.String, distri
 const Flag = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)));
 const environmentName = (description: string, value: string) => Schema.String.annotate({ description, default: value }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(value)));
 
-class Status extends Schema.Class<Status, { readonly brand: unique symbol }>('Status')({ publishedItemRevisionStatus: Revision, submittedItemRevisionStatus: Revision, takenDown: Flag, warned: Flag, lastAsyncUploadState: Schema.optionalKey(Schema.String) }) {
+class WebStoreStatus extends Schema.Class<WebStoreStatus, { readonly brand: unique symbol }>('Status')({ publishedItemRevisionStatus: Revision, submittedItemRevisionStatus: Revision, takenDown: Flag, warned: Flag, lastAsyncUploadState: Schema.optionalKey(Schema.String) }) {
     get revisions() {
         return [this.publishedItemRevisionStatus, this.submittedItemRevisionStatus].filter(Predicate.isNotUndefined);
     }
@@ -28,7 +28,6 @@ class Status extends Schema.Class<Status, { readonly brand: unique symbol }>('St
 }
 
 class WebStore extends Data.Class<{ readonly client: HttpClient.HttpClient.With<HttpClientError.HttpClientError | ExtensionError>; readonly publisher: string }> {
-    static readonly Status = Status;
     static readonly dashboard = 'https://chrome.google.com/webstore/devconsole';
     static readonly Names = Schema.Struct({ credential: environmentName('Environment variable holding the Chrome Web Store OAuth access token', 'CHROME_WEB_STORE_TOKEN'), publisher: environmentName('Environment variable holding the Chrome Web Store publisher ID', 'CHROME_WEB_STORE_PUBLISHER') });
     static readonly connect = Effect.fnUntraced(function* (names: typeof WebStore.Names.Type) {
@@ -47,7 +46,7 @@ class WebStore extends Data.Class<{ readonly client: HttpClient.HttpClient.With<
         );
     });
     static readonly #answer = {
-        status: HttpClientResponse.schemaBodyJson(Status),
+        status: HttpClientResponse.schemaBodyJson(WebStoreStatus),
         upload: HttpClientResponse.schemaBodyJson(Schema.Struct({ uploadState: Schema.optionalKey(Schema.String) })),
         publish: HttpClientResponse.schemaBodyJson(Schema.Struct({ state: Schema.String, warningInfo: Schema.Struct({ warnings: Schema.Array(Schema.Struct({ description: Schema.String })) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({ warnings: [] }))) })),
     };
@@ -83,4 +82,4 @@ class WebStore extends Data.Class<{ readonly client: HttpClient.HttpClient.With<
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { WebStore };
+export { WebStore, WebStoreStatus };

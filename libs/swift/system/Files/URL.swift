@@ -12,7 +12,7 @@ extension URL {
         case contentAndDirectory
     }
 
-    package var filePath: FilePath { FilePath(self) ?? FilePath(path(percentEncoded: false)) }
+    public var filePath: FilePath { FilePath(self) ?? FilePath(path(percentEncoded: false)) }
 
     public func ifPresent<Value, Failure: Error>(_ read: () throws(Failure) -> Value) throws(Failure) -> Value? {
         do { return try read() } catch {

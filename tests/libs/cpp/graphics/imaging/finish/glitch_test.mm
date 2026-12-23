@@ -9,7 +9,7 @@
 #include <ranges>
 #include <tuple>
 
-#include "../image.hpp"
+#include "metal/image.hpp"
 
 extern "C" {
 #include "graphics/imaging/finish/glitch.h"

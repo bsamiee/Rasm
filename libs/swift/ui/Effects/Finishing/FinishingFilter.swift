@@ -1,6 +1,7 @@
 internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import ShadingLayout
 public import SwiftUI
 internal import simd
 
@@ -38,13 +39,13 @@ public struct FinishingDepth: Sendable {
         self.discontinuity = discontinuity.isFinite ? max(Float.ulpOfOne, discontinuity) : 0.01
     }
 
-    fileprivate var range: DepthRangeRecord {
+    fileprivate var range: DepthRangeParameters {
         let sign: Float =
             switch direction {
             case .forward: 1
             case .reversed: -1
             }
-        return DepthRangeRecord(discontinuity: discontinuity, clear: clearValue, direction: sign)
+        return DepthRangeParameters(discontinuity: discontinuity, clearValue: clearValue, direction: sign)
     }
 
     fileprivate func kernel(_ name: String) -> String {

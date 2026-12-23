@@ -60,7 +60,7 @@ extension ApplicationSession {
     // --- [LIFECYCLE]
 
     func observe(
-        until stop: AsyncStream<Void>, receiving windows: @escaping @Sendable (@escaping @Sendable (Result<SessionRegistry.Notice, AutomationError>) async -> Void) async -> Void,
+        until stop: AsyncStream<Void>, receiving windows: @escaping @Sendable (@escaping @Sendable (SessionRegistry.Notice) async -> Void) async throws(AutomationError) -> Void,
         started: @escaping @Sendable () async -> Void
     ) async {
         await Task.race {
@@ -72,13 +72,13 @@ extension ApplicationSession {
     }
 
     private nonisolated func follow(
-        windows: @escaping @Sendable (@escaping @Sendable (Result<SessionRegistry.Notice, AutomationError>) async -> Void) async -> Void, started: @escaping @Sendable () async -> Void
+        windows: @escaping @Sendable (@escaping @Sendable (SessionRegistry.Notice) async -> Void) async throws(AutomationError) -> Void, started: @escaping @Sendable () async -> Void
     ) async {
         let lifetime = instance.lifetime(clock: SuspendingClock(), reportBackoff: policy.crashReportBackoff)
         await prepareObservation()
         await withDiscardingTaskGroup { group in
             group.addTask { await self.updates.stream.forEach { _ in _ = await self.update() } }
-            group.addTask { await windows { notice in await self.note(notice) } }
+            group.addTask { do throws(AutomationError) { try await windows { notice in await self.note(notice) } } catch { await self.send(.failure(error)) } }
             group.addTask { await self.windowUpdates.stream.forEach { _ in await self.refresh() } }
             await (Task.isCancelled ? nil : started)?()
             await lifetime.forEach { next in
@@ -137,7 +137,7 @@ extension ApplicationSession {
         let options = mode.saveOptions
         let scripted: Installation? = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in
             try options.flatMap { _ in instance.bundleURL }.map { url throws(ApplicationError) in try Installation(at: url) }.flatMap { installation throws(ApplicationError) in
-                try installation.scriptable ? installation : nil
+                try installation.isScriptable ? installation : nil
             }
         }
         let commands: [ScriptingDictionary.Command] =
@@ -331,34 +331,31 @@ extension ApplicationSession {
         }
     }
 
-    private func note(_ notice: Result<SessionRegistry.Notice, AutomationError>) async {
-        switch notice.map(\.notification) {
-        case .failure(let failure): send(.failure(failure))
-        case .success(.appUnresponsive):
+    private func note(_ notice: SessionRegistry.Notice) async {
+        switch notice.notification {
+        case .appUnresponsive:
             updates.continuation.yield()
             _ = await update(reconciling: false)
-        case .success(.appResponsive):
+        case .appResponsive:
             axWorkers.resetCircuit(for: instance.process.pid)
             updates.continuation.yield()
             _ = await update(reconciling: false)
-        case .success(.created), .success(.shown):
+        case .created, .shown:
             reconciliation.windowsChanged = true
             absorbing.yield(false)
-            let untracked = notice[case: \.success]?.window.map { number in !open.values.contains { container in container.window == number } } ?? true
+            let untracked = notice.window.map { number in !open.values.contains { container in container.window == number } } ?? true
             _ = untracked ? windowAppeared.yield(()) : nil
             windowUpdates.continuation.yield()
             updates.continuation.yield()
-        case .success(.destroyed), .success(.hidden):
+        case .destroyed, .hidden:
             reconciliation.windowsChanged = true
             absorbing.yield(false)
             windowUpdates.continuation.yield()
             updates.continuation.yield()
-        case .success(.reordered):
+        case .reordered:
             reconciliation.reordered = true
             windowUpdates.continuation.yield()
-        case .success(.moved), .success(.resized), .success(.levelChanged), .success(.addedToSpace), .success(.removedFromSpace), .success(.activeSpaceChanged), .success(.secureInputEnabled),
-            .success(.secureInputDisabled):
-            windowUpdates.continuation.yield()
+        case .moved, .resized, .levelChanged, .addedToSpace, .removedFromSpace, .activeSpaceChanged, .secureInputEnabled, .secureInputDisabled: windowUpdates.continuation.yield()
         }
     }
 

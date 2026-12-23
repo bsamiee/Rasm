@@ -39,7 +39,7 @@ type Row =
 
 const Hints = Schema.Struct({ active: Schema.Array(Schema.Struct({ keys: Schema.String, label: Schema.String, continues: Schema.Boolean })), pending: Schema.Array(Schema.String) });
 
-class Command extends Schema.Opaque<Command>()(Schema.Struct({ id: Schema.String, title: Schema.String, category: Schema.optionalKey(Schema.String), keys: Schema.optionalKey(Schema.String), enabled: Schema.Boolean })) {}
+const Command = Schema.Struct({ id: Schema.String, title: Schema.String, category: Schema.optionalKey(Schema.String), keys: Schema.optionalKey(Schema.String), enabled: Schema.Boolean });
 
 const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEvent>({ keymap, typing, actions = {} }: { readonly keymap: Keymap<T, E>; readonly typing: ReactiveMatcher; readonly actions?: Partial<Record<Action, Array.NonEmptyReadonlyArray<string>>> | undefined }) {
     const registry = yield* AtomRegistry.AtomRegistry;
@@ -97,7 +97,12 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
         }: {
             readonly scope: Option.Option<number>;
             readonly priority: keyof typeof PRIORITY;
-            readonly rows: readonly { readonly keys: readonly string[]; readonly desc?: string | undefined; readonly command: Option.Option<Pick<Command, 'id' | 'title'> & { readonly category?: Command['category'] | undefined; readonly enabled?: Command['enabled'] | undefined }>; readonly run: () => boolean }[];
+            readonly rows: readonly {
+                readonly keys: readonly string[];
+                readonly desc?: string | undefined;
+                readonly command: Option.Option<Pick<typeof Command.Type, 'id' | 'title'> & { readonly category?: (typeof Command.Type)['category'] | undefined; readonly enabled?: (typeof Command.Type)['enabled'] | undefined }>;
+                readonly run: () => boolean;
+            }[];
         }) =>
             keymap.registerLayer({
                 scope,
@@ -128,7 +133,7 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
                 (held, other) => held.id === other.id,
             );
         },
-        run: (id: Command['id']) => keymap.dispatchCommand(id).ok,
+        run: (id: (typeof Command.Type)['id']) => keymap.dispatchCommand(id).ok,
     };
 });
 

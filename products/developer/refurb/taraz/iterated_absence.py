@@ -10,9 +10,9 @@ from mypy.subtypes import is_subtype
 from mypy.types import AnyType, flatten_nested_unions, get_proper_type, Instance, is_named_instance, TupleType, Type, TypeOfAny
 from refurb.checks.common import stringify
 
-from .modules import Module
-from .rules import Rule
-from .symbols import EMPTY, formals, value_type
+from refurb_taraz.modules import Module
+from refurb_taraz.rules import Rule
+from refurb_taraz.symbols import EMPTY, formals, value_type
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

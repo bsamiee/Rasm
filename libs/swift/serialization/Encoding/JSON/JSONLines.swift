@@ -30,7 +30,7 @@ public enum JSONLines: Sendable {
                     case .success(nil):
                         source = nil
                         let tail = exchange(&partial, with: Data())
-                        return tail.isEmpty ? nil : .some(tail)
+                        return tail.isEmpty || Task.isCancelled ? nil : .some(tail)
                     case .failure(let failure): throw ended(by: failure)
                     }
                 }

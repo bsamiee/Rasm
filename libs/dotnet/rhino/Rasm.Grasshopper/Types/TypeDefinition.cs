@@ -57,7 +57,7 @@ public abstract record TypeDefinition(Guid Id) {
 
         internal static Fin<(Type Host, Guid Id)> Register() {
             lock (s_registration) {
-                return s_plan.Value.Match<Fin<Installation>>(
+                return s_plan.Value.Match(
                         Some: static ready => ready,
                         None: static () => Definition.Prepare<TMarker>().Map(static prepared => ignore(s_plan.Swap(_ => Some(prepared))).Return(prepared)))
                     .Bind(static plan => plan.Steps.Skip(s_done.Value).FoldM(s_done.Value, (done, step) => Try.lift(step.Add).Run()

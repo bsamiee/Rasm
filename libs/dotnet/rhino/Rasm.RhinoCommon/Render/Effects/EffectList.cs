@@ -38,8 +38,19 @@ public closed record ListEdit {
     public sealed record Selected(Guid ToneMapper) : ListEdit;
     public sealed record Ordered(Seq<Guid> Effects) : ListEdit;
     public sealed record Parameter(Guid Effect, string Name, object Value) : ListEdit;
-    internal sealed record StateParameter(Guid Effect, PostEffectType Stage, string Name, PostEffectStyles Styles, string Encoded, Seq<RenderChannel> Needs) : ListEdit;
     public sealed record CopiedFrom(RenderSettings Settings) : ListEdit;
+
+    public sealed record StateParameter : ListEdit {
+        internal StateParameter(Guid effect, PostEffectType stage, string name, PostEffectStyles styles, string encoded, Seq<RenderChannel> needs)
+            => (Effect, Stage, Name, Styles, Encoded, Needs) = (effect, stage, name, styles, encoded, needs);
+
+        public Guid Effect { get; }
+        public PostEffectType Stage { get; }
+        public string Name { get; }
+        public PostEffectStyles Styles { get; }
+        public string Encoded { get; }
+        public Seq<RenderChannel> Needs { get; }
+    }
 
     public static Fin<ListEdit> State<TEffect, TState>(TState state)
         where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull

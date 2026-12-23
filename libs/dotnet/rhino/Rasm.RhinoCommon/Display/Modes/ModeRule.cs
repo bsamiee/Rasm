@@ -18,15 +18,9 @@ public sealed record ModeRule(Func<RhinoObject, bool> Applies, Option<ViewportTa
 
     // --- [OVERRIDES]
 
-    private static unsafe IO<HashMap<Guid, HashMap<Guid, Guid>>> Overrides(RhinoDoc doc, Seq<Guid> objects)
-        => IO.lift(() => Native.Rows<rhino_override, rhino_override>((Document: doc.RuntimeSerialNumber, Objects: objects.Count), static row => row, rows => {
-            fixed (Guid* ids = objects.AsSpan())
-                return DocumentNative.rhino_overrides_read(doc.RuntimeSerialNumber, ids, (nuint)objects.Count, *rows);
-        }, doc))
-            .Map(static rows => toHashMap(rows
-                .GroupBy(static row => row.object_id)
-                .Select(static held => (held.Key, toHashMap(held.Select(static row => (row.viewport, row.material)))))))
-            .OnMainThread;
+    private static IO<HashMap<Guid, HashMap<Guid, Guid>>> Overrides(RhinoDoc doc, Seq<Guid> objects)
+        => Attributes.DisplayModeOverrides(doc, objects).Map(static rows => rows.Map(static modes =>
+            toHashMap(toSeq<(Option<Guid> Viewport, Guid Mode)>(modes).Map(static row => (Conversions.Unset(row.Viewport), row.Mode)))));
 
     internal static IO<Unit> Reassigned(RhinoDoc doc, HashMap<Guid, Guid> moves)
         => from candidates in IO.lift(() => Conversions.Rows(doc.Objects.GetObjectList(

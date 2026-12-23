@@ -21,6 +21,7 @@ Select the `AsyncSequence` primitive matching event delivery, back pressure, and
 ```
 
 - Track the current producer's generation when switching sources. Release replaced producers and retain terminal failures between reads
+- Give every input to `merge` or `chain` the same failure type. Use `mapError` on a nonthrowing seed so a later stream's error reaches the consumer
 - Cut a stream off with `merge(items.map(Optional.some), cutoff.map { _ in nil }).prefix { $0 != nil }.compactMap(\.self)`
 - `reductions(into:_:)` over an `AsyncSequence` omits its seed (`[1, 2]` sums to `[1, 3]`), and the synchronous `Algorithms` form starts with it
 - Pass `some Clock<Duration>` into `debounce(for:clock:)` and `AsyncTimerSequence` so tests drive streams deterministically without `Task.sleep`

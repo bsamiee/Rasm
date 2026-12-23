@@ -93,17 +93,17 @@ const UTF8 = new TextDecoder();
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Outlines = Schema.Literals(['glyf', 'CFF ', 'CFF2']);
-class Embedding extends Schema.Opaque<Embedding>()(Schema.Struct({ permission: Schema.Literals(['installable', ...Record.keys(USAGE)]), subsetting: Schema.Boolean, outlines: Schema.Boolean })) {}
-class Os2 extends Schema.Opaque<Os2>()(Schema.Struct({ embedding: Embedding, typo: Schema.OptionFromOptionalKey(Schema.Struct(Struct.Record(['ascender', 'descender'], Schema.Int))) })) {}
-class Bounds extends Schema.Opaque<Bounds>()(Schema.Struct(Struct.Record(['minX', 'minY', 'maxX', 'maxY'], Schema.Finite))) {}
+const Embedding = Schema.Struct({ permission: Schema.Literals(['installable', ...Record.keys(USAGE)]), subsetting: Schema.Boolean, outlines: Schema.Boolean });
+const Os2 = Schema.Struct({ embedding: Embedding, typo: Schema.OptionFromOptionalKey(Schema.Struct(Struct.Record(['ascender', 'descender'], Schema.Int))) });
+const Bounds = Schema.Struct(Struct.Record(['minX', 'minY', 'maxX', 'maxY'], Schema.Finite));
 const Location = Schema.TaggedUnion({ Point: { value: Schema.Finite, linked: Schema.OptionFromOptionalKey(Schema.Finite) }, Range: Struct.Record(['min', 'nominal', 'max'], Schema.Finite) });
-class AxisValue extends Schema.Opaque<AxisValue>()(Schema.Struct({ values: Schema.Record(Schema.String, Location), nameId: Schema.Int, ordering: Schema.Int, ...Struct.Record(['elidable', 'olderSibling'], Schema.Boolean) })) {}
-class Stat extends Schema.Opaque<Stat>()(Schema.Struct({ values: Schema.Array(AxisValue), fallbackNameId: Schema.OptionFromOptionalKey(Schema.Int) })) {}
+const AxisValue = Schema.Struct({ values: Schema.Record(Schema.String, Location), nameId: Schema.Int, ordering: Schema.Int, ...Struct.Record(['elidable', 'olderSibling'], Schema.Boolean) });
+const Stat = Schema.Struct({ values: Schema.Array(AxisValue), fallbackNameId: Schema.OptionFromOptionalKey(Schema.Int) });
 
-class NamedInstance extends Schema.Opaque<NamedInstance>()(Schema.Struct({ subfamilyNameId: Schema.Int, postscriptNameId: Schema.OptionFromOptionalKey(Schema.Int), coordinates: Schema.Array(Schema.Finite) })) {}
-class Bytes extends Schema.Opaque<Bytes>()(Schema.Struct({ data: Schema.Uint8Array })) {}
-class NameRecord extends Schema.Opaque<NameRecord>()(Schema.Struct({ ...Struct.Record(['platformId', 'encodingId', 'languageId', 'nameId'], Schema.Int), data: Schema.Uint8Array })) {}
-const decodeTable = <To extends Schema.Constraint, From extends Schema.Constraint & { readonly Type: Bytes }>(to: To, expected: string, parse: (view: DataView, input: NoInfer<From['Type']>) => To['Encoded']) =>
+const NamedInstance = Schema.Struct({ subfamilyNameId: Schema.Int, postscriptNameId: Schema.OptionFromOptionalKey(Schema.Int), coordinates: Schema.Array(Schema.Finite) });
+const Bytes = Schema.Struct({ data: Schema.Uint8Array });
+const NameRecord = Schema.Struct({ ...Struct.Record(['platformId', 'encodingId', 'languageId', 'nameId'], Schema.Int), data: Schema.Uint8Array });
+const decodeTable = <To extends Schema.Constraint, From extends Schema.Constraint & { readonly Type: typeof Bytes.Type }>(to: To, expected: string, parse: (view: DataView, input: NoInfer<From['Type']>) => To['Encoded']) =>
     Schema.decodeTo<To, From>(to, { decode: SchemaGetter.transformEffect((input) => Effect.try({ try: () => parse(new DataView(input.data.buffer, input.data.byteOffset, input.data.byteLength), input), catch: () => new SchemaIssue.InvalidValue({ expected }) })), encode: SchemaGetter.forbiddenEncoding });
 const Os2Table = Bytes.pipe(
     decodeTable(Os2, 'OS/2 fsType inside the table', (view) => {
@@ -204,13 +204,13 @@ const NameTable = Bytes.pipe(
     }),
 );
 class Tables extends Data.Class<{
-    readonly fsType: Option.Option<Embedding>;
-    readonly typo: Os2['typo'];
+    readonly fsType: Option.Option<typeof Embedding.Type>;
+    readonly typo: (typeof Os2.Type)['typo'];
     readonly fixedPitch: boolean;
-    readonly bounds: Bounds;
+    readonly bounds: typeof Bounds.Type;
     readonly opticalBounds: Record.ReadonlyRecord<keyof typeof INWARD, ReadonlyMap<number, number>>;
     readonly carets: ReadonlyMap<number, readonly number[]>;
-    readonly stat: Stat;
+    readonly stat: typeof Stat.Type;
     readonly outlines: Option.Option<typeof Outlines.Type>;
     readonly languages: typeof Tables.Languages.Type;
 }> {
@@ -233,7 +233,7 @@ class Tables extends Data.Class<{
     static readonly instances = (handle: Face) => Effect.map(optional(FvarTable, table(handle, 'fvar')), Option.getOrElse(Array.empty));
     static readonly names = (handle: Face) => Effect.map(optional(NameTable, table(handle, 'name')), Option.getOrElse(Array.empty));
     static readonly of = Effect.fnUntraced(function* (handle: Face, subject: string) {
-        const required = <A>(tag: string, schema: Schema.Codec<A, Bytes>) =>
+        const required = <A>(tag: string, schema: Schema.Codec<A, typeof Bytes.Type>) =>
             Effect.flatMap(
                 Effect.fromOption(table(handle, tag), () => TypographyError.of({ _tag: 'Unreadable' }, `${tag} table of ${subject}`)),
                 Schema.decodeEffect(schema),

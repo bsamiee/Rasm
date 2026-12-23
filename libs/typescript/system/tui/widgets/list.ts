@@ -15,22 +15,9 @@ const format = new Format({});
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Item extends Schema.Opaque<Item>()(Schema.Struct({ id: Schema.String, label: Schema.String, detail: Schema.String.pipe(Schema.optionalKey), cells: Schema.String.pipe(Schema.Array, Schema.optionalKey), disabled: Schema.Boolean.pipe(Schema.optionalKey) })) {}
+const Item = Schema.Struct({ id: Schema.String, label: Schema.String, detail: Schema.String.pipe(Schema.optionalKey), cells: Schema.String.pipe(Schema.Array, Schema.optionalKey), disabled: Schema.Boolean.pipe(Schema.optionalKey) });
 
-class State extends Schema.Opaque<State>()(Schema.Struct({ cursor: Schema.Int, query: Schema.String, marked: Schema.Array(Schema.String), viewport: Virtualizer.Model })) {
-    static readonly props = (count: number) => ({ count, itemSize: 1, measure: false });
-
-    static readonly scroll = (viewport: Virtualizer.Model, { length, start, height = viewport.height }: { readonly length: number; readonly start: number; readonly height?: number }): Virtualizer.Model => {
-        const at = Number.clamp(start, { minimum: 0, maximum: Number.max(0, length - height) });
-        return Virtualizer.update(viewport, State.props(length), Virtualizer.Message.MovedViewport({ start: at, height, anchor: null, atStart: at === 0, atEnd: at + height >= length, overflowing: length > height, length, scrolled: null })).model;
-    };
-
-    static readonly place = (state: State, { length, cursor, height = state.viewport.height }: { readonly length: number; readonly cursor: number; readonly height?: number }): Pick<State, 'cursor' | 'viewport'> => {
-        const at = Number.clamp(cursor, { minimum: 0, maximum: Number.max(0, length - 1) });
-        const sized = State.scroll(state.viewport, { length, start: state.viewport.offset, height });
-        return { cursor: at, viewport: State.scroll(sized, { length, start: Virtualizer.targetOf(sized, State.props(length), { target: Virtualizer.ScrollTarget.Index({ index: at }), align: 'nearest' }) ?? sized.offset }) };
-    };
-}
+const State = Schema.Struct({ cursor: Schema.Int, query: Schema.String, marked: Schema.Array(Schema.String), viewport: Virtualizer.Model });
 
 const Message = UiSchema.TaggedEnum({ Moved: { by: Schema.Int }, Paged: { by: Schema.Int }, First: {}, Last: {}, Picked: { index: Schema.Int }, Activated: {}, Toggled: {}, Queried: { query: Schema.String }, Resized: { height: Schema.Int }, Scrolled: { start: Schema.Int } });
 
@@ -38,7 +25,20 @@ const Event = UiSchema.TaggedEnum({ Highlighted: { item: Item, index: Schema.Int
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const rank = Function.memoize((items: readonly Item[]) => {
+const rowsOf = (count: number) => ({ count, itemSize: 1, measure: false });
+
+const scrollViewport = (viewport: Virtualizer.Model, { length, start, height = viewport.height }: { readonly length: number; readonly start: number; readonly height?: number }): Virtualizer.Model => {
+    const at = Number.clamp(start, { minimum: 0, maximum: Number.max(0, length - height) });
+    return Virtualizer.update(viewport, rowsOf(length), Virtualizer.Message.MovedViewport({ start: at, height, anchor: null, atStart: at === 0, atEnd: at + height >= length, overflowing: length > height, length, scrolled: null })).model;
+};
+
+const placeCursor = (viewport: Virtualizer.Model, { length, cursor, height = viewport.height }: { readonly length: number; readonly cursor: number; readonly height?: number }): Pick<typeof State.Type, 'cursor' | 'viewport'> => {
+    const at = Number.clamp(cursor, { minimum: 0, maximum: Number.max(0, length - 1) });
+    const sized = scrollViewport(viewport, { length, start: viewport.offset, height });
+    return { cursor: at, viewport: scrollViewport(sized, { length, start: Virtualizer.targetOf(sized, rowsOf(length), { target: Virtualizer.ScrollTarget.Index({ index: at }), align: 'nearest' }) ?? sized.offset }) };
+};
+
+const rank = Function.memoize((items: readonly (typeof Item.Type)[]) => {
     const evaluate = Query.default.fields(items, { fields: { label: { value: Struct.get('label'), weight: 3 }, detail: { value: (item) => item.detail ?? '', weight: 1.5 }, cells: { value: (item) => item.cells ?? [], weight: 1 } } });
     const latest = MutableRef.make<{ readonly query: string; readonly results: ReturnType<typeof evaluate> } | undefined>(undefined);
     return (query: string) => {
@@ -51,15 +51,15 @@ const rank = Function.memoize((items: readonly Item[]) => {
 
 const emptyResult = rank([])('');
 
-const results = (items: AsyncResult.AsyncResult<readonly Item[], string>, query: string) =>
+const results = (items: AsyncResult.AsyncResult<readonly (typeof Item.Type)[], string>, query: string) =>
     AsyncResult.value(items).pipe(
         Option.map((all) => rank(all)(query)),
         Option.getOrElse(() => emptyResult),
     );
 
-const moveCursor = <R>($: { readonly model: State; readonly props: { readonly items: AsyncResult.AsyncResult<readonly Item[], string> }; readonly evolve: (patch: Partial<State>) => R & { readonly emit: (event: typeof Event.Type) => R } }, target: (count: number) => number): R => {
+const moveCursor = <R>($: { readonly model: typeof State.Type; readonly props: { readonly items: AsyncResult.AsyncResult<readonly (typeof Item.Type)[], string> }; readonly evolve: (patch: Partial<typeof State.Type>) => R & { readonly emit: (event: typeof Event.Type) => R } }, target: (count: number) => number): R => {
     const items = results($.props.items, $.model.query);
-    const next = State.place($.model, { length: items.length, cursor: target(items.length) });
+    const next = placeCursor($.model.viewport, { length: items.length, cursor: target(items.length) });
     return (next.cursor === $.model.cursor ? Option.none() : items.get(next.cursor)).pipe(Option.match({ onNone: () => $.evolve(next), onSome: (item) => $.evolve(next).emit(Event.Highlighted({ item, index: next.cursor })) }));
 };
 
@@ -80,9 +80,9 @@ const component = OpenTui.component({
     events: Event,
     reads: { theme: Theme.shared },
 }).make({
-    init: () => ({ cursor: 0, query: '', marked: [], viewport: Virtualizer.init(State.props(0)) }),
+    init: () => ({ cursor: 0, query: '', marked: [], viewport: Virtualizer.init(rowsOf(0)) }),
     update: {
-        Queried: ($, { query }) => $.evolve({ query, ...State.place($.model, { length: results($.props.items, query).length, cursor: 0 }) }),
+        Queried: ($, { query }) => $.evolve({ query, ...placeCursor($.model.viewport, { length: results($.props.items, query).length, cursor: 0 }) }),
         Moved: ($, { by }) => moveCursor($, () => $.model.cursor + by),
         Paged: ($, { by }) => moveCursor($, () => $.model.cursor + by * Number.max(1, $.model.viewport.height)),
         First: ($) => moveCursor($, () => 0),
@@ -103,8 +103,8 @@ const component = OpenTui.component({
                     return $.evolve({ marked }).emit(Event.Marked({ ids: marked }));
                 },
             }),
-        Resized: ($, { height }) => $.evolve(State.place($.model, { length: results($.props.items, $.model.query).length, cursor: $.model.cursor, height })),
-        Scrolled: ($, { start }) => $.evolve({ viewport: State.scroll($.model.viewport, { length: results($.props.items, $.model.query).length, start }) }),
+        Resized: ($, { height }) => $.evolve(placeCursor($.model.viewport, { length: results($.props.items, $.model.query).length, cursor: $.model.cursor, height })),
+        Scrolled: ($, { start }) => $.evolve({ viewport: scrollViewport($.model.viewport, { length: results($.props.items, $.model.query).length, start }) }),
     },
     subscriptions: ({ props, model }) => [
         props.focused !== false &&

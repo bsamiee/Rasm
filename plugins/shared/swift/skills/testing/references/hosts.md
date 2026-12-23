@@ -6,11 +6,13 @@ Choose the smallest host that exposes the behavior under test. A macOS package t
 
 | [INDEX] | [NEED]                                       | [BUNDLE]                                             |
 | :-----: | :------------------------------------------- | :--------------------------------------------------- |
-|  [01]   | Values, temporary files, local peers, Metal  | Package test target                                  |
-|  [02]   | App identity or signed entitlement           | Unit testing bundle hosted by the signed fixture app |
-|  [03]   | App lifecycle, visible workflow, App Intents | UI testing bundle outside the fixture app's process  |
-|  [04]   | Live macOS Accessibility, screen, or input   | Dedicated macOS guest or test machine                |
+|  [01]   | Values, temporary files, local peers         | Package test target                                  |
+|  [02]   | Work on a compute device (Metal, Vision)     | Package test target of its own, in an opt-in plan    |
+|  [03]   | App identity or signed entitlement           | Unit testing bundle hosted by the signed fixture app |
+|  [04]   | App lifecycle, visible workflow, App Intents | UI testing bundle outside the fixture app's process  |
+|  [05]   | Live macOS Accessibility, screen, or input   | Dedicated macOS guest or test machine                |
 
+- `CIContext` and Vision requests pick a device by default, so default plans take a `.useSoftwareRenderer` context and observations as values
 - Pass metadata as values because `Bundle.main` identifies the host. Load package fixtures through `Bundle.module`
 - CFPreferences writes (PencilKit `PKDrawing(strokes:)`) trap without a bundle identifier, which `xcodebuild`'s `xctest` agent has
 - Test notification or Keychain integration in a signed host. Pass a fixture sender or store when testing client decisions
@@ -110,7 +112,6 @@ xcodebuild test-without-building -testProductsPath <build>.xctestproducts -desti
 - `-enumerate-tests -test-enumeration-style flat` beside a `-destination` prints each identifier as `-only-testing` takes it, and runs nothing
 - `-only-testing:@<path>` and `-skip-testing:@<path>` read a file of identifiers, one a line, so a job reruns a failure list as given
 - `-resultBundlePath` fails for a path that exists, so each run names a new one
-- Plans select by `selectedTags` and `skippedTags`, so a tag on a suite moves it between plans with no edit to their files
 
 ## [06]-[PLANS]
 

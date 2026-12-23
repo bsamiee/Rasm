@@ -482,7 +482,7 @@ extension ActionStep {
             let offsets =
                 origin.flatMap { origin -> [Int]? in
                     let end = origin.addingReportingOverflow(NSMaxRange(span))
-                    return origin >= 0 && !end.overflow ? [origin + span.location, end.partialValue] : nil
+                    return end.overflow ? nil : [origin + span.location, end.partialValue]
                 } ?? []
             let ends: [AXTextMarker] = try offsets.map { offset throws(AutomationError) -> CFTypeRef? in try element.parameterized(.textMarkerForIndex, offset as NSNumber) }.compactMap { raw in
                 raw.flatMap(AXTextMarker.decode)
@@ -611,7 +611,9 @@ extension ApplicationSession {
         let initial: CGRect? = owned.flatMap { number in arrangement.windowLedger.entries[number]?.lastAppliedFrame } ?? read.frame
         let restorations = Mutex<[AutomationError]>([])
         let written = await Result { () async throws(AutomationError) -> CGRect in
-            try await applyFrame(frame, to: target, on: element, role: read.role, workAreas: workAreas, policy: policy.frameWrite) { failure in restorations.withLock { held in held.append(failure) } }
+            try await applyFrame(frame, to: target, on: element, through: worker(for: element), role: read.role, workAreas: workAreas, policy: policy.frameWrite) { failure in
+                restorations.withLock { held in held.append(failure) }
+            }
         }
         let restored = AutomationError.joined(restorations.withLock { held in held })
         let observed: CGRect? =
@@ -700,7 +702,7 @@ extension AXUIElement {
 
     fileprivate func index(of marker: AXTextMarker) throws(AutomationError) -> Int? {
         let raw: CFTypeRef? = try parameterized(.indexForTextMarker, marker)
-        return (raw as? NSNumber).map(\.intValue).flatMap { index in index == NSNotFound ? nil : index }
+        return raw.flatMap { value in AttributeValue.decode(value) }?.index
     }
 
     func changed(by action: NSAccessibility.Action, expectation: ActionStep.PressExpectation) -> Bool {

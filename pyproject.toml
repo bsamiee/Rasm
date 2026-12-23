@@ -102,6 +102,7 @@ arrays        = [
 data-exchange = [
     "asyncssh",                                             # SSH and SFTP client for remote workers
     "boto3",                                                # AWS SDK S3 client, the one Python S3 client an OpenTelemetry instrumentation patches
+    "boto3-stubs[s3]",                                      # Type stubs of boto3 and its S3 client
     "brotli",                                               # Brotli compression
     "cloudevents",                                          # CloudEvents attribute validation and protocol bindings
     "confluent-kafka[avro,json,protobuf,schemaregistry]<4", # Kafka client over librdkafka with Schema Registry serdes, the Rust-core 4.x prerelease under the same name omits serializers, an sdist, and Windows wheels
@@ -125,6 +126,8 @@ data-exchange = [
     "standardwebhooks",                                     # Standard Webhooks signing and signature verification
     "stream-unzip",                                         # Bounded-memory streaming unzip inverse for stream-zip
     "stream-zip",                                           # Bounded-memory streaming zip with ZIP64 and AES-256
+    "types-jsonschema",                                     # Type stubs of jsonschema
+    "types-python-dateutil",                                # Type stubs of python-dateutil
     "universal-pathlib",                                    # UPath storage_options and protocol resolution over fsspec registry
     "zlib-ng",                                              # Accelerated zlib and gzip compression
     "zstandard",                                            # Zstandard compression
@@ -142,6 +145,7 @@ data-storage  = [
     "pgvector",                                             # pgvector, halfvec, and sparsevec adapters for psycopg and NumPy arrays
     "psycopg[binary,pool]",                                 # PostgreSQL driver with sync and async APIs, pipeline mode, COPY, and connection pools
     "pyarrow",                                              # Arrow C++ bridge
+    "pyarrow-stubs",                                        # Type stubs of pyarrow
     "pyiceberg",                                            # Apache Iceberg tables, the one lakehouse table format here
     "redis[hiredis]",                                       # Valkey client with commands, pub/sub, streams, and cluster over the hiredis reply parser
     "sqlite-vec",                                           # Loadable SQLite extension for `vec0` vector tables in standard `sqlite3`
@@ -164,6 +168,7 @@ diagrams       = [
     "rustworkx",                   # Graph algorithms
     "schemdraw",                   # SVG schematic diagrams
     "svgelements",                 # SVG geometry, transform, and parse helpers
+    "types-networkx",              # Type stubs of networkx
     "ziafont",                     # Text to SVG glyph paths
     "ziamath",                     # Math-to-SVG rendering
 ]
@@ -296,6 +301,7 @@ security      = [
     "google-crc32c",                                    # CRC32C integrity check for Google Cloud secret payloads
     "hvac",                                             # HashiCorp Vault secret store
     "keyring",                                          # OS keychain credential store
+    "types-hvac",                                       # Type stubs of hvac
 ]
 
 # --- [SCIENCE]
@@ -374,6 +380,8 @@ geospatial = [
     "shapely",               # Geometry values psycopg adapts to and from PostGIS columns
     "stac-geoparquet",       # STAC item GeoParquet table interchange
     "types-geopandas",       # Type stubs of geopandas
+    "types-pyogrio",         # Type stubs of pyogrio
+    "types-rasterio",        # Type stubs of rasterio
     "xvec",                  # Vector data cubes with geometry-indexed xarray dimensions
 ]
 
@@ -589,7 +597,7 @@ quiet     = true
 cache-dir   = ".cache/.build/ruff"
 line-length = 200
 preview     = true
-src         = ["libs/python/*/*", "plugins/*/*/skills/*/templates", "products/cli/*", "products/developer/refurb/*", "tests/support/python/*"] # Skill templates are top-level modules of the folder their host loads them from
+src         = [".config/python/*", "plugins/*/*/skills/*/templates"] # Projection roots name each distribution by its installed path, and skill templates are top-level modules of the folder their host loads them from
 
 # --- [FORMAT]
 
@@ -744,7 +752,8 @@ flake8-import-conventions = { aliases = {}, banned-from = ["builtins"] }
 flake8-pytest-style       = { parametrize-names-type = "csv", raises-extend-require-match-for = ["AttributeError", "KeyError", "RuntimeError", "TypeError", "msgspec.ValidationError"] }
 flake8-self               = { extend-ignore-names = ["_is_gil_enabled", "_jit", "_PropertyDeferred"] }                                                                                   # Blender's deferred property type and CPython's documented runtime queries
 flake8-type-checking      = { runtime-evaluated-base-classes = ["msgspec.Struct"] }
-isort                     = { force-sort-within-sections = true, known-first-party = ["rasm"], order-by-type = false, split-on-trailing-comma = false }
+isort                     = { force-sort-within-sections = true, order-by-type = false, split-on-trailing-comma = false }
+pep8-naming               = { extend-ignore-names = ["captureImage", "createImageHandler", "renderTextureSpace"] }                                                                       # MaterialX renderer members a `Protocol` declares under their native names
 pycodestyle               = { max-line-length = 300 }
 pydoclint                 = { ignore-one-line-docstrings = true }
 pydocstyle                = { convention = "google" }
@@ -758,13 +767,13 @@ task-tags                 = ["---", "FIXME", "TODO", "XXX"]                     
 
 # --- [PACKAGES]
 
-"libs/python/runtime/telemetry/entries.py"                                               = ["banned-api"]                                                 # Holds the stdlib logger under each bound logger, the `logging.getLogger` call every other module leaves to it
-"libs/python/runtime/telemetry/process.py"                                               = ["banned-api", "import-private-name", "private-member-access"] # Configures structlog and standard logging, reads the OpenTelemetry environment carrier and the system-metrics defaults
-"{libs/python/*/*,products/apps/*/*,products/cli/*,products/developer/refurb/*}/**/*.py" = ["relative-imports"]                                           # Intra-package imports survive wheel remapping and Blender vendoring
+"libs/python/runtime/telemetry/entries.py" = ["banned-api"]                                                 # Holds the stdlib logger under each bound logger, the `logging.getLogger` call every other module leaves to it
+"libs/python/runtime/telemetry/process.py" = ["banned-api", "import-private-name", "private-member-access"] # Configures structlog and standard logging, reads the OpenTelemetry environment carrier and the system-metrics defaults
 
 # --- [PRODUCTS]
 
 "products/ai/derang/inject.py"             = ["banned-api", "debugger", "implicit-namespace-package", "import-outside-top-level"] # derang runs it in a foreign interpreter through `sys.remote_exec`, holding the standard library alone until debugpy's site joins its path
+"products/apps/blender/*/**/*.py"          = ["relative-imports"]                                                                 # Blender loads an extension as `bl_ext.<repository>.<id>`, so its modules reach each other by relative import alone
 "products/developer/refurb/taraz/rules.py" = ["exception-class-without-error-suffix"]                                             # Rule bases subclass refurb `Error` records, which are no exceptions
 
 # --- [TEMPLATES]
@@ -780,11 +789,12 @@ task-tags                 = ["---", "FIXME", "TODO", "XXX"]                     
 "tests/support/python/blender_host/plugin.py"         = ["pytest-fixture-autouse"]                                                   # Every Blender test runs over a factory-empty scene whose handlers, runtime scenes, and datablocks are checked at teardown
 "tests/support/python/testing/telemetry.py"           = ["banned-api", "pytest-fixture-autouse"]                                     # The fixture surrounds every test and restores third-party process logging and structlog configuration
 
-# --- [LAZY_IMPORTS]
+# --- [IMPORTS]
 
 [tool.ruff.lint.flake8-tidy-imports]
-ban-lazy     = ["abc", "os", "sys"] # Interpreter startup loads them before any module runs
-require-lazy = [
+ban-lazy             = ["abc", "os", "sys"] # Interpreter startup loads them before any module runs
+ban-relative-imports = "all"                # Installed packages import their own modules by full path
+require-lazy         = [
     "adbc_driver_flightsql",
     "dataframely",
     "fastexcel",

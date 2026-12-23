@@ -139,7 +139,7 @@ public abstract record RadialRequest<TShape> : ShapeRequest<(TShape Shape, Optio
     private protected abstract TShape Shape(rhino_shape_answer answer);
 
     private protected sealed override IO<(Result Result, Option<(TShape Shape, Option<(int Degree, int PointCount)> Deformation)> Shape)> Got(RhinoDoc doc, string prompt)
-        => IO.lift<(Result Status, TShape Shape, bool Deformable, int Degree, int Count)>(() => Native.Available
+        => IO.lift(() => Native.Available
             ? WithRadial(doc, prompt).Map(answer => (Status: (Result)answer.result, Shape: Shape(answer), Deformable: answer.deformable, Degree: answer.degree, Count: answer.point_count))
             : First.IsNone && Second.IsNone && Third.IsNone && RadiusPrompt.IsNone ? Managed() : Native.Unavailable)
             .Map(static answer => Acquired(answer.Status, answer.Shape, shape => (shape, Conversions.Present(answer.Deformable, (answer.Degree, answer.Count)))));

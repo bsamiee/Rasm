@@ -43,7 +43,7 @@ Stub defects take their row's form, and suppressions stay only where a live run 
 |  [10]   | `bpy_prop_collection` outside `Sequence`     | Indexes, iterates, takes `len` | `Iterable[T]` parameter, else quoted generic         |
 |  [11]   | `Menu.append` draw as `draw(context)`        | `draw(self, context)`          | Two-parameter draw, `invalid-argument-type`          |
 |  [12]   | `bl_ui` classes on `_bpy_types` bases        | `bpy.types` class subclasses   | `type[bpy.types.Panel]` local, `invalid-assignment`  |
-|  [13]   | `gpu.matrix` stack contexts as plain classes | Context managers               | `push` with a `pop` callback                         |
+|  [13]   | `gpu.matrix`, `GPUOffScreen` stack contexts  | Context managers               | `push` or `bind` with a `pop` or `unbind` callback   |
 |  [14]   | `GPUFrameBuffer.bind` returning `None`       | `with` takes it                | `func-returns-value`, `invalid-context-manager`      |
 |  [15]   | `gpu.state.blend_get` as `str`               | Mode `blend_set` takes         | `msgspec.convert(<read>, <mode literal>)`            |
 |  [16]   | `foreach_set`, batch, `FromPolygons` arrays  | Take numpy arrays              | Array, `Buffer` over a `memoryview`, `tolist()`      |
@@ -54,6 +54,7 @@ Stub defects take their row's form, and suppressions stay only where a live run 
 |  [21]   | `bl_options` as instance `set`               | Class member, any set          | `type(<name>, (<class>,), {"bl_options": <set>})`    |
 |  [22]   | `ImportHelper.invoke` as `set[str]`          | Either return set              | `incompatible-method-override` on `invoke`           |
 |  [23]   | `extensions_image`, `system_resource` absent | Present                        | `missing-attribute` at the read                      |
+|  [24]   | `msgbus` keys as `Struct` and `Property`     | Class and live `bpy_prop`      | `type(<struct>.type_recast())` to a `partial[None]`  |
 
 Never-null members the stubs type optional:
 - `Context.preferences` and `window_manager`, `Scene.view_settings` and `display_settings`, `ViewLayer.active_layer_collection`

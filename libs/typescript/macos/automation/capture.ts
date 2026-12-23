@@ -1,15 +1,15 @@
 import { Duration, Effect, Schema, SchemaTransformation } from 'effect';
-import { Event } from '#/application/event';
+import { InstanceEvent } from '#/application/event';
 import { Instance } from '#/application/instance';
 import { AutomationError } from '#/errors';
 import { Element } from '#/interface/element';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class RecognizedText extends Schema.Opaque<RecognizedText>()(Schema.Struct({ text: Schema.String, frame: Element.Frame, imageFrame: Element.Frame, enabled: Schema.Boolean })) {}
-class RecognizedBarcode extends Schema.Opaque<RecognizedBarcode>()(Schema.Struct({ payload: Schema.optionalKey(Schema.String), symbology: Schema.String, frame: Element.Frame })) {}
-class RecognizedTable extends Schema.Opaque<RecognizedTable>()(Schema.Struct({ rows: Schema.Struct({ text: Schema.String, frame: Element.Frame }).pipe(Schema.Array, Schema.Array), frame: Element.Frame })) {}
-class Frame extends Schema.Opaque<Frame>()(
+const RecognizedText = Schema.Struct({ text: Schema.String, frame: Element.Frame, imageFrame: Element.Frame, enabled: Schema.Boolean });
+const RecognizedBarcode = Schema.Struct({ payload: Schema.optionalKey(Schema.String), symbology: Schema.String, frame: Element.Frame });
+const RecognizedTable = Schema.Struct({ rows: Schema.Struct({ text: Schema.String, frame: Element.Frame }).pipe(Schema.Array, Schema.Array), frame: Element.Frame });
+class CaptureFrame extends Schema.Opaque<CaptureFrame>()(
     Schema.Struct({
         png: Schema.Uint8Array,
         width: Schema.Int,
@@ -24,7 +24,7 @@ class Frame extends Schema.Opaque<Frame>()(
         tables: RecognizedTable.pipe(Schema.Array, Schema.optionalKey),
         at: Schema.optionalKey(Schema.DateTimeUtcFromString),
         changed: Schema.optionalKey(Element.Frame),
-        markers: Schema.TaggedUnion({ step: { index: Schema.Int, at: Schema.DateTimeUtcFromString }, event: Event.InstanceEvent.fields }).pipe(Schema.Array, Schema.optionalKey),
+        markers: Schema.TaggedUnion({ step: { index: Schema.Int, at: Schema.DateTimeUtcFromString }, event: InstanceEvent.fields }).pipe(Schema.Array, Schema.optionalKey),
     }),
 ) {}
 const LongestSide = Schema.Int.check(Schema.isGreaterThan(0));
@@ -43,10 +43,9 @@ class Capture extends Schema.Opaque<Capture>()(
     }),
 ) {
     static readonly LongestSide = LongestSide;
-    static readonly Frame = Frame;
-    static readonly Outcome = class Outcome extends Schema.Opaque<Outcome>()(Schema.Struct({ frames: Schema.Array(AutomationError.Result(Frame)), restored: Schema.optionalKey(AutomationError.Stated) })) {};
 }
+class CaptureOutcome extends Schema.Opaque<CaptureOutcome>()(Schema.Struct({ frames: Schema.Array(AutomationError.Result(CaptureFrame)), restored: Schema.optionalKey(AutomationError.Stated) })) {}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Capture };
+export { Capture, CaptureFrame, CaptureOutcome };

@@ -108,20 +108,19 @@ def inventory(path: Path, /, *, kinds: Iterable[type[bpy.types.ID]] | None = Non
 
 
 def loaded[T: bpy.types.ID](
-    path: Path, selection: Mapping[type[T], Iterable[str]] | Callable[[LibraryContents], Mapping[type[T], Iterable[str]]], /, *, data: bpy.types.BlendData | None = None, **load: Unpack[LoadOptions]
+    path: Path, selection: Callable[[LibraryContents], Mapping[type[T], Iterable[str]]], /, *, data: bpy.types.BlendData | None = None, **load: Unpack[LoadOptions]
 ) -> Outcome[dict[type[T], tuple[T, ...]]]:
-    """Links or appends a selection of names and ID types in one Blender library operation."""
+    """Links or appends the names and ID types selected from a file's contents in one Blender library operation."""
     data = bpy.data if data is None else data
     path = Path(bpy.path.abspath(str(path), start=str(Path(data.filepath).parent))).absolute()
     absent = partial(Fault.of, Reason.ABSENT, path)
     try:
         with _library(data.libraries.load, str(path), **load) as (source, target):
-            selected = selection(_contents(source, path, STORES.values())) if callable(selection) else selection
-            rows = [(kind, collection_name(kind), tuple(names)) for kind, names in selected.items()]
+            rows = [(kind, collection_name(kind), tuple(names)) for kind, names in selection(_contents(source, path, STORES.values())).items()]
             requests: defaultdict[str, dict[str, None]] = defaultdict(dict)
             for _, store, names in rows:
                 requests[store].update(dict.fromkeys(names))
-            excluded = (bpy.types.Library, bpy.types.WorkSpace) if load.get("link") else (bpy.types.Library,)
+            excluded = (bpy.types.Library, bpy.types.WorkSpace) if load.get("link") is True else (bpy.types.Library,)
             stores = requests.keys() & (set(dir(source)) - set(map(collection_name, excluded)))
             available = {store: frozenset(getattr(source, store)) for store in stores}
             missing = accumulated(
@@ -139,12 +138,12 @@ def loaded[T: bpy.types.ID](
 
     return accumulated(
         accumulated(Ok(block) if isinstance(block := blocks[store][name], kind) else Error(absent(member=name)) for name in names).map(lambda found: (kind, found)) for kind, store, names in rows
-    ).map(dict)
+    ).map(dict[type[T], tuple[T, ...]])
 
 
 def blocks_loaded[T: bpy.types.ID](path: Path, kind: type[T], names: tuple[str, ...], *, data: bpy.types.BlendData | None = None, **load: Unpack[LoadOptions]) -> Outcome[tuple[T, ...]]:
     """Returns loaded IDs in the requested order and with their concrete type."""
-    return loaded(path, {kind: names}, data=data, **load).map(lambda blocks: blocks[kind])
+    return loaded(path, lambda _: {kind: names}, data=data, **load).map(lambda blocks: blocks[kind])
 
 
 def reloaded(library: bpy.types.Library, path: Option[Path] = NOTHING) -> Outcome[bpy.types.Library]:

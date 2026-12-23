@@ -107,7 +107,7 @@ public sealed class ModeField<T> {
     private readonly Func<ModeTable, ModeTable, Fin<HashMap<ModeKey, ModeValue>>> _reset;
 
     public ModeField(ModeKey key, Func<string, Option<T>> decode, Func<T, ModeValue> encode)
-        : this(table => table.Rows.Find(key).Bind(decode), (_, value) => HashMap<ModeKey, ModeValue>((key, encode(value)))) {
+        : this(table => table.Rows.Find(key).Bind(decode), (_, value) => HashMap((key, encode(value)))) {
         _set = value => new([], _write(ModeTable.Unconfigured, value));
         _reset = (_, basis) => basis.Rows.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key))
             .Map(value => HashMap<ModeKey, ModeValue>((key, new ModeValue.Text(value))));

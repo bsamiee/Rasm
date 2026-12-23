@@ -1,11 +1,13 @@
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 [package]
-name              = "rasm-mcp"
-version           = "0.1.0"
-edition.workspace = true
-publish           = false
-description       = "Model Context Protocol services with shared connections, tool and resource routing, progress, and HTTP and stdio transports"
+name                 = "rasm-mcp"
+version              = "0.1.0"
+edition.workspace    = true
+license.workspace    = true
+repository.workspace = true
+publish              = false
+description          = "Model Context Protocol services with shared connections, tool and resource routing, progress, and HTTP and stdio transports"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -18,9 +20,9 @@ bench   = false
 # --- [FEATURES] -------------------------------------------------------------------------
 
 [features]
-http    = ["dep:axum", "dep:http", "dep:http-body-util", "dep:nonempty-collections", "dep:sysexits", "rmcp/transport-streamable-http-server", "tokio/net"]
+http    = ["dep:axum", "dep:futures-core", "dep:http", "dep:http-body-util", "dep:nonempty-collections", "dep:sysexits", "rmcp/transport-streamable-http-server", "tokio/net"]
 stdio   = ["dep:rasm-cli", "dep:sysexits", "rmcp/transport-io"]
-routing = ["dep:arc-swap", "dep:nonempty-collections", "dep:validated", "dep:derive-where", "dep:bytes", "dep:data-encoding", "dep:serde_path_to_error", "dep:serde_urlencoded", "dep:jsonschema", "dep:form_urlencoded", "dep:iri-string", "dep:matchit", "dep:percent-encoding", "dep:strsim", "dep:uuid", "rmcp/elicitation"]
+routing = ["dep:arc-swap", "dep:futures-core", "dep:nonempty-collections", "dep:validated", "dep:derive-where", "dep:bytes", "dep:data-encoding", "dep:serde_path_to_error", "dep:serde_urlencoded", "dep:jsonschema", "dep:form_urlencoded", "dep:iri-string", "dep:matchit", "dep:percent-encoding", "dep:strsim", "dep:uuid", "rmcp/elicitation"]
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -29,7 +31,7 @@ axum                               = { workspace = true, optional = true, public
 http                               = { workspace = true, optional = true, public = true }
 http-body-util                     = { workspace = true, optional = true }
 futures                            = { workspace = true, public = true }
-futures-core                       = { workspace = true, public = true }
+futures-core                       = { workspace = true, optional = true, public = true }
 tokio                              = { workspace = true, features = ["macros", "rt", "sync", "time"], public = true }
 tokio-stream                       = { workspace = true, features = ["sync"] }
 tokio-util                         = { workspace = true, features = ["rt"], public = true }

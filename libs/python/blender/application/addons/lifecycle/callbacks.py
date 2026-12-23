@@ -15,7 +15,8 @@ from rasm.addons.lifecycle.events import runtime
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Handlers, scoped, Tier, timed
 from rasm.datablocks.errors import attempt
-from rasm.datablocks.rna.paths import rna_definition, Struct
+from rasm.datablocks.rna.messages import subscribe_rna
+from rasm.datablocks.rna.paths import Struct
 from rasm.datablocks.rna.properties import annotated, group_targets
 from rasm.records.faults import Outcome
 from rasm.records.trees import reached
@@ -147,8 +148,7 @@ class Subscription(msgspec.Struct, frozen=True, kw_only=True):
         notified = reported_listener(identity, self, self.body)
 
         def subscribed() -> object:
-            registered = getattr(bpy.types, rna_definition(self.owner).identifier, self.owner)
-            bpy.msgbus.subscribe_rna(key=(registered, self.setting.identifier), owner=owner, args=(), notify=notified, options={"PERSISTENT"} if self.persistent else set())
+            subscribe_rna((self.owner, self.setting.identifier), owner, notified, persistent=self.persistent)
             return owner
 
         def renewed(*_: object) -> None:

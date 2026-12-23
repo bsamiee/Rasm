@@ -80,19 +80,19 @@
 
     <ItemGroup Label="Rhino Host" Condition="'$(RhinoHost)' == 'true'">
         <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" /> <!-- Rasm.RhinoCommon compiles against WindowsBase 10, which collides with the WindowsBase 4 facade of net10.0 in Rhino projects downstream (MSB3277) -->
-        <PackageReference Include="System.Drawing.Common" ExcludeAssets="runtime" PrivateAssets="all" />
-        <PackageReference Update="Grasshopper2;RhinoCommon" ExcludeAssets="runtime" PrivateAssets="all" />
+        <PackageReference Include="System.Drawing.Common" />
         <SupportedPlatform Remove="@(SupportedPlatform->WithoutMetadataValue('Identity', 'macOS')->WithoutMetadataValue('Identity', 'Windows'))" />
         <Using Include="Rhino.Geometry" />
     </ItemGroup>
 
     <ItemGroup Label="Platform Attributes" Condition="('$(RhinoHost)' == 'true' or '$(NeedsMacOSDeploymentTarget)' == 'true') and '$(TargetPlatformIdentifier)' == '' and '$(EmbedMetalLibrary)' != 'true'">
-        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute" Condition="@(SupportedPlatform->AnyHaveMetadataValue('Identity', 'macOS'))">
+        <SupportedPlatform Update="@(SupportedPlatform)">
+            <_Parameter1>$([System.String]::Copy('%(Identity)').ToLowerInvariant())</_Parameter1>
+        </SupportedPlatform>
+        <SupportedPlatform Update="macOS">
             <_Parameter1>macos$(MacOSDeploymentTarget)</_Parameter1>
-        </AssemblyAttribute>
-        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute" Condition="@(SupportedPlatform->AnyHaveMetadataValue('Identity', 'Windows'))">
-            <_Parameter1>windows</_Parameter1>
-        </AssemblyAttribute>
+        </SupportedPlatform>
+        <AssemblyAttribute Include="@(SupportedPlatform->'System.Runtime.Versioning.SupportedOSPlatformAttribute')" />
     </ItemGroup>
 
     <ItemGroup Label="Platform References">
@@ -106,6 +106,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Package Assets">
+        <PackageReference Update="Grasshopper2;RhinoCommon;System.Drawing.Common" ExcludeAssets="runtime" PrivateAssets="analyzers;build;buildTransitive;contentfiles" Condition="'$(RhinoHost)' == 'true' or '$(IsPackable)' == 'true'" />
         <PackageReference Update="HyperJet" ExcludeAssets="build;buildTransitive" />
         <PackageReference Update="PolySharp" PrivateAssets="all" /> <!-- Compiler support types each consumer generates for its own target -->
         <PackageReference Update="linq2db;Nerdbank.MessagePack" PrivateAssets="analyzers" /> <!-- Analyzers of the library that names their types, kept from its consumers -->
@@ -123,7 +124,6 @@
 
         <NxImplicitDependency Include="@(NativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->'%(NxImplicitDependency)')" />
         <ProjectReferenceTargets Include="Build;Publish;GetNativeAssets" Targets="GetNativeAssets" SkipNonexistentTargets="true" />
-        <ProjectReferenceTargets Include="Build" Targets="GetSupportedPlatforms" OuterBuild="true" SkipNonexistentTargets="true" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
@@ -148,22 +148,6 @@
         <VerifyFileHash File="$(IntermediateOutputPath)%(FetchedFile.Sha256)" Hash="%(FetchedFile.Sha256)" Condition="!Exists('$(_FetchedStore)%(FetchedFile.Sha256)')" />
         <MakeDir Directories="$(_FetchedStore)" Condition="!Exists('$(_FetchedStore)')" />
         <Move SourceFiles="$(IntermediateOutputPath)%(FetchedFile.Sha256)" DestinationFiles="$(_FetchedStore)%(FetchedFile.Sha256)" Condition="!Exists('$(_FetchedStore)%(FetchedFile.Sha256)')" />
-    </Target>
-
-    <Target Name="GetSupportedPlatforms" Returns="@(SupportedPlatform)" />
-
-    <Target Name="RemoveUnsupportedProjectReferences" BeforeTargets="AssignProjectConfiguration" Condition="'@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly', 'false')->WithoutMetadataValue('OutputItemType', 'Analyzer'))' != ''">
-        <ItemGroup>
-            <_BuildOnlyReference Include="@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly', 'false')->WithoutMetadataValue('OutputItemType', 'Analyzer'))" />
-        </ItemGroup>
-        <MSBuild Projects="@(_BuildOnlyReference)" Targets="GetSupportedPlatforms" BuildInParallel="$(BuildInParallel)" RemoveProperties="TargetFramework;RuntimeIdentifier;Configuration" SkipNonexistentTargets="true">
-            <Output TaskParameter="TargetOutputs" ItemName="_ReferencedPlatform" />
-        </MSBuild>
-        <ItemGroup>
-            <_HostPlatform Include="@(_ReferencedPlatform)" Condition="'@(_ReferencedPlatform)' != '' and $([MSBuild]::IsOSPlatform('%(Identity)'))" />
-            <_UnhostedReference Include="@(_ReferencedPlatform->'%(MSBuildSourceProjectFile)')" Exclude="@(_HostPlatform->'%(MSBuildSourceProjectFile)')" />
-            <ProjectReference Remove="@(_UnhostedReference)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" Condition="'%(ProjectReference.ReferenceOutputAssembly)' == 'false'" />
-        </ItemGroup>
     </Target>
 
     <Target Name="GetNativeAssets" DependsOnTargets="PrepareProjectReferences" Returns="@(NativeAsset);@(_ReferencedNativeAsset)">

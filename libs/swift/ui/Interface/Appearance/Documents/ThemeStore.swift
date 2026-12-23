@@ -1,5 +1,6 @@
+internal import AsyncAlgorithms
 internal import CasePaths
-internal import Concurrency
+public import Concurrency
 internal import CryptoKit
 internal import Dispatch
 internal import Encoding
@@ -100,7 +101,7 @@ public actor ThemeStore {
     private let moveToTrash: @Sendable (URL) throws(FileError) -> Void
     private let identity = UUID()
     private let fileExecutor = DispatchSerialQueue(label: String(reflecting: ThemeStore.self))
-    private var broadcast = Broadcast<Result<Catalog, InterfaceError>>()
+    private var broadcast = ResultStream<Catalog, InterfaceError>.Broadcast()
     private var indexedFiles: TreeDictionary<URL, IndexedFile> = [:]
     private var catalog = Catalog(resolutions: [:], issues: [], entries: [:], fileCounts: [:])
 
@@ -224,8 +225,8 @@ public actor ThemeStore {
 
     // --- [OBSERVATION]
 
-    public func updates() throws(InterfaceError) -> AsyncStream<Result<Catalog, InterfaceError>> {
-        try broadcast.stream(initial: [.success(read())], bufferingPolicy: .bufferingNewest(2)) { () throws(InterfaceError) in try startWatcher() }
+    public func updates() throws(InterfaceError) -> ResultStream<Catalog, InterfaceError> {
+        try broadcast.stream(initial: [read()], bufferingPolicy: .bufferingNewest(2)) { () throws(InterfaceError) in try startWatcher() }
     }
 
     private func startWatcher() throws(InterfaceError) -> @Sendable () -> Void {
@@ -233,30 +234,14 @@ public actor ThemeStore {
         try InterfaceError.filing(parent) { try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true) }
         let latency = watcherLatency
         let task = Task { [weak store = self] in
-            let stopped = await FileEvent.events(of: [parent], latency: latency).first { delivery in await store?.processDelivery(delivery, parent: parent) != true }
-            switch stopped {
-            case nil: await store?.finishUpdates()
-            case .some: break
-            }
+            do throws(InterfaceError) {
+                try await FileEvent.events(of: [parent], latency: latency).mapError { failure in InterfaceError(.file(parent, failure)) }.forEach { delivery throws(InterfaceError) in
+                    try await (Task.isCancelled ? nil : store)?.receive(delivery)
+                }
+                await store?.finishUpdates()
+            } catch { await store?.finishUpdates(throwing: error) }
         }
         return { task.cancel() }
-    }
-
-    private func processDelivery(_ delivery: Result<FileEvent.Delivery, FileError>, parent: URL) -> Bool {
-        let outcome =
-            Task.isCancelled
-            ? nil
-            : Result { () throws(InterfaceError) in
-                let event = try delivery.mapError { failure in InterfaceError(.file(parent, failure)) }.get()
-                try receive(event)
-            }
-        switch outcome {
-        case .success: return true
-        case .failure(let error):
-            finishUpdates(throwing: error)
-            return false
-        case nil: return false
-        }
     }
 
     private func receive(_ delivery: FileEvent.Delivery) throws(InterfaceError) {
@@ -283,16 +268,9 @@ public actor ThemeStore {
         }
     }
 
-    private func finishUpdates(throwing error: InterfaceError? = nil) {
-        switch Result(catching: Task.checkCancellation) {
-        case .failure: break
-        case .success:
-            switch error {
-            case let error?: broadcast.yield(.failure(error))
-            case nil: break
-            }
-            broadcast = Broadcast()
-        }
+    private func finishUpdates(throwing failure: InterfaceError? = nil) {
+        let ended = Task.isCancelled ? nil : exchange(&broadcast, with: .init())
+        ended?.finish(throwing: failure)
     }
 
     // --- [RECONCILIATION]
@@ -345,7 +323,7 @@ public actor ThemeStore {
         let resolutionIssues = candidates.flatMap { id, entries in resolutions[id]?[case: \.failure].map { error in entries.map { $0.issue(error) } } ?? [] }
         let allIssues = (fileIssues + resolutionIssues).sorted(using: KeyPathComparator(\.file.lastPathComponent))
         catalog = Catalog(resolutions: resolutions, issues: allIssues, entries: unique, fileCounts: candidates.mapValues(\.count))
-        broadcast.yield(.success(catalog))
+        broadcast.yield(catalog)
     }
 
     private func index(_ file: URL, at status: Result<Stat, Errno>, previous: IndexedFile?, reloadBytes: Bool) -> IndexedFile {

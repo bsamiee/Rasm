@@ -15,8 +15,8 @@ lazy from ufo2ft.featureCompiler import FeatureCompiler
 lazy from ufo2ft.featureWriters import CursFeatureWriter, GdefFeatureWriter, MarkFeatureWriter
 lazy from ufoLib2 import Font
 
-lazy from ..faces.glyphs import Source
-lazy from ..faces.layout import Adjustment, Chain, Contextual, Lifts, Ligatures, Lookups, Pairs, Positions, Single
+lazy from rasm.typography.faces.glyphs import Source
+lazy from rasm.typography.faces.layout import Adjustment, Chain, Contextual, Lifts, Ligatures, Lookups, Pairs, Positions, Single
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -188,3 +188,8 @@ def _statements(source: Source, kinds: tuple[type[Lookups], ...], systems: Colle
 
     yield from (*held for _, held in blocks)
     yield from map(declared, dict.fromkeys(*features for features, _ in blocks))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["FeatureWriter"]

@@ -11,7 +11,7 @@ const LOAD = ['--timeout', `${Duration.toMillis(Duration.minutes(1))}`] as const
 
 type Want = Data.TaggedEnum<{ Said: { readonly value: string }; Present: { readonly value: string }; Absent: { readonly value: string }; Item: { readonly value: string } }>;
 
-class Control extends Schema.Opaque<Control>()(
+class DevToolsControl extends Schema.Opaque<DevToolsControl>()(
     Schema.Struct({
         id: Schema.String,
         role: Schema.String,
@@ -21,12 +21,11 @@ class Control extends Schema.Opaque<Control>()(
         checked: Schema.optionalKey(Schema.Boolean),
         required: Schema.optionalKey(Schema.Boolean),
         modal: Schema.optionalKey(Schema.Boolean),
-        children: Schema.suspend((): Schema.Codec<Control> => Control).pipe(Schema.Array, Schema.optionalKey),
+        children: Schema.suspend((): Schema.Codec<DevToolsControl> => DevToolsControl).pipe(Schema.Array, Schema.optionalKey),
     }),
 ) {}
 
 class DevTools extends Data.Class<{ readonly id: number; readonly url: string }> {
-    static readonly Control = Control;
     static readonly pattern = new URLPattern({ pathname: '/webstore/devconsole/:publisher{/:item([a-p]{32})}?{/edit/:tab}?' });
     static readonly modal = '[aria-modal=true]';
     static readonly invoke = (...words: readonly [string, ...string[]]) => {
@@ -34,10 +33,10 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
         return Effect.flatMap(run([...command, '--output-format', 'json']), ({ stdout }) => decodeAnswer(stdout).pipe(Effect.mapError(ExtensionError.from({ _tag: 'Undecodable' }, command.join(' ')))));
     };
     static readonly connect = Effect.flatMap(run(['chrome-devtools', 'status']), ({ stdout }) => (stdout.includes('--auto-connect') ? Effect.void : run(['chrome-devtools', 'start', '--autoConnect', '--categoryExtensions', '--experimentalIncludeAllPages', '--experimentalDevtools', '--workspace=/'])));
-    static readonly flatten = (control: Control): Array.NonEmptyReadonlyArray<Control> => [control, ...(control.children ?? []).flatMap(DevTools.flatten)];
+    static readonly flatten = (control: DevToolsControl): Array.NonEmptyReadonlyArray<DevToolsControl> => [control, ...(control.children ?? []).flatMap(DevTools.flatten)];
     static readonly #header = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['Status: ', Schema.String]));
-    static readonly status = (controls: readonly Control[]) => Array.findFirst(controls, ({ name }) => Option.map(DevTools.#header(name), ([, state]) => state));
-    static readonly image = ({ id, url }: Control) =>
+    static readonly status = (controls: readonly DevToolsControl[]) => Array.findFirst(controls, ({ name }) => Option.map(DevTools.#header(name), ([, state]) => state));
+    static readonly image = ({ id, url }: DevToolsControl) =>
         Effect.fromOption(Option.fromNullishOr(url), () => new Cause.NoSuchElementError(`image ${id} states no URL`)).pipe(Effect.map(String.replace(/[=][\w\-]+$/v, '=s0')), Effect.flatMap(HttpClient.get), Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.flatMap(Struct.get('arrayBuffer')));
     static readonly open = (url: string) =>
         Effect.acquireRelease(
@@ -103,7 +102,7 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
 
     named(role: string, name: string) {
         return this.#find(
-            Array.findFirst((control: Control) => control.role === role && control.name === name),
+            Array.findFirst((control: DevToolsControl) => control.role === role && control.name === name),
             `shows no ${role} "${name}"`,
         );
     }
@@ -135,12 +134,12 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
 
     upload(drop: string, file: string, alt: string) {
         return this.#find(
-            Array.findFirst(({ role, name = '' }: Control) => role === 'button' && name.startsWith(drop) && name.endsWith('Drop image here')),
+            Array.findFirst(({ role, name = '' }: DevToolsControl) => role === 'button' && name.startsWith(drop) && name.endsWith('Drop image here')),
             `offers no ${drop} drop target`,
         ).pipe(Effect.flatMap(({ id }) => this.act({ _tag: 'Present', value: `img[alt=${Formatter.formatJson(alt)}]` }, DevTools.invoke('upload_file', `${this.id}`, id, file))));
     }
 
-    #find<A>(select: (controls: Array.NonEmptyReadonlyArray<Control>) => Option.Option<A>, missing: string) {
+    #find<A>(select: (controls: Array.NonEmptyReadonlyArray<DevToolsControl>) => Option.Option<A>, missing: string) {
         return Effect.flatMap(this.read, (controls) => Effect.fromOption(select(controls), () => new Cause.NoSuchElementError(`${this.url} ${missing}`)));
     }
 }
@@ -153,11 +152,11 @@ const decodeAnswer = Schema.decodeEffect(
             extensions: Schema.Struct({ id: Schema.String, path: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
             pages: Schema.Struct({ id: Schema.Int, url: Schema.String, selected: Schema.Boolean }).pipe(Schema.Array, Schema.optionalKey),
             extensionPages: Schema.Struct({ id: Schema.Int, url: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
-            snapshot: Schema.optionalKey(Control),
+            snapshot: Schema.optionalKey(DevToolsControl),
         }),
     ),
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { DevTools };
+export { DevTools, DevToolsControl };

@@ -4,7 +4,7 @@ Covers C modules in Swift and Swift functions callable through a C ABI.
 
 ## [01]-[MODULE]
 
-Place `module.modulemap` and `<Module>.apinotes` beside a target's public headers:
+Place `module.modulemap` beside a target's public headers. Where every reader of a header parses it with Clang, state refinements on its declarations:
 
 ```text
 module Image {
@@ -12,6 +12,15 @@ module Image {
     export *
 }
 ```
+
+```c
+typedef enum __attribute__((enum_extensibility(closed), swift_name("ImageStatus"))) image_status : uint32_t { image_status_success, image_status_failed } image_status;
+typedef struct __attribute__((swift_name("Image"), swift_attr("import_reference"), swift_attr("retain:image_retain"), swift_attr("release:image_release"))) image image;
+image* _Nullable image_make(void) __attribute__((swift_attr("returns_retained")));
+void image_unobserve(image* handle, uint64_t token) __attribute__((swift_name("Image.unobserve(self:_:)")));
+```
+
+Refinements for external headers, or headers with readers refusing Clang attributes, go in `<Module>.apinotes` beside the module map:
 
 ```yaml
 ---
@@ -33,7 +42,7 @@ Functions:
   SwiftName: 'Image.unobserve(self:_:)'
 ```
 
-Keep an explicit module map in SwiftPM so the importer discovers adjacent API notes; CMake packages list `module.modulemap` and `<Module>.apinotes` in a non-compiled `clang_module` file set so header verification skips them. `swift-synthesize-interface` with a fresh cache and the client's target, SDK, and importer flags prints the imported Swift interface, and API notes matching no declaration pass silently.
+Keep an explicit module map in SwiftPM so the importer discovers adjacent API notes; CMake packages list both files in a non-compiled `clang_module` file set so header verification skips them. `swift-synthesize-interface` with a fresh cache and the client's target, SDK, and importer flags prints the imported Swift interface, and API notes matching no declaration pass silently.
 
 ```bash
 xcrun swift-synthesize-interface -module-name Image -I . -Xcc -std=c2y \
@@ -42,18 +51,23 @@ xcrun swift-synthesize-interface -module-name Image -I . -Xcc -std=c2y \
 
 ## [02]-[DECLARATIONS]
 
-| [INDEX] | [C_DECLARATION]                        | [WITHOUT_NOTES]                               | [NOTES]                                        |
-| :-----: | :------------------------------------- | :-------------------------------------------- | :--------------------------------------------- |
-|  [01]   | Closed set of cases                    | Struct, its constants global                  | `EnumKind: CFClosedEnum`, a `@frozen enum`     |
-|  [02]   | Enum open to new cases                 | Struct, its constants global                  | `EnumKind: CFEnum`, an open enum               |
-|  [03]   | Bit set (`__attribute__((flag_enum))`) | OptionSet                                     | `EnumKind: CFOptions`, an `OptionSet`          |
-|  [04]   | Incomplete struct with retain/release  | `OpaquePointer`                               | `SwiftImportAs: reference`, a counted class    |
-|  [05]   | Sendable reference object              | Class, not `Sendable`                         | `SwiftConformsTo: Swift.Sendable`              |
-|  [06]   | Function returning that object         | Warning, retained for Create Rule names alone | `SwiftReturnOwnership: retained`, `unretained` |
-|  [07]   | Pointer and count read in its call     | `UnsafePointer` and `Int`                     | `NoEscape`, `BoundsSafety`, a `Span` overload  |
-|  [08]   | Callback run on another thread         | C calling convention                          | `Type` with `swift_attr("@Sendable")`          |
-|  [09]   | Function over an object                | Global function                               | `SwiftName: 'Type.method(self:_:)'`            |
+| [INDEX] | [DECLARATION]                  | [PLAIN_IMPORT]               | [HEADER]                         | [NOTES]                             |
+| :-----: | :----------------------------- | :--------------------------- | :------------------------------- | :---------------------------------- |
+|  [01]   | Closed set of cases            | Struct, its constants global | `enum_extensibility(closed)`     | `EnumKind: CFClosedEnum`            |
+|  [02]   | Enum open to new cases         | Struct, its constants global | `enum_extensibility(open)`       | `EnumKind: CFEnum`                  |
+|  [03]   | Bit set                        | Struct, its constants global | `flag_enum`                      | `EnumKind: CFOptions`               |
+|  [04]   | Incomplete struct, counted     | `OpaquePointer`              | `swift_attr("import_reference")` | `SwiftImportAs: reference`          |
+|  [05]   | Reference object safe to share | Class, not `Sendable`        | `swift_attr("@Sendable")`        | `SwiftConformsTo: Swift.Sendable`   |
+|  [06]   | Function returning that object | Warning on its ownership     | `swift_attr("returns_retained")` | `SwiftReturnOwnership: retained`    |
+|  [07]   | Pointer and count for one call | `UnsafePointer` and `Int`    | `__counted_by`, `__noescape`     | `BoundsSafety`, `NoEscape`          |
+|  [08]   | Callback run on another thread | C calling convention         | `swift_attr("@Sendable")`        | `Type` holding that attribute       |
+|  [09]   | Function over an object        | Global function              | `swift_name`                     | `SwiftName: 'Type.method(self:_:)'` |
 
+- Enumerators lose a prefix matching the enum's name in the same case. State a Swift name where the prefix stays or the remainder reads wrong
+- Enums imported as a struct take no `Type.member` name on a case, and the importer prints no diagnostic for one
+- Functions with `swift_name` and no parameters declare `(void)`, as Clang drops the attribute from a `()` declaration before C23
+- Bit sets import as an `OptionSet` with `[]` in place of a zero constant, which needs no name
+- Unannotated functions returning reference-counted objects import as retained for Create Rule names alone
 - `CFClosedEnum` fits an enum closed to additional values; validate untrusted values before projecting them into Swift
 - `UnsafeMutablePointer<Image?>` outputs receive owned references. Retain a borrowed result before writing it into the slot
 - `@Sendable` holds on a parameter or a struct field, whereas a function pointer `typedef` drops it
@@ -90,7 +104,7 @@ extension Image {
 
 ## [04]-[EXPORTS]
 
-Use `@c @implementation` for a function declared by an imported C header and `@c` for a standalone export.
+Use `@c @implementation` for a function declared by an imported C header and `@c` for a standalone export. Use `swift:coding` for types an exported signature accepts.
 
 ```c
 #pragma once
@@ -114,5 +128,5 @@ public func level_twice(_ value: Int32) -> Int32 { value &* 2 }
 public func clampLevel(_ value: Int32, _ limit: Int32) -> Int32 { min(max(value, 0), max(limit, 0)) }
 ```
 
-- Use `-emit-clang-header-path` to generate prototypes for standalone exports
-- Use C-representable types in `@c` signatures. Pass Swift or Core Foundation object handles as opaque pointers and state their ownership
+- Declare Core Foundation parameters and results with their own types and `CF_RETURNS_RETAINED` on each owned result or output slot
+- Give each opaque handle to a Swift object a close function, and state in the header which call ends its ownership

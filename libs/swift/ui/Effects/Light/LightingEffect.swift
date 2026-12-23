@@ -222,9 +222,9 @@ public enum LightingEffect: DrawnEffect {
             return LayerStylesRecord(
                 dropShadowOffset: vector(shadow?.offset), innerShadowOffset: vector(inset?.offset), facing: Self.facing(lighting), dropShadowRadius: radius(shadow?.blur.radius),
                 innerShadowRadius: radius(inset?.blur.radius), outerGlowRadius: radius(outerGlow?.radius), innerGlowRadius: radius(innerGlow?.radius), strokeWidth: radius(stroke?.width),
-                bevelDepth: radius(bevel?.depth), strokePosition: stroke?.position ?? .center, flags: flags, drop_shadow_falloff: profile(shadow?.blur.falloff),
-                inner_shadow_falloff: profile(inset?.blur.falloff), outer_glow_falloff: profile(outerGlow?.falloff), inner_glow_falloff: profile(innerGlow?.falloff),
-                bevel_falloff: profile(bevel?.falloff), taps: Float(taps))
+                bevelDepth: radius(bevel?.depth), strokePosition: stroke?.position ?? .center, flags: flags, dropShadowFalloff: profile(shadow?.blur.falloff),
+                innerShadowFalloff: profile(inset?.blur.falloff), outerGlowFalloff: profile(outerGlow?.falloff), innerGlowFalloff: profile(innerGlow?.falloff), bevelFalloff: profile(bevel?.falloff),
+                taps: Float(taps))
         }
 
         fileprivate static func facing(_ lighting: MaterialLighting) -> SIMD2<Float> {
@@ -345,14 +345,14 @@ public enum LightingEffect: DrawnEffect {
             let coatings = appearance.sampled
             let direction = appearance.barDirection.radians
             let record = LensFlareRecord(
-                iris: iris.record, origin: SIMD2(Float(origin.x), Float(origin.y)), bar_direction: SIMD2(Float(cos(direction)), Float(sin(direction))), ghost_span: appearance.ghostSpan,
+                iris: iris.record, origin: SIMD2(Float(origin.x), Float(origin.y)), barDirection: SIMD2(Float(cos(direction)), Float(sin(direction))), ghostSpan: appearance.ghostSpan,
                 spectra: coatings.spectra, intensity: Float(max(0, intensity)), hotspotRadius: Float(max(0, hotspot)), barLength: Float(max(0, streakScale)), barWidth: Float(max(0, barWidth)),
                 barFalloff: Float(max(0, barFalloff)), ringRadius: Float(max(0, ringRadius)), ringWidth: Float(max(0, ringWidth)), ghostSpacing: Float(max(0.01, ghostSpacing)),
-                ghostRadius: Float(max(0, ghostRadius)), ghostSoftness: Float(max(0, ghostSoftness)), ghosts: Int32(min(max(0, ghosts), 64)), seed: seed, hotspot_gain: max(0, appearance.hotspot.gain),
-                starburst_gain: max(0, appearance.starburst.gain), bar_gain: max(0, appearance.bar.gain), ring_gain: max(0, appearance.ring.gain), ghost_gain: max(0, appearance.ghosts.gain),
-                hotspot_softness: max(0, appearance.hotspotSoftness), starburst_length: max(0, appearance.starburstLength), starburst_density: max(0, appearance.starburstDensity),
-                starburst_sharpness: max(0, appearance.starburstSharpness), shimmer: Float(context.time) * appearance.shimmerRate, ring_magnification: appearance.ringMagnification,
-                ghost_variation: min(max(0, appearance.ghostVariation), 1), fringe: appearance.fringe)
+                ghostRadius: Float(max(0, ghostRadius)), ghostSoftness: Float(max(0, ghostSoftness)), ghosts: Int32(min(max(0, ghosts), 64)), seed: seed, hotspotGain: max(0, appearance.hotspot.gain),
+                starburstGain: max(0, appearance.starburst.gain), barGain: max(0, appearance.bar.gain), ringGain: max(0, appearance.ring.gain), ghostGain: max(0, appearance.ghosts.gain),
+                hotspotSoftness: max(0, appearance.hotspotSoftness), starburstLength: max(0, appearance.starburstLength), starburstDensity: max(0, appearance.starburstDensity),
+                starburstSharpness: max(0, appearance.starburstSharpness), shimmer: Float(context.time) * appearance.shimmerRate, ringMagnification: appearance.ringMagnification,
+                ghostVariation: min(max(0, appearance.ghostVariation), 1), fringe: appearance.fringe)
             return EffectDraw(LightFunction.lensFlare, record, payload: Data(elements: coatings.colors), colors: [context.resolveRGBA(primaryTint ?? .white), context.resolveRGBA(ghostTint ?? .white)])
         case .godRays(let origin, let density, let decay, let weight, let tint, let threshold, let falloff, let coverage):
             let record = Self.shafts(origin: origin, density: density, decay: decay, weight: weight, threshold: threshold, falloff: falloff, coverage: coverage, context: context, budget: budget)

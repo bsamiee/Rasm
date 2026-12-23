@@ -85,7 +85,7 @@ Hand-written stand-ins are claims about a real thing, and moving off one tests t
 |  [10]   | Program held in a string                           | Source file its compiler and linter read, taking what varied as an argument      |
 |  [11]   | Inherited environment, whole or minus a list       | Empty environment with named variables added, home and temporary folder its own  |
 |  [12]   | Expected value chosen by platform                  | Platform passed in as a value, one row per side, every host running each         |
-|  [13]   | Missing tool skipped in a test body                | Host requirement declared to the runner, absence failing or reported as a skip   |
+|  [13]   | Missing tool or device skipped in a test body      | Requirement declared to the runner, absence failing each run that selects it     |
 |  [14]   | Machine's font, layout, or inventory               | Bundled file, or an item the test registers and removes                          |
 |  [15]   | Network left open                                  | Non-loopback refused for every test, one fixture opening it by name              |
 

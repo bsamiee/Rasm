@@ -53,7 +53,7 @@ const ReferentialAction = Schema.Literals(['NO ACTION', 'RESTRICT', 'CASCADE', '
 const ScalarWire = Schema.Union([Schema.String, Schema.Finite]);
 const WireValue = Schema.NullOr(ScalarWire);
 const CountRow = Schema.Struct({ count: Schema.Union([Schema.Int, Schema.FiniteFromString]) });
-class Search extends Schema.Opaque<Search>()(Schema.Struct({ text: Schema.String, limit: Schema.Natural, marks: Schema.optional(Schema.Struct({ open: Schema.String, close: Schema.String })) })) {}
+const Search = Schema.Struct({ text: Schema.String, limit: Schema.Natural, marks: Schema.optional(Schema.Struct({ open: Schema.String, close: Schema.String })) });
 class Table<const Shape extends Fields = Fields, out Capabilities extends TableCapabilities = object> extends Data.Class<{
     readonly schema: Schema.Struct<Shape>;
     readonly name: string;
@@ -98,7 +98,7 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
     static readonly remove = Effect.fn('Table.remove')(<F extends Fields>(table: Table<F>, where: Selection<F>) => table.#compiled.remove(where).pipe(Effect.tap(invalidate(table.name))));
     static readonly stream = <F extends Fields>(table: Table<F>, where: Selection<F> = {}, options: SelectParams<F> = {}) => table.#compiled.stream({ where, ...options });
     static readonly watch = <F extends Fields>(table: Table<F>, where: Selection<F> = {}, options: SelectParams<F> = {}) => Stream.unwrap(SqlClient.SqlClient.useSync((sql) => sql.reactive([table.name], Table.select(table, where, options))));
-    static readonly search = Effect.fn('Table.search')(<F extends Fields, C extends TableCapabilities & { readonly search: true }>(table: Table<F, C>, request: Search) =>
+    static readonly search = Effect.fn('Table.search')(<F extends Fields, C extends TableCapabilities & { readonly search: true }>(table: Table<F, C>, request: typeof Search.Type) =>
         table.#compiled.search.pipe(
             Effect.fromOption,
             Effect.orDie,

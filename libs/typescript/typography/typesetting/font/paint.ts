@@ -3,7 +3,7 @@ import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Transform } from '@rasm/vector/primitives/transform';
-import { Array, Chunk, Data, Effect, Equal, Option, Order, Record, Schema, Struct } from 'effect';
+import { Array, Chunk, Data, Effect, Equal, Option, Order, pipe, Record, Schema, Struct } from 'effect';
 import { type ColorLine, type ColorStop, type GlyphExtents, PaintFuncs } from 'harfbuzzjs';
 import { PaintCompositeMode, PaintExtend } from 'harfbuzzjs/constants';
 import { TypographyError } from '#/errors';
@@ -19,7 +19,7 @@ const IDENTITY = Transform.make({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 });
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Tree<S extends 'Type' | 'Encoded'> =
-    | (typeof Fill)[S]
+    | { [K in keyof typeof fills]: Schema.TaggedStruct<K, (typeof fills)[K]>[S] }[keyof typeof fills]
     | { readonly _tag: 'Glyph'; readonly path: (typeof Path)[S]; readonly child: Tree<S> }
     | { readonly _tag: 'Clip'; readonly box: (typeof Box)[S]; readonly child: Tree<S> }
     | { readonly _tag: 'Transform'; readonly matrix: (typeof Transform)[S]; readonly child: Tree<S> }
@@ -31,21 +31,21 @@ type Frames = Array.NonEmptyReadonlyArray<{ readonly wrap: Wrap; readonly childr
 const Mode = Schema.Literals(Struct.keys(PaintCompositeMode));
 const Line = { stops: Schema.Array(Schema.Struct({ offset: Schema.Finite, color: Color })), extend: Schema.Literals(Struct.keys(PaintExtend)) };
 const Circle = Schema.Struct({ center: Point, radius: Schema.Finite });
-const Fill = Schema.Union([
-    Schema.TaggedStruct('Solid', { color: Color }),
-    Schema.TaggedStruct('Linear', { ...Line, start: Point, end: Point, rotation: Point }),
-    Schema.TaggedStruct('Radial', { ...Line, inner: Circle, outer: Circle }),
-    Schema.TaggedStruct('Sweep', { ...Line, center: Point, start: Path.Angle, end: Path.Angle }),
-    Schema.TaggedStruct('Image', { png: Schema.Uint8Array, extents: Box }),
-    Schema.TaggedStruct('Svg', { document: Schema.String, glyph: Schema.Natural }),
-]);
-const Child = Schema.suspend((): Schema.Codec<Paint, Tree<'Encoded'>> => Paint);
+const fills = {
+    Solid: { color: Color },
+    Linear: { ...Line, start: Point, end: Point, rotation: Point },
+    Radial: { ...Line, inner: Circle, outer: Circle },
+    Sweep: { ...Line, center: Point, start: Path.Angle, end: Path.Angle },
+    Image: { png: Schema.Uint8Array, extents: Box },
+    Svg: { document: Schema.String, glyph: Schema.Natural },
+};
 
 type Paint = Tree<'Type'>;
 
 const Paint = Object.assign(
-    Schema.Union([Fill, Schema.TaggedStruct('Glyph', { path: Path, child: Child }), Schema.TaggedStruct('Clip', { box: Box, child: Child }), Schema.TaggedStruct('Transform', { matrix: Transform, child: Child }), Schema.TaggedStruct('Group', { mode: Mode, children: Schema.Array(Child) })]).pipe(
-        Schema.toTaggedUnion('_tag'),
+    pipe(
+        Schema.suspend((): Schema.Codec<Paint, Tree<'Encoded'>> => Paint),
+        (child) => Schema.TaggedUnion({ ...fills, Glyph: { path: Path, child }, Clip: { box: Box, child }, Transform: { matrix: Transform, child }, Group: { mode: Mode, children: Schema.Array(child) } }),
     ),
     {
         of: Effect.fnUntraced(function* (face: Face, glyph: number, { palette, foreground, font = face.font }: { readonly palette?: Parameters<Face['palettes']['select']>[0]; readonly foreground: Color; readonly font?: Face['font'] }) {

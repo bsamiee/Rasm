@@ -1,4 +1,5 @@
 public import CasePaths
+internal import Concurrency
 public import CoreServices.FSEvents
 internal import Darwin
 public import Dispatch
@@ -75,31 +76,29 @@ public struct FileEvent: Equatable, Sendable {
 
     public struct Watcher: AsyncSequence, Sendable {
         public struct AsyncIterator: AsyncIteratorProtocol {
-            fileprivate var deliveries: AsyncStream<Stream.Batch>.Iterator?
+            fileprivate var deliveries: ResultStream<Stream.Batch, FileError>.AsyncIterator?
             fileprivate var nextOrdinal: UInt64 = 0
             private var historyIsComplete = true
 
-            fileprivate init(deliveries: AsyncStream<Stream.Batch>.Iterator?) { self.deliveries = deliveries }
+            fileprivate init(deliveries: ResultStream<Stream.Batch, FileError>.AsyncIterator?) { self.deliveries = deliveries }
 
-            public mutating func next() async -> Result<Delivery, FileError>? { await next(isolation: #isolation) }
+            public mutating func next() async throws(FileError) -> Delivery? { try await next(isolation: #isolation) }
 
-            public mutating func next(isolation actor: isolated (any Actor)?) async -> Result<Delivery, FileError>? {
-                (await deliveries?.next(isolation: actor)).map { batch in
+            public mutating func next(isolation actor: isolated (any Actor)?) async throws(FileError) -> Delivery? {
+                try await deliveries?.next(isolation: actor).map { batch in
                     let missedBatch = nextOrdinal != batch.ordinal
                     historyIsComplete = historyIsComplete && !missedBatch
-                    defer { nextOrdinal = batch.ordinal &+ 1 }
-                    return batch.result.map { delivery in
-                        switch delivery {
-                        case .events(let events, _) where missedBatch: .events(batch.roots.map { FileEvent.rescan($0, because: .userDropped) } + events, nil)
-                        case .events(let events, _) where !historyIsComplete: .events(events, nil)
-                        case .events, .fresh, .resumed: delivery
-                        }
+                    nextOrdinal = batch.ordinal &+ 1
+                    return switch batch.delivery {
+                    case .events(let events, _) where missedBatch: .events(batch.roots.map { FileEvent.rescan($0, because: .userDropped) } + events, nil)
+                    case .events(let events, _) where !historyIsComplete: .events(events, nil)
+                    case .events, .fresh, .resumed: batch.delivery
                     }
                 }
             }
         }
 
-        fileprivate let deliveries: AsyncStream<Stream.Batch>
+        fileprivate let deliveries: ResultStream<Stream.Batch, FileError>
         fileprivate let stream: Stream
 
         public func makeAsyncIterator() -> AsyncIterator { AsyncIterator(deliveries: stream.claimed.exchange(true, ordering: .relaxed) ? nil : deliveries.makeAsyncIterator()) }
@@ -143,7 +142,7 @@ public struct FileEvent: Equatable, Sendable {
     @safe fileprivate actor Stream {
         struct Batch: Sendable {
             let ordinal: UInt64
-            let result: Result<Delivery, FileError>
+            let delivery: Delivery
             let roots: [FilePath]
         }
 
@@ -299,7 +298,7 @@ public struct FileEvent: Equatable, Sendable {
             }
         }
 
-        let continuation: AsyncStream<Batch>.Continuation
+        let continuation: ResultStream<Batch, FileError>.Continuation
         let queue = DispatchSerialQueue(label: String(reflecting: FileEvent.self))
         nonisolated let claimed = Atomic(false)
         private var watch: Watch?
@@ -308,7 +307,7 @@ public struct FileEvent: Equatable, Sendable {
         private var ordinal: UInt64 = 0
         private var flushes = Flushes.active(0)
 
-        init(continuation: AsyncStream<Batch>.Continuation) { self.continuation = continuation }
+        init(continuation: ResultStream<Batch, FileError>.Continuation) { self.continuation = continuation }
 
         nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
@@ -340,13 +339,10 @@ public struct FileEvent: Equatable, Sendable {
                     handle = try Handle(watching: watch, since: (resumed ?? baseline)?.id, selfEvents: selfEvents, latency: latency, for: self)
                     switch watch.volume {
                     case .some where !watch.isMounted: throw .init(.watchFailed(watch.roots))
-                    case nil, .some: deliver(.success(resumed == nil ? .fresh(baseline) : .resumed))
+                    case nil, .some: deliver(resumed == nil ? .fresh(baseline) : .resumed)
                     }
                 }
-            } catch {
-                deliver(.failure(error))
-                stop()
-            }
+            } catch { stop(throwing: error) }
         }
 
         func publish(_ nativeEvents: [NativeEvent], flags: [FSEventStreamEventFlags]) {
@@ -373,7 +369,7 @@ public struct FileEvent: Equatable, Sendable {
                             ? History(id: id, scope: previous.scope, exclusions: previous.exclusions, selfEvents: previous.selfEvents) : nil
                     } : nil
                 history = checkpoint ?? history
-                deliver(.success(.events(delivered, checkpoint)))
+                deliver(.events(delivered, checkpoint))
                 switch unmounted ? watch.volume : nil {
                 case .some: enqueue { stream in stream.stop() }
                 case nil: ()
@@ -381,8 +377,8 @@ public struct FileEvent: Equatable, Sendable {
             }
         }
 
-        private func deliver(_ result: Result<Delivery, FileError>) {
-            continuation.yield(Batch(ordinal: ordinal, result: result, roots: watch?.roots ?? []))
+        private func deliver(_ delivery: Delivery) {
+            continuation.yield(Batch(ordinal: ordinal, delivery: delivery, roots: watch?.roots ?? []))
             ordinal &+= 1
         }
 
@@ -413,8 +409,8 @@ public struct FileEvent: Equatable, Sendable {
             }
         }
 
-        func stop() {
-            continuation.finish()
+        func stop(throwing failure: FileError? = nil) {
+            continuation.finish(throwing: failure)
             switch flushes {
             case .active(0): handle = nil
             case .active(let count): flushes = .stopping(count)
@@ -453,7 +449,7 @@ public struct FileEvent: Equatable, Sendable {
     ) -> Watcher { events(.volume(path, mountedAt: volume, excluding: exclusions), since: history, selfEvents: selfEvents, latency: latency, pendingBatches: pendingBatches) }
 
     private static func events(_ target: Stream.Target, since history: History?, selfEvents: SelfEvents, latency: Duration, pendingBatches: Int) -> Watcher {
-        let (deliveries, continuation) = AsyncStream<Stream.Batch>.makeStream(bufferingPolicy: .bufferingNewest(max(1, pendingBatches)))
+        let (deliveries, continuation) = ResultStream<Stream.Batch, FileError>.makeStream(bufferingPolicy: .bufferingNewest(max(1, pendingBatches)))
         let stream = Stream(continuation: continuation)
         continuation.onTermination = { _ in stream.enqueue { stream in stream.stop() } }
         stream.enqueue { stream in stream.start(target, since: history, selfEvents: selfEvents, latency: latency) }
@@ -472,10 +468,8 @@ public struct FileEvent: Equatable, Sendable {
         return events
     }
 
-    public static func presence(of file: URL, selfEvents: SelfEvents = .include) -> some AsyncSequence<Result<Bool, FileError>, Never> & Sendable {
-        events(of: [file], selfEvents: selfEvents).map { delivery in
-            delivery.flatMap { _ in Result { () throws(FileError) in try FileError.ifPresent(file) { try file.filePath.stat(followTargetSymlink: false) } != nil } }
-        }
+    public static func presence(of file: URL, selfEvents: SelfEvents = .include) -> some AsyncSequence<Result<Bool, FileError>, FileError> & Sendable {
+        events(of: [file], selfEvents: selfEvents).map { _ in Result { () throws(FileError) in try FileError.ifPresent(file) { try file.filePath.stat(followTargetSymlink: false) } != nil } }
     }
 
     // --- [MODIFICATIONS]

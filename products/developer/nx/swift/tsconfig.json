@@ -5,8 +5,8 @@
         { "path": "../../../../libs/typescript/system/process" },
         { "path": "../../../../libs/typescript/developer/nx" },
         { "path": "../../../../libs/typescript/graphics/iconography" },
-        { "path": "../../../../libs/typescript/macos/darwin" },
         { "path": "../../../../libs/typescript/graphics/color" },
-        { "path": "../../../../libs/typescript/developer/benchmark" }
+        { "path": "../../../../libs/typescript/developer/benchmark" },
+        { "path": "../../../../libs/typescript/macos/darwin" }
     ]
 }

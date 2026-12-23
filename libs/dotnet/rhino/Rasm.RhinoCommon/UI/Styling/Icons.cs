@@ -41,12 +41,12 @@ public closed record IconResource {
             || Optional(plugIn.GetManifestResourceInfo(nested)).Map<IconResource>(_ => new Embedded(plugIn, nested));
     }
 
-    public Fin<Rasm.Skia.Media.Icon> Drawn
+    public Fin<Skia.Media.Icon> Drawn
         => this switch {
             Embedded { Assembly: var assembly, Id: var id } => Skia.Media.Icon.Embedded(assembly, Icons.Stem(id)),
-            Inline art => new Rasm.Skia.Media.Icon.Art(art.Id.ToString("D"), Encoded(art.Svg)) { Dark = art.Dark.Map(Encoded) },
+            Inline art => new Skia.Media.Icon.Art(art.Id.ToString("D"), Encoded(art.Svg)) { Dark = art.Dark.Map(Encoded) },
             Host { Id: var id } => Optional(ImageResources.SvgFromResourceId(id, darkMode: false)).ToFin(Fault.Of(RhinoReason.Missing, this))
-                .Map<Rasm.Skia.Media.Icon>(light => new Rasm.Skia.Media.Icon.Art(id.ToString("D"), Encoded(light)) {
+                .Map<Skia.Media.Icon>(light => new Skia.Media.Icon.Art(id.ToString("D"), Encoded(light)) {
                     Dark = Optional(ImageResources.SvgFromResourceId(id, darkMode: true)).Filter(svg => !string.Equals(light, svg, StringComparison.Ordinal)).Map(Encoded),
                 }),
         };

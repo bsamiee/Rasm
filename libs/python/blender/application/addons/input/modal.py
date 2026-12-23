@@ -156,6 +156,8 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
                     run.snapped = any(item.type in run.pressed for name, item in bindings(context) if name == "SNAP")
                 case None if event.type not in motion:
                     return Ok("PASS_THROUGH")
+                case _:
+                    pass
             travel = run.press.travel(event, snapped=run.snapped, precise=precise(context, event, run.pressed))
 
             def presented(text: Option[str]) -> "rna_enums.OperatorReturnItems":

@@ -83,7 +83,9 @@ Folder layout fences in Markdown take this tree shape (`├──`, `│`, `└�
 - Each fact sits once in the file its tool reads, and every other use derives it
 - Each concern has one mechanism, the same on every machine and in CI
 - Tool behavior comes from its source and docs at the installed version, and configuration sets only what departs from it
-- Package, download, and browser stores keyed by version or content stay at each tool's per-user location, caches derived from a checkout's sources and toolchain sit under `.cache/.build/<tool>`, which Xcode skips and no checkout copies, and outputs under `.artifacts/<tool>/<project>`
+- Package, download, and browser stores keyed by version or content stay at each tool's per-user location
+- Caches derived from a checkout's sources and toolchain sit under `.cache/.build/<tool>`, which Xcode skips and no checkout copies
+- Outputs sit under `.artifacts/<tool>/<project>`
 - Nx shares one task cache across every checkout and worktree in `~/.nx`
 - Agents and shells leave `cacheDirectory`, `NX_CACHE_DIRECTORY`, and `NX_WORKSPACE_DATA_DIRECTORY` unset, as each gives a checkout an empty cache
 - Installs, cleanups, and deploys keep no backup, older generation, or replaced copy
@@ -93,6 +95,7 @@ Folder layout fences in Markdown take this tree shape (`├──`, `│`, `└�
 - Changes start from reading the file and log line their claim cites, as docs and reviews state facts those files contradict
 - `Doppler` project `rasm` and 1Password `op` hold every secret
 - SQL schemas reconcile live databases to owning types with no migration files, and drop or retype only what an owning type retires
+- Use [API design](docs/API.md) for the operations a package offers and [file organization](docs/FileOrganization.md) for where they belong
 - Use `docs/Naming.md` for identifier, file, and folder names in every language
 - Use `docs/Quality.md` for choosing, writing, and running checks
 
@@ -137,6 +140,7 @@ Ecosystem details where a host or tool decides:
 - Use `docs/Swift.md` for Swift and Xcode workspace files
 - Use `docs/Cpp.md` for C++ workspace files
 - Use `docs/Python.md` for Python and Blender extension workspace files
+- Use `docs/TypeScript.md` for TypeScript workspace files and package exports
 
 ## [05]-[COMMANDS]
 
@@ -150,7 +154,7 @@ Nx plugins infer every target from project manifests, projects hold no `project.
 - `check` reports and `fix` applies checker diagnostics, and root project `rasm` runs workspace-wide checkers under both
 - `build` compiles or bundles outputs, `archive` writes Xcode app archives, and `pack` writes release archives
 - `test` runs portable suites, `test-host` runs suites inside a host application, and `bench` runs benchmarks
-- `explore` runs generated tests without caching and prints a fresh seed. Pass `--seed=<number>` to `test` or `test-host` to replay it on runners that support seeding
+- `explore` runs generated tests uncached and prints a fresh seed. `--seed=<number>` on `test` or `test-host` replays it on runners taking seeds
 - `configure` writes CMake preset trees and compile databases, and `restore` resolves .NET packages once per solution ahead of every build
 - `typegen` writes declarations, and `codegen` generates SDKs, bindings, and Icon Composer documents
 - `serve` and `preview` run local servers and DevTools workbenches
@@ -168,6 +172,7 @@ Root workspace commands:
 
 Suites under `tests/` separate unit and integration suites, end-to-end suites, benchmarks, and harnesses:
 - `tests/{libs,products,tools}/` match source paths for unit and integration suites, omitting nested tool roots and plugin folders
+- Standalone Swift packages keep their suites in `Tests/` within the package
 - `tests/support/<lang>/` holds test and benchmark harnesses, and `tests/e2e/` holds suites against served or installed products
 - Portable suites run on every OS, and host limits sit in `metadata.host` in place of custom tags
 - C++ projects expose one configuration per available CMake preset (`nx test <project> -c asan`), defaulting to the first preset with tests
@@ -178,6 +183,7 @@ Host prerequisites:
 - Pass `-c headless` for windowless Rhino cases
 - Use the same Rhino major and at least the build at the lower bound of `RhinoSdkLine` in [Directory.Build.props](Directory.Build.props)
 - Metal tests and benchmarks run on Apple silicon alone as `metal` host projects
+- Cases running Vision recognition run as `vision` host projects
 - .NET Metal projects build as `net11.0-macos` apps after `dev-setup workloads` installs the pinned macOS workload
 - C++ Metal CTest suites enter the graph after `nx run-many -t configure -c xcode` configures the Xcode presets
 - Swift Metal test targets and `swift-metal-benchmarks` split from their headless packages into separate host projects

@@ -3,29 +3,28 @@ using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using Microsoft.CodeAnalysis;
 
-namespace Rasm.ClangSharp;
+namespace Microsoft.CodeAnalysis {
+    [Embedded]
+    internal sealed partial class EmbeddedAttribute : Attribute;
+}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+namespace Rasm.ClangSharp {
 
-[Embedded]
-internal static class BundledNativeLibrary {
-    public static void Register(Assembly assembly, string library) {
-        Lazy<nint> bundled = new(() => (OperatingSystem.IsMacOS(), assembly.Location) switch {
-            (true, { Length: > 0 } location) => NativeLibrary.Load(Path.Join(Path.GetDirectoryName(location.AsSpan()), $"lib{library}.dylib") switch {
-                var local when File.Exists(local) || AppContext.GetData("APP_CONTEXT_DEPS_FILES") is null => local,
-                var local => ComponentPath(location, library) ?? EntryPath(assembly, library) ?? local,
-            }),
-            (false, { Length: > 0 } location) when ComponentPath(location, library) is { } file => NativeLibrary.Load(file),
-            _ => 0,
-        });
-        NativeLibrary.SetDllImportResolver(assembly, (name, _, _) => string.Equals(name, library, StringComparison.Ordinal) ? bundled.Value : 0);
+    // --- [OPERATIONS] ------------------------------------------------------------------
+
+    [Embedded]
+    internal static class BundledNativeLibrary {
+        public static void Register(Assembly assembly, string library) {
+            Lazy<nint> bundled = new(() => assembly.Location switch {
+                "" => 0,
+                var location when OperatingSystem.IsMacOS()
+                    && Path.Join(Path.GetDirectoryName(location.AsSpan()), $"lib{library}.dylib") is var beside
+                    && File.Exists(beside) => NativeLibrary.Load(beside),
+                var location when AppContext.GetData("APP_CONTEXT_DEPS_FILES") is not null
+                    && new AssemblyDependencyResolver(location).ResolveUnmanagedDllToPath(library) is { } component => NativeLibrary.Load(component),
+                _ => 0,
+            });
+            NativeLibrary.SetDllImportResolver(assembly, (name, _, _) => string.Equals(name, library, StringComparison.Ordinal) ? bundled.Value : 0);
+        }
     }
-
-    private static string? ComponentPath(string location, string library) => new AssemblyDependencyResolver(location).ResolveUnmanagedDllToPath(library);
-
-    private static string? EntryPath(Assembly assembly, string library)
-        => Assembly.GetEntryAssembly() is { Location: { Length: > 0 } location } entry &&
-        ReferenceEquals(AssemblyLoadContext.GetLoadContext(assembly), AssemblyLoadContext.GetLoadContext(entry))
-            ? ComponentPath(location, library)
-            : null;
 }

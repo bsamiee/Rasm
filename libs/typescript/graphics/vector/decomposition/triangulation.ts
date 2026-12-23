@@ -17,13 +17,11 @@ type Face = readonly [number, number, number];
 type Mesh = Pick<Triangulation, 'vertices' | 'indices' | 'constraints'>;
 type Edit = { readonly at: Point; readonly cuts: readonly number[]; readonly faces: readonly number[] };
 
-class Quality extends Schema.Opaque<Quality, { readonly brand: unique symbol }>()(
+class TriangulationQuality extends Schema.Opaque<TriangulationQuality, { readonly brand: unique symbol }>()(
     Schema.Struct({ minAngle: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: RUPPERT })).pipe(Schema.withDecodingDefaultKey(Effect.succeed(RUPPERT)), Schema.withConstructorDefault(Effect.succeed(RUPPERT))), maxArea: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))) }),
 ) {}
 
 class Triangulation extends Schema.Class<Triangulation, { readonly brand: unique symbol }>('Triangulation')({ vertices: Schema.Array(Point), indices: Schema.Array(Schema.Int), constraints: Schema.Int.pipe(Schema.Array, Schema.Array), deviation: Schema.Finite }) {
-    static readonly Quality = Quality;
-
     static readonly of = (region: Region, tolerance: typeof Path.Tolerance.Type): Triangulation => {
         const grid = PolygonKernel.grid([region.path]);
         const tree = new PolyTree64();
@@ -38,7 +36,7 @@ class Triangulation extends Schema.Class<Triangulation, { readonly brand: unique
         return seal(legalize(Mesh.conform({ vertices: rings.flat(), indices: indices.flat(), constraints })));
     };
 
-    refine(quality: Quality = Quality.make({})): Triangulation {
+    refine(quality: TriangulationQuality = TriangulationQuality.make({})): Triangulation {
         return seal(Mesh.refine(this, quality));
     }
 }
@@ -107,7 +105,7 @@ const Mesh = {
         );
         return fans.size === 0 ? mesh : Mesh.conform({ ...mesh, indices: triangles.flatMap((face, at) => fans.get(at) ?? face) });
     },
-    refine(mesh: Mesh, quality: Quality): Mesh {
+    refine(mesh: Mesh, quality: TriangulationQuality): Mesh {
         const { point, key, triangles, directed, constrained } = topology(mesh);
         const segments = mesh.constraints.flatMap((ring) => {
             const sharp = Array.zipWith(Array.zip(Array.rotate(ring, 1), ring), Array.rotate(ring, -1), ([before, at], after) => Point.dot(Point.subtract(point(before), point(at)), Point.subtract(point(after), point(at))) > 0);
@@ -210,4 +208,4 @@ const seal = (mesh: Mesh): Triangulation => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Triangulation };
+export { Triangulation, TriangulationQuality };

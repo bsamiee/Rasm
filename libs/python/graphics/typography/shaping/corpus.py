@@ -6,7 +6,7 @@ lazy from unicodedata import category
 
 import msgspec
 
-from ..faces.names import Form
+from rasm.typography.faces.names import Form
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -98,3 +98,8 @@ def _runs(letters: tuple[int, ...], count: int, marks: tuple[str, ...], contexts
     """Every run of `count` letters, each letter followed by each mark sequence, between each context pair, the first letter outermost."""
     clusters = tuple(f"{chr(code)}{mark}" for code in letters for mark in marks)
     return tuple(f"{before}{''.join(chosen)}{after}" for chosen in product(clusters, repeat=count) for before, after in contexts)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Corpus"]

@@ -23,18 +23,16 @@ const defaultField = <S extends Schema.Top & Schema.WithoutConstructorDefault>(s
     return schema.pipe(Schema.withDecodingDefaultKey(fallback), Schema.withConstructorDefault(fallback));
 };
 
-class ContentSecurity extends Schema.Opaque<ContentSecurity>()(
-    Schema.Struct({
-        ...Struct.Record(
-            ['default-src', 'script-src', 'script-src-elem', 'script-src-attr', 'style-src', 'style-src-elem', 'style-src-attr', 'img-src', 'font-src', 'connect-src', 'media-src', 'object-src', 'frame-src', 'child-src', 'worker-src', 'manifest-src', 'base-uri', 'form-action', 'frame-ancestors', 'trusted-types'],
-            Sources,
-        ),
-        'require-trusted-types-for': Sources,
-        sandbox: Schema.Union([Schema.Boolean, Schema.Array(Schema.String.check(Schema.isPattern(/^[\-a-z]+$/v)))]).pipe(Schema.optionalKey),
-        'upgrade-insecure-requests': Schema.Boolean.pipe(Schema.optionalKey),
-        'report-to': Schema.String.check(Schema.isPattern(/^[\w!#$%&'*+\-.^`\|~]+$/v)).pipe(Schema.optionalKey),
-    }),
-) {}
+const ContentSecurity = Schema.Struct({
+    ...Struct.Record(
+        ['default-src', 'script-src', 'script-src-elem', 'script-src-attr', 'style-src', 'style-src-elem', 'style-src-attr', 'img-src', 'font-src', 'connect-src', 'media-src', 'object-src', 'frame-src', 'child-src', 'worker-src', 'manifest-src', 'base-uri', 'form-action', 'frame-ancestors', 'trusted-types'],
+        Sources,
+    ),
+    'require-trusted-types-for': Sources,
+    sandbox: Schema.Union([Schema.Boolean, Schema.Array(Schema.String.check(Schema.isPattern(/^[\-a-z]+$/v)))]).pipe(Schema.optionalKey),
+    'upgrade-insecure-requests': Schema.Boolean.pipe(Schema.optionalKey),
+    'report-to': Schema.String.check(Schema.isPattern(/^[\w!#$%&'*+\-.^`\|~]+$/v)).pipe(Schema.optionalKey),
+});
 
 class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: unique symbol }>('ResponsePolicy')({
     frameOptions: defaultField(Schema.Literals(['DENY', 'SAMEORIGIN', false]), 'DENY'),
@@ -60,14 +58,14 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
 
     static readonly withClearSiteData = HttpServerResponse.setHeader('Clear-Site-Data', '"cookies", "storage", "cache"');
 
-    static readonly mergeContentSecurity = (base: ContentSecurity, overrides: ContentSecurity): ContentSecurity => ({
+    static readonly mergeContentSecurity = (base: typeof ContentSecurity.Type, overrides: typeof ContentSecurity.Type): typeof ContentSecurity.Type => ({
         ...base,
         ...Record.fromIterableWith(Struct.keys(overrides), (directive) => [directive, Predicate.isObjectKeyword(base[directive]) && Predicate.isObjectKeyword(overrides[directive]) ? sources(base[directive], overrides[directive]) : overrides[directive]]),
     });
 
     static readonly #nonce = SecureRandom.SecureRandom.use(({ randomBytes }) => randomBytes(16)).pipe(Effect.map((bytes) => Nonce.make(Base64.encode(bytes))));
 
-    static readonly #serialize = (directives: ContentSecurity, nonces: Nonces): string => {
+    static readonly #serialize = (directives: typeof ContentSecurity.Type, nonces: Nonces): string => {
         const issued = {
             ...directives,
             ...Record.fromEntries(

@@ -20,19 +20,17 @@ const loads = {
 
 const Priority = Schema.Literals(Struct.keys(loads));
 
-class Still extends Schema.Opaque<Still>()(
-    Schema.Struct({
-        image: Schema.Struct(Struct.pick(MediaAsset.cases.image.fields, ['mime', 'width', 'height', 'dynamicRange', 'placeholder', 'color'])),
-        src: Schema.String,
-        sources: Schema.Array(Schema.Struct({ ...Struct.pick(Rendition.fields, ['width', 'mime']), src: Schema.String })),
-        alt: Alt,
-        focus: Schema.optionalKey(Rendition.Focus),
-    }),
-) {}
+const Still = Schema.Struct({
+    image: Schema.Struct(Struct.pick(MediaAsset.cases.image.fields, ['mime', 'width', 'height', 'dynamicRange', 'placeholder', 'color'])),
+    src: Schema.String,
+    sources: Schema.Array(Schema.Struct({ ...Struct.pick(Rendition.fields, ['width', 'mime']), src: Schema.String })),
+    alt: Alt,
+    focus: Schema.optionalKey(Rendition.Focus),
+});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const sourced = ({ image, src, sources }: Still) => {
+const sourced = ({ image, src, sources }: typeof Still.Type) => {
     const original = { width: image.width, mime: image.mime, src };
     const srcset = (renditions: readonly (typeof original)[]) => Rendition.srcset(renditions, Struct.get('src'));
     const groups = Rendition.sources(sources).map(({ mime, renditions }) => ({ mime, srcset: srcset(mime === image.mime ? [...renditions, original] : renditions), media: undefined }));

@@ -5,7 +5,7 @@ Functional, expression-oriented C# over LanguageExt, Thinktecture, Mapperly, and
 ## [01]-[SHAPES]
 
 Each concept has one owner type, a closed sum of its states over refined fields, and every other shape derives from it:
-- Types exist only for an enforced invariant, a matched case, or owned operations, so a type read once or a record carrying only arguments is a tuple
+- Types exist for an enforced invariant, a matched case, owned operations, or one value public signatures repeat, and arguments read once are a tuple
 - Structs serve a native layout, a package contract, or a JIT-specialized kernel, and every other type is a sealed record, class, or `readonly union`
 - Mirrors of an owner (DTO, Raw, Input, Patch, Options) go, as the owner binds through its generated converters and `with` states each patch
 - Siblings differing by a type become one generic (`Id<T>` never reads `T`), by payload one sum of cases, and by data one smart enum table
@@ -178,11 +178,11 @@ Pure functions decide, `IO` and `Eff` describe, dependencies arrive as values, a
 - `Retry` and `Repeat` rerun each lifted lambda, so `IO.liftAsync` starts its `Task` inside it, as a captured `Task` repeats its first outcome
 - `Atom.Swap` can rerun its update on a conflict, so derive the replacement from the callback's current value
 - `atomic` can repeat a `Ref` transaction, so read the values the write depends on inside the same attempt
-- An observed version can authorize a swap when a mismatch preserves the current value or returns `None` from `SwapMaybe`
+- Observed versions can authorize a swap when a mismatch preserves the current value or returns `None` from `SwapMaybe`
 - Acquire once before retryable work and release the displaced value after publication
 - Updates calling the host run once under `lock`, as a rerun would repeat the call
 - `use` under `Bracket()` scopes a resource whose release finishes synchronously, as scope end blocks on it
-- A scope that retains a resource across turns owns its eventual release. Carry asynchronous release through that owner's retirement path
+- Scopes that retain a resource across turns own its eventual release. Carry asynchronous release through that owner's retirement path
 - `use` tracks each resource by `Equals` and `GetHashCode`, so a resource equal to a tracked one is never released
 - `Finally` and `Bracket(Use:, Fin:)` skip cleanup after `IO.fail` or cancellation, so cleanup takes the local `Ensuring`, `Using`, or `Transferring`
 - `memo` holds results weakly and a collection empties it, so it removes repeats inside one computation, and a result kept longer has an owner

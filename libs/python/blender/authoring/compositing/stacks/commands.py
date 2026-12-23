@@ -413,4 +413,4 @@ def operators(identity: Identity, stacking: Callable[[Identity], Outcome[LayerSt
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LAYER_SOURCES", "STACK_COMMANDS", "add_effect_to_layer", "add_mask", "edit_layer", "new_stack", "operators", "select_output"]
+__all__ = ["LAYER_SOURCES", "STACK_COMMANDS", "LayerEdit", "OutputChoice", "add_effect_to_layer", "add_mask", "edit_layer", "new_stack", "operators", "select_output"]

@@ -5,7 +5,7 @@
 #include <bit>
 #include <cstdint>
 
-#include "../image.hpp"
+#include "metal/image.hpp"
 
 extern "C" {
 #include "graphics/imaging/finish/television.h"

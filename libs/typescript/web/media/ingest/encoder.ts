@@ -13,11 +13,11 @@ const EXTENT_KEYS = [
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type TargetOptions = { readonly colorSpace?: PredefinedColorSpace | undefined; readonly surface?: Surface | undefined; readonly subject: string };
+type TargetOptions = { readonly colorSpace?: PredefinedColorSpace | undefined; readonly surface?: EncoderSurface | undefined; readonly subject: string };
 
 type EncodeOptions = (typeof Rendition.Ladder.Type)['formats'][number] & TargetOptions & { readonly width: number; readonly crop?: { readonly aspect: number; readonly focus?: typeof Rendition.Focus.Type } | undefined };
 
-class Surface {
+class EncoderSurface {
     readonly colorSpace: PredefinedColorSpace;
     readonly #canvas: OffscreenCanvas;
     readonly #context: OffscreenCanvasRenderingContext2D;
@@ -30,9 +30,9 @@ class Surface {
         this.#semaphore = Semaphore.makeUnsafe(1);
     }
 
-    static readonly make = ({ colorSpace = 'display-p3', subject = '@rasm/web-media/ingest/encoder' }: Pick<TargetOptions, 'colorSpace'> & { readonly subject?: string | undefined } = {}): Effect.Effect<Surface, MediaError, Scope.Scope> =>
+    static readonly make = ({ colorSpace = 'display-p3', subject = '@rasm/web-media/ingest/encoder' }: Pick<TargetOptions, 'colorSpace'> & { readonly subject?: string | undefined } = {}): Effect.Effect<EncoderSurface, MediaError, Scope.Scope> =>
         Effect.acquireRelease(
-            Effect.sync(() => new OffscreenCanvas(1, 1)).pipe(Effect.flatMap((canvas) => Effect.mapBoth(Effect.fromNullishOr(canvas.getContext('2d', { colorSpace })), { onSuccess: (context) => new Surface(canvas, context, colorSpace), onFailure: MediaError.from({ _tag: 'Unsupported' }, subject) }))),
+            Effect.sync(() => new OffscreenCanvas(1, 1)).pipe(Effect.flatMap((canvas) => Effect.mapBoth(Effect.fromNullishOr(canvas.getContext('2d', { colorSpace })), { onSuccess: (context) => new EncoderSurface(canvas, context, colorSpace), onFailure: MediaError.from({ _tag: 'Unsupported' }, subject) }))),
             (surface) => surface.#semaphore.withPermit(Effect.sync(() => surface.#release())),
         );
 
@@ -65,7 +65,6 @@ class Surface {
 
 class Encoder extends Context.Service<Encoder, Partial<Record.ReadonlyRecord<typeof Rendition.Format.Type, Effect.Effect<(pixels: ImageData, options: Pick<ImageEncodeOptions, 'quality'>) => Promise<ArrayBuffer>, MediaError>>>>()('@rasm/web-media/ingest/encoder') {
     static readonly #detected = SynchronizedRef.makeUnsafe(Option.none<ReadonlySet<typeof Rendition.Format.Type>>());
-    static readonly Surface = Surface;
     static readonly decode = (source: ImageBitmapSource, subject: string, options?: ImageBitmapOptions): Effect.Effect<ImageBitmap, MediaError, Scope.Scope> =>
         Effect.acquireRelease(Effect.tryPromise({ try: () => createImageBitmap(source, options), catch: MediaError.from({ _tag: 'Unreadable' }, subject) }), (opened) => Effect.sync(() => opened.close()));
     static readonly formats: Effect.Effect<ReadonlySet<typeof Rendition.Format.Type>> = SynchronizedRef.modifyEffect(
@@ -77,7 +76,7 @@ class Encoder extends Context.Service<Encoder, Partial<Record.ReadonlyRecord<typ
                     Rendition.Format.literals,
                     Effect.fnUntraced(
                         function* (mime) {
-                            const surface = yield* Surface.make({ colorSpace: 'srgb', subject: mime });
+                            const surface = yield* EncoderSurface.make({ colorSpace: 'srgb', subject: mime });
                             const blob = yield* surface.render(1, 1, (canvas) => Effect.tryPromise({ try: () => canvas.convertToBlob({ type: mime }), catch: MediaError.from({ _tag: 'Unsupported' }, mime) }));
                             return blob.type === mime;
                         },
@@ -176,9 +175,9 @@ class Encoder extends Context.Service<Encoder, Partial<Record.ReadonlyRecord<typ
 
 const cropSpan = (width: number, height: number, aspect: number) => ({ width: Number.min(width, height * aspect), height: Number.min(height, width / aspect) });
 
-const resolveSurface = ({ surface, colorSpace, subject }: TargetOptions): Effect.Effect<Surface, MediaError, Scope.Scope> =>
-    UndefinedOr.match(surface, { onUndefined: () => Surface.make({ colorSpace, subject }), onDefined: (held) => (colorSpace === undefined || held.colorSpace === colorSpace ? Effect.succeed(held) : MediaError.of({ _tag: 'Unsupported' }, subject)) });
+const resolveSurface = ({ surface, colorSpace, subject }: TargetOptions): Effect.Effect<EncoderSurface, MediaError, Scope.Scope> =>
+    UndefinedOr.match(surface, { onUndefined: () => EncoderSurface.make({ colorSpace, subject }), onDefined: (held) => (colorSpace === undefined || held.colorSpace === colorSpace ? Effect.succeed(held) : MediaError.of({ _tag: 'Unsupported' }, subject)) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Encoder };
+export { Encoder, EncoderSurface };

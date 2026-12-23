@@ -134,9 +134,9 @@ public enum RasterVisualization: Sendable {
         let scale = try Self.scale(domain)
         let diagonal = Float.pi / 4
         let config = HeatCellsRecord(
-            missing: missing, hatch: hatch, domain: scale, gap: max(0, gap), corner_radius: max(0, cornerRadius), smoothing: unit(smoothing), levels: UInt32(levels), hatch_pitch: max(1, hatchPitch),
-            hatch_angle: hatchAngle.isFinite ? hatchAngle.truncatingRemainder(dividingBy: 2 * .pi) - diagonal : 0, hatch_width: hatchWidth.isFinite ? max(0, hatchWidth) : 0,
-            hatch_phase: hatchPhase.isFinite ? hatchPhase.truncatingRemainder(dividingBy: 1) : 0)
+            missing: missing, hatch: hatch, domain: scale, gap: max(0, gap), cornerRadius: max(0, cornerRadius), smoothing: unit(smoothing), levels: UInt32(levels), hatchPitch: max(1, hatchPitch),
+            hatchAngle: hatchAngle.isFinite ? hatchAngle.truncatingRemainder(dividingBy: 2 * .pi) - diagonal : 0, hatchWidth: hatchWidth.isFinite ? max(0, hatchWidth) : 0,
+            hatchPhase: hatchPhase.isFinite ? hatchPhase.truncatingRemainder(dividingBy: 1) : 0)
         return EffectLibrary.pass("heat_cells", textures: [target, values], buffers: [.value(config), .array(ramp.stops, accesses: []), .value(ramp.count)])
     }
 

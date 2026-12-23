@@ -187,6 +187,7 @@ jq has no macros, so tables of paths, generator literals, and one interpreting d
 - `"\(x)"` writes strings raw and other values as JSON, and a format before it (`@sh`, `@json`, `@uri`, `@csv`) converts each interpolation alone
 - `@urid` and `@base64d` decode what `@uri` and `@base64` encode, and `@html` escapes markup characters
 - `import "<m>" as m` qualifies defs as `m::f`, `include` splices them, and `modulemeta` lists their `defs`
+- Every top-level def of a module is public, so a def serving one other nests inside it (`def outer: def step: ...; ...;`)
 - `{search: "./"}` import metadata resolves a module beside the importing file, so a program runs from any directory without `-L`
 - `import "<data>" as $d` binds `$d` and `$d::d` to an array of the file's documents, so lookup tables stay JSON data
 - Comment lines ending in `\` continue onto the next line, so `# \` above `exec jq --args -nf -- "$0" "$@"` runs a file as its own jq program

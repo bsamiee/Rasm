@@ -3,7 +3,7 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import Encoding
-package import Foundation
+public import Foundation
 public import Processes
 internal import System
 
@@ -15,7 +15,18 @@ internal import System
 
     public var isAlive: Bool { !application.isTerminated && !process.hasExited }
 
-    package var bundleURL: URL? { application.bundleURL.flatMap { bundle in FilePath(bundle) == application.executableURL.flatMap(FilePath.init) ? nil : Installation.resolvedDirectory(bundle) } }
+    public var displayName: String { application.localizedName ?? application.bundleIdentifier ?? "process \(process.pid)" }
+
+    public var bundleURL: URL? { application.bundleURL.flatMap { bundle in FilePath(bundle) == application.executableURL.flatMap(FilePath.init) ? nil : Installation.resolvedDirectory(bundle) } }
+
+    public var installation: Installation {
+        get throws(ApplicationError) {
+            switch bundleURL {
+            case let bundle?: try Installation(at: bundle)
+            case nil: throw .init(.absent)
+            }
+        }
+    }
 
     public subscript<Value>(dynamicMember keyPath: KeyPath<NSRunningApplication, Value>) -> Value { application[keyPath: keyPath] }
 }
@@ -36,10 +47,11 @@ extension RunningApplication {
             }
     }
 
-    public init(_ process: ProcessInstance) throws(ApplicationError) {
+    public init(_ process: ProcessInstance, matching predicate: NSPredicate = NSPredicate(value: true)) throws(ApplicationError) {
         self =
             switch try NSRunningApplication(processIdentifier: process.pid).map(Self.init(_:)) {
-            case let running? where running.process == process: running
+            case let running? where running.process == process && running.application.matches(predicate): running
+            case let running? where running.process == process: throw .init(.outsideScope)
             default: throw .init(.notRunning)
             }
     }
@@ -69,7 +81,8 @@ extension RunningApplication {
         let matched: Bool =
             switch isTermination {
             case true: await first()
-            case false: await Task.race(first, until: { [process] in await process.exits().first { result in result[case: \.success] != nil }.map { _ in Result<Bool, Never>.success(false) } })
+            case false:
+                await Task.race(first, until: { [process] in await process.exits().results().first { result in result[case: \.success] != nil }.map { _ in Result<Bool, Never>.success(false) } })
             }
         return matched && application[keyPath: property] == target && (isTermination || isAlive)
     }
@@ -117,10 +130,7 @@ extension RunningApplication {
         bundleIdentifier: String, within limit: Duration, _ work: () async -> Value
     ) async throws(ApplicationError) -> (value: Value, reopened: [Self], restorationFailure: ApplicationError?) {
         let running = try NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).map(live).compactMap(\.self).map { instance throws(ApplicationError) in
-            switch instance.bundleURL {
-            case let bundle?: (instance: instance, installation: try Installation(at: bundle), activates: instance.isActive, hides: instance.isHidden)
-            case nil: throw .init(.absent)
-            }
+            (instance: instance, installation: try instance.installation, activates: instance.isActive, hides: instance.isHidden)
         }
         let outcome = await Result { () async throws(ApplicationError) in
             try await running.async.forEach { entry async throws(ApplicationError) in try await entry.instance.quit(within: limit) }
@@ -163,8 +173,4 @@ extension RunningApplication {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension NSRunningApplication {
-    package var displayName: String { localizedName ?? bundleIdentifier ?? "process \(processIdentifier)" }
-
-    package func matches(_ predicate: NSPredicate) -> Bool { Installation.matches(predicate, bundleIdentifier: bundleIdentifier, displayName: localizedName, bundle: bundleURL) }
-}
+extension NSRunningApplication { func matches(_ predicate: NSPredicate) -> Bool { Installation.matches(predicate, bundleIdentifier: bundleIdentifier, displayName: localizedName, bundle: bundleURL) } }

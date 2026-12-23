@@ -67,7 +67,7 @@ class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
     corner: Align = Align.START
 
     @cached_property
-    def charts(self) -> Resource[PreviewCache[AreaRef, ScopeRequest, Chart]]:
+    def _charts(self) -> Resource[PreviewCache[AreaRef, ScopeRequest, Chart]]:
         """Holds published charts for the visible editors of this scope."""
         return Resource(made=lambda _identity: nullcontext(PreviewCache()))
 
@@ -83,7 +83,7 @@ class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
                         AreaRef
                         .of(window, area)
                         .filter(lambda _: on)
-                        .bind(self.charts[identity].shown)
+                        .bind(self._charts[identity].shown)
                         .filter(lambda row: (row[0].fingerprint.revision, row[0].width, row[0].view) == (revision, width, view))
                         .map(snd)
                     )
@@ -93,13 +93,13 @@ class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
 
     def fed(self, signal: Signal, editors: AreaQuery, identity: Identity, context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
         """Queues missing charts for each visible editor and exact native source."""
-        latest, metrics = self.charts[identity], Metrics.read()
+        latest, metrics = self._charts[identity], Metrics.read()
         width = self.units * metrics.unit
 
         def queued(ref: AreaRef, scene: bpy.types.Scene, editor: bpy.types.SpaceImageEditor) -> Outcome[tuple[PreviewJob, ...]]:
             effective, slot, view = displayed(scene, editor)
             request = ScopeRequest(fingerprint=REVISIONS[identity].fingerprint(effective, slot=slot), view=view, width=width)
-            return scheduled(latest, signal, ref, request, partial(self.evaluated, signal, identity, ref, metrics, request))
+            return scheduled(latest, signal, ref, request, partial(self._evaluated, signal, identity, ref, metrics, request))
 
         def prepared(visible: tuple[Located, ...]) -> Outcome[tuple[PreviewJob, ...]]:
             wanted = {ref: (at.window.scene, space) for at in visible for space in (at.area.spaces.active,) if isinstance(space, bpy.types.SpaceImageEditor) for ref in at.ref.to_list()}
@@ -108,7 +108,7 @@ class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
 
         return visible_editors(context, editors, partial(self.enabled, identity)).bind(prepared)
 
-    def evaluated(self, signal: Signal, identity: Identity, ref: AreaRef, metrics: Metrics, request: ScopeRequest, token: object) -> Outcome[None]:
+    def _evaluated(self, signal: Signal, identity: Identity, ref: AreaRef, metrics: Metrics, request: ScopeRequest, token: object) -> Outcome[None]:
         """Samples inside the editor that requested the chart."""
 
         def built(scene: bpy.types.Scene, sample: ScopeSample) -> Outcome[Chart]:
@@ -125,7 +125,7 @@ class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
 
         def in_region(scene: bpy.types.Scene, at: Located) -> Outcome[None]:
             def publish(sample: ScopeSample) -> Outcome[None]:
-                return built(scene, sample).bind(lambda chart: signal.fired(changed=self.charts[identity].published(ref, token, chart)))
+                return built(scene, sample).bind(lambda chart: signal.fired(changed=self._charts[identity].published(ref, token, chart)))
 
             with at.override:
                 return self.source(identity, scene).bind(lambda found: found.map(publish).default_value(Ok(None)))
@@ -148,7 +148,7 @@ class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
             PreviewQueue.invalidate(identity, feed=feed)
             return signal.fired()
 
-        with PreviewCache.invalidating(identity, self.charts, lambda req, scene: req.fingerprint.scene_uid == scene.session_uid, signal.fired) as lifecycle:
+        with PreviewCache.invalidating(identity, self._charts, lambda req, scene: req.fingerprint.scene_uid == scene.session_uid, signal.fired) as lifecycle:
             editor = bpy.types.SpaceImageEditor
             yield Ok((*lifecycle, PreviewFeed(feed=feed), overlay, *Subscription.on(editor, "image", "render_slot", "render_stage", "render_display_compositor", body=changed)))
 

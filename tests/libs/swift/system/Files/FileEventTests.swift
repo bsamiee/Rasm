@@ -63,7 +63,7 @@ import Testing
         let lock = folder.appending(component: "file.lock")
         try FileManager.default.createSymbolicLink(at: lock, withDestinationURL: folder.appending(component: "holder"))
         var presence = FileEvent.presence(of: lock).makeAsyncIterator()
-        #expect(try #require(await presence.next(isolation: #isolation)).get())
+        #expect(try #require(try await presence.next(isolation: #isolation)).get())
     }
 
     @Test(.temporaryDirectory) func aPackageHoldingADanglingSymlinkReportsItsWrite() async throws {

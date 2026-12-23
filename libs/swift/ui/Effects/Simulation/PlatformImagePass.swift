@@ -102,7 +102,7 @@ public enum PlatformImagePass: Sendable {
         try EffectLibrary.encode(passes, into: &graph, retiring: cache.seeds, preserving: [(cache.resolved, cache.previous)])
     }
 
-    public static var learnedToneWeightCount: Int { MemoryLayout<shader_learned_tone_model>.size / MemoryLayout<Float>.stride }
+    public static var learnedToneWeightCount: Int { MemoryLayout<LearnedToneModelRecord>.size / MemoryLayout<Float>.stride }
 
     public static func learnedTone(
         source: any MTLTexture, thumbnail: any MTLTexture, destination: any MTLTexture, weights: [Float], session: ComputeEffectSession, into graph: inout PassGraph,
@@ -115,7 +115,7 @@ public enum PlatformImagePass: Sendable {
             weights.count == learnedToneWeightCount && weights.allSatisfy(\.isFinite) && strength.isFinite && gainStops.lowerBound.isFinite && gainStops.upperBound.isFinite && thumbnailRadius.isFinite
                 && thumbnailRadius >= 0 && grid.x > 0 && grid.y > 0 && grid.z > 1 && luminance.lowerBound.isFinite && luminance.upperBound.isFinite
                 && (luminance.upperBound - luminance.lowerBound).isNormal && luminance.lowerBound < luminance.upperBound, .parameters)
-        let (gain, bias) = try session.resources(of: shader_learned_tone_model.self, for: grid, in: graph) { allocator throws(RenderingError) in
+        let (gain, bias) = try session.resources(of: LearnedToneModelRecord.self, for: grid, in: graph) { allocator throws(RenderingError) in
             let lattice: (String) throws(RenderingError) -> any MTLTexture = { label throws(RenderingError) in
                 try allocator.texture(width: Int(grid.x), height: Int(grid.y), pixelFormat: .rgba16Float, label: label, depth: Int(grid.z))
             }
@@ -128,8 +128,8 @@ public enum PlatformImagePass: Sendable {
         let bytes = tile.width * tile.height * MemoryLayout<SIMD4<Float>>.stride
         let bindings = Pass.bindings([gain, bias, thumbnail], buffers: [.array(weights), .value(thumbnailRadius)]).merging([.threadgroupMemory(0): .threadgroupMemory(bytes)]) { _, length in length }
         let prediction = Pass("learned_tone_predict", bindings: bindings, library: .bundle(EffectLibrary.bundle), grid: .threads(extent, threadsPerThreadgroup: tile))
-        let grade = shader_learned_tone_grade(
-            strength: min(max(0, strength), 1), gain_stops: .init(x: stops.lowerBound, y: stops.upperBound), luminance: .init(x: luminance.lowerBound, y: luminance.upperBound))
+        let grade = LearnedToneGradeRecord(
+            strength: min(max(0, strength), 1), gainStops: .init(x: stops.lowerBound, y: stops.upperBound), luminance: .init(x: luminance.lowerBound, y: luminance.upperBound))
         let apply = EffectLibrary.pass("learned_tone", textures: [destination, source, gain, bias], buffers: [.value(grade)])
         try EffectLibrary.encode([prediction, apply], into: &graph)
     }

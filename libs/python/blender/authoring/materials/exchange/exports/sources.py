@@ -30,7 +30,11 @@ class SocketSources(Struct, frozen=True):
 
     def providers(self, state: SocketOccurrence, /) -> tuple[SocketOccurrence, ...]:
         """Lists the node outputs and unlinked inputs a socket reads."""
-        return tuple(held for held in reached((state,), lambda inlet: self.follow(inlet) or ()) if not self.follow(held))
+
+        def linked(held: SocketOccurrence, /) -> tuple[SocketOccurrence, ...]:
+            return self.follow(held) or ()
+
+        return tuple(held for held in reached((state,), linked) if not linked(held))
 
     def outputs(self, state: SocketOccurrence, /) -> tuple[SocketOccurrence, ...]:
         """Lists the node outputs a socket reads."""

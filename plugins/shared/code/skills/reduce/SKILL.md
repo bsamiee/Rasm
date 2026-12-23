@@ -90,10 +90,10 @@ History reads `git log -S '<literal>' -- <path>` for guards, flags, or forms wit
 
 Unit declarations each take one row before any edit: name, kind, and visibility; fact it states that no source states; readers with members and shape each reads; like work; sources of its values; and cause of its shape, read from source, compiler, or history.
 
-The package contract defines public visibility. Implementation details follow their readers.
+Package contracts define public visibility, and implementation details follow their readers:
 - File-private: declaration its own file reads alone
-- Package-internal: TypeScript export no package entry lists, C# `internal`, Rust `pub(crate)`, Swift `internal`
-- Public: operations and choices the package offers its users, including entry exports, C# `public`, Rust items the crate root reaches and Swift `public`
+- Package-internal: TypeScript export no package entry lists, Python name `__all__` omits, C# `internal`, Rust `pub(crate)`, Swift `package`
+- Public: operations and choices packages offer users (entry exports, `__all__` names, items a crate root reaches, C# and Swift `public`)
 
 Readers resolve by symbol identity through each language's compiler tools its reference names, and `rg -nw` finds literals, comments, strings, and non-code mentions (docs, skills, manifests) alone. Readers decide shape:
 - Readers each rebuilding one value (key list, lookup, unwrap) -> declaration holding wrong shape
@@ -226,7 +226,7 @@ Names state what things are in their field's words, one name per concept, and na
 Files and folders hold one concept and one role each, as placement decides what each module exposes and to whom:
 - File mixing public declarations with wiring its package alone reads (builders, hook bodies, dispatch) -> wiring in a file no entry lists
 - Package entry per file, or entries outside readers import a name or so from -> entries per concept, joined only where the value graph stays acyclic
-- Entry exporting a name another file declares (`export { X } from`, an exported import) -> entry on the declaring file, never a forward
+- Entry mirroring another module (`export * from`, `export { X } from`, an exported import) -> entry on the declaring file
 - Folder mixing roles (hosting beside features beside plumbing) -> one folder per role, each file moved with every reader rebuilt
 - One-declaration file -> merged into the file of its concept
 - Declaration its readers reach only through another concept's module -> moved to the module of its own concept
@@ -236,7 +236,7 @@ Files and folders hold one concept and one role each, as placement decides what 
 
 Passes hold to these limits:
 - Findings: the picked form is gone from every target file, and no finding of another category stands in its place
-- Exports: each public path gives callers a distinct operation, type or choice
+- Exports: callers can reach every operation, type and choice through the package's public paths
 - Shuffles: no removed form back under another name, file, wrapper, alias, constant, string, new type, untyped read, or missing case
 - Moves: account for changes in reach, ownership and work separately from file moves
 

@@ -148,7 +148,7 @@ public closed record RenderChannel {
            let data = GC.AllocateUninitializedArray<T>((int)(bounds.Bytes / sizeof(T)))
            from filled in Native.Value<Unit>(subject, _ => {
                seed.Iter(source => source.Span.CopyTo(data));
-               return Filled<T>(data.AsSpan2D(region.Height, width), region, pixelBytes, fill);
+               return Filled(data.AsSpan2D(region.Height, width), region, pixelBytes, fill);
            }, held)
            select new Memory2D<T>(data, region.Height, width);
 

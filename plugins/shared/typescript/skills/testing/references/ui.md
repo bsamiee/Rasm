@@ -78,6 +78,7 @@ it.effect(
 ## [04]-[VITEST_BROWSER]
 
 Browser mode covers layout, focus, popovers, and accessibility in Chromium, driven by `playwright()` of `@vitest/browser-playwright`:
+- `browser.headless: true` keeps Chromium off the desktop, as Vitest opens a window outside CI by default
 - Components mount through `BrowserHost.mount`, `HtmlHydrate.hydrate`, or `BrowserCase.mount`
 - `getByRole(role, { name })` finds an element as a screen reader does, and `userEvent` of `vitest/browser` sends trusted input
 - `axe-core` scans the mounted root against WCAG 2.2 AA

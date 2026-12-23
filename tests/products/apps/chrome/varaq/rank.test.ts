@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { Rank } from '@rasm/varaq/rank';
+import { Rank, RankLedger } from '@rasm/varaq/rank';
 import { Array, Option, Schema, Struct } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -57,7 +57,7 @@ it('records a visit for each activation in the focused window and each window fo
             Rank.Change.cases.Focused.make({ windowId: 10 }),
             Rank.Change.cases.Replaced.make({ removed: 2, added: 7 }),
         ],
-        Rank.Ledger.empty,
+        RankLedger.empty,
         Rank.record,
     );
     const tabs = [tab({ id: 1 }), tab({ id: 4 }), tab({ id: 5, lastAccessed: 900 }), tab({ id: 6, lastAccessed: 100 }), tab({ id: 7 })];
@@ -77,7 +77,7 @@ it.each([
         expected: { visits: { 1: 1 }, active: {}, focused: 10 },
     },
 ])('records $change', ({ changes, expected }) => {
-    assert.deepStrictEqual(Array.reduce(changes, Rank.Ledger.empty, Rank.record), expected);
+    assert.deepStrictEqual(Array.reduce(changes, RankLedger.empty, Rank.record), expected);
 });
 
 it.each([

@@ -7,6 +7,7 @@ from expression import Some
 import numpy
 import pytest
 
+from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.datablocks.errors import HostReason
 from rasm.image_data.pixels.arrays import aspect, pixels, read_pixels_into
 from rasm.image_data.pixels.buffers import load_imbuf
@@ -19,8 +20,7 @@ from rasm.testing.outcomes import refused, settled
 
 def test_native_non_color_read_preserves_rows_and_reuses_the_destination() -> None:
     """Read into supplied storage without changing the source row order."""
-    image = bpy.data.images.new("Data plane", width=3, height=2, alpha=True, float_buffer=True)
-    image.colorspace_settings.name = "Non-Color"
+    image = bpy.data.images.new("Data plane", width=3, height=2, alpha=True, float_buffer=True, is_data=True)
     bottom_first = numpy.array(
         [[[0.05, 0.15, 0.25, 0.25], [0.35, 0.45, 0.55, 0.75], [0.65, 0.75, 0.85, 1.00]], [[0.10, 0.20, 0.30, 0.50], [0.40, 0.50, 0.60, 0.50], [0.70, 0.80, 0.90, 1.00]]], dtype=numpy.float32
     )
@@ -44,11 +44,7 @@ def test_native_multilayer_file_refuses_single_layer_access(tmp_path: Path, came
 
     output = tmp_path / "layered.exr"
     render = camera_scene.render
-    render.engine = "CYCLES"
-    camera_scene.cycles.device = "CPU"
-    camera_scene.cycles.samples = 1
-    render.resolution_x, render.resolution_y = 8, 8
-    render.resolution_percentage = 100
+    configure_cycles_cpu(camera_scene, resolution=(8, 8), film_transparent=False)
     camera_scene.view_layers[0].use_pass_z = True
     render.image_settings.media_type = "MULTI_LAYER_IMAGE"
     render.image_settings.file_format = "OPEN_EXR_MULTILAYER"

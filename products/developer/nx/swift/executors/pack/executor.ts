@@ -6,18 +6,14 @@ import { runSanitized } from '#/run-sanitized';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class ExportEntry extends Schema.Opaque<ExportEntry>()(
-    Schema.Struct({ archive: Schema.String.annotate({ description: 'Existing .xcarchive path relative to the workspace root, written by the archive target' }), outputDir: Schema.String.annotate({ description: 'Destination folder relative to the workspace root where the .zip or .dmg is written' }) }),
-) {}
+const ExportEntry = Schema.Struct({ archive: Schema.String.annotate({ description: 'Existing .xcarchive path relative to the workspace root, written by the archive target' }), outputDir: Schema.String.annotate({ description: 'Destination folder relative to the workspace root where the .zip or .dmg is written' }) });
 
-class ProductEntry extends Schema.Opaque<ProductEntry>()(
-    Schema.Struct({
-        run: Schema.String.pipe(Schema.NonEmptyArray, Schema.optionalKey).annotate({ description: 'swift build invocation writing the executable product' }),
-        executable: Schema.String.annotate({ description: 'Built executable path relative to the workspace root' }),
-        sign: Schema.NonEmptyArray(Schema.String).annotate({ description: 'codesign invocation without --sign <identity> and file' }),
-        folder: Schema.String.annotate({ description: 'Destination folder relative to the workspace root where the .zip is written' }),
-    }),
-) {}
+const ProductEntry = Schema.Struct({
+    run: Schema.String.pipe(Schema.NonEmptyArray, Schema.optionalKey).annotate({ description: 'swift build invocation writing the executable product' }),
+    executable: Schema.String.annotate({ description: 'Built executable path relative to the workspace root' }),
+    sign: Schema.NonEmptyArray(Schema.String).annotate({ description: 'codesign invocation without --sign <identity> and file' }),
+    folder: Schema.String.annotate({ description: 'Destination folder relative to the workspace root where the .zip is written' }),
+});
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

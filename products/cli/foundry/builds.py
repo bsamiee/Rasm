@@ -27,6 +27,8 @@ lazy from packaging.requirements import Requirement
 lazy from packaging.utils import canonicalize_name
 lazy import ufoLib2
 
+from rasm.foundry.checks import Check, findings, inspected, ran
+from rasm.foundry.declaration import Declared, Faces, FontSet
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired, Reason
 from rasm.records.stores import committed, content_hash, ContentHash, read, RecordFile
 from rasm.records.trees import reached
@@ -41,9 +43,6 @@ lazy from rasm.typography.requirements import Expectations, Finding, requirement
 lazy from rasm.typography.rules.metrics import Metrics
 lazy from rasm.typography.rules.plans import planned, Rules
 lazy from rasm.typography.shaping.runs import Binary
-
-from .checks import Check, findings, inspected, ran
-from .declaration import Declared, Faces, FontSet
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -408,3 +407,8 @@ def _published(destination: Path, done: _Built, /) -> Outcome[Report]:
         .bind(lambda data: accumulated(starmap(committed, ((target, data), (target.with_suffix(".woff2"), compressed(data))))))
         .map(lambda _: Report(face=done.face.postscript, duration=_elapsed(started), hash=done.stamp.hash))
     )
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Builds", "Report"]

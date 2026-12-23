@@ -128,6 +128,7 @@ def test_reads_native_texture_mip_and_channel_order(tmp_path: pathlib.Path, ocio
     assert OpenImageIO.ImageBufAlgo.make_texture(OpenImageIO.MakeTxTexture, OpenImageIO.ImageBuf(source), str(path))
     with closing(OpenImageIO.ImageInput.open(str(path))) as native:
         expected = native.read_image(0, 2, 0, 3, OpenImageIO.FLOAT)
+        assert expected is not None, native.geterror()
 
     mip = settled(read_file(path, ocio_config, miplevel=2, channels=Some((2, 0, 2))))
     assert (mip.header.width, mip.header.height, mip.header.channelnames) == (4, 2, ("B", "R", "B"))

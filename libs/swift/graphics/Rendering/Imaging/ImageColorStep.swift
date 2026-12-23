@@ -282,16 +282,16 @@ public enum ImageColorStep: Sendable {
     private static func channelCurve(_ layout: ChannelCurveParameters, table: ImageColorTable) throws(RenderingError) -> ImageRecord {
         let length = Int(layout.length)
         let valid =
-            switch layout.flags.rawValue {
-            case ChannelCurveFlags.halfDomain.rawValue: table.count == Int(UInt16.max) + 1
-            case ChannelCurveFlags.inverted.rawValue:
+            switch layout.flags {
+            case .halfDomain: table.count == Int(UInt16.max) + 1
+            case .inverted:
                 length >= 2 && length == table.count
                     && [layout.red, layout.green, layout.blue].allSatisfy { (span: MonotonicSpan) in
                         let start = Int(span.start)
                         let end = Int(span.end)
                         return start >= 0 && end > start && end < length
                     }
-            case 0: length >= 2 && length == table.count
+            case []: length >= 2 && length == table.count
             default: false
             }
         try RenderingError.require(valid, .parameters)

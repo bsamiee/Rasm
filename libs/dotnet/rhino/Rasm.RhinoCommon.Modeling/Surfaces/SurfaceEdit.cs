@@ -112,7 +112,7 @@ public closed record SurfaceEdit : GeometryEdit<Surface> {
             Smooth { Smoothing: var smoothing } => smoothing.Surfaces,
             SoftMove { At: var at, Delta: var delta, UFalloff: var uFalloff, VFalloff: var vFalloff, FixEdges: var fixEdges } =>
                 Modified(surface => Surface.CreateSoftEditSurface(surface, at, delta, uFalloff, vFalloff, conditions.Tolerances.Absolute, fixEdges)),
-            Straighten => Fitted<Surface>(conditions.Tolerances, rhino_fit_kind.straighten, IO.pure),
+            Straighten => Fitted(conditions.Tolerances, rhino_fit_kind.straighten, IO.pure),
             Linearize => Fitted(conditions.Tolerances, rhino_fit_kind.linearize, static surface => surface.Nurbs),
             ControlPoints points => Converted(surface => ControlChange.Edited(points.Changes,
                 at => Conversions.Within(at.U, surface.Points.CountU).Bind(_ => Conversions.Within(at.V, surface.Points.CountV)).Map(_ => surface.Points.GetControlPoint(at.U, at.V)),

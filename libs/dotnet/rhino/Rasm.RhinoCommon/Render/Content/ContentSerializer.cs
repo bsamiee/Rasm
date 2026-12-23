@@ -21,7 +21,7 @@ public sealed record ContentSerializer(FileExtension FileExtension, RenderConten
 
     public unsafe IO<Unit> Register
         => (from product in IO.lift(static () => Session.Product)
-            from taken in IO.lift<bool>(() => Native.Available
+            from taken in IO.lift(() => Native.Available
                 ? Native.Value<bool>(FileExtension, registered =>
                     Native.Sent(FileExtension.Name, suffix => HostNative.rhino_content_serializer_read(suffix, registered)))
                 : false)

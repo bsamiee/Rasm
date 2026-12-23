@@ -44,7 +44,7 @@ public static class PluginCatalog {
         static handler => PluginServer.PluginRemoved -= handler);
 
     private static HostEvent<PluginChange> Change(Action<EventHandler<PluginEventArgs>> add, Action<EventHandler<PluginEventArgs>> remove, [CallerMemberName] string label = "")
-        => HostEvent.Of<PluginEventArgs>(add, remove, label)
+        => HostEvent.Of(add, remove, label)
             .Choose(static args => Some(new PluginChange(args.Location, args.State, PluginServer.LoadState)));
 
     // --- [QUERIES]

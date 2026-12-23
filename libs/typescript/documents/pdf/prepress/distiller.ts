@@ -17,37 +17,33 @@ const Downsample = Name(['Subsample', 'Average', 'Bicubic']);
 const ImageFilter = Name(['DCTEncode', 'FlateEncode']);
 const Resolution = Schema.Int.check(Schema.isGreaterThan(0));
 
-class OutputIntent extends Schema.Opaque<OutputIntent>()(
-    Schema.Struct({ standard: Schema.Literals(LEVELS), DestOutputProfile: Schema.Uint8Array, OutputConditionIdentifier: Schema.String, OutputCondition: Schema.optionalKey(Schema.String), RegistryName: Schema.optionalKey(Schema.String), Info: Schema.optionalKey(Schema.String) }),
-) {}
+const OutputIntent = Schema.Struct({ standard: Schema.Literals(LEVELS), DestOutputProfile: Schema.Uint8Array, OutputConditionIdentifier: Schema.String, OutputCondition: Schema.optionalKey(Schema.String), RegistryName: Schema.optionalKey(Schema.String), Info: Schema.optionalKey(Schema.String) });
 
-class Parameters extends Schema.Opaque<Parameters>()(
-    Schema.Struct({
-        PDFSETTINGS: Schema.optionalKey(Name(['screen', 'ebook', 'printer', 'prepress', 'default'])),
-        CompatibilityLevel: Schema.optionalKey(Schema.Literals([1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 2])),
-        ColorConversionStrategy: Schema.optionalKey(Name(['LeaveColorUnchanged', 'Gray', 'RGB', 'CMYK', 'UseDeviceIndependentColor'])),
-        ProcessColorModel: Schema.optionalKey(Name(['DeviceGray', 'DeviceRGB', 'DeviceCMYK'])),
-        OutputICCProfile: Schema.optionalKey(Schema.Uint8Array.pipe(Schema.decodeTo(Schema.Struct({ file: Schema.Uint8Array }), { decode: SchemaGetter.transform((file) => ({ file })), encode: SchemaGetter.transform(({ file }) => file) }))),
-        OutputIntent: Schema.optionalKey(OutputIntent),
-        PDFACompatibilityPolicy: Schema.optionalKey(Schema.Literals([0, 1, 2])),
-        EmbedAllFonts: Schema.optionalKey(Schema.Boolean),
-        SubsetFonts: Schema.optionalKey(Schema.Boolean),
-        DownsampleColorImages: Schema.optionalKey(Schema.Boolean),
-        ColorImageResolution: Schema.optionalKey(Resolution),
-        ColorImageDownsampleType: Schema.optionalKey(Downsample),
-        AutoFilterColorImages: Schema.optionalKey(Schema.Boolean),
-        ColorImageFilter: Schema.optionalKey(ImageFilter),
-        DownsampleGrayImages: Schema.optionalKey(Schema.Boolean),
-        GrayImageResolution: Schema.optionalKey(Resolution),
-        GrayImageDownsampleType: Schema.optionalKey(Downsample),
-        AutoFilterGrayImages: Schema.optionalKey(Schema.Boolean),
-        GrayImageFilter: Schema.optionalKey(ImageFilter),
-        DownsampleMonoImages: Schema.optionalKey(Schema.Boolean),
-        MonoImageResolution: Schema.optionalKey(Resolution),
-        MonoImageDownsampleType: Schema.optionalKey(Downsample),
-        MonoImageFilter: Schema.optionalKey(Name(['CCITTFaxEncode', 'FlateEncode', 'RunLengthEncode'])),
-    }).check(Schema.makeFilter(({ OutputIntent: intent, OutputICCProfile: profile }) => intent === undefined || profile === undefined || 'OutputICCProfile or OutputIntent, not both')),
-) {}
+const Parameters = Schema.Struct({
+    PDFSETTINGS: Schema.optionalKey(Name(['screen', 'ebook', 'printer', 'prepress', 'default'])),
+    CompatibilityLevel: Schema.optionalKey(Schema.Literals([1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 2])),
+    ColorConversionStrategy: Schema.optionalKey(Name(['LeaveColorUnchanged', 'Gray', 'RGB', 'CMYK', 'UseDeviceIndependentColor'])),
+    ProcessColorModel: Schema.optionalKey(Name(['DeviceGray', 'DeviceRGB', 'DeviceCMYK'])),
+    OutputICCProfile: Schema.optionalKey(Schema.Uint8Array.pipe(Schema.decodeTo(Schema.Struct({ file: Schema.Uint8Array }), { decode: SchemaGetter.transform((file) => ({ file })), encode: SchemaGetter.transform(({ file }) => file) }))),
+    OutputIntent: Schema.optionalKey(OutputIntent),
+    PDFACompatibilityPolicy: Schema.optionalKey(Schema.Literals([0, 1, 2])),
+    EmbedAllFonts: Schema.optionalKey(Schema.Boolean),
+    SubsetFonts: Schema.optionalKey(Schema.Boolean),
+    DownsampleColorImages: Schema.optionalKey(Schema.Boolean),
+    ColorImageResolution: Schema.optionalKey(Resolution),
+    ColorImageDownsampleType: Schema.optionalKey(Downsample),
+    AutoFilterColorImages: Schema.optionalKey(Schema.Boolean),
+    ColorImageFilter: Schema.optionalKey(ImageFilter),
+    DownsampleGrayImages: Schema.optionalKey(Schema.Boolean),
+    GrayImageResolution: Schema.optionalKey(Resolution),
+    GrayImageDownsampleType: Schema.optionalKey(Downsample),
+    AutoFilterGrayImages: Schema.optionalKey(Schema.Boolean),
+    GrayImageFilter: Schema.optionalKey(ImageFilter),
+    DownsampleMonoImages: Schema.optionalKey(Schema.Boolean),
+    MonoImageResolution: Schema.optionalKey(Resolution),
+    MonoImageDownsampleType: Schema.optionalKey(Downsample),
+    MonoImageFilter: Schema.optionalKey(Name(['CCITTFaxEncode', 'FlateEncode', 'RunLengthEncode'])),
+}).check(Schema.makeFilter(({ OutputIntent: intent, OutputICCProfile: profile }) => intent === undefined || profile === undefined || 'OutputICCProfile or OutputIntent, not both'));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

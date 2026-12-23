@@ -5,6 +5,7 @@ from contextlib import ExitStack
 import bpy
 from expression import Some
 
+from rasm.nodes.trees.editing import created, new_group
 from rasm.render_outputs.view_layers.passes import synced
 from rasm.testing.outcomes import settled
 
@@ -19,13 +20,14 @@ def test_shader_aovs_respect_exclusion_and_restore_artist_passes_after_capture(s
     tree = material.node_tree
     assert isinstance(tree, bpy.types.ShaderNodeTree)
 
-    shader_group = bpy.data.node_groups.new("Print passes", bpy.types.ShaderNodeTree.__name__)
-    aov = shader_group.nodes.new(bpy.types.ShaderNodeOutputAOV.__name__)
+    shader_group = settled(new_group(bpy.types.ShaderNodeTree, "Print passes"))
+    aov = settled(created(shader_group, bpy.types.ShaderNodeOutputAOV))
+    assert aov.inputs is not None
     aov.aov_name = "Ink"
     rgb = shader_group.nodes.new(bpy.types.ShaderNodeRGB.__name__)
     shader_group.links.new(rgb.outputs[0], aov.inputs["Color"])
     shader_group.nodes.new(bpy.types.ShaderNodeOutputAOV.__name__)
-    group = tree.nodes.new(bpy.types.ShaderNodeGroup.__name__)
+    group = settled(created(tree, bpy.types.ShaderNodeGroup))
     group.node_tree = shader_group
 
     mesh = bpy.data.meshes.new("Panel")

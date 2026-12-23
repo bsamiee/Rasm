@@ -303,7 +303,7 @@ extension InterfaceTree {
         let built: [(owner: AccessibilityElement.ID, control: Control, located: [(ref: Int, element: AccessibilityElement.ID)])] = addressed.map { owner, entry, locator, ref in
             let element = entry.element
             let role = element.role ?? .unknown
-            let characters: Int? = element.values[.numberOfCharacters]?.integer
+            let characters: Int? = element.values[.numberOfCharacters]?.index
             let (item, row, counted, total): (AccessibilityElement?, AccessibilityElement?, Int?, Int?) =
                 switch entry.kind {
                 case .item: (element, nil, nil, nil)
@@ -387,7 +387,7 @@ extension InterfaceTree {
                 return header.flatMap(named)?.text ?? cell.text(.header)
             }
             let collection = Control.Collection(
-                level: row?.values[.disclosureLevel]?.integer, index: row.flatMap { row in row.values[.index]?.integer ?? indexed[row.id] }, parent: entry.parent.flatMap { parent in refs[parent] },
+                level: row?.values[.disclosureLevel]?.index, index: row.flatMap { row in row.values[.index]?.index ?? indexed[row.id] }, parent: entry.parent.flatMap { parent in refs[parent] },
                 disclosedBy: element.values[.disclosedByRow]?.element.flatMap { disclosing in refs[disclosing] }, total: total, sort: element.sort, column: column, scroll: scroll)
             let editable = [Control.Kind.text, .measure, .date].contains(entry.kind) || (entry.kind == .choice && role == .comboBox)
             let ranges =
@@ -398,8 +398,7 @@ extension InterfaceTree {
                 } : []
             let text = Control.Text(
                 placeholder: element.text(.placeholderValue), selectedTextRanges: ranges.isEmpty ? nil : ranges, numberOfCharacters: counted,
-                insertionPointLineNumber: editable ? element.values[.insertionPointLineNumber]?.integer.flatMap { line in line == NSNotFound ? nil : line } : nil,
-                runs: element.subrole == .secureTextField ? nil : runs(element))
+                insertionPointLineNumber: editable ? element.values[.insertionPointLineNumber]?.index : nil, runs: element.subrole == .secureTextField ? nil : runs(element))
             let menu = Control.Menu(
                 mark: mark, shortcut: item?.shortcut, separated: separated.contains(element.id) ? true : nil,
                 alternate: element.values[.menuItemPrimaryUIElement]?.element.flatMap { primary in primary == element.id ? nil : refs[primary] })

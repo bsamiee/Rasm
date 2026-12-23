@@ -2,7 +2,7 @@ import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
 import { Reorderable } from '@rasm/web-ui/collection/reorderable';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Choice } from '@rasm/web-ui/form/choice';
-import type { Overlay } from '@rasm/web-ui/overlay/host';
+import type { OverlayConfirm } from '@rasm/web-ui/overlay/host';
 import { Array, Option, Schema, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import type { Command, Renderer } from 'effect/ui';
@@ -14,7 +14,7 @@ import { CompositionGrid } from '#/media/composition-grid';
 import type { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
 import type { Placement } from '#/model/placement';
-import { Portfolio } from '#/model/portfolio';
+import { type Portfolio, PortfolioComposition } from '#/model/portfolio';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -22,36 +22,36 @@ const compositionRemoval = Labels.confirm('Remove composition');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const CompositionList = Reorderable.of({ item: Schema.toType(Portfolio.Composition), key: Struct.get('id'), label: Labels.compositionLabel });
+const CompositionList = Reorderable.of({ item: Schema.toType(PortfolioComposition), key: Struct.get('id'), label: Labels.compositionLabel });
 
-const PairMenu = ActionMenu.of(Schema.toType(Portfolio.Composition));
+const PairMenu = ActionMenu.of(Schema.toType(PortfolioComposition));
 
-const ScaleChoice = Choice.of(Portfolio.Composition.Scale);
+const ScaleChoice = Choice.of(PortfolioComposition.Scale);
 
-const AlignmentChoice = Choice.of(Portfolio.Composition.Alignment);
+const AlignmentChoice = Choice.of(PortfolioComposition.Alignment);
 
 const Compositions = <Msg>(
     h: Html.H<Msg>,
     options: {
         readonly assets: typeof Asset.Library.Service;
         readonly entry: (typeof Portfolio.Entry)['Type'];
-        readonly selected: (typeof Portfolio.Composition)['Type']['id'] | null;
+        readonly selected: PortfolioComposition['id'] | null;
         readonly choosing: boolean;
         readonly editorRef: Renderer.Ref<HTMLDivElement>;
         readonly onToggleChoosing: Msg;
-        readonly onSelect: (id: (typeof Portfolio.Composition)['Type']['id']) => Msg;
+        readonly onSelect: (id: PortfolioComposition['id']) => Msg;
         readonly onUpload: Msg;
         readonly onPlace: Msg;
-        readonly onUpdateCompositions: (next: readonly (typeof Portfolio.Composition)['Type'][]) => Msg;
-        readonly onRemove: (prompt: Command.ArgsOf<typeof Overlay.Confirm.args>, next: readonly (typeof Portfolio.Composition)['Type'][]) => Msg;
+        readonly onUpdateCompositions: (next: readonly PortfolioComposition[]) => Msg;
+        readonly onRemove: (prompt: Command.ArgsOf<typeof OverlayConfirm.args>, next: readonly PortfolioComposition[]) => Msg;
         readonly onUseHero: (placement: typeof Placement.Type) => Msg;
         readonly onUseCover: (placement: typeof Placement.Type) => Msg;
     },
 ) => {
     const { assets, entry, selected, choosing, editorRef, onToggleChoosing, onSelect, onUpload, onPlace, onUpdateCompositions, onRemove, onUseHero, onUseCover } = options;
     const item = Array.findFirst(entry.compositions, (candidate) => selected !== null && candidate.id === selected).pipe(Option.orElse(() => Array.head(entry.compositions)));
-    const replaceItem = (targetId: (typeof Portfolio.Composition)['Type']['id'], ...values: readonly (typeof Portfolio.Composition)['Type'][]) => onUpdateCompositions(Array.flatMap(entry.compositions, (candidate) => (candidate.id === targetId ? values : [candidate])));
-    const remaining = (removed: ReadonlySet<(typeof Portfolio.Composition)['Type']['id']>) => entry.compositions.filter((candidate) => !removed.has(candidate.id));
+    const replaceItem = (targetId: PortfolioComposition['id'], ...values: readonly PortfolioComposition[]) => onUpdateCompositions(Array.flatMap(entry.compositions, (candidate) => (candidate.id === targetId ? values : [candidate])));
+    const remaining = (removed: ReadonlySet<PortfolioComposition['id']>) => entry.compositions.filter((candidate) => !removed.has(candidate.id));
     return [
         h.div.attr('data-row', '').children(
             h.h3.class('sequence-heading', 'heading').children('Sequence ', h.span.class('hint').children(Labels.format.count(entry.compositions.length, { one: 'composition', other: 'compositions' }))),
@@ -107,7 +107,7 @@ const Compositions = <Msg>(
                 onNone: () => undefined,
                 onSome: (current) => {
                     const [first, second] = current.items;
-                    const fields = (slot: string, placement: (typeof Portfolio.Composition)['Type']['items'][number], nextItems: (next: (typeof Portfolio.Composition)['Type']['items'][number]) => (typeof Portfolio.Composition)['Type']['items']) =>
+                    const fields = (slot: string, placement: PortfolioComposition['items'][number], nextItems: (next: PortfolioComposition['items'][number]) => PortfolioComposition['items']) =>
                         PlacementFields(h, {
                             prefix: `comp-${current.id}-${slot}`,
                             assets,
@@ -133,8 +133,8 @@ const Compositions = <Msg>(
                             h.div
                                 .class('field-pair')
                                 .children(
-                                    ScaleChoice(h, { key: `scale-${current.id}`, props: { label: 'Scale', value: current.scale, options: Labels.literalOptions(Portfolio.Composition.Scale.literals) }, onEmit: { Changed: ({ value }) => replaceItem(current.id, { ...current, scale: value }) } }),
-                                    AlignmentChoice(h, { key: `align-${current.id}`, props: { label: 'Alignment', value: current.align, options: Labels.literalOptions(Portfolio.Composition.Alignment.literals) }, onEmit: { Changed: ({ value }) => replaceItem(current.id, { ...current, align: value }) } }),
+                                    ScaleChoice(h, { key: `scale-${current.id}`, props: { label: 'Scale', value: current.scale, options: Labels.literalOptions(PortfolioComposition.Scale.literals) }, onEmit: { Changed: ({ value }) => replaceItem(current.id, { ...current, scale: value }) } }),
+                                    AlignmentChoice(h, { key: `align-${current.id}`, props: { label: 'Alignment', value: current.align, options: Labels.literalOptions(PortfolioComposition.Alignment.literals) }, onEmit: { Changed: ({ value }) => replaceItem(current.id, { ...current, align: value }) } }),
                                 ),
                             fields('first', first, (next) => (second === undefined ? [next] : [next, second])),
                             second === undefined ? undefined : fields('second', second, (next) => [first, next]),
@@ -153,7 +153,7 @@ const Compositions = <Msg>(
                                           Button(h, { onPress: replaceItem(current.id, { ...current, items: [second, first] }) })
                                               .class('button', 'button-outline')
                                               .children('Swap order'),
-                                          Button(h, { onPress: replaceItem(current.id, { ...current, items: [first] }, { ...current, id: Portfolio.Composition.fields.id.make(SecureRandom.uuidV7Unsafe()), items: [second] }) })
+                                          Button(h, { onPress: replaceItem(current.id, { ...current, items: [first] }, { ...current, id: PortfolioComposition.fields.id.make(SecureRandom.uuidV7Unsafe()), items: [second] }) })
                                               .class('button', 'button-outline')
                                               .children('Unpair'),
                                       ],

@@ -5,7 +5,7 @@ import { Command, UiSchema } from 'effect/ui';
 import { Api, type PlacementConflictError, type PreconditionFailedError, type UploadRefusedError } from '#/model/api';
 import { Asset } from '#/model/asset';
 import type { Placement } from '#/model/placement';
-import { Portfolio } from '#/model/portfolio';
+import { Portfolio, PortfolioComposition } from '#/model/portfolio';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,7 +31,7 @@ const UploadStatus = Schema.TaggedUnion({
     Reading: {},
     Uploading: { asset: Asset.Id, uploaded: Schema.ByteSize, total: Schema.ByteSize },
     Saving: { asset: Asset.Id },
-    Done: { asset: Asset.Id, compositions: Schema.Array(Portfolio.Composition.fields.id) },
+    Done: { asset: Asset.Id, compositions: Schema.Array(PortfolioComposition.fields.id) },
     Failed: { message: Schema.String, asset: Schema.NullOr(Asset.Id) },
 });
 
@@ -40,7 +40,7 @@ const UploadItem = Schema.Struct({ id: Schema.String, file: Schema.declare((inpu
 const portfolioCodec: Schema.Codec<Portfolio> = Schema.toType(Portfolio);
 const assetsCodec: Schema.Codec<typeof Asset.Library.schema.Type> = Schema.toType(Asset.Library.schema);
 
-class Draft extends Schema.Opaque<Draft>()(Schema.Struct({ portfolio: portfolioCodec, saved: portfolioCodec, assets: assetsCodec, revision: Schema.Natural })) {}
+const Draft = Schema.Struct({ portfolio: portfolioCodec, saved: portfolioCodec, assets: assetsCodec, revision: Schema.Natural });
 
 const DraftLoad = Remote({ draft: Draft });
 
@@ -73,7 +73,7 @@ const request = <A, B>(run: (api: Effect.Success<typeof client>) => Effect.Effec
 
 const updatePortfolio =
     (update: (portfolio: Portfolio) => Portfolio) =>
-    (draft: Draft): Draft => ({ ...draft, portfolio: update(draft.portfolio) });
+    (draft: typeof Draft.Type): typeof Draft.Type => ({ ...draft, portfolio: update(draft.portfolio) });
 
 const isPendingUpload = ({ status }: typeof UploadItem.Type): boolean => !UploadStatus.guards.Done(status);
 
@@ -85,7 +85,7 @@ const EditorState = {
     Tab: Schema.Literals(['entries', 'files', 'profile']),
     EntryField: Schema.Literals(['title', 'year', 'location', 'description', 'role', 'credits']),
     ProfileField: Schema.Literals(['name', 'introduction', 'email']),
-    Workspace: Schema.TaggedUnion({ Entries: { last: Schema.NullOr(Portfolio.Entry.fields.id) }, Entry: { entry: Portfolio.Entry.fields.id, composition: Schema.NullOr(Portfolio.Composition.fields.id) }, Place: { entry: Portfolio.Entry.fields.id, asset: Schema.NullOr(Asset.Id) } }),
+    Workspace: Schema.TaggedUnion({ Entries: { last: Schema.NullOr(Portfolio.Entry.fields.id) }, Entry: { entry: Portfolio.Entry.fields.id, composition: Schema.NullOr(PortfolioComposition.fields.id) }, Place: { entry: Portfolio.Entry.fields.id, asset: Schema.NullOr(Asset.Id) } }),
     RequestError,
     Draft,
     DraftLoad,

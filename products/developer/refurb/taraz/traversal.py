@@ -36,7 +36,7 @@ from refurb.visitor import TraverserVisitor
 from refurb.visitor.mapping import METHOD_NODE_MAPPINGS
 from refurb.visitor.traverser import accept
 
-from .symbols import fullname, resolved
+from refurb_taraz.symbols import fullname, resolved
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

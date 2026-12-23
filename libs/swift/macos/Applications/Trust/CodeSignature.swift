@@ -2,29 +2,29 @@ internal import CasePathsCore
 internal import CoreFoundation
 internal import CryptoKit
 internal import Darwin
-package import Encoding
-package import Foundation
-package import LightweightCodeRequirements
-package import Processes
-package import Security
-package import System
+public import Encoding
+public import Foundation
+public import LightweightCodeRequirements
+public import Processes
+public import Security
+public import System
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 extension SecCSFlags {
-    package static let checkAllArchitectures = Self(rawValue: kSecCSCheckAllArchitectures)
-    package static let checkNestedCode = Self(rawValue: kSecCSCheckNestedCode)
-    package static let strictValidate = Self(rawValue: kSecCSStrictValidate)
-    package static let standardValidation: Self = [.strictValidate, .checkAllArchitectures, .checkNestedCode, .checkTrustedAnchors]
+    public static let checkAllArchitectures = Self(rawValue: kSecCSCheckAllArchitectures)
+    public static let checkNestedCode = Self(rawValue: kSecCSCheckNestedCode)
+    public static let strictValidate = Self(rawValue: kSecCSStrictValidate)
+    public static let standardValidation: Self = [.strictValidate, .checkAllArchitectures, .checkNestedCode, .checkTrustedAnchors]
 }
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-package struct CodeSignature: Equatable, Sendable {
-    package struct Certificate: Equatable, Sendable {
-        package let commonName: String?
-        package let summary: String
-        package let sha256: Data
+public struct CodeSignature: Equatable, Sendable {
+    public struct Certificate: Equatable, Sendable {
+        public let commonName: String?
+        public let summary: String
+        public let sha256: Data
 
         init(_ certificate: SecCertificate) {
             commonName = copied { unsafe SecCertificateCopyCommonName(certificate, $0) }.value as String?
@@ -33,16 +33,16 @@ package struct CodeSignature: Equatable, Sendable {
         }
     }
 
-    package struct Entitlements: Equatable, Sendable {
-        package let values: [String: JSONValue]
+    public struct Entitlements: Equatable, Sendable {
+        public let values: [String: JSONValue]
 
-        package init(values: [String: JSONValue]) { self.values = values }
+        public init(values: [String: JSONValue]) { self.values = values }
 
-        package func bool(_ key: String) -> Bool? { values[key].map(Self.parts(of:))?.flag }
+        public func bool(_ key: String) -> Bool? { values[key].map(Self.parts(of:))?.flag }
 
-        package func string(_ key: String) -> String? { values[key].map(Self.parts(of:))?.text }
+        public func string(_ key: String) -> String? { values[key].map(Self.parts(of:))?.text }
 
-        package func strings(_ key: String) -> [String]? { values[key].map(Self.parts(of:))?.items?.compactMap { item in Self.parts(of: item).text } }
+        public func strings(_ key: String) -> [String]? { values[key].map(Self.parts(of:))?.items?.compactMap { item in Self.parts(of: item).text } }
 
         private static func parts(of value: JSONValue) -> (flag: Bool?, text: String?, items: [JSONValue]?) {
             switch value {
@@ -54,40 +54,40 @@ package struct CodeSignature: Equatable, Sendable {
         }
     }
 
-    package struct Running: Equatable, Sendable {
-        package let identifier: String?
-        package let flags: SecCodeSignatureFlags
-        package let location: URL
+    public struct Running: Equatable, Sendable {
+        public let identifier: String?
+        public let flags: SecCodeSignatureFlags
+        public let location: URL
     }
 
-    package let identifier: String
-    package let teamIdentifier: String?
-    package let bundleIdentifier: String?
-    package let location: URL
-    package let flags: SecCodeSignatureFlags
-    package let entitlements: Entitlements
-    package let cdHashes: [Data]
-    package let uniqueHash: Data
-    package let designatedRequirement: String?
-    package let certificates: [Certificate]
-    package let notarizationTicket: Data?
+    public let identifier: String
+    public let teamIdentifier: String?
+    public let bundleIdentifier: String?
+    public let location: URL
+    public let flags: SecCodeSignatureFlags
+    public let entitlements: Entitlements
+    public let cdHashes: [Data]
+    public let uniqueHash: Data
+    public let designatedRequirement: String?
+    public let certificates: [Certificate]
+    public let notarizationTicket: Data?
 }
 
 extension CodeSignature {
 
     // --- [STATIC_CODE]
 
-    package static func of(_ executable: FilePath, validating flags: SecCSFlags? = nil) throws(ApplicationError) -> Self? {
+    public static func of(_ executable: FilePath, validating flags: SecCSFlags? = nil) throws(ApplicationError) -> Self? {
         let code = try staticCode(at: executable)
         return try decode(code, validity: flags.map { (flags: SecCSFlags) in reported { unsafe SecStaticCodeCheckValidityWithErrors(code, flags, nil, $0) } })
     }
 
-    package static func validate(_ executable: FilePath, flags: SecCSFlags = .standardValidation) throws(ApplicationError) {
+    public static func validate(_ executable: FilePath, flags: SecCSFlags = .standardValidation) throws(ApplicationError) {
         let code = try staticCode(at: executable)
         try verify(reported { unsafe SecStaticCodeCheckValidityWithErrors(code, flags, nil, $0) })
     }
 
-    package static func satisfies(_ executable: FilePath, requirement: OnDiskCodeRequirement, flags: SecCSFlags = .standardValidation) throws(ApplicationError) -> Bool {
+    public static func satisfies(_ executable: FilePath, requirement: OnDiskCodeRequirement, flags: SecCSFlags = .standardValidation) throws(ApplicationError) -> Bool {
         try evaluate(SecStaticCodeCheckValidityWithOnDiskRequirement(code: staticCode(at: executable), flags: flags, requirement: requirement))
     }
 
@@ -97,7 +97,7 @@ extension CodeSignature {
 
     // --- [DYNAMIC_CODE]
 
-    package static func running(of process: ProcessInstance) throws(ApplicationError) -> Running {
+    public static func running(of process: ProcessInstance) throws(ApplicationError) -> Running {
         try inspecting(
             process, { token throws(ApplicationError) in try (guest(token), task(token)) },
             { (running: (SecCode, SecTask)) throws(ApplicationError) in
@@ -111,17 +111,17 @@ extension CodeSignature {
             })
     }
 
-    package static func of(_ process: ProcessInstance, validating flags: SecCSFlags? = nil) throws(ApplicationError) -> Self? {
+    public static func of(_ process: ProcessInstance, validating flags: SecCSFlags? = nil) throws(ApplicationError) -> Self? {
         try inspecting(process, guest) { code throws(ApplicationError) -> Self? in
             try decode(copy { unsafe SecCodeCopyStaticCode(code, [], $0) }, validity: flags.map { (flags: SecCSFlags) in reported { unsafe SecCodeCheckValidityWithErrors(code, flags, nil, $0) } })
         }
     }
 
-    package static func identifier(of process: ProcessInstance) throws(ApplicationError) -> String? {
+    public static func identifier(of process: ProcessInstance) throws(ApplicationError) -> String? {
         try inspecting(process, task) { task throws(ApplicationError) -> String? in try obtain { unsafe SecTaskCopySigningIdentifier(task, $0) } as String? }
     }
 
-    package static func runsInstalledCode(_ process: ProcessInstance) throws(ApplicationError) -> Bool {
+    public static func runsInstalledCode(_ process: ProcessInstance) throws(ApplicationError) -> Bool {
         try inspecting(process, guest) { code throws(ApplicationError) -> Bool in
             switch reported({ unsafe SecCodeCheckValidityWithErrors(code, .strictValidate, nil, $0) }) {
             case (errSecSuccess, _): true
@@ -131,11 +131,11 @@ extension CodeSignature {
         }
     }
 
-    package static func satisfies(_ process: ProcessInstance, requirement: OnDiskCodeRequirement, flags: SecCSFlags = .strictValidate) throws(ApplicationError) -> Bool {
+    public static func satisfies(_ process: ProcessInstance, requirement: OnDiskCodeRequirement, flags: SecCSFlags = .strictValidate) throws(ApplicationError) -> Bool {
         try inspecting(process, guest) { code throws(ApplicationError) in try evaluate(SecCodeCheckValidityWithOnDiskRequirement(code: code, flags: flags, requirement: requirement)) }
     }
 
-    package static func satisfies(_ process: ProcessInstance, requirement: ProcessCodeRequirement) throws(ApplicationError) -> Bool {
+    public static func satisfies(_ process: ProcessInstance, requirement: ProcessCodeRequirement) throws(ApplicationError) -> Bool {
         try inspecting(process, task) { task throws(ApplicationError) in
             try ApplicationError.catching(
                 as: { (error: any Error) -> ApplicationError.Reason in
@@ -147,13 +147,13 @@ extension CodeSignature {
         }
     }
 
-    package static func entitlements(_ keys: [String], of process: ProcessInstance) throws(ApplicationError) -> Entitlements {
+    public static func entitlements(_ keys: [String], of process: ProcessInstance) throws(ApplicationError) -> Entitlements {
         try inspecting(process, task) { task throws(ApplicationError) -> Entitlements in
             try Entitlements(values: decodeEntitlements(obtain { unsafe SecTaskCopyValuesForEntitlements(task, keys as CFArray, $0) }))
         }
     }
 
-    package static func userProcesses(satisfying requirement: ProcessCodeRequirement) throws(ApplicationError) -> [ProcessInstance] {
+    public static func userProcesses(satisfying requirement: ProcessCodeRequirement) throws(ApplicationError) -> [ProcessInstance] {
         try ApplicationError.catching { try ProcessInstance.currentUser() }.filter { instance throws(ApplicationError) in
             switch Result(catching: { () throws(ApplicationError) in try satisfies(instance, requirement: requirement) }) {
             case .success(let matched): matched

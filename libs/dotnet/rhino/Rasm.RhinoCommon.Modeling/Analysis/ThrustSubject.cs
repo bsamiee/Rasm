@@ -82,7 +82,7 @@ public closed record ThrustSubject {
             let travel = ends.Zip(ends.Tail, static (first, next) => next.Middle - first.Middle).Strict()
             let ordered = ends.Zip(travel.Add(travel[^1]), static (joint, along) =>
                 (System.Numerics.Complex.Conjugate(along) * joint.Span).Imaginary > 0d ? joint : Reversed(joint)).Strict()
-            from reverse in IO.lift(solids.IntradosAtStart.Match<Fin<bool>>(
+            from reverse in IO.lift(solids.IntradosAtStart.Match(
                 Some: point => Fault.Unless(point.IsValid && double.Abs(frame.DistanceTo(point)) <= conditions.Tolerances.Absolute, RhinoReason.Mismatched, point)
                     .Bind<bool>(_ => Planar(frame, point) switch {
                         var at when System.Numerics.Complex.Abs(ordered[0].Intrados - at) <= conditions.Tolerances.Absolute => false,

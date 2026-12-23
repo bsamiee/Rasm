@@ -37,7 +37,8 @@ def test_compare_graded_render(benchmark: BenchmarkFixture, ocio_config: PyOpenC
 
     def displayed(plane: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
         alpha = plane[..., 3:]
-        color = numpy.divide(plane[..., :3], alpha, out=numpy.zeros_like(plane[..., :3]), where=alpha > 0)
+        color = numpy.zeros_like(plane[..., :3])
+        numpy.divide(plane[..., :3], alpha, out=color, where=alpha > 0)
         cpu.applyRGB(color)
         return color * alpha
 

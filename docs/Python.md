@@ -154,7 +154,8 @@ Blender workspace members
 
 - The [Blender categories](architecture/Python.md#01-categories) each contribute one member glob to `libs/python/blender/pyproject.toml`
 - The `authoring/nodes` project builds `rasm-nodes` and installs `rasm.nodes`. Both its editable link and its wheel expose the same import path
-- `rasm-blend-files[pack]` traces file dependencies. `rasm-blend-files[usd]` connects the USD hooks to shader translation. Blender supplies its own USD and MaterialX bindings
+- `rasm-blend-files[pack]` traces file dependencies. Blender supplies its own USD and MaterialX bindings
+- USD import and export take material hooks as arguments, which an extension depending on `rasm-materials` passes (`import_hook`, `export_hook`)
 - `rasm-textures[materialx]` reads standalone MaterialX documents. The `metal` extra enables macOS rendering. `rasm-rasters[denoise]` supplies Open Image Denoise
 - `rasm-image-data[commands]` adds registration for installing and restoring color configurations
 
@@ -198,19 +199,20 @@ Settings in force that depart from tool defaults, root meaning `pyproject.toml`,
 |  [20]   | `preview`, `select = ["ALL"]`                              | Root `[tool.ruff]`     | Every rule, preview rules included               |
 |  [21]   | `per-file-target-version`                                  | Root `[tool.ruff]`     | Blender's minor under `blender*` directories     |
 |  [22]   | `flake8-tidy-imports` `require-lazy`, `ban-lazy`           | Root `[tool.ruff]`     | PEP 810 `lazy import` of heavy packages          |
-|  [23]   | `cache-dir`, `src`                                         | Root `[tool.ruff]`     | Cache in `.cache/.build/ruff`, first-party roots |
-|  [24]   | `rules.all = "error"`, one run per `environments` platform | Both roots `[tool.ty]` | Every rule at error on every platform            |
-|  [25]   | `project-manager` `uv`                                     | Both roots `[tool.ty]` | Preview rule `missing-direct-dependency`         |
-|  [26]   | `respect-type-ignore-comments = false`                     | Both roots `[tool.ty]` | `ty: ignore` comments alone                      |
-|  [27]   | `src.exclude`                                              | Root `[tool.ty]`       | Blender folders outside root `ty check`          |
-|  [28]   | `environment.extra-paths`                                  | Blender `[tool.ty]`    | Darkroom, its suite, and the probe as sources    |
-|  [29]   | `--disable-plugin-autoload` with `-p` rows                 | Root `[tool.pytest]`   | Named plugins alone                              |
-|  [30]   | `--import-mode=importlib`                                  | Root `[tool.pytest]`   | Module names without `sys.path` edits            |
-|  [31]   | `collect_imported_tests = false`                           | Root `[tool.pytest]`   | Tests collected from their defining module alone |
-|  [32]   | `--disable-socket`, `--allow-unix-socket`                  | Root `[tool.pytest]`   | No network inside tests                          |
-|  [33]   | `strict`, `filterwarnings`, `empty_parameter_set_mark`     | Root `[tool.pytest]`   | Strict markers, failing warnings and empty sets  |
-|  [34]   | `parametrize_long_str_id_strategy = "disallow"`            | Root `[tool.pytest]`   | Long string parameters need explicit ids         |
-|  [35]   | `cache_dir`, `timeout`, `tmp_path_retention_policy`        | Root `[tool.pytest]`   | Cache folder, deadline, failed-test folders      |
+|  [23]   | `ban-relative-imports = "all"`                             | Root `[tool.ruff]`     | Full import paths outside Blender extensions     |
+|  [24]   | `cache-dir`, `src`                                         | Root `[tool.ruff]`     | Cache in `.cache/.build/ruff`, first-party roots |
+|  [25]   | `rules.all = "error"`, one run per `environments` platform | Both roots `[tool.ty]` | Every rule at error on every platform            |
+|  [26]   | `project-manager` `uv`                                     | Both roots `[tool.ty]` | Preview rule `missing-direct-dependency`         |
+|  [27]   | `respect-type-ignore-comments = false`                     | Both roots `[tool.ty]` | `ty: ignore` comments alone                      |
+|  [28]   | `src.exclude`                                              | Root `[tool.ty]`       | Blender folders outside root `ty check`          |
+|  [29]   | `environment.extra-paths`                                  | Blender `[tool.ty]`    | Darkroom, its suite, and the probe as sources    |
+|  [30]   | `--disable-plugin-autoload` with `-p` rows                 | Root `[tool.pytest]`   | Named plugins alone                              |
+|  [31]   | `--import-mode=importlib`                                  | Root `[tool.pytest]`   | Module names without `sys.path` edits            |
+|  [32]   | `collect_imported_tests = false`                           | Root `[tool.pytest]`   | Tests collected from their defining module alone |
+|  [33]   | `--disable-socket`, `--allow-unix-socket`                  | Root `[tool.pytest]`   | No network inside tests                          |
+|  [34]   | `strict`, `filterwarnings`, `empty_parameter_set_mark`     | Root `[tool.pytest]`   | Strict markers, failing warnings and empty sets  |
+|  [35]   | `parametrize_long_str_id_strategy = "disallow"`            | Root `[tool.pytest]`   | Long string parameters need explicit ids         |
+|  [36]   | `cache_dir`, `timeout`, `tmp_path_retention_policy`        | Root `[tool.pytest]`   | Cache folder, deadline, failed-test folders      |
 
 Tool behavior that decides where each setting sits:
 - `ty` reads the first `[tool.ty]` above a file with no inheritance, and each root states `environment`, `project-manager`, `rules`, and `analysis`
@@ -307,7 +309,7 @@ Release rules:
 Extension archives of `pack`:
 - `pack` exports the owning lock to a pylock, omitting packages in the lock's `constraint-dependencies`, which Blender bundles
 - `pack` runs `uv pip sync` of that pylock per platform of the lock's `required-markers` at its `minimum-libc-version`, keeping each wheel once
-- `vendored.py` stages first-party wheel portions under the extension's private package, out of shared site-packages, and rewrites their imports
+- `vendored.py` stages first-party wheel portions under the extension's private package, out of site-packages, and rewrites `import` statements
 - `pack` keeps member `pyproject.toml` and `uv.lock` out of the stage and writes `platforms` and `wheels` into the staged manifest
 - `pack` builds with `--split-platforms`, one archive per platform the staged manifest lists
 
@@ -358,7 +360,7 @@ Change a setting:
 Upgrade:
 1. Run `nx upgrade rasm` for the root lock, its script locks, and every other catalog `rasm` holds, then `nx upgrade rasm-blender-workspace`
 2. Match the standalone `imaging-stubs` build pins for `openexr` and `numpy` to the root lock
-3. For a Blender upgrade, set its bundled constraints and update `imaging-stubs` build requirements for the host interpreter
+3. For a Blender upgrade, set its bundled constraints, update `imaging-stubs` build requirements and delete each stub correction the release holds
 4. Run `uv lock` in `libs/python/blender`
 5. For a new Blender Python minor, move Blender root `requires-python` and Ruff `per-file-target-version`
 6. In the same change, move shared lower bounds, the `rasm-testing` `ocio` extra marker, and both locks

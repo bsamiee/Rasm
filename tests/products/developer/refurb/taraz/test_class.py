@@ -3,6 +3,7 @@
 from textwrap import dedent
 
 import pytest
+
 from refurb_taraz.forwarding import ErrorForwardingProperty
 from refurb_taraz.partials import ErrorPartialAttribute
 from refurb_taraz.structs import ErrorMutableStruct

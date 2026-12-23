@@ -15,7 +15,7 @@ include("${CMAKE_SOURCE_DIR}/.config/cmake/metallib.cmake")
 add_library(rasm-test-metal-compute STATIC compute.mm)
 target_sources(rasm-test-metal-compute PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES buffer.hpp compute.hpp)
 target_link_libraries(rasm-test-metal-compute PRIVATE rasm-imaging-shaders)
-target_frameworks(rasm-test-metal-compute PUBLIC Metal Foundation)
+target_frameworks(rasm-test-metal-compute PUBLIC Foundation Metal NEEDED CoreGraphics)
 
 # --- [BENCHMARKS]
 
@@ -33,9 +33,9 @@ endif()
 # --- [HARNESS]
 
 add_library(rasm-test-metal INTERFACE)
-target_sources(rasm-test-metal INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES compute_harness.hpp)
-set_source_files_properties(compute_harness.hpp PROPERTIES LANGUAGE OBJCXX)
-target_link_libraries(rasm-test-metal INTERFACE rasm-test-metal-compute rasm-test-catch2)
+target_sources(rasm-test-metal INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES compute_harness.hpp image.hpp)
+set_source_files_properties(compute_harness.hpp image.hpp PROPERTIES LANGUAGE OBJCXX)
+target_link_libraries(rasm-test-metal INTERFACE rasm-test-metal-compute rasm-test-catch2 rasm-shading)
 
 # --- [TESTS] ----------------------------------------------------------------------------
 

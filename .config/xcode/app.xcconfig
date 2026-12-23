@@ -25,7 +25,7 @@ SWIFT_STRICT_MEMORY_SAFETY = YES
 SWIFT_UPCOMING_FEATURE_EXISTENTIAL_ANY = YES
 SWIFT_UPCOMING_FEATURE_INTERNAL_IMPORTS_BY_DEFAULT = YES
 SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES
-OTHER_SWIFT_FLAGS = $(inherited) -Xcc -std=c2y -enable-upcoming-feature ImmutableWeakCaptures -enable-experimental-feature Lifetimes -enable-experimental-feature LiteralExpressions -warn-soft-deprecated -Xfrontend -warn-long-expression-type-checking-scopes -Xfrontend 1000
+OTHER_SWIFT_FLAGS = $(inherited) -Xcc -std=c2y -Xcc --system-header-prefix=Sparkle/ -enable-upcoming-feature ImmutableWeakCaptures -enable-experimental-feature Lifetimes -enable-experimental-feature LiteralExpressions -warn-soft-deprecated -Xfrontend -warn-long-expression-type-checking-scopes -Xfrontend 1000
 
 // --- [WARNINGS]
 

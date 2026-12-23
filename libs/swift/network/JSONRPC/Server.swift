@@ -366,7 +366,7 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
     private func encodeFailure(_ id: JSONValue, cause failure: JSONRPCError) async {
         switch Result(catching: { () throws(JSONRPCError) in try encodeExit(id, encodingDefect(failure)) }) {
         case .success(let data): await output.send(.reply(data))
-        case .failure(let error): onDrop(JSONRPCError(.aggregate(AggregateError(first: failure, remaining: [error]))))
+        case .failure(let error): onDrop(.combined(failure, error))
         }
     }
 

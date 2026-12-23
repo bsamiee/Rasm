@@ -140,4 +140,4 @@ def rig_frame(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RigSetup", "rig_frame"]
+__all__ = ["RigAxes", "RigFocus", "RigSetup", "rig_frame"]

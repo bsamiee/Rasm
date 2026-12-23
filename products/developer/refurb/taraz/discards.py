@@ -8,10 +8,10 @@ import expression
 from mypy.nodes import AssignmentStmt, ConditionalExpr, DictionaryComprehension, ExpressionStmt, GeneratorExpr, ListComprehension, NameExpr, OpExpr, SetComprehension, WithStmt
 from mypy.types import flatten_nested_unions, get_proper_type, Instance, Type
 
-from .modules import Module
-from .patterns import captured, MATERIALIZED
-from .rules import Rule
-from .symbols import classed, fullname, typed
+from refurb_taraz.modules import Module
+from refurb_taraz.patterns import captured, MATERIALIZED
+from refurb_taraz.rules import Rule
+from refurb_taraz.symbols import classed, fullname, typed
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

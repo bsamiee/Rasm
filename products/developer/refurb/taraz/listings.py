@@ -10,10 +10,10 @@ from typing import override, Self
 from mypy.nodes import AssignmentStmt, BreakStmt, BytesExpr, CallExpr, Context, Expression, ForStmt, GeneratorExpr, IntExpr, ListComprehension, ListExpr, ReturnStmt, StarExpr, StrExpr, TupleExpr
 from refurb.checks.common import is_true_literal
 
-from .modules import Module
-from .patterns import captured, MATERIALIZED
-from .rules import Rule
-from .symbols import fullname, resolved
+from refurb_taraz.modules import Module
+from refurb_taraz.patterns import captured, MATERIALIZED
+from refurb_taraz.rules import Rule
+from refurb_taraz.symbols import fullname, resolved
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

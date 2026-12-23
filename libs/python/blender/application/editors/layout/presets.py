@@ -95,19 +95,19 @@ class Offset(bpy.types.PropertyGroup):
     offset: Annotated[int, bpy.props.IntProperty(name="Offset", description="Signed step count", options={"HIDDEN"})]
 
 
-class Named(bpy.types.PropertyGroup):
+class PresetChoice(bpy.types.PropertyGroup):
     """Preset an apply, delete, export, replace, or rename button names."""
 
     stem: Annotated[str, bpy.props.StringProperty(name="Preset", description="Preset file stem", options={"HIDDEN"})]
 
 
-class Renamed(Named):
+class PresetRename(PresetChoice):
     """Saved preset and its new name."""
 
     name: NAME
 
 
-class Saved(bpy.types.PropertyGroup):
+class PresetSave(bpy.types.PropertyGroup):
     """Name entered in the save-preset dialog."""
 
     name: NAME
@@ -168,23 +168,25 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
         def json(_properties: object) -> tuple[str, *tuple[str, ...]]:
             return (".json",)
 
-        def renaming(properties: Renamed, _event: bpy.types.Event, _identity: Identity) -> Mapping[str, Value]:
+        def renaming(properties: PresetRename, _event: bpy.types.Event, _identity: Identity) -> Mapping[str, Value]:
             return {"name": stem_label(properties.stem)}
 
         return MappingProxyType({
-            StoreCommand.APPLY: StoreCommand.APPLY.command(stem, Named, self.apply_preset),
+            StoreCommand.APPLY: StoreCommand.APPLY.command(stem, PresetChoice, self.apply_preset),
             StoreCommand.STEP: StoreCommand.STEP.command(stem, Offset, self.step_preset),
-            StoreCommand.SAVE: StoreCommand.SAVE.command(stem, Saved, self.save_preset, Some(Popup.dialog())),
-            StoreCommand.DELETE: StoreCommand.DELETE.command(stem, Named, self.delete_preset, Some(Popup[Named].confirm(confirm_text="Remove", icon="WARNING", message=partial(asked, "Remove {}")))),
-            StoreCommand.IMPORT: StoreCommand.IMPORT.command(stem, Empty, self.import_presets, Some(Open[Empty](extensions=json))),
-            StoreCommand.EXPORT: StoreCommand.EXPORT.command(stem, Named, self.export_preset, Some(Save[Named](extensions=json))),
-            StoreCommand.REPLACE: StoreCommand.REPLACE.command(
-                stem, Named, self.replace_preset, Some(Popup[Named].confirm(confirm_text="Replace", message=partial(asked, "Replace preset {} with current values?")))
+            StoreCommand.SAVE: StoreCommand.SAVE.command(stem, PresetSave, self.save_preset, Some(Popup.dialog())),
+            StoreCommand.DELETE: StoreCommand.DELETE.command(
+                stem, PresetChoice, self.delete_preset, Some(Popup[PresetChoice].confirm(confirm_text="Remove", icon="WARNING", message=partial(asked, "Remove {}")))
             ),
-            StoreCommand.RENAME: StoreCommand.RENAME.command(stem, Renamed, self.rename_preset, Some(Popup.dialog()), Some(renaming)),
+            StoreCommand.IMPORT: StoreCommand.IMPORT.command(stem, Empty, self.import_presets, Some(Open[Empty](extensions=json))),
+            StoreCommand.EXPORT: StoreCommand.EXPORT.command(stem, PresetChoice, self.export_preset, Some(Save[PresetChoice](extensions=json))),
+            StoreCommand.REPLACE: StoreCommand.REPLACE.command(
+                stem, PresetChoice, self.replace_preset, Some(Popup[PresetChoice].confirm(confirm_text="Replace", message=partial(asked, "Replace preset {} with current values?")))
+            ),
+            StoreCommand.RENAME: StoreCommand.RENAME.command(stem, PresetRename, self.rename_preset, Some(Popup.dialog()), Some(renaming)),
         })
 
-    def apply_preset(self, call: Call[Named]) -> Outcome[Answer]:
+    def apply_preset(self, call: Call[PresetChoice]) -> Outcome[Answer]:
         """Applies the preset."""
         return self.preset.loaded(call.identity, call.properties.stem).bind(partial(self.applied, call.context))
 
@@ -205,7 +207,7 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
         self.refresh(identity)
         return result
 
-    def save_preset(self, call: Call[Saved]) -> Outcome[Answer]:
+    def save_preset(self, call: Call[PresetSave]) -> Outcome[Answer]:
         """Saves the current values as a preset, invalidating the cached catalog."""
         name, identity = call.properties.name, call.identity
 
@@ -219,7 +221,7 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
                 saved = self.current(call.context).bind(partial(self.preset.saved, identity, name))
                 return self.changed(identity, saved.map(lambda path: Done(notes=(("INFO", reported("Added {}", path.stem)),))))
 
-    def delete_preset(self, call: Call[Named]) -> Outcome[Answer]:
+    def delete_preset(self, call: Call[PresetChoice]) -> Outcome[Answer]:
         """Deletes the preset file and invalidates the cached catalog."""
         return self.changed(call.identity, user_preset(self.preset, call.identity, call.properties.stem).bind(removed).map(lambda _: Done()))
 
@@ -228,15 +230,15 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
         imported = accumulated(self.preset.imported(call.identity, path) for path in call.paths)
         return self.changed(call.identity, imported.map(lambda paths: Done(notes=tuple(("INFO", reported("Added {}", path.stem)) for path in paths))))
 
-    def export_preset(self, call: Call[Named]) -> Outcome[Answer]:
+    def export_preset(self, call: Call[PresetChoice]) -> Outcome[Answer]:
         """Writes the preset to files."""
         return accumulated(self.preset.found(call.identity, call.properties.stem).bind(lambda stored: self.preset.exported(stored, path)) for path in call.paths).map(Done.wrote)
 
-    def replace_preset(self, call: Call[Named]) -> Outcome[Answer]:
+    def replace_preset(self, call: Call[PresetChoice]) -> Outcome[Answer]:
         """Replaces the saved preset with the current values and invalidates the cached catalog."""
         return self.changed(call.identity, joined(self.preset.written, user_preset(self.preset, call.identity, call.properties.stem), self.current(call.context)).map(lambda _: Done()))
 
-    def rename_preset(self, call: Call[Renamed]) -> Outcome[Answer]:
+    def rename_preset(self, call: Call[PresetRename]) -> Outcome[Answer]:
         """Renames the saved preset file and invalidates the cached catalog."""
         identity, name, stem = call.identity, call.properties.name, call.properties.stem
         free = Ok(name).filter_with(
@@ -389,7 +391,7 @@ def steps(command: Command, back: int, keywords: Keywords = MappingProxyType({})
     return tuple(OperatorButton(target=Placement(command, {"offset": offset}), keywords=keywords, icon=Some("BACK" if offset == back else "FORWARD")) for offset in (back, -back))
 
 
-def asked(template: str, _context: bpy.types.Context, properties: Named, /) -> Outcome[str]:
+def asked(template: str, _context: bpy.types.Context, properties: PresetChoice, /) -> Outcome[str]:
     """Confirmation text of a translated template over the preset's typed name."""
     return Ok(reported(template, properties.stem, bpy.app.translations.pgettext_iface))
 
@@ -415,4 +417,4 @@ CATALOGS: Final = Resource[dict[tuple[Key, object], CatalogState[msgspec.Struct]
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Captured", "Listing", "Offset", "StoreCommand", "menu_key"]
+__all__ = ["Captured", "Catalog", "Listing", "Offset", "PresetChoice", "PresetRename", "PresetSave", "StoreCommand", "menu_key"]

@@ -204,7 +204,7 @@ internal sealed class GraduatedRail(WidgetPart grip, Motion motion, ComponentRow
             (from, to) => analytic.IfNone(() => new Rail(new Primitive.Path(toSeq(Range(0, 129)).Map(i => At(from + (to - from) * (i / 128d)))), from, to) {
                 ByLength = false,
             }),
-            graduations.IsEmpty ? Graduation.Angular(DimensionStyle.AngleDisplayFormat.DecimalDegrees) : graduations, Some<Func<Scalar, ScalarPoint>>(At),
+            graduations.IsEmpty ? Graduation.Angular(DimensionStyle.AngleDisplayFormat.DecimalDegrees) : graduations, Some(At),
             (from, to) => new Primitive.Sector(plane, radius, Angle(from), Angle(to)) { Origin = Some(origin) },
             (at, half) => new Primitive.Path(origin.Around(plane, radius - half * point, Angle(at)),
                 origin.Around(plane, radius + half * point, Angle(at))),

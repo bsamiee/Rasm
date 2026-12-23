@@ -212,7 +212,7 @@ extension ActionStep.Delivery {
                     let values = try element.answered(batch.answer, batch.values) ?? [:]
                     let secure = values[.subrole]?.text == NSAccessibility.Subrole.secureTextField.rawValue
                     let value = secure ? nil : values[.value]?.scalar
-                    let characters = values[.numberOfCharacters]?.integer
+                    let characters = values[.numberOfCharacters]?.index
                     let selection = values[.selectedTextRange]?.range.map { range in Control.TextRange(location: range.location, length: range.length) }
                     let marked = try !secure && (value == nil || value == .text("")) && (characters == nil || characters == 0) ? element.textViaMarkers() : nil
                     return TextState(value: value, characters: characters, selection: selection, marked: marked)

@@ -44,10 +44,10 @@ Give a library one complete capability an outside project can use. Keep each pro
 
 Provide each target with the entry its host or language loads. Keep implementation in the modules that own each capability.
 
-- Library entries declare public modules and contracts. Re-export names to hide implementation choices or give a common operation a direct import
+- Point a library entry at the module that defines the operation. Re-export selected names where a parent publishes them (Rust, C++ partitions)
 - Program entries parse arguments, run the program once and translate the result into an exit status
 - Host entries register commands, callbacks and extensions under the names the host loads
-- Targets in one package consume each other's public API. Compile shared code in one target
+- Compile shared code in one target. Keep package access for cooperating targets and use public declarations across package boundaries
 
 ## [05]-[MODULES]
 
@@ -73,7 +73,7 @@ Keep a sparse package flat. Put the manifest, entries and package's primary conc
 
 ## [07]-[VISIBILITY]
 
-Choose the public API by what external callers need to accomplish. Keep each capability reachable even when no local caller uses it. Give implementation details the narrowest scope their readers share.
+Use [API design](API.md) to decide what clients can reach. Give implementation details the narrowest scope their readers share.
 
 - Mark privacy by name only where names control access or signal it by convention
 - Give a shared operation a public contract when another library needs it. Merge the libraries when their private state must be shared
@@ -126,7 +126,7 @@ Use a subsection to distinguish groups a reader would look for separately. Let a
 - Group a codec by direction (`[ENCODING]`, `[DECODING]`) or by format when each format has both directions
 - Use declaration kinds when they explain the groups (`[PROTOCOLS]`, `[STRUCTURES]`). Prefer subjects when different kinds implement one feature
 - Use parallel nouns from the language or domain. Omit words supplied by the enclosing scope. A label that restates the next name adds no information
-- Leave a type’s opening declarations, state and construction unlabeled. Group distinct families of operations by subject. Label final cleanup when it would otherwise fall under an unrelated group
+- Leave opening declarations, state and construction unlabeled. Group operation families by subject and label cleanup after unrelated groups
 - Place shared prerequisites before the first peer group. Cover all siblings. Merge groups with the same purpose where dependencies allow
 - Place dividers between complete declarations, stages or groups of entries. Keep signatures, expressions and continuations intact
 - Use the same label for the same purpose across scopes. Let access modifiers state visibility
@@ -160,7 +160,7 @@ Keep visibility on declarations. Use a closing section for a separate export lis
 
 | [INDEX] | [MECHANISM]                    | [PLACEMENT]                                                                                 |
 | :-----: | :----------------------------- | :------------------------------------------------------------------------------------------ |
-|  [01]   | Python                         | End with `__all__` for public names. Explicit imports remain independent                    |
+|  [01]   | Python                         | End the defining module with `__all__` for names other distributions can use                |
 |  [02]   | JavaScript and TypeScript      | Close ES modules with local exports. Mark type-only names. Keep host entry forms            |
 |  [03]   | Rust                           | Lead with `mod` and `pub mod`. Mark items with `pub` and close with public `pub use` lists  |
 |  [04]   | C++ modules                    | Group imports and re-exports after the module declaration. Mark public declarations         |

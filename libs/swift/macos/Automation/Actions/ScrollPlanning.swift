@@ -309,8 +309,8 @@ extension ActionStep {
             case .success(let read):
                 let placed = read.element
                 let visible = placed.frame.map { frame in clip?.intersects(frame) ?? true } ?? true
-                return try (visible ? placed.values[.index]?.number : nil).map { index throws(AutomationError) in
-                    StepOutcome.Scrolled.Row(index: Int(index), label: try label(of: row, read: placed, handles: read.handles, within: budget)?.text)
+                return try (visible ? placed.values[.index]?.index : nil).map { index throws(AutomationError) in
+                    StepOutcome.Scrolled.Row(index: index, label: try label(of: row, read: placed, handles: read.handles, within: budget)?.text)
                 }
             case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent: return nil
             case .failure(let failure): throw AutomationError(failure)

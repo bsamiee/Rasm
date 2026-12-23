@@ -42,11 +42,13 @@ Member manifests hold only what differs from the workspace.
 
 ```toml
 [package]
-name              = "<crate>"
-version           = "0.1.0"
-edition.workspace = true
-publish           = false
-description       = "<contract>"
+name                 = "<crate>"
+version              = "0.1.0"
+edition.workspace    = true
+license.workspace    = true
+repository.workspace = true
+publish              = false
+description          = "<contract>"
 
 [lib]
 path    = "lib.rs"
@@ -96,6 +98,7 @@ workspace = true
 
 - `version` sits on libraries and products alone, and a package with no `version` is unpublishable, so suites and harnesses carry no `publish` key
 - `publish = false` marks a versioned package kept off registries
+- Libraries inherit `license` and state a `description`, as crates.io refuses a crate missing either
 - Libraries set `test`, `doctest`, and `bench` false, as their tests sit in the suite package and each flag drops a harness `--all-targets` compiles
 - Every `[[bin]]` with `test = false` also sets `bench = false`, as `--all-targets` includes `--benches` and builds a bench harness per binary
 - Targets rooted outside `src/`, `tests/`, and `benches/` declare their `path`, as Cargo infers roots in those folders alone
@@ -125,7 +128,7 @@ Root `[workspace.dependencies]` holds every version once:
 <library> = { version = "<version>", features = ["<feature>"] }
 <crate>   = { path = "<libs>/<category>/<crate>", version = "0.1.0" }
 <bin>     = { path = "<products>/<product>", artifact = "bin" }
-<fork>    = { git = "<url>", rev = "<commit>" }
+<fork>    = { version = "<release>", git = "<url>", rev = "<commit>" }
 
 [patch.crates-io]
 <crate> = { git = "<url>", rev = "<commit>" }
@@ -134,7 +137,9 @@ Root `[workspace.dependencies]` holds every version once:
 - Rows exist only while a member inherits them, and Cargo lint `unused_workspace_dependencies` reports dead ones
 - Rows carry only features every consumer needs, and each consumer adds the rest
 - Rows of crates defining types a facade re-exports carry `# Defines <facade> types`, as no member source names them
-- Path rows of versioned crates state `version` beside `path`, which publishing reads in place of the path
+- Path and git rows state `version` beside their source; Cargo builds from the source locally, and published manifests keep `version` alone
+- Cargo refuses a commit with a version outside `version`, so commits ahead of their release take a range covering both (`">=0.8.0, <0.10"`)
+- Git rows needing API no release holds state no `version`, and Cargo packages no crate reading them
 - Artifact rows (`artifact = "bin"`, `lib = true` to keep the library importable) give suites built binaries through `[unstable] bindeps`
 - Stable Cargo refuses `artifact` keys, so every tool calling `cargo metadata` on the workspace (task runners, editors) runs the nightly
 - Git and `[patch]` rows, which `cargo upgrade` skips, name in a comment the unreleased commit they need until a release holds it

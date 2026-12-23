@@ -47,7 +47,7 @@ public struct SeriesSamples: Sendable {
                     } ?? 0
                 let block = Int(bucketSize)
                 let columns = block == 0 ? min(target.width, requested.count) : (requested.upperBound - 1) / block - requested.lowerBound / block + 1
-                let plan = SeriesReductionRecord(samples: SIMD2(UInt32(requested.lowerBound), UInt32(requested.upperBound)), columns: UInt32(columns), bucket_size: bucketSize, peak: peak)
+                let plan = SeriesReductionRecord(samples: SIMD2(UInt32(requested.lowerBound), UInt32(requested.upperBound)), columns: UInt32(columns), bucketSize: bucketSize, peak: peak)
                 let pipeline = try EffectLibrary.computePipeline("chart_reduce", device: buffer.device)
                 let grid = Pass.Grid.threadgroups(RasterVisualization.grid(columns), threadsPerThreadgroup: RasterVisualization.grid(pipeline.threadExecutionWidth))
                 let output = try buffer.device.buffer(of: SeriesColumnRecord.self, count: columns, label: "SeriesColumns")

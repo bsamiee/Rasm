@@ -231,7 +231,7 @@ ABI contracts are checked by a client of the installed library:
 
 ## [08]-[METAL]
 
-GPU cases load the production library, specialize its function constants, and compare whole buffers, guards included:
+GPU cases take an executable of their own, which presets for GPU hosts alone register. Each case loads the production library, specializes its function constants, and compares whole buffers, guards included:
 
 ```objcpp
 TEST_CASE("doubled values fill their range and leave both guards untouched", "[gpu]") {
@@ -262,6 +262,7 @@ TEST_CASE("doubled values fill their range and leave both guards untouched", "[g
 - Expected values come from the definition or its inverse in `double` on the CPU, as a port of the shader's formula shares its mistakes
 - Failures on images name coordinate, variant, wanted value, and read value, as printed ranges hide where they differ
 - Private resources are copied to shared storage, and the copy completes, before the CPU reads them
-- Waits for `MTL4CommitFeedback` are bounded, state its handler writes is shared with it, and a nil `error` precedes every read
+- Waits for `MTL4CommitFeedback` are bounded, and a nil `error` precedes every read
+- Feedback handlers retain the state they write and each resource of the commit, as a case ending at its deadline releases what the GPU still reads
 - Dependent passes and a resource reused by the next commit run in one case, as a missing barrier leaves stale data in it
-- Use `cpp:metal` for device selection, GPU families, validation layers, and synchronization
+- Use `cpp:metal` for devices, GPU families, validation layers, and synchronization

@@ -1,11 +1,13 @@
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 [package]
-name              = "rasm-drafting"
-version           = "0.1.0"
-edition.workspace = true
-publish           = false
-description       = "Drafting annotation and sheet sets: text, notation, dimensions, tolerances, leaders, marks, symbols, legends, tables, viewports, and layer tables"
+name                 = "rasm-drafting"
+version              = "0.1.0"
+edition.workspace    = true
+license.workspace    = true
+repository.workspace = true
+publish              = false
+description          = "Drafting annotation and sheet sets: text, notation, dimensions, tolerances, leaders, marks, symbols, legends, tables, viewports, and layer tables"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

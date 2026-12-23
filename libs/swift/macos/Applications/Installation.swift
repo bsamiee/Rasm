@@ -1,7 +1,7 @@
 internal import Algorithms
 public import AppKit
 internal import CasePathsCore
-package import Encoding
+internal import Encoding
 internal import Files
 public import Foundation
 internal import OrderedCollections
@@ -94,12 +94,12 @@ private struct BundleInfo: Decodable {
         }
 
         fileprivate let identifier: String?
-        package let executableName: String?
+        let executableName: String?
         public let bundleName: String?
         public let version: String?
         public let build: String?
-        package let scriptingDefinitionFile: String?
-        package let scriptingDefinitionIsDynamic: Bool
+        let scriptingDefinitionFile: String?
+        let scriptingDefinitionIsDynamic: Bool
         public let activationPolicy: NSApplication.ActivationPolicy
         public let documentTypes: [DocumentType]?
         public let urlSchemes: [String]?
@@ -122,14 +122,15 @@ private struct BundleInfo: Decodable {
     public let identifier: String
     public let name: String
     public let executable: URL?
-    package let quarantine: Quarantine?
+    public let quarantine: Quarantine?
     private let info: Info
     private let plist: Data
     private let scriptability: Result<Bool, ApplicationError>
     private let intents: Result<[AppIntent], ApplicationError>
 
-    package var scriptable: Bool { get throws(ApplicationError) { try scriptability.get() } }
-    package var appIntents: [AppIntent] { get throws(ApplicationError) { try intents.get() } }
+    public var isScriptable: Bool { get throws(ApplicationError) { try scriptability.get() } }
+    public var appIntents: [AppIntent] { get throws(ApplicationError) { try intents.get() } }
+    public var runningInstances: [RunningApplication] { get throws(ApplicationError) { try RunningApplication.all(matching: runs) } }
 
     public subscript<Value>(dynamicMember keyPath: KeyPath<Info, Value>) -> Value { info[keyPath: keyPath] }
 
@@ -162,7 +163,14 @@ private struct BundleInfo: Decodable {
 }
 
 extension Installation {
-    package init(at url: URL, matching predicate: NSPredicate = NSPredicate(value: true)) throws(ApplicationError) { try self.init(resolvedDirectory: Self.resolvedBundle(url), matching: predicate) }
+    public init(at url: URL, matching predicate: NSPredicate = NSPredicate(value: true)) throws(ApplicationError) { try self.init(resolvedDirectory: Self.resolvedBundle(url), matching: predicate) }
+
+    public init?(bundleIdentifier: String, matching predicate: NSPredicate = NSPredicate(value: true)) throws(ApplicationError) {
+        switch NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) {
+        case let url?: try self.init(at: url, matching: predicate)
+        case nil: return nil
+        }
+    }
 
     init(resolvedDirectory bundle: URL, matching predicate: NSPredicate = NSPredicate(value: true)) throws(ApplicationError) {
         let application = Bundle(url: bundle)
@@ -190,16 +198,16 @@ extension Installation {
             }
     }
 
-    package func runs(_ instance: NSRunningApplication) -> Bool { !instance.isTerminated && instance.bundleIdentifier == identifier && instance.bundleURL.map(Self.resolvedDirectory) == url }
+    public func runs(_ instance: NSRunningApplication) -> Bool { !instance.isTerminated && instance.bundleIdentifier == identifier && instance.bundleURL.map(Self.resolvedDirectory) == url }
 
     func matches(_ predicate: NSPredicate) -> Bool { Self.matches(predicate, bundleIdentifier: identifier, displayName: name, bundle: url) }
 
-    package static func matches(_ predicate: NSPredicate, bundleIdentifier: String?, displayName: String? = nil, bundle: URL? = nil) -> Bool {
+    static func matches(_ predicate: NSPredicate, bundleIdentifier: String?, displayName: String? = nil, bundle: URL? = nil) -> Bool {
         predicate.evaluate(
             with: [NSMetadataItemCFBundleIdentifierKey: bundleIdentifier, NSMetadataItemDisplayNameKey: displayName, NSMetadataItemFSNameKey: bundle?.lastPathComponent].compactMapValues(\.self))
     }
 
-    package func infoPlistValue<Value: Decodable>(_: Value.Type, forKey key: String) throws(ApplicationError) -> Value? {
+    public func infoPlistValue<Value: Decodable>(_: Value.Type, forKey key: String) throws(ApplicationError) -> Value? {
         try ApplicationError.catching { try PropertyListDecoder().decode(KeyedValue<Value>.self, from: plist, configuration: StringCodingKey(stringValue: key)).value }
     }
 

@@ -23,6 +23,10 @@ extern "C" {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [CONTENTS]
+
+[[gnu::nothrow]] rhino_status rhino_content_hold_add(rhino_session* session, int32_t expected_changes, bool wait_cursor, rhino_handle* handle);
+
 // --- [DRAWINGS]
 
 [[gnu::nothrow]] rhino_status rhino_drawing_add(rhino_session* session, const rhino_drawing* drawing, rhino_handle* handle);

@@ -143,8 +143,8 @@ public struct ViewportVisibility: Sendable {
         let tracing = SIMD4(max(1e-5, maximumDistance), max(1e-6, thickness), Float(min(max(8, steps), 128)), min(max(0, reflectance), 1))
         let controls = SIMD4(max(1e-5, planeTolerance), max(0, normalBias), min(max(0, roughness), 1), min(max(0, screenEdgeFade), 0.5))
         let settings = GroundReflectionRecord(
-            camera: camera.uniforms, plane: ground.uniforms, trace: tracing, appearance: controls, environment: environment, normal_alignment: min(max(0, minimumNormalAlignment), 1),
-            distance_fade_start: min(max(0, distanceFadeStart), 1))
+            camera: camera.uniforms, plane: ground.uniforms, trace: tracing, appearance: controls, environment: environment, normalAlignment: min(max(0, minimumNormalAlignment), 1),
+            distanceFadeStart: min(max(0, distanceFadeStart), 1))
         try graph.encode(
             viewportComputePass(reflection, to: target, from: surface.textures + [depthPyramid], uniforms: .value(settings), device: graph.commandQueue.device, tables: [colorPyramid]),
             label: "viewport_ground_reflection")

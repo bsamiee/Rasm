@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 import { assert, layer } from '@effect/vitest';
+import type { Expansion } from '@rasm/shell/evaluation/expansion';
 import { Shell } from '@rasm/shell/shell';
 import type { Script } from '@rasm/shell/syntax/script';
 import { Arbitrary, Array, Effect, FileSystem, Formatter, Match, Option, Path, Record, Redacted, Schema, Struct } from 'effect';
@@ -8,7 +9,7 @@ import { RealShell } from '#/real-shell';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const shapeOf = Match.typeTags<ReturnType<Script['expand']>['expansion']>()({
+const shapeOf = Match.typeTags<Expansion>()({
     Refused: ({ origin }) => ({ refused: origin._tag }),
     Expanded: ({ fields }) =>
         fields.every(({ text }) => Option.isSome(text)) ? fields.length : fields.map(({ text, matching, prefix, suffix }) => (Option.isSome(text) ? undefined : Option.match(matching, { onNone: () => ({ prefix, suffix }), onSome: (held) => (held._tag === 'Paths' ? { paths: held.unmatched } : held._tag) }))),

@@ -22,7 +22,6 @@
         "@rasm/object-model": "workspace:*",
         "@rasm/photoshop": "workspace:*",
         "@rasm/premierepro": "workspace:*",
-        "@rasm/process": "workspace:*",
         "@rasm/rpc": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/uxp": "workspace:*",

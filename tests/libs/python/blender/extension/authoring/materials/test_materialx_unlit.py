@@ -38,15 +38,20 @@ def test_materialx_unlit_import_preserves_emission_transmission_and_cutout(ident
     producers = {link.to_socket: link.from_node for link in tree.links}
     surface = producers[output.inputs["Surface"]]
     assert isinstance(surface, bpy.types.ShaderNodeMixShader)
+    assert surface.inputs is not None
     assert surface.inputs[0].default_value == pytest.approx(0.7)
     cutout, lit = (producers[surface.inputs[index]] for index in (1, 2))
     assert isinstance(cutout, bpy.types.ShaderNodeBsdfTransparent)
+    assert cutout.inputs is not None
     assert tuple(cutout.inputs["Color"].default_value) == pytest.approx((1.0, 1.0, 1.0, 1.0))
     assert isinstance(lit, bpy.types.ShaderNodeAddShader)
-    components = {type(producers[socket]): producers[socket] for socket in lit.inputs}
-    assert set(components) == {bpy.types.ShaderNodeEmission, bpy.types.ShaderNodeBsdfTransparent}
-    emission = components[bpy.types.ShaderNodeEmission]
+    assert lit.inputs is not None
+    components = tuple(producers[socket] for socket in lit.inputs)
+    assert len(components) == 2
+    (emission,) = (node for node in components if isinstance(node, bpy.types.ShaderNodeEmission))
+    (transmission,) = (node for node in components if isinstance(node, bpy.types.ShaderNodeBsdfTransparent))
+    assert emission.inputs is not None
+    assert transmission.inputs is not None
     assert tuple(emission.inputs["Color"].default_value) == pytest.approx((0.2, 0.4, 0.8, 1.0))
     assert emission.inputs["Strength"].default_value == pytest.approx(1.5)
-    transmission = components[bpy.types.ShaderNodeBsdfTransparent]
     assert tuple(transmission.inputs["Color"].default_value) == pytest.approx((0.075, 0.15, 0.225, 1.0))

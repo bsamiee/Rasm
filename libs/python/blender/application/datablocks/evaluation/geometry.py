@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING
 
 import bpy
-from expression import Error, Ok
+from expression import Error, Ok, option
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -109,15 +109,16 @@ def geometry(
             case _:
                 return value.id_type, IdName.of(value.original or value)
 
-    def instances(held: bpy.types.GeometrySet, /) -> GeometryInstances | None:
-        if instance_names is None or not isinstance(placements := held.instances_pointcloud(), bpy.types.PointCloud):
-            return None
-        return GeometryInstances(
-            transforms=attribute_values(placements.attributes[transform]),
-            reference_indices=attribute_values(placements.attributes[index]),
-            references=tuple(map(reference, held.instance_references())),
-            attributes=attribute_columns(placements, instance_names),
-        )
+    def instances(held: bpy.types.GeometrySet, names: tuple[str, ...], /) -> GeometryInstances | None:
+        def copied(placements: bpy.types.PointCloud) -> GeometryInstances:
+            return GeometryInstances(
+                transforms=attribute_values(placements.attributes[transform]),
+                reference_indices=attribute_values(placements.attributes[index]),
+                references=tuple(map(reference, held.instance_references())),
+                attributes=attribute_columns(placements, names),
+            )
+
+        return option.of_optional(held.instances_pointcloud()).map(copied).to_optional()
 
     def project(held: bpy.types.GeometrySet, /, matrix: tuple[tuple[float, ...], ...] | None = None) -> Geometry:
         return Geometry(
@@ -128,7 +129,7 @@ def geometry(
             points=PointGeometry(positions=_bulk(points.points, "co", numpy.float32, (3,)), attributes=attribute_columns(points, point_names))
             if point_names is not None and (points := held.pointcloud) is not None
             else None,
-            instances=instances(held),
+            instances=instances(held, instance_names) if instance_names is not None else None,
         )
 
     return evaluated_geometry(source, depsgraph, lambda evaluated, held: project(held, matrix_rows(evaluated.matrix_world)))

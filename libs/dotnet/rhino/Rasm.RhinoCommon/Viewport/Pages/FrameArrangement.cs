@@ -1,3 +1,4 @@
+using Rasm.Drafting.Sheets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Units;
 using Rhino;
@@ -56,7 +57,7 @@ public closed record FrameArrangement {
                 .Map(frame => (Id: id, Origin: axis.Along(region.Min - frame.Min), Width: axis.Along(frame.Diagonal)))).Strict()),
         };
 
-    public static BoundingBox Field((UnitsNet.Length Left, UnitsNet.Length Bottom, UnitsNet.Length Right, UnitsNet.Length Top) field, LengthUnit page)
+    public static BoundingBox Field(SheetBounds field, LengthUnit page)
         => new(Quantities.As(field.Left, page), Quantities.As(field.Bottom, page), 0d, Quantities.As(field.Right, page), Quantities.As(field.Top, page), 0d);
 
     public static BoundingBox Clear(BoundingBox field, BoundingBox keepOut)

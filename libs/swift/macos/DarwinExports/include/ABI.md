@@ -1,14 +1,14 @@
 # [DARWIN_EXPORTS_C_ABI]
 
-Include `darwin_exports.h` and link `libDarwinExports.dylib`. Swift clients can import the `DarwinExportsABI` Clang module. The packaged library targets arm64 macOS 27.0 and later.
+Include `darwin_exports.h` and link `libDarwinExports.dylib`. Swift clients import the `DarwinExportsABI` Clang module, which takes its Swift names from the header. The packaged library targets arm64 macOS 27.0 and later.
 
 Keep the library handle open through calls to close or stop each owned handle. The macOS loader keeps the Swift image mapped while native work finishes. [dyld image lifetime policy](https://github.com/apple-oss-distributions/dyld/blob/main/common/MachOAnalyzer.cpp)
 
-Use the SDK's `CGImageRef`, `CFStringRef`, and `CFNumberRef` types. Initialize each Core Foundation result slot to null before calling an operation. A non-null value written to the slot is owned by the caller. Release it once with `CFRelease`.
+Use the SDK's `CGImageRef`, `CFStringRef`, and `CFNumberRef` types. Result slots need no initial value. Each operation overwrites its slot without releasing an earlier value. The caller owns every non-null value written to a slot and every number returned by `darwin_cf_number_create_uint64`. Release each one once with `CFRelease`.
 
 ## [01]-[RECOGNITION]
 
-Calls borrow the image and counted UTF-8 JSON bytes until they return. Pass a non-null buffer even for an empty payload.
+Calls borrow the image and counted UTF-8 JSON bytes until they return. The buffer address can be null when its count is zero. Empty options produce a `malformed` error. Swift compilers that generate safe wrappers accept the options as a `Span<UInt8>`.
 
 Synchronous recognition blocks until completion. Both synchronous operations write a string and report `darwin_vision_status_ready` when either a result or a `$error` envelope is available. They report `darwin_vision_status_failed` and write null if encoding also fails.
 
@@ -24,7 +24,7 @@ Register for a caller-supplied Darwin notification name before starting the obse
 
 ## [03]-[CORE_FOUNDATION_INTEGERS]
 
-Creation writes an owned `CFNumberRef` for the full unsigned 64-bit range. Reading borrows a `CFNumberRef` and reports the signed or unsigned representation. Signed output holds the signed bit pattern, and unsigned output holds the magnitude. Floating point input reports `darwin_cf_integer_representation_invalid` and leaves the slot untouched.
+Creation returns an owned `CFNumberRef` for the full unsigned 64-bit range. Reading borrows a `CFNumberRef` and reports the signed or unsigned representation. Signed output holds the signed bit pattern, and unsigned output holds the magnitude. Floating point input reports `darwin_cf_integer_representation_invalid` and leaves the slot untouched.
 
 ## [04]-[UNIFIED_LOGGING]
 

@@ -9,11 +9,11 @@ import { PdfObject } from '#/pdf-object';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Placed<Options, Placement = Widget> = Options & { readonly name: string; readonly widgets: Array.NonEmptyReadonlyArray<Placement> };
+type Placed<Options, Placement = typeof Widget.Type> = Options & { readonly name: string; readonly widgets: Array.NonEmptyReadonlyArray<Placement> };
 
-class Widget extends Schema.Opaque<Widget>()(Schema.Struct({ page: Schema.Natural, bounds: Box })) {}
+const Widget = Schema.Struct({ page: Schema.Natural, bounds: Box });
 
-class Item extends Schema.Opaque<Item>()(Schema.Struct({ value: Schema.String, label: Schema.String })) {}
+const Item = Schema.Struct({ value: Schema.String, label: Schema.String });
 
 const Common = { name: Schema.String, label: Schema.String, widgets: Schema.NonEmptyArray(Widget), readOnly: Schema.Boolean, required: Schema.Boolean };
 
@@ -30,7 +30,7 @@ const Field = Schema.TaggedUnion({
 type FieldSpec = Data.TaggedEnum<{
     Text: Placed<TextFieldOptions>;
     Checkbox: Placed<CheckboxOptions>;
-    Radio: Placed<Omit<RadioGroupOptions, 'options'>, Widget & { readonly option: string }>;
+    Radio: Placed<Omit<RadioGroupOptions, 'options'>, typeof Widget.Type & { readonly option: string }>;
     ComboBox: Placed<DropdownOptions>;
     ListBox: Placed<ListboxOptions>;
     Signature: SignatureFieldOptions & { readonly name: string };
@@ -237,7 +237,7 @@ const Forms = {
                     Effect.flatMap(({ field, widgets }) =>
                         Effect.forEach(
                             widgets,
-                            Effect.fnUntraced(function* ({ page, bounds, ...placement }: Widget & { readonly option?: string }) {
+                            Effect.fnUntraced(function* ({ page, bounds, ...placement }: typeof Widget.Type & { readonly option?: string }) {
                                 const loaded = yield* Document.page(source, page);
                                 const drawn = yield* Effect.fromNullishOr(target.getPage(page)).pipe(Effect.mapError(PdfError.from({ _tag: 'Engine', engine: 'libpdf' }, `page ${page + 1}`)));
                                 yield* Effect.try({

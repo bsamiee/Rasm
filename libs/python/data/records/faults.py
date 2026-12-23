@@ -171,3 +171,8 @@ def joined[*Ts, R](step: Callable[[*Ts], Outcome[R]], /, *results: Outcome[objec
 def typed[T](kind: type[T], subject: object, value: object, /) -> Outcome[T]:
     """Returns value narrowed to kind, `OUTSIDE` fault naming the kind and the class found."""
     return Ok(value) if isinstance(value, kind) else Error(Fault.of(Reason.OUTSIDE, subject, type(value), member=kind))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Fault", "Faults", "Outcome", "Reason", "accumulated", "combined", "completed", "joined", "paired", "shown", "typed"]

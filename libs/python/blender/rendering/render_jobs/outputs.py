@@ -265,4 +265,4 @@ def _padded(width: int, count: int) -> str:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Field", "Fields", "NumberField", "NumberKey", "Output", "OutputName", "Text", "TextField", "TextKey", "stepped"]
+__all__ = ["Field", "Fields", "NumberField", "NumberKey", "Output", "OutputName", "Part", "Text", "TextField", "TextKey", "stepped"]

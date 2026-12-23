@@ -6,7 +6,6 @@
         { "path": "../../../../../libs/typescript/adobe/platform/uxp" },
         { "path": "../../../../../libs/typescript/data/search" },
         { "path": "../../../../../libs/typescript/network/rpc" },
-        { "path": "../../../../../libs/typescript/system/process" },
         { "path": "../../../../../libs/typescript/adobe/applications/premierepro" },
         { "path": "../../../../../libs/typescript/adobe/applications/photoshop" },
         { "path": "../../../../../libs/typescript/adobe/platform/object-model" },

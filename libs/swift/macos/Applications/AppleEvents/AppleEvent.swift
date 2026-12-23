@@ -1,8 +1,10 @@
 internal import Carbon.OpenScripting
-package import CoreServices.AE
+public import CoreServices.AE
 internal import Dispatch
 internal import Encoding
-package import Foundation
+public import Foundation
+public import Privacy
+internal import Processes
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -93,7 +95,30 @@ extension NSAppleEventDescriptor {
         return try await (outcomes.first { _ in true } ?? .failure(.init(.cancelled))).get()
     }
 
-    @concurrent package func consent(to eventClass: AEEventClass, _ eventID: AEEventID, asking: Bool) async -> OSStatus {
-        await withTaskExecutorPreference(appleEventQueue) { Task.isCancelled ? OSStatus(errAEWaitCanceled) : unsafe AEDeterminePermissionToAutomateTarget(aeDesc, eventClass, eventID, asking) }
+    @concurrent public func automationStatus(
+        eventClass: AEEventClass = AEEventClass(typeWildCard), eventID: AEEventID = AEEventID(typeWildCard), prompting: Bool = false
+    ) async throws(ApplicationError) -> Permission.Status {
+        try await withTaskExecutorPreference(appleEventQueue) { () throws(ApplicationError) -> Permission.Status in
+            try ApplicationError.catching { try Task.checkCancellation() }
+            let access: Permission.Status =
+                switch unsafe AEDeterminePermissionToAutomateTarget(aeDesc, eventClass, eventID, prompting) {
+                case noErr: .granted
+                case OSStatus(errAEEventNotPermitted): .denied
+                case OSStatus(errAEEventWouldRequireUserConsent): .notDetermined
+                case let status: throw ApplicationError(NSError(domain: NSOSStatusErrorDomain, code: Int(status)))
+                }
+            return Permission.appleEvents.restricting(access)
+        }
+    }
+}
+
+extension RunningApplication {
+    public func automationStatus(
+        eventClass: AEEventClass = AEEventClass(typeWildCard), eventID: AEEventID = AEEventID(typeWildCard), prompting: Bool = false
+    ) async throws(ApplicationError) -> Permission.Status {
+        switch isAlive {
+        case true: try await NSAppleEventDescriptor(processIdentifier: process.pid).automationStatus(eventClass: eventClass, eventID: eventID, prompting: prompting)
+        case false: throw .init(.notRunning)
+        }
     }
 }

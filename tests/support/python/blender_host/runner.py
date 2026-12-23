@@ -12,7 +12,6 @@ import os
 from pathlib import Path
 import re
 import select
-from selectors import DefaultSelector, EVENT_READ
 import shutil
 import signal
 import site
@@ -20,7 +19,7 @@ import subprocess
 import sys
 import sysconfig
 from tempfile import mkdtemp, TemporaryDirectory
-from threading import current_thread, main_thread
+from threading import current_thread, main_thread, Thread
 from time import perf_counter_ns
 from types import FrameType, MappingProxyType
 from typing import Annotated
@@ -199,12 +198,10 @@ def _run_process(arguments: Sequence[str], cwd: Path, environment: Mapping[str, 
 def _wait_process(command: subprocess.Popen[bytes], timeout: int, /) -> int:
     match sys.platform:
         case "linux":
-            with ExitStack() as waiting:
-                descriptor = os.pidfd_open(command.pid)
-                waiting.callback(os.close, descriptor)
-                selector = waiting.enter_context(DefaultSelector())
-                selector.register(descriptor, EVENT_READ)
-                ready = bool(selector.select(timeout))
+            exited = Thread(target=catch(os.waitid, exception=ChildProcessError), args=(os.P_PID, command.pid, os.WEXITED | os.WNOWAIT), daemon=True)
+            exited.start()
+            exited.join(timeout)
+            ready = not exited.is_alive()
         case "darwin":
             with closing(select.kqueue()) as queue:
                 exit_event = select.kevent(command.pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT, fflags=select.KQ_NOTE_EXIT)

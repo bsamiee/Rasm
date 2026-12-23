@@ -99,7 +99,7 @@ public sealed class SheetsTests {
                     from column in Range(0, sheet.ColumnCount)
                     select (row, column),
                     cell => {
-                        Option<(UnitsNet.Length Left, UnitsNet.Length Bottom, UnitsNet.Length Right, UnitsNet.Length Top)> bounds = sheet.ZoneBounds(cell.row, cell.column);
+                        Option<SheetBounds> bounds = sheet.ZoneBounds(cell.row, cell.column);
 
                         Assert.True(bounds.IsSome);
                         Assert.Equal(bounds, bounds.Bind(box => sheet.Locate((box.Left + box.Right) / 2, (box.Bottom + box.Top) / 2)).Bind(sheet.ZoneBounds));

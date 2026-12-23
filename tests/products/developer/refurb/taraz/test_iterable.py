@@ -8,6 +8,7 @@ from textwrap import dedent
 
 from hypothesis import example, given, strategies
 import pytest
+
 from refurb_taraz.existence_tests import ErrorMaterializedTest
 from refurb_taraz.flattening import ErrorChainFlattening
 from refurb_taraz.listings import ErrorUnorderedEntry

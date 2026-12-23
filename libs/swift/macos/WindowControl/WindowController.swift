@@ -156,21 +156,22 @@ public actor WindowController: Service {
         let hotkeys = await claimed.value
         let host = merge(await WindowServerSession.workspaceEvents(excluding: ownPID), await KeyboardLayout.inputSourceChanges().map { _ in DesktopEvent.keyboardLayoutChanged })
         let local = merge(inputs.stream().map(DesktopEvent.input), feedback.stream(), host)
-        let displays = DisplayTopology.changes(on: session.connection).map { (snapshot: DisplayTopology) -> DesktopEvent in
-            .displaysChanged(
-                displays: snapshot.workAreas.map(\.displayFrame), activeDisplayID: snapshot.activeDisplayID.map(DisplayFrame.ID.init(rawValue:)),
-                spacesByDisplay: snapshot.spacesByDisplay.mapValues(Tagged<Space, UInt64>.init(rawValue:)),
-                managed: Set(snapshot.managedSpaces.flatMap { display, spaces in spaces.map { space in ZoneSurfaceKey(displayUUID: display, spaceID: .init(rawValue: space)) } }))
-        }
+        let topology = await Result { () async throws(DesktopError) in try await DisplayTopology.changes(on: session.connection) }
         let router = eventTap(for: state.settings.input.eventTap, broadcast: inputs, connection: session.connection, hotkeys: hotkeys)
         tap = router
         multitouch = MultitouchRecognizer(connection: session.connection, policy: state.settings.input.multitouch, broadcast: inputs) { [latest] kind in latest.withLock { $0.claims(kind) } }
         let socket = state.settings.socket
         let server = Result { () throws(WindowServerError) in try session.connection.notifications(for: Set(WindowServerNotification.allCases)) }
-        let outcome = await withTaskGroup(of: Result<Void, WindowControlError>.self) { group in
+        let outcome = await withTaskGroup(of: WindowControlError?.self) { group in
             group.addTask {
-                await Result { () async throws(WindowControlError) in
+                await WindowControlError.failure { () async throws(WindowControlError) in
                     let notifications = try server.mapError { error in WindowControlError(.windowServer(error)) }.get()
+                    let displays = try topology.mapError { error in WindowControlError(.desktop(error)) }.get().map { (snapshot: DisplayTopology) -> DesktopEvent in
+                        .displaysChanged(
+                            displays: snapshot.workAreas.map(\.displayFrame), activeDisplayID: snapshot.activeDisplayID.map(DisplayFrame.ID.init(rawValue:)),
+                            spacesByDisplay: snapshot.spacesByDisplay.mapValues(Tagged<Space, UInt64>.init(rawValue:)),
+                            managed: Set(snapshot.managedSpaces.flatMap { display, spaces in spaces.map { space in ZoneSurfaceKey(displayUUID: display, spaceID: .init(rawValue: space)) } }))
+                    }
                     try await self.installInputs(hotkeys)
                     let native = notifications.compactMap { change -> DesktopEvent? in
                         session.wallpaper.invalidateCache(for: change, on: session.connection)
@@ -187,16 +188,16 @@ public actor WindowController: Service {
             }
             group.addTask {
                 await self.monitorDevices()
-                return .success(())
+                return nil
             }
             group.addTask {
                 await self.monitorEventTap()
-                return .success(())
+                return nil
             }
             switch socket.enabled ? stateDirectory : nil {
             case let directory?:
                 group.addTask { [logger] in
-                    await Result { () async throws(WindowControlError) in
+                    await WindowControlError.failure { () async throws(WindowControlError) in
                         try await self.serve(
                             at: directory.appending("window-control.sock"), requestTimeout: socket.requestTimeout, maxConcurrentCalls: socket.maxConcurrentCalls, maxLineBytes: socket.maxLineBytes,
                             allowedUser: socket.allowedUser, onDrop: { [logger] error in logger.warning("\(error)") })
@@ -206,26 +207,28 @@ public actor WindowController: Service {
             }
             let first = await group.next()
             group.cancelAll()
-            return first ?? .success(())
+            return first.flatMap(\.self)
         }
         focusObservation.take()?.task.cancel()
         tap.take()?.stop()
         multitouch.take()?.stop()
-        await hotkeys.unregisterAll()
+        let remapping = await hotkeys.unregisterAll()
         state.bindings = BindingStore()
         registrations = [:]
-        let outcomes = await withTaskCancellationShield { () async -> [Result<Void, WindowControlError>] in
-            _ = await shutdown()
+        let restoration = await withTaskCancellationShield { () async -> [WindowControlError?] in
+            let desktop = await WindowControlError.failure { () async throws(WindowControlError) in try await shutdown() }
             await hud.shutdown()
-            return [
-                await Result { () async throws(WindowControlError) in _ = try await hotkeys.restoreSymbolicHotKeys() },
-                Result { () throws(WindowControlError) in try WindowControlError.catching { try session.parkRegistry.shutdown() } }
-            ]
+            let shortcuts = await hotkeys.restoreSymbolicHotKeys().failures
+            let parked = WindowControlError.failure { () throws(WindowControlError) in try WindowControlError.catching { try session.parkRegistry.shutdown() } }
+            return [desktop, parked] + shortcuts.map(Optional.some)
         }
         session.connection.workers.shutdown()
         self.session = nil
         state.layoutParkedWindows.removeAll()
-        try ([outcome] + outcomes).reduce(Result<Void, WindowControlError>.success(())) { outcome, next in outcome.flatMap { next } }.get()
+        switch WindowControlError.joined([outcome, remapping] + restoration) {
+        case let failure?: throw failure
+        case nil: ()
+        }
     }
 
     @discardableResult public func reloadWorkspaceLayouts() async throws(WindowControlError) -> [WorkspaceLayoutSnapshot] {
@@ -249,11 +252,11 @@ public actor WindowController: Service {
         }
     }
 
-    @discardableResult func shutdown() async -> [DesktopEffect] {
+    func shutdown() async throws(WindowControlError) {
         exchange(&animations, with: [:]).values.forEach { $0.cancel() }
         exchange(&reveals, with: [:]).values.forEach { reveal in reveal.cancel() }
         workspacePlacementExpiry.take()?.cancel()
-        return await dispatch(.shutdown)
+        _ = try await turns.perform(for: 0, cancelled: WindowControlError(.cancelled)) { () async throws(WindowControlError) in try await apply(.shutdown) }
     }
 
     // --- [SETTINGS]
@@ -283,22 +286,17 @@ public actor WindowController: Service {
                 default: try await WindowControlError.catching { try await hud.configure(next.overlays) }
                 }
             } catch {
-                let rollback = await withTaskCancellationShield {
-                    let saved = Result { () throws(WindowControlError) -> Void in try settingsFile?.save(previous) }
-                    let shortcuts = await Result { () async throws(WindowControlError) in
+                let rollback = await withTaskCancellationShield { () async -> [WindowControlError?] in
+                    let saved = WindowControlError.failure { () throws(WindowControlError) in try settingsFile?.save(previous) }
+                    let shortcuts = await WindowControlError.failure { () async throws(WindowControlError) in
                         switch updatingKeys {
                         case let hotkeys?: state.bindings = try await configureHotKeys(hotkeys, settings: previous)
                         case nil: ()
                         }
                     }
-                    return [saved, shortcuts].compactMap { outcome -> WindowControlError? in
-                        switch outcome {
-                        case .failure(let failure): failure
-                        case .success: nil
-                        }
-                    }
+                    return [saved, shortcuts]
                 }
-                throw rollback.isEmpty ? error : WindowControlError(.failures([error] + rollback))
+                throw WindowControlError.joined([error] + rollback) ?? error
             }
             switch keyboardChanged ? tap : nil {
             case let router?: router.cancelSwitcher()
@@ -311,7 +309,7 @@ public actor WindowController: Service {
                 case let session?: await removeExcludedWindows(from: session, matching: next.input.windows)
                 case nil: [WindowControlError]()
                 }
-            let filterPersistence = Result { () throws(WindowControlError) in
+            let unsaved = WindowControlError.failure { () throws(WindowControlError) in
                 switch exclusionErrors {
                 case []: ()
                 default:
@@ -319,7 +317,7 @@ public actor WindowController: Service {
                     try settingsFile?.save(next)
                 }
             }
-            let configured = await Result { () async throws(WindowControlError) in _ = try await apply(.settingsChanged(next)) }
+            let unconfigured = await WindowControlError.failure { () async throws(WindowControlError) in _ = try await apply(.settingsChanged(next)) }
             let tapRefusal: WindowControlError? =
                 switch next.input.eventTap {
                 case previous.input.eventTap: nil
@@ -344,11 +342,10 @@ public actor WindowController: Service {
                 case let session?: await apply(observations: session.observations(in: state))
                 case nil: []
                 }
-            try filterPersistence.get()
-            let inputFailure = tapRefusal ?? deviceRefusal
-            switch (exclusionErrors.first, configured, readmission.first ?? inputFailure) {
-            case (let failure?, _, _), (_, .failure(let failure), _), (_, _, let failure?): throw failure
-            case (nil, .success, nil): return
+            let refusals: [WindowControlError] = [unsaved, unconfigured, tapRefusal, deviceRefusal].compactMap(\.self)
+            switch WindowControlError.joined(exclusionErrors + refusals + readmission) {
+            case let failure?: throw failure
+            case nil: ()
             }
         }
     }
@@ -618,7 +615,7 @@ public actor WindowController: Service {
                     pid,
                     Task { [weak self, logger] in
                         do throws(WindowServerError) {
-                            let changes = try await session.connection.workers.worker(for: pid).notifications(for: [.focusedWindowChanged])
+                            let changes = try await session.connection.focusedWindowChanges(of: pid)
                             await changes.forEach { _ in await self?.observeFocus(of: pid, in: session) }
                         } catch where Task.isCancelled {} catch { logger.debug("\(error)") }
                         await self?.finishFocusObservation(of: pid)
@@ -908,7 +905,7 @@ public actor WindowController: Service {
             let focused: CGWindowID? =
                 switch front {
                 case let pid? where pid != ownPID:
-                    switch await Result(catching: { () async throws(WindowServerError) in try await session.focusedWindow(of: pid) }) {
+                    switch await Result(catching: { () async throws(WindowServerError) in try await session.connection.focusedWindow(of: pid) }) {
                     case .success(let id): id
                     case .failure: nil
                     }
@@ -930,10 +927,9 @@ public actor WindowController: Service {
             await live.presentSwitcherActivationFailure(failure, session: switcher.id, on: switcher.displayID, settings: next.settings)
         default: ()
         }
-        switch failures.first {
+        switch WindowControlError.joined(failures) {
+        case let failure?: throw failure
         case nil: return (actions, frames, spaceSwitch)
-        case let failure? where failures.count == 1: throw failure
-        default: throw WindowControlError(.failures(failures))
         }
     }
 
@@ -973,7 +969,7 @@ public actor WindowController: Service {
                 }
                 return failures
             }
-            throw failures.isEmpty ? error : WindowControlError(.failures([error] + failures))
+            throw WindowControlError.joined([error] + failures) ?? error
         }
     }
 

@@ -82,13 +82,7 @@ extension ActionStep {
         }
 
         private func frame(at: SIMD2<Double>, intervals: [CGDirectDisplayID: Duration]) throws(AutomationError) -> Duration {
-            let classify: (DesktopError) -> AutomationError.Reason = { failure in
-                switch failure.reason {
-                case .graphics(_, let status): .windowServer(status)
-                case .size: .foundation(failure as NSError)
-                }
-            }
-            let displays = try AutomationError.catching(as: classify) { () throws(DesktopError) in try Display.ids(.at(CGPoint(x: at.x, y: at.y))) }
+            let displays = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(DesktopError) in try Display.ids(.at(CGPoint(x: at.x, y: at.y))) }
             return switch (displays.first, displays.compactMap { id in intervals[id] }.max()) {
             case (nil, _): throw .init(.outsideDisplays)
             case (_?, let refresh?): refresh

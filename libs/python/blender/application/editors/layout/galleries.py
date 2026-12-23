@@ -48,7 +48,7 @@ class Gallery(MemberControl, frozen=True, kw_only=True):
         value.template_icon_view(*at, show_labels=self.show_labels, **(self.sizes or {}))
 
 
-class Pick(bpy.types.PropertyGroup):
+class PresetPick(bpy.types.PropertyGroup):
     """Preset a gallery shows by its stem, each gallery declaring the enum of its own presets in a subclass."""
 
     picked: Annotated[str, bpy.props.StringProperty(name="Picked", description="Stem of the preset the gallery shows", options={"HIDDEN"})]
@@ -62,12 +62,12 @@ class PresetGallery[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True
     tile: Callable[[Identity, bpy.types.Context | None, T], Option[int]]
 
     @cached_property
-    def attachment(self) -> Attachment[Pick]:
+    def attachment(self) -> Attachment[PresetPick]:
         """Window manager pick of the shown preset, its items read from the cached listing catalog."""
         key = self.listing.preset.key
         named = label(key)
-        form: type[Pick] = type(
-            f"Pick_{key}", (Pick,), {"__doc__": f"{named} preset the gallery shows", "__annotations__": {"preset": bpy.props.EnumProperty(name=named, description="Preset to apply", items=())}}
+        form: type[PresetPick] = type(
+            f"Pick_{key}", (PresetPick,), {"__doc__": f"{named} preset the gallery shows", "__annotations__": {"preset": bpy.props.EnumProperty(name=named, description="Preset to apply", items=())}}
         )
         return Attachment(key=f"{key}_pick", form=form, owner=bpy.types.WindowManager, callbacks=Some(self.picking))
 
@@ -83,20 +83,20 @@ class PresetGallery[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True
         """Returns cached `(stem, enum_number)` pairs without re-invoking tile preview lookups."""
         return tuple((stem, number) for (stem, _, _, _, number), found, _ in self.listing.catalog(identity) if found.is_ok())
 
-    def pick(self, identity: Identity, owner: Pick) -> int:
+    def pick(self, identity: Identity, owner: PresetPick) -> int:
         """Returns the gallery value of the picked preset from the cached stem index."""
         pairs = self.stem_numbers(identity)
         return next((number for stem, number in pairs if owner.picked == stem), pairs[0][1] if pairs else 0)
 
     @contextmanager
-    def picking(self, identity: Identity) -> Generator[Mapping[str, Callbacks[Pick]]]:
+    def picking(self, identity: Identity) -> Generator[Mapping[str, Callbacks[PresetPick]]]:
         """Yields the pick's item, read, and write callbacks while the deferred apply each pick queues stands."""
         title = self.listing.commands[StoreCommand.APPLY].title
 
         def applied(stem: str) -> Outcome[Option[str]]:
             return self.listing.preset.loaded(identity, stem).bind(partial(self.listing.applied, bpy.context)).map(lambda answer: Some(title) if isinstance(answer, Done) else NOTHING)
 
-        def picked(owner: Pick, value: int) -> None:
+        def picked(owner: PresetPick, value: int) -> None:
             def applied_pick(stem: str) -> None:
                 owner.picked = stem
                 deferred(stem)
@@ -117,4 +117,4 @@ class PresetGallery[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Gallery", "PresetGallery"]
+__all__ = ["Gallery", "GalleryScale", "PresetGallery", "PresetPick"]

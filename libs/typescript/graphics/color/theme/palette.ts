@@ -59,9 +59,9 @@ const Value = Schema.TaggedUnion({ Color: { color: Color }, Cmyk: { c: Unit, m: 
 const Spread = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: TURN / 2, exclusiveMinimum: true, exclusiveMaximum: true }));
 const Harmony = Schema.TaggedUnion({ Complementary: {}, Triadic: {}, Analogous: { angle: Spread }, SplitComplementary: { angle: Spread } });
 
-class Swatch extends Schema.Opaque<Swatch>()(Schema.Struct({ name: Schema.String, value: Value, kind: Kind.pipe(Schema.withConstructorDefault(Effect.succeed<typeof Kind.Type>('process'))) })) {}
+const Swatch = Schema.Struct({ name: Schema.String, value: Value, kind: Kind.pipe(Schema.withConstructorDefault(Effect.succeed<typeof Kind.Type>('process'))) });
 
-class Group extends Schema.Opaque<Group>()(Schema.Struct({ name: Schema.String, swatches: Schema.Array(Swatch) })) {}
+const Group = Schema.Struct({ name: Schema.String, swatches: Schema.Array(Swatch) });
 
 const Component = Schema.Union([Schema.Finite, Schema.Literal('none')]).pipe(Schema.decodeTo(Schema.NullOr(Schema.Finite), { decode: SchemaGetter.transform((value) => (value === 'none' ? null : value)), encode: SchemaGetter.transform((value) => value ?? 'none') }));
 
@@ -144,7 +144,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
             return { dominant: Array.headNonEmpty(ordered).color, palette: Palette.make({ swatches: ordered.filter(({ weight }) => weight > 0).map(({ color }) => Swatch.make({ name: color.toHex(), value: { _tag: 'Color', color } })) }) };
         });
 
-    get allSwatches(): readonly Swatch[] {
+    get allSwatches(): readonly (typeof Swatch.Type)[] {
         return [...this.swatches, ...this.groups.flatMap((group) => group.swatches)];
     }
 
@@ -158,13 +158,13 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
                     const { type, body } = Array.headNonEmpty(pending);
                     const rest = Array.tailNonEmpty(pending);
                     return Match.value(type).pipe(
-                        Match.when(ASE.block.color, () => [Result.map(aseSwatch(body), (found) => ({ swatches: [found], groups: Array.empty<Group>() })), rest] as const),
+                        Match.when(ASE.block.color, () => [Result.map(aseSwatch(body), (found) => ({ swatches: [found], groups: Array.empty<typeof Group.Type>() })), rest] as const),
                         Match.when(ASE.block.open, () => {
                             const [members, [close, ...after]] = Array.span(rest, (block) => block.type === ASE.block.color);
                             return [
                                 Result.gen(function* () {
                                     yield* Result.liftPredicate(close?.type, (closing) => closing === ASE.block.close, aseFail);
-                                    return { swatches: Array.empty<Swatch>(), groups: [Group.make({ name: yield* Result.try({ try: () => ASE.group.decode(body), catch: aseFail }), swatches: yield* Result.all(members.map((member) => aseSwatch(member.body))) })] };
+                                    return { swatches: Array.empty<typeof Swatch.Type>(), groups: [Group.make({ name: yield* Result.try({ try: () => ASE.group.decode(body), catch: aseFail }), swatches: yield* Result.all(members.map((member) => aseSwatch(member.body))) })] };
                                 }),
                                 after,
                             ] as const;
@@ -230,7 +230,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
                                 return Option.some(Swatch.make({ name, value: extension?.device ?? { _tag: 'Color', color: Color.of(space, $value.components, $value.alpha ?? 1) }, ...(extension?.kind !== undefined && { kind: extension.kind }) }));
                             }),
                         ),
-                        Match.when({ record: true, type: Predicate.isString }, () => Result.succeed(Option.none<Swatch>())),
+                        Match.when({ record: true, type: Predicate.isString }, () => Result.succeed(Option.none<typeof Swatch.Type>())),
                         Match.orElse(() => Result.fail(fail())),
                     );
                 });
@@ -281,7 +281,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
     }
 
     toDtcg({ indent, extensionKey }: { readonly indent?: number; readonly extensionKey?: string } = {}) {
-        const tokens = (swatches: readonly Swatch[]) =>
+        const tokens = (swatches: readonly (typeof Swatch.Type)[]) =>
             Record.fromIterableWith(swatches, ({ name, value, kind }) => {
                 const { color, device } = Value.match(value, {
                     Color: (entry) => ({ color: entry.color, device: {} }),
@@ -353,7 +353,7 @@ const ASE_SWATCH = combineCodec(
             ['channels', getArrayEncoder(F32, { size: 'remainder' })],
             ['kind', ASE.kind],
         ]),
-        ({ name, value, kind }: Swatch) => ({
+        ({ name, value, kind }: typeof Swatch.Type) => ({
             name,
             kind,
             ...Value.match(value, {

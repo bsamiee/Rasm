@@ -112,7 +112,7 @@ struct CollectionsTests {
 
         var visible: Set<String> = []
         let list = SelectableList(
-            items, selection: .managed(model), selectionKey: \.id, query: query, candidate: { .init(title: $0.title, keywords: $0.keywords, subtitle: $0.subtitle) },
+            items, selection: .managed(model), selectionKey: \.id, visibility: .ranked(query: query) { .init(title: $0.title, keywords: $0.keywords, subtitle: $0.subtitle) },
             row: { item, isSelected, isHighlighted in
                 CollectionRow(Text(verbatim: item.title), subtitle: item.subtitle.map { Text(verbatim: $0) }, isSelected: isSelected, isHighlighted: isHighlighted).onAppear {
                     _ = visible.insert(item.id)

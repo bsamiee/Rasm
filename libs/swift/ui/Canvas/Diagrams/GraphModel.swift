@@ -111,6 +111,7 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     public private(set) var nodeIndex: SpatialIndex<NodeID>
     public private(set) var portIndex: SpatialIndex<PortID>
     public private(set) var portPlacements: [PortID: GraphPortGeometry]
+    private var portMeasurements: [PortID: GraphPortPlacement] = [:]
     public private(set) var selection: Set<NodeID>
     public private(set) var selectedEdges: Set<EdgeID>
     public private(set) var pinnedNodes: Set<NodeID>
@@ -155,9 +156,9 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         self.portOwners = owners
         self.focusedPortID = focusedPortID.flatMap { id in owners[id] != nil ? id : nil }
         self.nodeIndex = SpatialIndex(nodesByID.values.map { ($0.id, $0.frame) })
-        let placements = Self.buildPortPlacements(from: nodesByID, layoutDirection: layoutDirection)
-        self.portPlacements = placements
-        self.portIndex = SpatialIndex(points: placements.sorted { lhs, rhs in lhs.key < rhs.key }.map { ($0.key, $0.value.center) })
+        self.portPlacements = [:]
+        self.portIndex = SpatialIndex()
+        placePorts()
     }
 
     public var nodes: [GraphNodeSpec<NodeID, PortID, PortKind>] { Array(nodeStorage.values) }
@@ -165,20 +166,17 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     public var groups: [GraphGroup<NodeID>] { Array(groupStorage.values) }
     public var canUndo: Bool { !undoStack.isEmpty }
     public var canRedo: Bool { !redoStack.isEmpty }
-    public var contentBounds: CGRect? { nodeIndex.contentBounds }
+    public var contentBounds: CGRect? {
+        let bounds = groups.compactMap { groupBounds(for: $0) }.reduce(nodeIndex.contentBounds ?? .null) { bounds, group in bounds.union(group) }
+        return bounds.isNull ? nil : bounds
+    }
 
     private static func buildPortOwners(from nodes: OrderedDictionary<NodeID, GraphNodeSpec<NodeID, PortID, PortKind>>) -> [PortID: (nodeID: NodeID, descriptor: GraphPortDescriptor<PortID, PortKind>)]
     { Dictionary(nodes.values.flatMap { spec in spec.ports.map { port in (port.id, (spec.id, port)) } }, uniquingKeysWith: { first, _ in first }) }
 
-    private static func buildPortPlacements(from nodes: OrderedDictionary<NodeID, GraphNodeSpec<NodeID, PortID, PortKind>>, layoutDirection: LayoutDirection) -> [PortID: GraphPortGeometry] {
-        Dictionary(
-            nodes.values.flatMap { spec in GraphPortLayout.resolve(ports: spec.ports, in: spec.frame, layoutDirection: layoutDirection, overrides: [:]).map { ($0.key, $0.value) } },
-            uniquingKeysWith: { first, _ in first })
-    }
-
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.layoutDirection == rhs.layoutDirection && lhs.undoLimit == rhs.undoLimit && lhs.currentSnapshot() == rhs.currentSnapshot() && lhs.undoStack == rhs.undoStack
-            && lhs.redoStack == rhs.redoStack
+        lhs.layoutDirection == rhs.layoutDirection && lhs.undoLimit == rhs.undoLimit && lhs.currentSnapshot() == rhs.currentSnapshot() && lhs.portMeasurements == rhs.portMeasurements
+            && lhs.undoStack == rhs.undoStack && lhs.redoStack == rhs.redoStack
     }
 
     // --- [LOOKUPS]
@@ -277,6 +275,21 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         }
     }
 
+    @discardableResult public mutating func reroute(_ edgeID: EdgeID, style: GraphEdgeStyle? = nil, relays: [CGPoint]? = nil) -> Bool {
+        let rerouted = edgeStorage[edgeID].map { edge in
+            GraphEdgeSpec(
+                id: edge.id, sourceNodeID: edge.sourceNodeID, sourcePortID: edge.sourcePortID, targetNodeID: edge.targetNodeID, targetPortID: edge.targetPortID, relays: relays ?? edge.relays,
+                style: style ?? edge.style)
+        }
+        switch rerouted {
+        case let updated? where updated != edgeStorage[edgeID]:
+            pushUndoSnapshot()
+            edgeStorage[edgeID] = updated
+            return true
+        default: return false
+        }
+    }
+
     @discardableResult public mutating func detach(edgeID: EdgeID) -> Bool { detach(CollectionOfOne(edgeID)) > 0 }
 
     @discardableResult public mutating func detachAll(for portID: PortID) -> Int { detach(edgeStorage.values.lazy.filter { $0.sourcePortID == portID || $0.targetPortID == portID }.map(\.id)) }
@@ -335,25 +348,46 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
 
     // --- [ARRANGEMENT]
 
-    public mutating func moveNode(_ id: NodeID, to origin: CGPoint, recordUndo: Bool = true, measuredOverrides: [PortID: GraphPortPlacement] = [:]) {
+    public mutating func moveNode(_ id: NodeID, to origin: CGPoint, recordUndo: Bool = true) {
         switch (nodeStorage[id], origin.isFinite) {
         case (var spec?, true) where spec.frame.origin != origin:
             pushUndoSnapshot(recording: recordUndo)
             spec.frame = CGRect(origin: origin, size: spec.frame.size)
             nodeStorage[id] = spec
             nodeIndex = nodeIndex.updating(id: id, bounds: spec.frame)
-            let updatedPorts = GraphPortLayout.resolve(ports: spec.ports, in: spec.frame, layoutDirection: layoutDirection, overrides: measuredOverrides)
-            updatedPorts.forEach { place($0.key, $0.value) }
+            portGeometry(of: spec).forEach { place($0.key, $0.value) }
         default: ()
         }
     }
 
-    public mutating func applyMeasuredPorts(_ overrides: [PortID: GraphPortPlacement]) {
-        overrides.forEach { portID, placement in portOwners[portID].map { owner in place(portID, GraphPortGeometry(center: placement.center, edge: placement.edge, tangent: owner.descriptor.tangent)) }
+    public mutating func applyMeasuredPorts(_ placements: [PortID: GraphPortPlacement]) {
+        Dictionary(grouping: placements) { portOwners[$0.key]?.nodeID }.forEach { nodeID, measured in
+            nodeID.flatMap { nodeStorage[$0] }.map { spec in
+                let origin = CGVector(dx: -spec.frame.minX, dy: -spec.frame.minY)
+                applyMeasuredPorts(Dictionary(uniqueKeysWithValues: measured.map { ($0.key, $0.value.offset(by: origin)) }), in: spec.id)
+            }
         }
     }
 
-    mutating func applyMeasuredPorts(_ overrides: [PortID: GraphPortPlacement], for nodeID: NodeID) { applyMeasuredPorts(overrides.filter { portOwners[$0.key]?.nodeID == nodeID }) }
+    mutating func applyMeasuredPorts(_ offsets: [PortID: GraphPortPlacement], in nodeID: NodeID) {
+        nodeStorage[nodeID].map { spec in
+            portMeasurements.merge(offsets.filter { portOwners[$0.key]?.nodeID == nodeID && $0.value.center.isFinite }) { _, measured in measured }
+            portGeometry(of: spec).forEach { place($0.key, $0.value) }
+        }
+    }
+
+    func awaitsMeasurement(of portID: PortID, in nodeID: NodeID) -> Bool { portOwners[portID]?.nodeID == nodeID && portMeasurements[portID] == nil }
+
+    private func portGeometry(of spec: GraphNodeSpec<NodeID, PortID, PortKind>) -> [PortID: GraphPortGeometry] {
+        let origin = CGVector(dx: spec.frame.minX, dy: spec.frame.minY)
+        let measured = Dictionary(uniqueKeysWithValues: spec.ports.compactMap { port in portMeasurements[port.id].map { (port.id, $0.offset(by: origin)) } })
+        return GraphPortLayout.resolve(ports: spec.ports, in: spec.frame, layoutDirection: layoutDirection, overrides: measured)
+    }
+
+    private mutating func placePorts() {
+        portPlacements = nodeStorage.values.reduce(into: [:]) { placements, spec in placements.merge(portGeometry(of: spec)) { first, _ in first } }
+        portIndex = SpatialIndex(points: portPlacements.sorted { lhs, rhs in lhs.key < rhs.key }.map { ($0.key, $0.value.center) })
+    }
 
     private mutating func place(_ id: PortID, _ geometry: GraphPortGeometry) {
         (portPlacements[id] == geometry ? nil : geometry).map { updated in
@@ -463,9 +497,8 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         case (let geometry?, let owner?):
             switch (previewOrigins[owner.nodeID], nodeStorage[owner.nodeID]) {
             case (let previewOrigin?, let spec?):
-                let dx = previewOrigin.x - spec.frame.origin.x
-                let dy = previewOrigin.y - spec.frame.origin.y
-                return GraphPortGeometry(center: CGPoint(x: geometry.center.x + dx, y: geometry.center.y + dy), edge: geometry.edge, tangent: geometry.tangent)
+                let moved = geometry.placement.offset(by: CGVector(dx: previewOrigin.x - spec.frame.minX, dy: previewOrigin.y - spec.frame.minY))
+                return GraphPortGeometry(center: moved.center, edge: geometry.edge, tangent: geometry.tangent)
             default: return geometry
             }
         default: return nil
@@ -512,6 +545,8 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
             focusedNodeID: snapshot.focusedNodeID, focusedPortID: snapshot.focusedPortID, layoutDirection: layoutDirection, undoLimit: undoLimit)
         restored.undoStack = undoStack
         restored.redoStack = redoStack
+        restored.portMeasurements = portMeasurements
+        restored.placePorts()
         self = restored
     }
 }

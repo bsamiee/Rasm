@@ -211,7 +211,7 @@ public static class DisplayModes {
     public static IO<Guid> Concept => ModeStore.Concept;
 
     public static IO<Seq<DisplayModeInfo>> Catalog
-        => (from modes in Scopes.Acquired(Calls.Many<DisplayModeDescription>(DisplayModeDescription.GetDisplayModes))
+        => (from modes in Scopes.Acquired(Calls.Many(DisplayModeDescription.GetDisplayModes))
             from raytraced in IO.lift(static () => DisplayModeDescription.RaytracedId)
             select modes.Map(mode => {
                 Guid id = mode.Id;
@@ -486,10 +486,10 @@ public static class DisplayModes {
         }) >> Textures(slot, material.GetTextures);
 
     private static IO<Unit> Textures(DisplayAttributeMaterial slot, Func<Texture[]> read)
-        => (from textures in Scopes.Acquired(Calls.Many<Texture>(read, minimum: 0))
+        => (from textures in Scopes.Acquired(Calls.Many(read, minimum: 0))
             from unique in IO.lift(Conversions.Unique(textures, static texture => texture.TextureType))
             let types = toHashSet(unique.Map(static texture => texture.TextureType))
-            from existing in Scopes.Acquired(Calls.Many<Texture>(slot.GetTextures, minimum: 0))
+            from existing in Scopes.Acquired(Calls.Many(slot.GetTextures, minimum: 0))
             let removed = existing.Map(static texture => texture.TextureType).Distinct().Filter(type => !types.Contains(type)).Strict()
             from cleared in IO.lift(() => Calls.Each(removed, (type, index) => Fault.Unless(slot.RemoveTexture(type), RhinoReason.Declined, type, index)))
             from assigned in IO.lift(() => Calls.Each(unique, (texture, index) => Fault.Unless(

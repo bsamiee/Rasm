@@ -2,7 +2,7 @@ import type { OpenTui } from '@effect/ui-opentui';
 import { type CliRenderer, CliRenderEvents, createTextAttributes, measureEditText, RGBA, rgbToHex, SyntaxStyle, type TerminalColors, type ThemeMode, type ThemeTokenStyle, type WidthMethod } from '@opentui/core';
 import { Color } from '@rasm/color/color';
 import type { ColorError } from '@rasm/color/errors';
-import { ColorScheme } from '@rasm/color/theme/scheme';
+import { type ColorRoles, ColorScheme } from '@rasm/color/theme/scheme';
 import { Terminal } from '@rasm/color/theme/terminal';
 import { Array, Data, Effect, Layer, Match, Number, Option, Queue, Result, Schema, type Scope, ScopedRef, Stream, Struct, UndefinedOr } from 'effect';
 import { TerminalCapabilities } from 'effect/cli';
@@ -157,7 +157,7 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
             );
     }
 
-    series(role: Exclude<keyof ColorScheme['dark'], Role>): Array.NonEmptyReadonlyArray<RGBA> {
+    series(role: Exclude<keyof ColorRoles, Role>): Array.NonEmptyReadonlyArray<RGBA> {
         const { [role]: colors, canvas } = this.scheme[this.mode];
         return Option.match(this.terminal, {
             onNone: () => Array.map(colors, () => RGBA.defaultForeground()),

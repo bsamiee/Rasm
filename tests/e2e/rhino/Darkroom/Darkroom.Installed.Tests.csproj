@@ -29,11 +29,6 @@
         <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
     </ItemGroup>
 
-    <ItemGroup Label="Platforms">
-        <SupportedPlatform Remove="@(SupportedPlatform)" />
-        <SupportedPlatform Include="macOS" />
-    </ItemGroup>
-
     <ItemGroup Label="Installed Plug-Ins">
         <NxTestPackage Include="Arches;Darkroom" />
     </ItemGroup>

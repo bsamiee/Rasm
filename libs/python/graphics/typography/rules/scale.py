@@ -7,14 +7,13 @@ lazy from fontTools.misc import transform
 lazy from fontTools.misc.roundTools import otRound
 lazy from fontTools.unicodedata import script_extension
 
+from rasm.typography.faces.declaration import Em, Script
+from rasm.typography.rules import measures
 lazy from rasm.records.faults import Outcome
-
-from ..faces.declaration import Em, Script
-from . import measures
-lazy from ..faces.glyphs import Source
-lazy from ..outlines import paths
-lazy from ..shaping.corpus import Corpus
-lazy from ..shaping.runs import Binary
+lazy from rasm.typography.faces.glyphs import Source
+lazy from rasm.typography.outlines import paths
+lazy from rasm.typography.shaping.corpus import Corpus
+lazy from rasm.typography.shaping.runs import Binary
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -59,3 +58,8 @@ class Scale(measures.Rule, frozen=True, kw_only=True):
                 ),
             )
         )
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Scale"]

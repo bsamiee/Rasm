@@ -1,12 +1,12 @@
 internal import CDarwin.Quarantine
 internal import CoreServices.LaunchServices
-package import Encoding
-package import Foundation
+public import Encoding
+public import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-package struct Quarantine: Encodable, Hashable, Sendable {
-    package enum Kind: CaseIterable, Hashable, RawRepresentable, Sendable {
+public struct Quarantine: Encodable, Hashable, Sendable {
+    public enum Kind: CaseIterable, Hashable, RawRepresentable, Sendable {
         case webDownload
         case otherDownload
         case emailAttachment
@@ -14,14 +14,14 @@ package struct Quarantine: Encodable, Hashable, Sendable {
         case calendarEventAttachment
         case otherAttachment
 
-        package init?(rawValue: String) {
+        public init?(rawValue: String) {
             switch Self.allCases.first(where: { kind in kind.rawValue == rawValue }) {
             case let kind?: self = kind
             case nil: return nil
             }
         }
 
-        package var rawValue: String {
+        public var rawValue: String {
             let constant: CFString =
                 switch self {
                 case .webDownload: kLSQuarantineTypeWebDownload
@@ -35,15 +35,15 @@ package struct Quarantine: Encodable, Hashable, Sendable {
         }
     }
 
-    package static let extendedAttributeName: String = unsafe quarantineExtendedAttributeName().map { name in unsafe String(cString: name) } ?? "com.apple.quarantine"
+    public static let extendedAttributeName: String = unsafe quarantineExtendedAttributeName().map { name in unsafe String(cString: name) } ?? "com.apple.quarantine"
 
-    package let type: Lenient<Kind>?
-    package let agentName: String?
-    package let timeStamp: Date?
+    public let type: Lenient<Kind>?
+    public let agentName: String?
+    public let timeStamp: Date?
+}
 
-    package init(type: Lenient<Kind>?, agentName: String?, timeStamp: Date?) { (self.type, self.agentName, self.timeStamp) = (type, agentName, timeStamp) }
-
-    package init(_ properties: [String: Any]) {
+extension Quarantine {
+    init(_ properties: [String: Any]) {
         self.init(
             type: (properties[kLSQuarantineTypeKey as String] as? String).map(Lenient.init(rawValue:)), agentName: properties[kLSQuarantineAgentNameKey as String] as? String,
             timeStamp: properties[kLSQuarantineTimeStampKey as String] as? Date)

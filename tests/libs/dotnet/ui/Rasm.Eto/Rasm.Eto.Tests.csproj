@@ -32,7 +32,7 @@
         <PackageReference Include="Eto.Platform.Wpf" ExcludeAssets="compile" Condition="$([MSBuild]::IsOSPlatform(`Windows`))" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
-        <PackageReference Include="RhinoCommon" ExcludeAssets="all" GeneratePathProperty="true" PrivateAssets="all" />
+        <PackageReference Include="RhinoCommon" ExcludeAssets="runtime" />
         <PackageReference Include="SkiaSharp" />
     </ItemGroup>
 
@@ -45,10 +45,6 @@
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Eto/Rasm.Eto.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
-    </ItemGroup>
-
-    <ItemGroup Label="Eto Assembly" Condition="'$(IsTestApplication)' == 'true'">
-        <Reference Include="$(PkgRhinoCommon)/lib/net8.0/Eto.dll" Private="false" Condition="'$(PkgRhinoCommon)' != ''" />
     </ItemGroup>
 
     <ItemGroup Label="Windows Peer Assemblies" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">

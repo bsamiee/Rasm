@@ -29,9 +29,11 @@ const encoder = new TextEncoder();
 
 type Field = number | bigint | boolean | string | Uint8Array | { readonly raw: Uint8Array };
 
+type TerminalSize = { readonly cols?: number | undefined; readonly rows?: number | undefined; readonly widthPx?: number | undefined; readonly heightPx?: number | undefined };
+
 type SessionOptions<E, R> = {
     readonly env?: ChildProcess.CommandOptions['env'];
-    readonly pty?: { readonly term?: string | undefined; readonly cols?: number | undefined; readonly rows?: number | undefined; readonly widthPx?: number | undefined; readonly heightPx?: number | undefined; readonly modes?: Uint8Array | undefined } | undefined;
+    readonly pty?: (TerminalSize & { readonly term?: string | undefined; readonly modes?: Uint8Array | undefined }) | undefined;
     readonly stdin?: 'pipe' | Stream.Stream<Uint8Array, E, R> | undefined;
     readonly closeSignal?: boolean | undefined;
 };
@@ -301,7 +303,7 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
                 ...Struct.pick(channel, ['stdout', 'stderr', 'eof']),
                 stdin: Sink.forEachArray(channel.transmitAll).pipe(Sink.mapEffect(() => channel.eof)),
                 write: channel.transmit,
-                resize: (pty: NonNullable<SessionOptions<E, R>['pty']>) => channel.request('window-change', ...dimensions(pty)),
+                resize: (size: TerminalSize) => channel.request('window-change', ...dimensions(size)),
                 signal,
                 exit: stdinFailure.pipe(Deferred.await, Effect.raceFirst(Deferred.await(channel.status)), Effect.tap(stdinFailure.pipe(Deferred.poll, Effect.flatMap(Effect.transposeOption)))),
             };
@@ -441,7 +443,7 @@ const gather = <E>(pull: Effect.Effect<Array.NonEmptyReadonlyArray<Uint8Array>, 
     return collect(initial.length === 0 ? [] : [initial], initial.length);
 };
 
-const dimensions = ({ cols = 80, rows = 24, widthPx = 0, heightPx = 0 }: NonNullable<SessionOptions<never, never>['pty']>) => [cols, rows, widthPx, heightPx];
+const dimensions = ({ cols = 80, rows = 24, widthPx = 0, heightPx = 0 }: TerminalSize) => [cols, rows, widthPx, heightPx];
 const encodeChunk = (chunk: Uint8Array | string) => (Predicate.isString(chunk) ? encoder.encode(chunk) : chunk);
 const writeSocketError = (cause: SshError) => Socket.SocketError.make({ reason: Socket.SocketWriteError.make({ cause }) });
 

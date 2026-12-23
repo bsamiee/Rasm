@@ -38,8 +38,7 @@ public closed record CaptureArea {
 
     public sealed record Screen(Point2d First, Point2d Second) : CaptureArea;
 
-    /// <summary>Uses a top-left pixel window from a raster or screen preview of the source viewport.</summary>
-    public sealed record Pixels(Rectangle Window, Size Reference) : CaptureArea;
+    public sealed record Pixels(Rectangle Window, Size Preview) : CaptureArea;
 
     public sealed record World(Point3d First, Point3d Second) : CaptureArea;
 }
@@ -99,7 +98,7 @@ public sealed record CaptureRequest(double Density, params Seq<Step<ViewCaptureS
         RhinoViewport? viewport = settings.GetViewport();
         using ViewportInfo? projection = viewport is null ? null : new ViewportInfo(viewport);
         Rectangle port = projection?.GetScreenPort() ?? Rectangle.Empty;
-        return Fault.Unless(RenderRegion.Fits(pixels.Window, pixels.Reference) && port is { Width: > 0, Height: > 0 },
+        return Fault.Unless(RenderRegion.Fits(pixels.Window, pixels.Preview) && port is { Width: > 0, Height: > 0 },
             RhinoReason.OutOfRange, (pixels, port)).Map(_ => {
                 settings.ViewArea = ViewCaptureSettings.ViewAreaMapping.Window;
                 settings.SetWindowRect(At(pixels.Window.Left, pixels.Window.Top), At(pixels.Window.Right, pixels.Window.Bottom));
@@ -107,7 +106,7 @@ public sealed record CaptureRequest(double Density, params Seq<Step<ViewCaptureS
             });
 
         Point2d At(int x, int y)
-            => new(port.X + (double)x * port.Width / pixels.Reference.Width, port.Y + (double)y * port.Height / pixels.Reference.Height);
+            => new(port.X + (double)x * port.Width / pixels.Preview.Width, port.Y + (double)y * port.Height / pixels.Preview.Height);
     }
 
     // --- [SETTINGS]

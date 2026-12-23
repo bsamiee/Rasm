@@ -166,4 +166,4 @@ const refine = <A extends { readonly distance: number }>(tree: SpatialIndex, tar
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { PathMeasure };
+export { type ContourMeasure, PathMeasure };

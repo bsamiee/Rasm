@@ -81,6 +81,6 @@ public static class HostedGroups {
 
         private static Option<Func<TState, Fin<TState>>> Defaulted<T>(Property<TState, T> member) where T : notnull
             => member.Default.Filter(_ => member.Write.IsSome).Map<Func<TState, Fin<TState>>>(read => state =>
-                read(state).Match<Fin<TState>>(Some: rest => member.Written(state, rest), None: () => state));
+                read(state).Match(Some: rest => member.Written(state, rest), None: () => state));
     }
 }

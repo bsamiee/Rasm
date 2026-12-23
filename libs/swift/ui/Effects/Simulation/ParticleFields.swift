@@ -143,8 +143,8 @@ public struct LiquidParticles: Equatable, Sendable {
             lightDirection.y, lightDirection.z, roughness
         ]
         try RenderingError.require(
-            cellSize > 0 && 1...min(Int(Int32.max) / Int(shader_liquid_mass_units), device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride) ~= count && restDensity > 0 && maximumSpeed > 0
-                && deltaTime >= 0 && pressure >= 0 && spawn.z > 0 && spawn.w > 0 && roughness > 0 && roughness <= 1 && substeps > 0 && scalar.allSatisfy(\.isFinite), .parameters)
+            cellSize > 0 && 1...min(Int(Int32.max) / liquidMassUnits, device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride) ~= count && restDensity > 0 && maximumSpeed > 0 && deltaTime >= 0
+                && pressure >= 0 && spawn.z > 0 && spawn.w > 0 && roughness > 0 && roughness <= 1 && substeps > 0 && scalar.allSatisfy(\.isFinite), .parameters)
         let side = Float(min(destination.width, destination.height))
         let cell = max(1, min(max(destination.width, destination.height), Int(min(cellSize * side, Float(max(destination.width, destination.height))).rounded())))
         let width = (destination.width - 1) / cell + 1

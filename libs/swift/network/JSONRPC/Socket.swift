@@ -128,41 +128,38 @@ enum Socket {
                 case .failure(let primary):
                     throw switch Result(catching: { () throws(Errno) in try unlink(name, in: directoryFD, matching: entry) }) {
                     case .success: JSONRPCError(failed(primary))
-                    case .failure(let cleanup): JSONRPCError(.aggregate(AggregateError(first: JSONRPCError(failed(primary)), remaining: [JSONRPCError(failed(cleanup))])))
+                    case .failure(let cleanup): .combined(JSONRPCError(failed(primary)), JSONRPCError(failed(cleanup)))
                     }
                 }
-            }, cleanup: { () throws(JSONRPCError) in try JSONRPCError.catching(as: failed, directory.descriptor.unlock) },
-            combine: { primary, cleanup in JSONRPCError(.aggregate(AggregateError(first: primary, remaining: [cleanup]))) })
+            }, cleanup: { () throws(JSONRPCError) in try JSONRPCError.catching(as: failed, directory.descriptor.unlock) }, combine: JSONRPCError.combined)
         let (clients, source, closed) = accepting(on: listener, allowedUser: allowedUser, backlog: backlog, onDrop: onDrop)
         let connections = Mutex(0)
         onReady()
-        let ended = await Result { () async throws(JSONRPCError) in
-            try await JSONRPCError.catching {
-                try await withThrowingDiscardingTaskGroup { group in
-                    defer { group.cancelAll() }
-                    try await clients.forEach { client in
-                        let admitted = connections.withLock { count in
-                            switch maxConnections {
-                            case let limit? where count >= limit: return false
-                            default:
-                                count += 1
-                                return true
+        let ended: Result<Void, Errno> = await withDiscardingTaskGroup { group in
+            defer { group.cancelAll() }
+            return await Result { () async throws(Errno) in
+                try await clients.forEach { client in
+                    let admitted = connections.withLock { count in
+                        switch maxConnections {
+                        case let limit? where count >= limit: return false
+                        default:
+                            count += 1
+                            return true
+                        }
+                    }
+                    let scheduled = (admitted ? client : nil).map { client in
+                        group.addTaskUnlessCancelled {
+                            defer { connections.withLock { $0 -= 1 } }
+                            switch await Result(catching: { () async throws(JSONRPCError) in try await client.withPeer(reading: client.descriptor, maxLineBytes: maxLineBytes, serve) }) {
+                            case .failure(let failure) where !failure.reason.is(\.cancelled): onDrop(failure)
+                            case .failure, .success: ()
                             }
                         }
-                        let scheduled = (admitted ? client : nil).map { client in
-                            group.addTaskUnlessCancelled {
-                                defer { connections.withLock { $0 -= 1 } }
-                                switch await Result(catching: { () async throws(JSONRPCError) in try await client.withPeer(reading: client.descriptor, maxLineBytes: maxLineBytes, serve) }) {
-                                case .failure(let failure) where !failure.reason.is(\.cancelled): onDrop(failure)
-                                case .failure, .success: ()
-                                }
-                            }
-                        }
-                        return switch scheduled {
-                        case .some(true): ()
-                        case .some(false): connections.withLock { $0 -= 1 }
-                        case nil: onDrop(JSONRPCError(.atCapacity))
-                        }
+                    }
+                    return switch scheduled {
+                    case .some(true): ()
+                    case .some(false): connections.withLock { $0 -= 1 }
+                    case nil: onDrop(JSONRPCError(.atCapacity))
                     }
                 }
             }
@@ -172,21 +169,15 @@ enum Socket {
         let cleanup = Result { () throws(JSONRPCError) in
             try withExtendedLifetime(listener) { () throws(JSONRPCError) in try JSONRPCError.catching(as: failed) { () throws(Errno) in try unlink(name, in: directoryFD, matching: bound) } }
         }
-        let outcome: Result<Void, JSONRPCError> =
-            switch ended {
-            case .success: .success(())
-            case .failure(let failure) where failure.reason.is(\.cancelled): .success(())
-            case .failure(let failure): .failure(failure)
-            }
-        try AggregateError.reconcile(outcome, cleanup: cleanup) { primary, cleanup in JSONRPCError(.aggregate(AggregateError(first: primary, remaining: [cleanup]))) }
+        try AggregateError.reconcile(ended.mapError { code in JSONRPCError(failed(code)) }, cleanup: cleanup, combine: JSONRPCError.combined)
     }
 
     private static func accepting(
         on listener: Descriptor, allowedUser: UserID, backlog: Int32, onDrop: @escaping @Sendable (JSONRPCError) -> Void
-    ) -> (AsyncThrowingStream<Descriptor, any Error>, any DispatchSourceRead, Deferred<Void>) {
+    ) -> (ResultStream<Descriptor, Errno>, any DispatchSourceRead, Deferred<Void>) {
         let queue = DispatchQueue(label: String(reflecting: Self.self))
         let source = DispatchSource.makeReadSource(fileDescriptor: listener.descriptor.rawValue, queue: queue)
-        let (clients, continuation) = AsyncThrowingStream<Descriptor, any Error>.makeStream(bufferingPolicy: .bufferingOldest(Int(backlog)))
+        let (clients, continuation) = ResultStream<Descriptor, Errno>.makeStream(bufferingPolicy: .bufferingOldest(Int(backlog)))
         let closed = Deferred<Void>()
         source.setCancelHandler { [listener] in _ = withExtendedLifetime(listener) { closed.resolve(()) } }
         source.setEventHandler {

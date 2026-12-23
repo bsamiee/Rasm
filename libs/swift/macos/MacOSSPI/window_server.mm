@@ -170,7 +170,7 @@ namespace {
 #pragma clang unsafe_buffer_usage begin
 
 template <std::unsigned_integral Number>
-auto counted(const Number* const items [[clang::lifetimebound]], const std::size_t count) noexcept -> std::span<const Number> {
+auto counted(const Number* const _Nullable items [[clang::lifetimebound]], const std::size_t count) noexcept -> std::span<const Number> {
     return count == 0 ? std::span<const Number>{} : std::span{items, count};
 }
 
@@ -385,7 +385,7 @@ extern "C" CGError skylight_space_exists(const std::int32_t connection, const st
 
 extern "C" bool skylight_space_add_windows(const std::int32_t connection,
     const std::uint64_t space_id,
-    const CGWindowID* const CF_NOESCAPE window_ids,
+    const CGWindowID* const _Nullable CF_NOESCAPE window_ids,
     const std::size_t count,
     const std::uint32_t options,
     const skylight_space_backend backend) noexcept {
@@ -397,9 +397,9 @@ extern "C" bool skylight_space_add_windows(const std::int32_t connection,
 }
 
 extern "C" bool skylight_spaces_remove_windows(const std::int32_t connection,
-    const CGWindowID* const CF_NOESCAPE window_ids,
+    const CGWindowID* const _Nullable CF_NOESCAPE window_ids,
     const std::size_t window_count,
-    const std::uint64_t* const CF_NOESCAPE space_ids,
+    const std::uint64_t* const _Nullable CF_NOESCAPE space_ids,
     const std::size_t space_count,
     const skylight_space_backend backend) noexcept {
     return contain(false, [&] {
@@ -418,7 +418,7 @@ extern "C" bool skylight_display_space_set(const std::int32_t connection, const 
     });
 }
 
-extern "C" bool skylight_spaces_visibility_set(const std::int32_t connection, const std::uint64_t* const CF_NOESCAPE space_ids, const std::size_t count, const bool visible) noexcept {
+extern "C" bool skylight_spaces_visibility_set(const std::int32_t connection, const std::uint64_t* const _Nullable CF_NOESCAPE space_ids, const std::size_t count, const bool visible) noexcept {
     return contain(false, [&] {
         NSArray<NSNumber*>* const spaces = boxed(counted(space_ids, count));
         const auto operation = [&] -> NSObject* { return visible ? [[SLSBridgedShowSpacesOperation alloc] initWithSpaces:spaces] : [[SLSBridgedHideSpacesOperation alloc] initWithSpaces:spaces]; };
@@ -427,7 +427,7 @@ extern "C" bool skylight_spaces_visibility_set(const std::int32_t connection, co
 }
 
 extern "C" CFArrayRef _Nullable skylight_window_spaces_copy(
-    const std::int32_t connection, const CGWindowID* const CF_NOESCAPE window_ids, const std::size_t count, const std::uint32_t options, const skylight_space_backend backend) noexcept {
+    const std::int32_t connection, const CGWindowID* const _Nullable CF_NOESCAPE window_ids, const std::size_t count, const std::uint32_t options, const skylight_space_backend backend) noexcept {
     return contain(nullptr, [&] {
         NSArray<NSNumber*>* const windows = boxed(counted(window_ids, count));
         const auto target = backend == skylight_space_backend_preferred && &SLSCopySpacesForWindows == nullptr && &sls_main_connection_id != nullptr ? sls_main_connection_id() : connection;

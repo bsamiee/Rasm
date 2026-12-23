@@ -99,3 +99,8 @@ def detected(service: str, version: str, /) -> Resource:
 def _detected(_pid: int, service: str, version: str, /) -> Resource:
     detectors = tuple(point.load()() for point in entry_points(group="opentelemetry_resource_detector") if point.name in {"host", "os", "process"})
     return get_aggregated_resources(detectors, Resource.get_empty()).merge(Resource.create({SERVICE_NAME: service, SERVICE_VERSION: version}))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["ManualSpanProcessor", "detected", "provider"]

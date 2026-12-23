@@ -54,7 +54,7 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
                     ? Distributed(sequence.Element.Read(new Result(slot, names)), type)
                     : Failed(Fault.Of(RhinoReason.Mismatched, (whole, type))),
                 { IsValueType: true, IsConstructedGenericType: true } when StateShape.Of<T>().Source is PolyType.Abstractions.IObjectTypeShape { IsTupleType: true } tuple
-                    => Projected<ITuple>(toSeq(tuple.Properties).Map((property, index) =>
+                    => Projected(toSeq(tuple.Properties).Map((property, index) =>
                         (StateShape.Of(property.PropertyType.Type).Read(new Result(slot.Under(tuple.Type, names.At(index).Bind(Optional).IfNone(property.Name)))),
                             new Func<ITuple, object?>(values => values[index]))).Strict(), value => Conversions.Cast<ITuple>(value, tuple.Type)),
                 _ => Emitted<T>(),
@@ -187,18 +187,18 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
         };
 
     private static Outlet Rows(Slot slot, Seq<StateMember> members)
-        => Projected<Seq<object>>(members.Map(member => (member.Shape.Read(new Column(slot.Under(member))),
+        => Projected(members.Map(member => (member.Shape.Read(new Column(slot.Under(member))),
             new Func<Seq<object>, object?>(rows => rows.Map(member.Held).Strict()))).Strict(),
             value => Conversions.Cast<IEnumerable>(value, slot.Key).Map(static rows => toSeq(rows.Cast<object>()).Strict()));
 
     private static Outlet Pairs(Slot slot, StateShape.Mapping map)
-        => Projected<Seq<(object Key, object? Value)>>([
+        => Projected([
             (map.Index.Read(new Column(slot.Under(map.Type, nameof(KeyValuePair<,>.Key)))), static pairs => pairs.Map(static row => Some(row.Key)).Strict()),
             (map.Element.Read(new Column(slot.Under(map.Type, nameof(KeyValuePair<,>.Value)))), static pairs => pairs.Map(static row => Optional(row.Value)).Strict()),
         ], value => Conversions.Required(value, subject: slot.Key).Bind(map.Indexed.ToEntries).Map(static entries => entries.Strict()));
 
     private static Outlet Members(Slot slot, Seq<StateMember> members) {
-        Outlet result = Projected<object>(members.Filter(member => !slot.Holds(member.Shape.Type))
+        Outlet result = Projected(members.Filter(member => !slot.Holds(member.Shape.Type))
             .Map(member => (member.Shape.Read(new Result(slot.Under(member))), new Func<object, object?>(record => member.Held(record).ValueUnsafe()))).Strict(),
             value => Optional(value).ToFin(Fault.Of(RhinoReason.Missing, slot.Key)));
         return result with { Ports = slot.Grouped(result.Ports) };

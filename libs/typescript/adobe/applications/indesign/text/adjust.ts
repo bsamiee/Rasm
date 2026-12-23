@@ -2,7 +2,7 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { SearchError } from '@rasm/search/errors';
 import type { Text, TextDefault, TextStyleRange } from 'adobe:indesign';
 import { Array, Effect, flow, Match, Option, Predicate, Record, Result, Struct } from 'effect';
-import type { RequestPayloads } from '#/requests/payloads';
+import type { AdjustRequest } from '#/requests/payloads';
 import { InDesign } from '#/scripting/application';
 import { Properties } from '#/scripting/properties';
 import { TextSettings } from '#/text/settings';
@@ -44,7 +44,7 @@ const gap = (glyphs: Glyphs, boundary: number) =>
         );
     });
 
-const adjust = Effect.fn('adjust')(function* (target: Text | TextDefault, deltas: RequestPayloads['Adjust']['deltas']) {
+const adjust = Effect.fn('adjust')(function* (target: Text | TextDefault, deltas: AdjustRequest['deltas']) {
     const { kerning = 0, tracking = 0, baselineShift = 0, marks = {} } = deltas;
     const [{ app }, encoded] = yield* Effect.all([InDesign, Effect.orDie(TextSettings.encodeDeltas({ kerning, tracking, baselineShift, marks: { x: 0, y: 0, ...marks } }))]);
     const sums = yield* Effect.try({

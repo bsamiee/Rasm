@@ -65,17 +65,17 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
 
     // --- [KEYBOARD]
 
-    internal static Option<Func<KeyGuardContext, bool>> InterceptsKey(RhinoDoc document) => OperatingSystem.IsMacOS() ? Some<Func<KeyGuardContext, bool>>(context => Allowed(document, context)) : None;
+    internal static Option<Func<KeyGuardContext, bool>> InterceptsKey(RhinoDoc document) => OperatingSystem.IsMacOS() ? Some(Allowed(document)) : None;
 
     [SupportedOSPlatform("macos")]
-    private static unsafe bool Allowed(RhinoDoc document, KeyGuardContext context) {
+    private static unsafe Func<KeyGuardContext, bool> Allowed(RhinoDoc document) => context => {
         NSEventModifierMask modifiers = context.Event.ModifierFlags & (NSEventModifierMask.AlternateKeyMask | NSEventModifierMask.CommandKeyMask
             | NSEventModifierMask.ControlKeyMask | NSEventModifierMask.ShiftKeyMask);
         return context.InOwnedWindow && context.Event.CharactersIgnoringModifiers is [var key, ..]
             && context.FirstResponder.ForAll(static responder => responder is not NSText)
             && Native.Value<rhino_input_state_flags>(document, state => HostNative.rhino_input_state_read(document.RuntimeSerialNumber, state))
                 is Fin<rhino_input_state_flags>.Succ(var flags) && Accepts(flags, modifiers, key);
-    }
+    };
 
     [SupportedOSPlatform("macos")]
     private static bool Accepts(rhino_input_state_flags state, NSEventModifierMask modifiers, char key) {
@@ -110,7 +110,7 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
             lock (_pending) {
                 return Optional(_scope).Iter(scope => {
                     IO<Unit> wait = _pending.TryGetValue(owner, out Task<Fin<Unit>>? previous) && !previous.IsCompleted
-                        ? Session.Waited<Fin<Unit>>(previous.WaitAsync).Map(unit)
+                        ? Session.Waited(previous.WaitAsync).Map(unit)
                         : unitIO;
                     CancellationToken token = scope.Token;
                     IO<Unit> queued = wait >> IO.lift(token.ThrowIfCancellationRequested) >> actions.OnMainThread;

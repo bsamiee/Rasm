@@ -12,30 +12,45 @@ public import SwiftUI
         case instance(UUID)
     }
 
-    struct SortKey: Equatable {
-        let data: DataKey
-        let sortOrder: [KeyPathComparator<Row>]
+    private var source: (key: DataKey, rows: [Row])?
+    private var arrangement: (included: [Bool]?, sortOrder: [KeyPathComparator<Row>], rows: [Row])?
+    private var eligibility: (selectable: [Bool], ids: Set<Row.ID>)?
+
+    func resolve(key: DataKey, rows: [Row], include: ((Row) -> Bool)?, isSelectable: (Row) -> Bool, sortOrder: [KeyPathComparator<Row>]) -> (matching: [Row], eligible: Set<Row.ID>) {
+        let unique = uniqueRows(of: rows, for: key)
+        let included = include.map { unique.map($0) }
+        let selectable = unique.map(isSelectable)
+        return (arranged(unique, included: included, sortOrder: sortOrder), eligible(unique, selectable: selectable))
     }
 
-    struct Result {
-        let matching: [Row]
-        let eligible: Set<Row.ID>
-    }
-
-    private var cached: (key: SortKey, value: Result)?
-
-    func resolve(key: DataKey, rows: [Row], include: ((Row) -> Bool)?, isSelectable: (Row) -> Bool, sortOrder: [KeyPathComparator<Row>]) -> Result {
-        let lookup = SortKey(data: key, sortOrder: sortOrder)
-        switch cached {
-        case let hit? where hit.key == lookup: return hit.value
+    private func uniqueRows(of rows: [Row], for key: DataKey) -> [Row] {
+        switch source {
+        case let hit? where hit.key == key: return hit.rows
         default:
-            let uniqueRows = rows.uniqued(on: \.id)
-            let filtered = include.map { uniqueRows.filter($0) } ?? uniqueRows
-            let matching = sortOrder.isEmpty ? filtered : filtered.sorted(using: sortOrder)
-            let eligible = Set(uniqueRows.lazy.filter(isSelectable).map(\.id))
-            let computed = Result(matching: matching, eligible: eligible)
-            cached = (lookup, computed)
-            return computed
+            let unique = rows.uniqued(on: \.id)
+            (source, arrangement, eligibility) = ((key, unique), nil, nil)
+            return unique
+        }
+    }
+
+    private func arranged(_ rows: [Row], included: [Bool]?, sortOrder: [KeyPathComparator<Row>]) -> [Row] {
+        switch arrangement {
+        case let hit? where hit.included == included && hit.sortOrder == sortOrder: return hit.rows
+        default:
+            let filtered = included.map { zip(rows, $0).compactMap { row, isIncluded in isIncluded ? row : nil } } ?? rows
+            let arranged = sortOrder.isEmpty ? filtered : filtered.sorted(using: sortOrder)
+            arrangement = (included, sortOrder, arranged)
+            return arranged
+        }
+    }
+
+    private func eligible(_ rows: [Row], selectable: [Bool]) -> Set<Row.ID> {
+        switch eligibility {
+        case let hit? where hit.selectable == selectable: return hit.ids
+        default:
+            let ids = Set(zip(rows, selectable).lazy.filter(\.1).map(\.0.id))
+            eligibility = (selectable, ids)
+            return ids
         }
     }
 }

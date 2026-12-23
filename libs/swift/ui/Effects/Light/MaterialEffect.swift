@@ -145,8 +145,7 @@ public struct MaterialEffect: DrawnEffect {
         }
         _ = try outputs.map { texture throws(RenderingError) in try texture.validateWrite(inputs: reads, device: targets.base.device) }
         let material = material(scale: metersPerTexel, illuminated: false, hasSource: source != nil, context: context)
-        return Pass(
-            "bake_\(material.function.name)", bindings: Pass.bindings(fields.map(Optional.some) + textures + finish, buffers: [.bytes(Array(material.record), accesses: [])]), library: .rendering)
+        return EffectLibrary.pass("bake_\(material.function.name)", textures: fields.map(Optional.some) + textures + finish, buffers: [.bytes(Array(material.record), accesses: [])])
     }
 }
 

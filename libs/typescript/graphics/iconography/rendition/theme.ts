@@ -15,15 +15,13 @@ type Serialize = (value: Color | number) => Option.Option<string>;
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const PartName = Schema.String.check(Schema.isPattern(/^-?[A-Z_a-z][\w\-]*$/v));
 const isPartName = Schema.is(PartName);
-class Part extends Schema.Opaque<Part>()(Schema.Struct({ ...Struct.Record(Struct.keys(PAINTS), Schema.optionalKey(Color.FromInput)), ...Struct.Record(OPACITIES, Schema.optionalKey(Unit)) }).check(Schema.isMinProperties(1))) {}
-class Schemes extends Schema.Opaque<Schemes>()(
-    Schema.Struct(
-        Struct.Record(
-            ['light', 'dark'],
-            Schema.suspend((): typeof Theme => Theme),
-        ),
+const Part = Schema.Struct({ ...Struct.Record(Struct.keys(PAINTS), Schema.optionalKey(Color.FromInput)), ...Struct.Record(OPACITIES, Schema.optionalKey(Unit)) }).check(Schema.isMinProperties(1));
+const Schemes = Schema.Struct(
+    Struct.Record(
+        ['light', 'dark'],
+        Schema.suspend((): typeof Theme => Theme),
     ),
-) {}
+);
 const Finding = Schema.TaggedUnion({ Contrast: { part: Schema.Option(PartName), property: Schema.Literals(Struct.keys(PAINTS)), backdrop: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), algorithm: Schema.Literals(Struct.keys(Color.Contrast.fields)), contrast: Schema.Finite, minimum: Schema.Finite } });
 
 class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Theme')({
@@ -41,7 +39,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
             .to(Color.gamuts.sRGB.space)
             .toCss({ format: 'rgba_number' });
 
-    static readonly adaptiveCss = (schemes: Schemes): string => {
+    static readonly adaptiveCss = (schemes: typeof Schemes.Type): string => {
         const wide = rules(schemes, (value) => (Predicate.isNumber(value) || value.inGamut(Color.gamuts.sRGB.space) ? Option.none() : Option.some(value.to(Color.gamuts.P3.space).toCss())));
         return print([
             ...rule(
@@ -60,7 +58,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
         return print(rules({ light: this, dark: this }, painted));
     }
 
-    tone(role: keyof Pick<Part, 'fill' | 'stroke'>, part?: string): Color {
+    tone(role: keyof Pick<typeof Part.Type, 'fill' | 'stroke'>, part?: string): Color {
         const held = Option.fromUndefinedOr(part).pipe(
             Option.flatMap((name) => Record.get(this.parts, name)),
             Option.getOrUndefined,
@@ -89,7 +87,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
 
 const painted: Serialize = (value) => Option.some(Predicate.isNumber(value) ? `${value}` : Theme.paint(value));
 
-const withOpacity = (color: Color, role: keyof typeof PAINTS, part: Part | undefined): Color => color.withAlpha(Number.multiplyAll([color.alpha ?? 1, ...PAINTS[role].map((key) => part?.[key] ?? 1)]));
+const withOpacity = (color: Color, role: keyof typeof PAINTS, part: typeof Part.Type | undefined): Color => color.withAlpha(Number.multiplyAll([color.alpha ?? 1, ...PAINTS[role].map((key) => part?.[key] ?? 1)]));
 
 const rule = (selector: readonly CssNodePlain[], declarations: readonly { readonly property: string; readonly value: string }[]): readonly CssNodePlain[] =>
     Array.match(declarations, {
@@ -97,7 +95,7 @@ const rule = (selector: readonly CssNodePlain[], declarations: readonly { readon
         onNonEmpty: (declared) => [{ type: 'Rule', prelude: { type: 'SelectorList', children: [{ type: 'Selector', children: [...selector] }] }, block: { type: 'Block', children: declared.map(({ property, value }) => ({ type: 'Declaration', important: false, property, value: { type: 'Raw', value } })) } }],
     });
 
-const paints = (light: Part, dark: Part, serialize: Serialize) =>
+const paints = (light: typeof Part.Type, dark: typeof Part.Type, serialize: Serialize) =>
     [
         ...Struct.keys(PAINTS).map((key) => {
             const day = light[key];
@@ -120,7 +118,7 @@ const paints = (light: Part, dark: Part, serialize: Serialize) =>
         ),
     );
 
-const rules = ({ light, dark }: Schemes, serialize: Serialize): readonly CssNodePlain[] => [
+const rules = ({ light, dark }: typeof Schemes.Type, serialize: Serialize): readonly CssNodePlain[] => [
     ...rule([{ type: 'TypeSelector', name: 'svg' }], paints({ color: light.color }, { color: dark.color }, serialize)),
     ...Array.sort(Array.union(Record.keys(light.parts), Record.keys(dark.parts)), Order.String).flatMap((name) => rule([{ type: 'ClassSelector', name }], paints(light.parts[name] ?? {}, dark.parts[name] ?? {}, serialize))),
 ];

@@ -247,3 +247,8 @@ def unhandled(log: BoundLogger, /, *packages: str) -> Generator[None]:
             threading.excepthook = thread
         if sys.unraisablehook is installed[2]:
             sys.unraisablehook = unraisable
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["PROCESSORS", "formatter", "logger", "relayed", "unhandled"]

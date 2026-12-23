@@ -168,7 +168,7 @@ Owners in order: rustc lint, Clippy lint or `clippy.toml` key, Dylint lint, revi
 
 Owners in order: `ty`, `mypy`, Ruff, refurb plugin, `ast-grep`, review. Checkers divide by what each one resolves:
 - `ty` owns types per uv root, and `mypy` owns what `ty` lacks (explicit `Any`, `Any` returned through a typed boundary, `exhaustive-match`)
-- Ruff owns syntax, style, and members banned by name, and `flake8-tidy-imports` owns lazy and eager import lists
+- Ruff owns syntax, style, and members banned by name, and `flake8-tidy-imports` owns lazy, eager, and relative imports
 - `refurb` checks a `mypy` build for aliases, re-exports, existence tests, and `bpy` traps, skipping untyped receivers
 - Ruff `D` and `DOC` stay on, as `help()` and `__doc__` read docstrings at run time
 - `vulture` reports dead private names, as public names are API
@@ -241,7 +241,8 @@ VS Code uses the workspace TypeScript SDK and Oxlint, Roslyn with `.editorconfig
 Checker products extend one host each (oxlint, Stylelint, Roslyn, Dylint, refurb) and meet the bar of any published plugin:
 - Products sit under `products/developer/<host>/<product>`, the host folder a category holding any number of products
 - Registry IDs, rule namespaces, and diagnostic prefixes derive from one family name
-- Rules with documentation URLs point to `rules/<rule>.md` at their release tag. Refurb serves rule docstrings through `refurb --explain`
+- Rule pages sit at `rules/<Category>/<ID>.md` for Roslyn, `rules/<category>/<rule>.md` for Oxlint, and `rules/<rule>.md` for Dylint and Stylelint
+- Documentation URLs open each rule page at its release tag. Refurb serves rule docstrings through `refurb --explain`
 - Products ship no README or CHANGELOG. Release notes go to GitHub releases
 - Releases publish to the registry their host resolves, and repository configs consume each by a root catalog version, as any third-party plugin
 - Rule changes reach repository code through a published release alone, and the change raising a pin deletes each row the release supersedes

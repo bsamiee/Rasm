@@ -51,7 +51,7 @@ template <>
     return row;
 }
 
-[[gnu::always_inline]] auto tile_members(const uint2 columns, const uint lane, const bool complete) -> uint {
+[[gnu::always_inline]] auto tile_members(const uint2 columns, const uint lane, const uint simd_width, const bool complete) -> uint {
     constexpr uint word_bits = metal::numeric_limits<uint>::digits;
     const bool present = columns.x < columns.y;
     const uint2 common = metal::simd_max(present ? columns : uint2(0U));
@@ -67,7 +67,7 @@ template <>
                 metal::simd_vote::vote_t pending;
                 uint members;
             };
-            const auto active = static_cast<metal::simd_vote::vote_t>(metal::simd_ballot(present));
+            const auto active = metal::extract_bits(static_cast<metal::simd_vote::vote_t>(metal::simd_ballot(present)), 0U, simd_width);
             return fold(0U, uint(metal::popcount(active)), 1U, Votes{active, 0U}, [&](const uint, const Votes held) {
                 const uint3 source = metal::simd_broadcast(uint3(columns, bit), ushort(metal::ctz(held.pending)));
                 const uint covers = lane >= source.x && lane < source.y ? source.z : 0U;
@@ -87,6 +87,7 @@ template <>
     const uint primitive_count,
     const uint lane,
     const uint batch_size,
+    const uint simd_width,
     const bool complete) -> void {
     const uint batches = primitive_count / batch_size + uint(primitive_count % batch_size != 0U);
     const auto overlap = [&](const uint batch) {
@@ -96,7 +97,7 @@ template <>
     const auto tally = [&](const bool count_columns) {
         const auto partial = fold(0U, batches, 1U, Tile_strip_tally{0U, 0U, uint2(batches, 0U)}, [&](const uint batch, const Tile_strip_tally held) {
             const auto range = overlap(batch);
-            const uint count = count_columns ? metal::popcount(tile_members(range.columns, lane, complete)) : 0U;
+            const uint count = count_columns ? metal::popcount(tile_members(range.columns, lane, simd_width, complete)) : 0U;
             return Tile_strip_tally{held.preceding + range.preceding, held.count + count, range.present() ? uint2(metal::min(held.batches.x, batch), batch + 1U) : held.batches};
         });
         return Tile_strip_tally{metal::simd_sum(partial.preceding), partial.count, uint2(metal::simd_min(partial.batches.x), metal::simd_max(partial.batches.y))};
@@ -116,7 +117,7 @@ template <>
         const auto total = tally(true);
         const uint offset = total.preceding + metal::simd_prefix_exclusive_sum(total.count);
         fold(total.batches.x, total.batches.y, 1U, offset, [&](const uint batch, const uint slot) {
-            const uint members = tile_members(overlap(batch).columns, lane, complete);
+            const uint members = tile_members(overlap(batch).columns, lane, simd_width, complete);
             const uint count = metal::popcount(members);
             fold(0U, count, 1U, members, [&](const uint rank, const uint pending) {
                 indices[slot + rank] = batch * batch_size + metal::ctz(pending);
@@ -153,6 +154,6 @@ template <>
     const bool complete = lanes == word_bits && simd_width == word_bits;
     each(0U, strip.y, batch_size, [&](const uint offset) {
         const uint2 tile = uint2(span.x + strip.x + offset, group.y);
-        bin_strip(ranges, bins + size_t(tile.y) * grid.x + tile.x, indices, tile, metal::min(batch_size, strip.y - offset), uniforms.primitive_count, lane, batch_size, complete);
+        bin_strip(ranges, bins + size_t(tile.y) * grid.x + tile.x, indices, tile, metal::min(batch_size, strip.y - offset), uniforms.primitive_count, lane, batch_size, simd_width, complete);
     });
 }

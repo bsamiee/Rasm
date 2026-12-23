@@ -1,5 +1,5 @@
 import { Presigned } from '@rasm/object-storage/presigned';
-import { CurrentUser } from '@rasm/web-hosting/auth/current-user';
+import { RequireAllowed } from '@rasm/web-hosting/auth/current-user';
 import { Array, ErrorReporter, Option, Result, Schema, SchemaTransformation } from 'effect';
 import { HttpApi, HttpApiClient, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from 'effect/http-api';
 import { Asset } from '#/model/asset';
@@ -7,7 +7,7 @@ import { Portfolio } from '#/model/portfolio';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Recovery extends Schema.Opaque<Recovery>()(Schema.Struct({ id: Asset.Id, name: Schema.NonEmptyString, status: Schema.Literals(['incomplete', 'cleanup', 'removing']) })) {}
+const Recovery = Schema.Struct({ id: Asset.Id, name: Schema.NonEmptyString, status: Schema.Literals(['incomplete', 'cleanup', 'removing']) });
 const Revision = Schema.TemplateLiteralParser(['"', Schema.Natural, '"']).pipe(Schema.decodeTo(Schema.Natural, SchemaTransformation.transform({ decode: ([, revision]) => revision, encode: (revision) => ['"', revision, '"'] as const })));
 const draftEtag = { 'draft-etag': Revision };
 const Upload = Schema.Struct({ attempt: Schema.String, objects: Schema.Array(Schema.Struct({ key: Schema.String, width: Schema.optionalKey(Schema.Int) })) });
@@ -54,7 +54,7 @@ const contract = HttpApi.make('portfolio')
                     ...write,
                 }),
             )
-            .middleware(CurrentUser.RequireAllowed),
+            .middleware(RequireAllowed),
         HttpApiGroup.make('assets')
             .add(
                 HttpApiEndpoint.get('recovery', '/assets/recovery', { success: Schema.Array(Recovery) }),
@@ -64,7 +64,7 @@ const contract = HttpApi.make('portfolio')
                 HttpApiEndpoint.post('complete', '/assets/:id/uploads/:attempt', { params: { id: Asset.Id, attempt: Schema.String }, error: [UploadRefusedError, HttpApiError.ConflictNoContent] }),
                 HttpApiEndpoint.delete('delete', '/assets/:id', { params: { id: Asset.Id }, error: [HttpApiError.ConflictNoContent] }),
             )
-            .middleware(CurrentUser.RequireAllowed)
+            .middleware(RequireAllowed)
             .add(HttpApiEndpoint.get('read', '/assets/:id/:width?', { params: { id: Asset.Id, width: Schema.OptionFromOptionalKey(Schema.FiniteFromString.check(Schema.isInt())) }, error: [HttpApiError.NotFoundNoContent, HttpApiError.ServiceUnavailableNoContent] })),
     )
     .prefix('/api');

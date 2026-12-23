@@ -294,7 +294,7 @@ extension CrashReport {
         let written: FileEvent.Flags = [.itemCreated, .itemRenamed, .itemModified]
         let direct: @Sendable (FileEvent) -> Bool = { event in event.flags.contains(.itemIsFile) && !event.flags.isDisjoint(with: written) && event.url.filePath.removingLastComponent() == folder }
         let headerScanLimit = configuration.headerScanLimit
-        return FileEvent.events(of: [directory]).reductions(into: initial) { held, change in
+        return FileEvent.events(of: [directory]).results().reductions(into: initial) { held, change in
             let listed: (files: [(url: URL, modified: Date)], failures: [HostingError]) =
                 switch change {
                 case .success(.resumed): ([], [])

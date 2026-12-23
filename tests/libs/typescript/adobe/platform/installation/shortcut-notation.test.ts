@@ -15,7 +15,7 @@ describe('ShortcutNotation', () => {
         assert.deepStrictEqual(Schema.decodeSync(ShortcutNotation)(notation), { key, modifiers });
     });
 
-    it.each(['', 'Shift+', 'F20'])('refuses %j', (notation) => {
+    it.each(['', 'Shift+', 'F21'])('refuses %j', (notation) => {
         assert.deepStrictEqual(Schema.decodeOption(ShortcutNotation)(notation), Option.none());
     });
 });

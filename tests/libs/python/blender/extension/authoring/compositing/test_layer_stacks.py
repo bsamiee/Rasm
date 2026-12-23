@@ -154,11 +154,12 @@ def test_layer_stack_service_keeps_live_inputs_when_switching_stacks(registered:
     assert head_tree == tree
     assert entry == scene.compositor_effects[0]
 
-    layer = StackLayer("layer_1", "Main", RenderPass(layer=scene.view_layers[0].name), (Entry(_FirstEffect()),))
+    rendered = RenderPass(layer=scene.view_layers[0].name)
+    layer = StackLayer("layer_1", "Main", rendered, (Entry(_FirstEffect()),))
     desired = LayerStack((layer,))
     settled(service.reconciled(scene, tree, bpy.context, record=Some(desired)))
     source = next(node for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeRLayers))
-    assert (source.scene, source.layer) == (scene, layer.source.layer)
+    assert (source.scene, source.layer) == (scene, rendered.layer)
     tint = item_key(layer.places[0], "tint")
     color = (0.75, 0.5, 0.125, 1.0)
     settled(entered(active, entry, {tint: color}))

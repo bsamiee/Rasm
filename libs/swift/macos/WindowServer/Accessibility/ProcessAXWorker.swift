@@ -8,7 +8,6 @@ package import CoreGraphics
 internal import Dispatch
 internal import Encoding
 internal import Foundation
-internal import MacOSSPI
 internal import OrderedCollections
 package import Processes
 internal import Synchronization
@@ -16,46 +15,6 @@ internal import System
 internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-package enum SystemWindowAction: Sendable {
-    fileprivate enum Direct {
-        case attribute(NSAccessibility.Attribute)
-        case button(NSAccessibility.Attribute)
-
-        func perform(on element: AXUIElement) -> AXError {
-            switch self {
-            case .attribute(let attribute): element.writeAttribute(attribute, value: true as NSNumber)
-            case .button(let button): element.press(button)
-            }
-        }
-    }
-
-    case enterFullScreen, minimize, minimizeAll, close, zoom
-    case fill, center, returnToPreviousSize
-    case leftHalf, rightHalf, topHalf, bottomHalf
-    case topLeftQuarter, topRightQuarter, bottomLeftQuarter, bottomRightQuarter
-
-    fileprivate var route: (direct: Direct?, selector: Selector) {
-        switch self {
-        case .enterFullScreen: (.attribute(.fullScreen), #selector(NSWindow.toggleFullScreen(_:)))
-        case .minimize: (.attribute(.minimized), #selector(NSWindow.performMiniaturize(_:)))
-        case .close: (.button(.closeButton), #selector(NSWindow.performClose(_:)))
-        case .zoom: (.button(.zoomButton), #selector(NSWindow.performZoom(_:)))
-        case .minimizeAll: (nil, #selector(NSApplication.miniaturizeAll(_:)))
-        case .fill: (nil, #selector(NSWindow._zoomFill(_:)))
-        case .center: (nil, #selector(NSWindow._zoomCenter(_:)))
-        case .leftHalf: (nil, #selector(NSWindow._zoomLeft(_:)))
-        case .rightHalf: (nil, #selector(NSWindow._zoomRight(_:)))
-        case .topHalf: (nil, #selector(NSWindow._zoomTop(_:)))
-        case .bottomHalf: (nil, #selector(NSWindow._zoomBottom(_:)))
-        case .topLeftQuarter: (nil, #selector(NSWindow._zoomTopLeft(_:)))
-        case .topRightQuarter: (nil, #selector(NSWindow._zoomTopRight(_:)))
-        case .bottomLeftQuarter: (nil, #selector(NSWindow._zoomBottomLeft(_:)))
-        case .bottomRightQuarter: (nil, #selector(NSWindow._zoomBottomRight(_:)))
-        case .returnToPreviousSize: (nil, #selector(NSWindow._zoomUndo(_:)))
-        }
-    }
-}
 
 package enum AXCallPriority: Comparable, CaseIterable, Sendable {
     case low
@@ -183,7 +142,7 @@ package final class ProcessAXWorker: Sendable {
 
     @TaskLocal private static var entered: Set<ObjectIdentifier> = []
 
-    private let pid: pid_t
+    package let pid: pid_t
     private let own: Bool
     private let policy: AXWorkerPolicy
     private let identity: ProcessInstance?
@@ -404,7 +363,7 @@ package final class ProcessAXWorker: Sendable {
         return element
     }
 
-    package func bounded(_ element: AXUIElement, within allowance: Duration) -> AXError { AXUIElementSetMessagingTimeout(element, Float(min(allowance, policy.messagingTimeout) / .seconds(1))) }
+    func bounded(_ element: AXUIElement, within allowance: Duration) -> AXError { AXUIElementSetMessagingTimeout(element, Float(min(allowance, policy.messagingTimeout) / .seconds(1))) }
 
     package func access<Value: Sendable>(
         _ element: AXUIElement, priority: AXCallPriority = .medium, _ operation: @escaping @Sendable (AXUIElement) throws(WindowServerError) -> Value
@@ -602,7 +561,7 @@ package final class ProcessAXWorkerPool: Sendable {
 
     private func watch(_ identity: ProcessInstance) -> Task<Void, Never> {
         Task { [weak self] in
-            let exited = await identity.exits().first { outcome in outcome.is(\.success) || identity.hasExited }
+            let exited = await identity.exits().results().first { outcome in outcome.is(\.success) || identity.hasExited }
             let retired = exited.flatMap { _ in
                 self?.workers.withLock { table in
                     table.flatMap { current in current[identity.pid] }.flatMap { held in held.identity == identity ? held : nil }.flatMap { _ in table?.removeValue(forKey: identity.pid) }
@@ -686,14 +645,11 @@ package struct AXWindowAccess: Sendable {
 
     package static func live(in pool: ProcessAXWorkerPool) -> Self { hosted(by: pool.worker(for:), target: nil) }
 
-    package static func targeted(_ element: AXUIElement, windowID: CGWindowID, pid: pid_t, connectionID: Int32) -> Self {
-        let worker = Result { () throws(WindowServerError) in
-            ProcessAXWorker(pid: pid, connectionID: connectionID, identity: try WindowServerError.catching(as: { _ in .noSuchProcess }, { try ProcessInstance(of: pid) }))
-        }
-        return hosted(
+    package static func targeted(_ element: AXUIElement, windowID: CGWindowID, through worker: ProcessAXWorker) -> Self {
+        hosted(
             by: { requested throws(WindowServerError) in
                 switch requested {
-                case pid: try worker.get()
+                case worker.pid: worker
                 default: throw WindowServerError(.noSuchProcess)
                 }
             }, target: (element, windowID))
@@ -798,10 +754,12 @@ package struct AXWindowAccess: Sendable {
             performSystemMenuAction: { action, id, pid throws(WindowServerError) in
                 try run(pid) { worker throws(WindowServerError) -> Void in
                     let located = try existing(id, of: worker)
+                    let (direct, selector) = action.route
+                    let answered = direct?.perform(on: located) ?? .actionUnsupported
                     let status: AXError =
-                        switch action.route.direct.map({ direct in direct.perform(on: located) }) {
-                        case let answered? where !answered.isAbsent: answered
-                        case .some, nil: try worker.menuItem(action.route.selector).performAction(.press)
+                        switch selector {
+                        case let selector? where answered.isAbsent: try worker.menuItem(selector).performAction(.press)
+                        case .some, nil: answered
                         }
                     try worker.check(status, window: id, call: .action)
                 }
@@ -812,18 +770,6 @@ package struct AXWindowAccess: Sendable {
         switch workers {
         case let workers?: try await workers(pid).perform(priority: priority, operation: operation)
         case nil: try operation()
-        }
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension AXUIElement {
-    fileprivate func press(_ button: NSAccessibility.Attribute) -> AXError {
-        let read = rawAttribute(button)
-        return switch read.answer {
-        case .success: read.value.flatMap(Self.decode)?.performAction(.press) ?? .noValue
-        case let refused: refused
         }
     }
 }

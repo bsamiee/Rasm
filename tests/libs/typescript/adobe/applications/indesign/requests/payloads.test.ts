@@ -1,10 +1,10 @@
 import { assert, it } from '@effect/vitest';
-import { RequestPayloads } from '@rasm/indesign/requests/payloads';
+import { InspectRequest } from '@rasm/indesign/requests/payloads';
 import { Result, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeInspect = Schema.decodeUnknownResult(RequestPayloads.Inspect);
+const decodeInspect = Schema.decodeUnknownResult(InspectRequest);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

@@ -30,10 +30,10 @@ import structlog
 from structlog.dev import ConsoleRenderer
 from structlog.stdlib import add_log_level, BoundLogger, ExtraAdder, LoggerFactory, ProcessorFormatter
 
-from ._crashes import captured
-from .entries import logger, PROCESSORS, unhandled
-from .export import detected
-from .settings import LogSettings
+from rasm.telemetry._crashes import captured
+from rasm.telemetry.entries import logger, PROCESSORS, unhandled
+from rasm.telemetry.export import detected
+from rasm.telemetry.settings import LogSettings
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -164,3 +164,8 @@ def _loggers(sink: Path | TextIO, settings: LogSettings, service: str, version: 
             stack.callback(logging.captureWarnings, capture=False)
 
         yield reload
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["instrumented"]

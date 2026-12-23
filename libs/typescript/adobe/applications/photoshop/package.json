@@ -34,6 +34,13 @@
         "effect": "catalog:"
     },
     "peerDependencies": {
-        "@types/photoshop": "catalog:peers"
+        "@adobe-uxp-types/uxp": "catalog:peers",
+        "@types/photoshop": "catalog:peers",
+        "effect": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@adobe-uxp-types/uxp": {
+            "optional": true
+        }
     }
 }

@@ -12,7 +12,7 @@ dependencies = [
     "openimageio",               # Readback of rendered and written images
     "pytest",                    # Fixtures, parameters, and raised refusals inside Blender
     "rasm-addons",
-    "rasm-blend-files[usd]",
+    "rasm-blend-files",
     "rasm-compositing",
     "rasm-datablocks",
     "rasm-editors",

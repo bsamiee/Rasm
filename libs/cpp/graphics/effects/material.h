@@ -2,20 +2,15 @@
 
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
-#define MATERIAL_FLOAT2 float2
-#define MATERIAL_FLOAT4 float4
-#elif __STDC_HOSTED__
-#include <simd/vector_types.h>
-#include <stdint.h>
-#define MATERIAL_FLOAT2 simd_float2
-#define MATERIAL_FLOAT4 simd_float4
 #else
-#include "../shading/primitives.h"
-#define MATERIAL_FLOAT2 alignas(sizeof(packed_float2)) packed_float2
-#define MATERIAL_FLOAT4 alignas(sizeof(packed_float4)) packed_float4
+#include <stdint.h>
+#if __STDC_HOSTED__ && __has_include(<simd/vector_types.h>)
+#include <simd/vector_types.h>
+#endif
 #endif
 
 #include "../shading/color.h"
+#include "../shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -31,8 +26,8 @@ typedef enum shader_material_channels : uint32_t {
 } shader_material_channels;
 
 typedef struct shader_finish_light {
-    MATERIAL_FLOAT4 direction;
-    MATERIAL_FLOAT4 color;
+    simd_float4 direction;
+    simd_float4 color;
 } shader_finish_light;
 
 typedef struct shader_finish_film {
@@ -43,14 +38,14 @@ typedef struct shader_finish_film {
 } shader_finish_film;
 
 typedef struct shader_finish_studio {
-    MATERIAL_FLOAT4 sky;
-    MATERIAL_FLOAT4 horizon;
-    MATERIAL_FLOAT4 strip;
-    MATERIAL_FLOAT4 view;
-    MATERIAL_FLOAT4 specular;
-    MATERIAL_FLOAT4 coat;
-    MATERIAL_FLOAT4 fuzz;
-    MATERIAL_FLOAT2 coat_rotation;
+    simd_float4 sky;
+    simd_float4 horizon;
+    simd_float4 strip;
+    simd_float4 view;
+    simd_float4 specular;
+    simd_float4 coat;
+    simd_float4 fuzz;
+    simd_float2 coat_rotation;
     uint32_t sample_offset;
     uint32_t sample_seed;
     float environment;
@@ -61,7 +56,7 @@ typedef struct shader_finish_studio {
 
 typedef struct shader_surface_finish {
     shader_finish_film film;
-    MATERIAL_FLOAT4 origin;
+    simd_float4 origin;
     float scale;
     float opacity;
     float roughness;
@@ -78,7 +73,7 @@ typedef struct shader_surface_finish {
     float dielectric_f0;
     float relief_strength;
     float projected_scale;
-    MATERIAL_FLOAT4 projection;
+    simd_float4 projection;
 } shader_surface_finish;
 
 static_assert(sizeof(shader_finish_light) == 32U && alignof(shader_finish_light) == 16U);
@@ -89,14 +84,14 @@ static_assert(sizeof(shader_surface_finish) == 112U && alignof(shader_surface_fi
 // --- [PATTERNS]
 
 typedef struct shader_paper_fold {
-    MATERIAL_FLOAT2 center;
+    simd_float2 center;
     float angle;
     float relief;
 } shader_paper_fold;
 
 typedef struct shader_paper {
     shader_surface_finish finish;
-    MATERIAL_FLOAT4 tint;
+    simd_float4 tint;
     float scale;
     float tooth;
     float fiber;
@@ -106,10 +101,10 @@ typedef struct shader_paper {
 
 typedef struct shader_timber {
     shader_surface_finish finish;
-    MATERIAL_FLOAT4 earlywood;
-    MATERIAL_FLOAT4 latewood;
-    MATERIAL_FLOAT4 patina;
-    MATERIAL_FLOAT2 board;
+    simd_float4 earlywood;
+    simd_float4 latewood;
+    simd_float4 patina;
+    simd_float2 board;
     float joint;
     float cut_angle;
     float ring_spacing;
@@ -119,7 +114,7 @@ typedef struct shader_timber {
     float ray_visibility;
     float contrast;
     float age;
-    MATERIAL_FLOAT4 stock;
+    simd_float4 stock;
     float growth_variation;
     uint32_t continuous_stock;
     uint32_t ray_count;
@@ -132,15 +127,15 @@ typedef struct shader_timber {
 
 typedef struct shader_stone {
     shader_surface_finish finish;
-    MATERIAL_FLOAT4 ground;
-    MATERIAL_FLOAT4 cloud;
-    MATERIAL_FLOAT4 vein;
-    MATERIAL_FLOAT2 slab;
+    simd_float4 ground;
+    simd_float4 cloud;
+    simd_float4 vein;
+    simd_float2 slab;
     float vein_scale;
     float sharpness;
     uint32_t bookmatched;
-    MATERIAL_FLOAT2 cut_angles;
-    MATERIAL_FLOAT2 vein_angles;
+    simd_float2 cut_angles;
+    simd_float2 vein_angles;
     float cut_spacing;
     float vein_width;
     float vein_bend;
@@ -153,11 +148,11 @@ typedef struct shader_stone {
 
 typedef struct shader_concrete {
     shader_surface_finish finish;
-    MATERIAL_FLOAT4 base;
-    MATERIAL_FLOAT4 stain;
-    MATERIAL_FLOAT4 recess;
-    MATERIAL_FLOAT2 panel;
-    MATERIAL_FLOAT2 ties;
+    simd_float4 base;
+    simd_float4 stain;
+    simd_float4 recess;
+    simd_float2 panel;
+    simd_float2 ties;
     float tie_radius;
     float board_width;
     float board_relief;
@@ -166,8 +161,8 @@ typedef struct shader_concrete {
     float pore_density;
     float stain_angle;
     float stain_strength;
-    MATERIAL_FLOAT2 pore_sizes;
-    MATERIAL_FLOAT2 aggregate_sizes;
+    simd_float2 pore_sizes;
+    simd_float2 aggregate_sizes;
     float pore_depth;
     float aggregate_pitch;
     float aggregate_relief;
@@ -184,8 +179,8 @@ typedef struct shader_concrete {
     float fracture;
     float pore_aspect;
     float pore_clustering;
-    MATERIAL_FLOAT4 aggregate_light;
-    MATERIAL_FLOAT4 aggregate_dark;
+    simd_float4 aggregate_light;
+    simd_float4 aggregate_dark;
     float paste_scale;
     float matrix_scale;
     float board_length;
@@ -207,11 +202,11 @@ typedef struct shader_masonry_course {
 
 typedef struct shader_masonry {
     shader_surface_finish finish;
-    MATERIAL_FLOAT4 light;
-    MATERIAL_FLOAT4 dark;
-    MATERIAL_FLOAT4 mortar;
-    MATERIAL_FLOAT2 module;
-    MATERIAL_FLOAT2 origin;
+    simd_float4 light;
+    simd_float4 dark;
+    simd_float4 mortar;
+    simd_float2 module;
+    simd_float2 origin;
     float stagger;
     float mortar_width;
     float depth;
@@ -228,24 +223,24 @@ typedef struct shader_masonry {
 
 typedef struct shader_fabric {
     shader_surface_finish finish;
-    MATERIAL_FLOAT4 warp;
-    MATERIAL_FLOAT4 weft;
-    MATERIAL_FLOAT2 threads;
+    simd_float4 warp;
+    simd_float4 weft;
+    simd_float2 threads;
     float twist;
     float thread_height;
     float warp_share;
     uint32_t columns;
     uint32_t rows;
     uint32_t warp_on_top[shader_weave_words];
-    MATERIAL_FLOAT2 yarn_widths;
+    simd_float2 yarn_widths;
     float crimp;
 } shader_fabric;
 
 typedef struct shader_liquid_metal {
     shader_surface_finish finish;
-    MATERIAL_FLOAT4 tint;
-    MATERIAL_FLOAT2 center;
-    MATERIAL_FLOAT2 half_extent;
+    simd_float4 tint;
+    simd_float2 center;
+    simd_float2 half_extent;
     float speed;
     float flow_scale;
     float displacement;
@@ -255,15 +250,15 @@ typedef struct shader_liquid_metal {
 
 typedef struct shader_metal_flake {
     shader_surface_finish finish;
-    MATERIAL_FLOAT4 binder;
-    MATERIAL_FLOAT4 light;
-    MATERIAL_FLOAT4 dark;
+    simd_float4 binder;
+    simd_float4 light;
+    simd_float4 dark;
     float pitch;
     float density;
     float flake_radius;
     float flake_roughness;
-    MATERIAL_FLOAT2 slope_range;
-    MATERIAL_FLOAT2 tint_range;
+    simd_float2 slope_range;
+    simd_float2 tint_range;
     float embed_depth;
     float center_jitter;
     float radius_variation;
@@ -271,10 +266,10 @@ typedef struct shader_metal_flake {
 
 typedef struct shader_ceramic {
     shader_surface_finish finish;
-    MATERIAL_FLOAT4 glaze;
-    MATERIAL_FLOAT4 absorption;
-    MATERIAL_FLOAT4 mortar;
-    MATERIAL_FLOAT2 tile;
+    simd_float4 glaze;
+    simd_float4 absorption;
+    simd_float4 mortar;
+    simd_float2 tile;
     float joint;
     float depth;
     float crackle_scale;
@@ -289,12 +284,12 @@ typedef struct shader_ceramic {
     float arris;
     float body_roughness;
     float glaze_roughness;
-    MATERIAL_FLOAT4 body;
+    simd_float4 body;
 } shader_ceramic;
 
 typedef struct shader_terrazzo {
     shader_surface_finish finish;
-    MATERIAL_FLOAT4 binder;
+    simd_float4 binder;
     float smallest_chip;
     float largest_chip;
     float density;
@@ -308,26 +303,26 @@ typedef struct shader_terrazzo {
 
 typedef struct shader_machined {
     shader_surface_finish finish;
-    MATERIAL_FLOAT4 tint;
-    MATERIAL_FLOAT2 center;
+    simd_float4 tint;
+    simd_float2 center;
     float angle;
     float groove_spacing;
     float groove_depth;
     float jitter;
-    MATERIAL_FLOAT2 jitter_scale;
-    MATERIAL_FLOAT2 cross_frequencies;
+    simd_float2 jitter_scale;
+    simd_float2 cross_frequencies;
 } shader_machined;
 
 typedef struct shader_lit {
     shader_surface_finish finish;
-    MATERIAL_FLOAT4 base;
+    simd_float4 base;
     float relief;
     uint32_t sourced;
 } shader_lit;
 
 typedef struct shader_thin_film {
     shader_surface_finish finish;
-    MATERIAL_FLOAT4 base;
+    simd_float4 base;
     float cosine;
     float variation;
     uint32_t sourced;
@@ -366,7 +361,7 @@ typedef struct shader_film_map {
 } shader_film_map;
 
 typedef struct shader_world_texture {
-    MATERIAL_FLOAT4 origin;
+    simd_float4 origin;
     float tile;
     float sharpness;
     float rotation;
@@ -376,9 +371,6 @@ typedef struct shader_world_texture {
     float blend_exponent;
     float normal_strength;
 } shader_world_texture;
-
-#undef MATERIAL_FLOAT2
-#undef MATERIAL_FLOAT4
 
 static_assert(sizeof(shader_relief_map) == 128U && alignof(shader_relief_map) == 16U);
 static_assert(sizeof(shader_film_map) == 24U && alignof(shader_film_map) == 4U);

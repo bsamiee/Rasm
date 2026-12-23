@@ -54,7 +54,7 @@ internal sealed class EnginePipeline : RenderPipeline {
                 : held with { Ready = false }).Map(static held => held.Ready);
 
         internal IO<Unit> Report(RenderFrame frame, RenderReport report)
-            => from valid in IO.lift<Unit>(report switch {
+            => from valid in IO.lift(report switch {
                 RenderReport.Pass { Number: var number, Of: var of } => Fault.Unless(of > 0 && number >= 0 && number <= of, RhinoReason.OutOfRange, (number, of)),
                 RenderReport.Portion { Done: var done } => Fault.Unless(done is >= 0d and <= 1d, RhinoReason.OutOfRange, done),
                 RenderReport.Status => unit,
@@ -102,7 +102,7 @@ internal sealed class EnginePipeline : RenderPipeline {
         => (_source, _engine, _preview, _context) = (source, engine, preview, context);
 
     internal static IO<Guid> Start(RhinoDoc doc, RenderEngine engine, RenderStart start, RunMode mode, bool preview)
-        => start.Within(doc, None, source => Run<Guid>(source, engine, mode, preview, IO.pure));
+        => start.Within(doc, None, source => Run(source, engine, mode, preview, IO.pure));
 
     internal static IO<T> Run<T>(RenderSource source, RenderEngine engine, RunMode mode, bool preview, Func<Guid, IO<T>> finished)
         => (from plugIn in IO.lift(Session.PlugIn)

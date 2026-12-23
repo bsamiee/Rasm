@@ -110,8 +110,11 @@ class QueueFiles(msgspec.Struct, frozen=True, kw_only=True):
                 suffix = label.removeprefix(stem)
                 owned = suffix in RunFile or rotated(suffix) or (lock and suffix == ".lock")
                 if stem and label.startswith(stem) and owned and (key is not None or saved_key(stem).is_some()) and entry.is_file():
-                    for status in catch(entry.stat, exception=FileNotFoundError)().to_option().to_list():
-                        yield stem, status.st_mtime, Path(entry.path)
+                    match catch(entry.stat, exception=FileNotFoundError)():
+                        case Ok(status):
+                            yield stem, status.st_mtime, Path(entry.path)
+                        case Error():
+                            pass
 
         @catch(exception=OSError)
         def listed() -> list[tuple[str, float, Path]]:

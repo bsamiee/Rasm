@@ -1,11 +1,12 @@
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using System.Collections.Generic;
+using AppKit;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Input;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Interfaces;
 using SkiaSharp;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -22,6 +23,11 @@ internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identiti
         public bool Equals(Located<T> other) => ReferenceEquals(Value, other.Value) && Location == other.Location;
         public override int GetHashCode() => HashCode.Combine(RuntimeHelpers.GetHashCode(Value), Location);
     }
+
+    private static readonly Seq<(KeyModifiers Shortcut, NSEventModifierMask Mask)> s_modifiers = [
+        (KeyModifiers.Shift, NSEventModifierMask.ShiftKeyMask), (KeyModifiers.Primary, NSEventModifierMask.CommandKeyMask),
+        (KeyModifiers.Option, NSEventModifierMask.AlternateKeyMask), (KeyModifiers.Control, NSEventModifierMask.ControlKeyMask),
+    ];
 
     private readonly Pool<rhino_component> _components = rows.Pool<rhino_component>(rhino_display_pool.components);
     private readonly Pool<rhino_landmark> _landmarks = rows.Pool<rhino_landmark>(rhino_display_pool.landmarks);
@@ -94,7 +100,7 @@ internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identiti
     internal uint First(Bound bound) => RangeOf(bound).first;
 
     internal rhino_range RangeOf(Bound bound)
-        => rows.Settled<rhino_range>(_bounds.TryGetValue(bound.Key, out (uint First, BoundComponents Codec) held)
+        => rows.Settled(_bounds.TryGetValue(bound.Key, out (uint First, BoundComponents Codec) held)
             ? new rhino_range { first = held.First, count = (uint)held.Codec.Count }
             : BoundComponents.For(bound).Map(codec => {
                 rhino_range added = _values.Add(codec.Values.AsSpan());
@@ -158,7 +164,9 @@ internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identiti
             Scalar.Seen { Of: var part } => new() { kind = rhino_operation_kind.seen, component = Index(part) },
             Scalar.Taken { First: var first, Second: var second } => new() { kind = rhino_operation_kind.taken, component = Index(first), second = Index(second) },
             Scalar.Applied { Operation: var operation, Left: var left, Right: var right } => Binary(operation, left, right),
-            Scalar.Uniform { Kind: var kind, Modifiers: var modifiers } => new() { kind = kind, component = HeldKeys.NativeModifiers(modifiers) },
+            Scalar.Uniform { Kind: var kind, Modifiers: var modifiers } => new() {
+                kind = kind, component = s_modifiers.Filter(key => modifiers.HasFlag(key.Shortcut)).Fold(0u, static (mask, key) => mask | (uint)key.Mask),
+            },
         };
         return new() { first = start, count = 1u + _operations.Add(row) - start };
 

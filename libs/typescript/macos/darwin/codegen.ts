@@ -10,7 +10,6 @@ const HARDENING_FLAGS = ['-std=c++2d', '-fno-exceptions', '-ftrap-function=abort
 const WARNING_FLAGS = ['-Weverything', '-Wno-c++98-compat-pedantic', '-Wno-pre-c23-compat', '-Wno-padded', '-Wno-switch-default', '-Wno-nullability-extension', '-Werror'] as const;
 const SANITIZED = { env: Record.fromIterableWith(['CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS', 'CPATH', 'CPLUS_INCLUDE_PATH', 'SDKROOT'], (name) => [name, undefined] as const) };
 const INHERITED = { ...SANITIZED, stdout: 'inherit', stderr: 'inherit' } as const;
-const ABI_FILES = ['darwin_exports.h', 'module.modulemap', 'ABI.md'] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -41,7 +40,7 @@ runMain(
             'sdk.ts': (at: string) => run([binary], SANITIZED).pipe(Effect.flatMap(({ stdout }) => fs.writeFileString(at, stdout))),
             [path.join(artifacts, 'compile_commands.json')]: (at: string) => encodeCompileCommands([{ directory: path.dirname(source), file: source, arguments: [...compiler, path.basename(source)] }]).pipe(Effect.flatMap((json) => fs.writeFileString(at, `${json}\n`))),
             [dylib]: (at: string) => fs.copyFile(path.join(products, dylib), at).pipe(Effect.andThen(run(['strip', '-x', at], INHERITED)), Effect.andThen(run(['codesign', '--force', '--sign', '-', at], INHERITED))),
-            include: (at: string) => fs.makeDirectory(at).pipe(Effect.andThen(Effect.forEach(ABI_FILES, (file) => fs.copyFile(path.join(headers, file), path.join(at, file)), { concurrency: 'unbounded', discard: true }))),
+            include: (at: string) => fs.copy(headers, at),
         };
         const staged = Record.collect(outputs, (file, write) => {
             const at = path.join(scratch, path.basename(file));

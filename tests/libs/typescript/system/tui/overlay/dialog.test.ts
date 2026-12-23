@@ -1,7 +1,7 @@
 import { OpenTui } from '@effect/ui-opentui';
 import { assert, describe, it } from '@effect/vitest';
 import { TuiHarness } from '@rasm/tui/harness';
-import { Dialog } from '@rasm/tui/overlay/dialog';
+import { Dialog, DialogChoose, DialogConfirm, DialogPrompt } from '@rasm/tui/overlay/dialog';
 import { Effect, Option, Schema } from 'effect';
 import { Component, type Validation } from 'effect/ui';
 import { Locator } from 'effect/ui/testing';
@@ -16,8 +16,8 @@ const ITEMS = [
 const MIN_THREE: Validation.Rule<string> = [(value) => value.length >= 3, 'At least 3 characters'];
 
 const ConfirmCase = Component.provide(
-    OpenTui.component({ name: 'ConfirmCase', props: Schema.Struct({ destructive: Schema.Boolean }), model: Schema.Null, message: Dialog.Confirm.success, events: Dialog.Confirm.success }).make({
-        init: ($) => $.set(null).run(Dialog.Confirm.make({ body: 'Remove the archive?', accept: 'Remove', reject: 'Keep', destructive: $.props.destructive })),
+    OpenTui.component({ name: 'ConfirmCase', props: Schema.Struct({ destructive: Schema.Boolean }), model: Schema.Null, message: DialogConfirm.success, events: DialogConfirm.success }).make({
+        init: ($) => $.set(null).run(DialogConfirm.make({ body: 'Remove the archive?', accept: 'Remove', reject: 'Keep', destructive: $.props.destructive })),
         update: ($, answer) => $.emit(answer),
         view: (h) => h.text('Archive manager'),
     }),
@@ -25,8 +25,8 @@ const ConfirmCase = Component.provide(
 );
 
 const PromptCase = Component.provide(
-    OpenTui.component({ name: 'PromptCase', props: Schema.Struct({ required: Schema.optionalKey(Schema.String), initial: Schema.optionalKey(Schema.String), enforceMin: Schema.optionalKey(Schema.Boolean) }), model: Schema.Null, message: Dialog.Prompt.success, events: Dialog.Prompt.success }).make({
-        init: ($) => $.set(null).run(Dialog.Prompt.make({ label: 'Workspace name', submit: 'Create workspace', ...($.props.required !== undefined && { required: $.props.required }), ...($.props.initial !== undefined && { initial: $.props.initial }), ...($.props.enforceMin === true && { rules: [MIN_THREE] }) })),
+    OpenTui.component({ name: 'PromptCase', props: Schema.Struct({ required: Schema.optionalKey(Schema.String), initial: Schema.optionalKey(Schema.String), enforceMin: Schema.optionalKey(Schema.Boolean) }), model: Schema.Null, message: DialogPrompt.success, events: DialogPrompt.success }).make({
+        init: ($) => $.set(null).run(DialogPrompt.make({ label: 'Workspace name', submit: 'Create workspace', ...($.props.required !== undefined && { required: $.props.required }), ...($.props.initial !== undefined && { initial: $.props.initial }), ...($.props.enforceMin === true && { rules: [MIN_THREE] }) })),
         update: ($, answer) => $.emit(answer),
         view: (h) => h.text('Workspace manager'),
     }),
@@ -34,8 +34,8 @@ const PromptCase = Component.provide(
 );
 
 const ChooseCase = Component.provide(
-    OpenTui.component({ name: 'ChooseCase', props: Schema.Struct({ filtered: Schema.Boolean }), model: Schema.Null, message: Dialog.Choose.success, events: Dialog.Choose.success }).make({
-        init: ($) => $.set(null).run(Dialog.Choose.make({ title: 'Open project', items: ITEMS, empty: 'No matching project', ...($.props.filtered && { filter: { placeholder: 'Find project' } }) })),
+    OpenTui.component({ name: 'ChooseCase', props: Schema.Struct({ filtered: Schema.Boolean }), model: Schema.Null, message: DialogChoose.success, events: DialogChoose.success }).make({
+        init: ($) => $.set(null).run(DialogChoose.make({ title: 'Open project', items: ITEMS, empty: 'No matching project', ...($.props.filtered && { filter: { placeholder: 'Find project' } }) })),
         update: ($, answer) => $.emit(answer),
         view: (h) => h.text('Projects'),
     }),

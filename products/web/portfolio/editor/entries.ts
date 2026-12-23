@@ -2,7 +2,7 @@ import { Reorderable } from '@rasm/web-ui/collection/reorderable';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Choice } from '@rasm/web-ui/form/choice';
 import { FormField } from '@rasm/web-ui/form/field';
-import type { Overlay } from '@rasm/web-ui/overlay/host';
+import type { OverlayConfirm } from '@rasm/web-ui/overlay/host';
 import { Schema, Struct } from 'effect';
 import type { Command } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
@@ -31,7 +31,7 @@ const Entries = {
             readonly isLocked: (keys: ReadonlySet<string>) => boolean;
             readonly onSelect: (id: (typeof Portfolio.Entry)['Type']['id']) => Msg;
             readonly onReorder: (entries: readonly (typeof Portfolio.Entry)['Type'][]) => Msg;
-            readonly onRemove: (prompt: Command.ArgsOf<typeof Overlay.Confirm.args>, keys: readonly string[]) => Msg;
+            readonly onRemove: (prompt: Command.ArgsOf<typeof OverlayConfirm.args>, keys: readonly string[]) => Msg;
         },
     ) => {
         const { entries, last, isLocked, onSelect, onReorder, onRemove } = options;

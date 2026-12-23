@@ -6,4 +6,4 @@ project(rasm-rhino-modeling LANGUAGES CXX OBJCXX)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_rhino_subsystem(rasm-rhino-modeling Boost::scope)
+add_rhino_subsystem(rasm-rhino-modeling PRIVATE Boost::scope)

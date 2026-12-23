@@ -1,11 +1,11 @@
-package import Foundation
-package import LocalAuthentication
-package import Security
+public import Foundation
+public import LocalAuthentication
+public import Security
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-package enum KeychainStore: Hashable, Sendable {
-    package enum Accessibility: CaseIterable, Hashable, Sendable {
+public enum KeychainStore: Hashable, Sendable {
+    public enum Accessibility: CaseIterable, Hashable, Sendable {
         case whenUnlocked
         case afterFirstUnlock
         case whenUnlockedThisDeviceOnly
@@ -22,7 +22,7 @@ package enum KeychainStore: Hashable, Sendable {
             }
         }
 
-        package func accessControl(_ flags: SecAccessControlCreateFlags = [.biometryCurrentSet]) throws(ApplicationError) -> SecAccessControl {
+        public func accessControl(_ flags: SecAccessControlCreateFlags = [.biometryCurrentSet]) throws(ApplicationError) -> SecAccessControl {
             switch try obtain({ unsafe SecAccessControlCreateWithFlags(nil, constant, flags, $0) }) {
             case let control?: control
             case nil: throw .init(security: errSecParam)
@@ -30,7 +30,7 @@ package enum KeychainStore: Hashable, Sendable {
         }
     }
 
-    package enum InternetProtocol: CaseIterable, Hashable, Sendable {
+    public enum InternetProtocol: CaseIterable, Hashable, Sendable {
         case ftp
         case ftpAccount
         case http
@@ -100,7 +100,7 @@ package enum KeychainStore: Hashable, Sendable {
         }
     }
 
-    package enum Item: Hashable, Sendable {
+    public enum Item: Hashable, Sendable {
         case genericPassword(service: String, account: String)
         case internetPassword(server: String, account: String, `protocol`: InternetProtocol? = nil, port: Int? = nil)
 
@@ -116,16 +116,16 @@ package enum KeychainStore: Hashable, Sendable {
     case dataProtection(accessGroup: String? = nil, synchronizable: Bool = false)
     case fileBased
 
-    package func read(_ item: Item, context: LAContext? = nil) throws(ApplicationError) -> Data? {
+    public func read(_ item: Item, context: LAContext? = nil) throws(ApplicationError) -> Data? {
         try matching(item.attributes, [kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne], context: context)
     }
 
-    package func accounts(forService service: String, context: LAContext? = nil) throws(ApplicationError) -> [String] {
+    public func accounts(forService service: String, context: LAContext? = nil) throws(ApplicationError) -> [String] {
         let items: [[String: Any]]? = try matching([kSecClass: kSecClassGenericPassword, kSecAttrService: service], [kSecReturnAttributes: true, kSecMatchLimit: kSecMatchLimitAll], context: context)
         return (items ?? []).compactMap { item in item[kSecAttrAccount as String] as? String }.sorted()
     }
 
-    @discardableResult package func save(
+    @discardableResult public func save(
         _ data: Data, for item: Item, accessibility: Accessibility = .afterFirstUnlock, accessControl flags: SecAccessControlCreateFlags? = nil, context: LAContext? = nil
     ) throws(ApplicationError) -> Bool {
         let match = query(item.attributes, context: context)
@@ -146,7 +146,7 @@ package enum KeychainStore: Hashable, Sendable {
         }
     }
 
-    @discardableResult package func delete(_ item: Item, context: LAContext? = nil) throws(ApplicationError) -> Bool {
+    @discardableResult public func delete(_ item: Item, context: LAContext? = nil) throws(ApplicationError) -> Bool {
         switch SecItemDelete(query(item.attributes, context: context) as CFDictionary) {
         case errSecSuccess: true
         case errSecItemNotFound: false
@@ -165,7 +165,8 @@ package enum KeychainStore: Hashable, Sendable {
 
     func protection(_ accessibility: Accessibility, accessControl flags: SecAccessControlCreateFlags?) throws(ApplicationError) -> [CFString: Any] {
         switch (self, flags) {
-        case (.fileBased, _): [:]
+        case (.fileBased, nil): [:]
+        case (.fileBased, _?): throw .init(security: errSecParam)
         case (.dataProtection, nil): [kSecAttrAccessible: accessibility.constant]
         case (.dataProtection, let flags?): [kSecAttrAccessControl: try accessibility.accessControl(flags)]
         }
@@ -184,7 +185,7 @@ package enum KeychainStore: Hashable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LAContext {
-    package static var nonInteractive: LAContext {
+    public static var nonInteractive: LAContext {
         let context = LAContext()
         context.interactionNotAllowed = true
         return context

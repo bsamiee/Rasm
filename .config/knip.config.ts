@@ -5,10 +5,10 @@ import { escapeGlob, getOutputsForTargetAndConfiguration, readCachedProjectGraph
 import { findProjectForPath, globWithWorkspaceContext, readNxJsonFromDisk } from '@nx/devkit/internal';
 import { Mod } from '@rasm/claude-harness/plugin/mod';
 import { claudeCodePlugin } from '@rasm/claude-harness/plugin/vite.node';
-import { NxWorkspace } from '@rasm/nx/workspace';
+import { NxWorkspace, WorkspaceDependencies } from '@rasm/nx/workspace';
 import { Manifest } from '@rasm/web-extension/manifest';
 import { chromeExtension } from '@rasm/web-extension/vite.node';
-import { Array, Cause, Effect, FileSystem, Function, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Formatter, Function, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { Yaml } from 'effect/encoding';
 import type { KnipConfiguration, WorkspaceProjectConfig } from 'knip';
 import { defineConfig } from 'knip/config';
@@ -22,13 +22,7 @@ const PACKAGE = /^(?!node:)(?<name>(?:@[^\/]+\/)?[^#.\/][^\/]*)/v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const compileCss = (text: string) =>
-    [...text.replaceAll(/\/\*[\s\S]*?\*\//gv, '').matchAll(/@import\s+(?:url\(\s*)?(?:["'](?<imported>[^"']+)["']|(?<bare>[^\s"'\)]+))\s*\)?|url\(\s*["']?(?<asset>(?:@[^\s"'\)\/]+\/|(?!data:|https?:|[#.\/])[^\s"'\).\/:]+\/)[^\s"'\)]+)["']?\s*\)/gv)]
-        .flatMap(({ groups }) => Array.fromNullishOr(groups?.['imported'] ?? groups?.['bare'] ?? groups?.['asset']))
-        .map((specifier) => `import ${JSON.stringify(specifier)};`)
-        .join('\n');
-
-const decodePackageManifest = Schema.decodeEffect(Schema.fromJsonString(NxWorkspace.Dependencies));
+const decodePackageManifest = Schema.decodeEffect(Schema.fromJsonString(WorkspaceDependencies));
 const decodePnpmWorkspace = Schema.decodeUnknownEffect(Schema.Struct({ pnpmfile: Schema.optionalKey(Schema.String) }));
 const decodeTypescriptOptions = Schema.decodeUnknownEffect(Schema.UndefinedOr(Schema.Struct(Struct.Record(['compiler', 'oxlintConfig', 'stylelintConfig'], Schema.optionalKey(Schema.String)))));
 
@@ -128,7 +122,7 @@ const configuration = Effect.gen(function* () {
         Record.toEntries(consumed),
         ([workspace, rows]) =>
             readPackage(workspace).pipe(
-                Effect.map((manifest) => new Set(NxWorkspace.Dependencies.names(manifest))),
+                Effect.map((manifest) => new Set(WorkspaceDependencies.names(manifest))),
                 Effect.map((declared) =>
                     dependencyIgnores(
                         workspace,
@@ -157,7 +151,7 @@ const configuration = Effect.gen(function* () {
             return Effect.all({
                 named: importedPackages(declarations),
                 imported: Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [`${escapeGlob(root)}/**/*.{ts,tsx,mts,cts}`])).pipe(Effect.flatMap(importedPackages)),
-                declared: readPackage(root).pipe(Effect.map((manifest) => new Set(NxWorkspace.Dependencies.names(manifest, ['dependencies', 'devDependencies'])).difference(new Set(NxWorkspace.Dependencies.names(manifest, ['peerDependencies']))))),
+                declared: readPackage(root).pipe(Effect.map((manifest) => new Set(WorkspaceDependencies.names(manifest, ['dependencies', 'devDependencies'])).difference(new Set(WorkspaceDependencies.names(manifest, ['peerDependencies']))))),
             }).pipe(Effect.map(({ named, imported, declared }) => dependencyIgnores(root, [...named.difference(imported).intersection(declared)])));
         },
         { concurrency: 'unbounded' },
@@ -176,7 +170,13 @@ const configuration = Effect.gen(function* () {
         ignoreDependencies: ['@effect/language-service', 'adobe', Mod.module],
         ignoreIssues: { 'products/apps/chrome/{mezrab,varaq}/package.json': ['subpaths'] },
 
-        compilers: { css: compileCss },
+        compilers: {
+            css: (text: string) =>
+                [...text.replaceAll(/\/\*[\s\S]*?\*\//gv, '').matchAll(/@import\s+(?:url\(\s*)?(?:["'](?<imported>[^"']+)["']|(?<bare>[^\s"'\)]+))\s*\)?|url\(\s*["']?(?<asset>(?:@[^\s"'\)\/]+\/|(?!data:|https?:|[#.\/])[^\s"'\).\/:]+\/)[^\s"'\)]+)["']?\s*\)/gv)]
+                    .flatMap(({ groups }) => Array.fromNullishOr(groups?.['imported'] ?? groups?.['bare'] ?? groups?.['asset']))
+                    .map((specifier) => `import ${Formatter.formatJson(specifier)};`)
+                    .join('\n'),
+        },
 
         oxlint: { config: Array.fromNullishOr(oxlintConfig) },
         ...(pnpmfile !== undefined && { pnpm: { entry: [pnpmfile] } }),

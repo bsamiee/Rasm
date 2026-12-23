@@ -86,3 +86,8 @@ def findings(path: Path, checks: Outcome[tuple[Check, ...]], /, *, exempt: froze
         case code:
             refused = Finding(requirement="sanitized", subject=path.name, measured=sanitized.stderr.decode(errors="replace").strip() or f"exit {code}", bound="accepted")
             return (refused, *profile)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Check", "findings", "inspected", "ran"]

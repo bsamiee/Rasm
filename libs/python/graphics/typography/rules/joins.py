@@ -8,12 +8,11 @@ import msgspec
 lazy from expression import Error, Ok
 lazy from fontTools.misc.transform import Identity, Offset, Transform
 
+from rasm.typography.faces.declaration import Em
+from rasm.typography.rules import measures
 lazy from rasm.records.faults import Fault, Outcome, Reason
-
-from ..faces.declaration import Em
-from . import measures
-lazy from ..faces.glyphs import Glyph, Letter, Ligature, Source
-lazy from ..outlines import paths
+lazy from rasm.typography.faces.glyphs import Glyph, Letter, Ligature, Source
+lazy from rasm.typography.outlines import paths
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -69,3 +68,8 @@ class Joins(measures.Rule, frozen=True, kw_only=True):
                 return Ok(placed.replaced(*moved, *drawn))
             case _:
                 return Error(Fault.of(Reason.ABSENT, source.face.postscript, member="medial forms for a join band"))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Joins"]

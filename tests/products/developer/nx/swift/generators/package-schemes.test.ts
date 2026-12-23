@@ -32,8 +32,8 @@ const TEST_ONLY = { ...Record.map(BUILDABLE, () => 'NO'), buildForTesting: 'YES'
 const actionEntry = (target: string, container = 'container:', flags: Readonly<Record<string, string>> = FLAGS) =>
     `            <BuildActionEntry ${FLAG_KEYS.map((key) => `${key}="${flags[key] ?? 'YES'}"`).join(' ')}>\n                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${target}" BuildableName="${target}" BlueprintName="${target}" ReferencedContainer="${container}"/>\n            </BuildActionEntry>\n`;
 const PLANNED = `    <TestAction buildConfiguration="Debug">\n        <TestPlans>\n            <TestPlanReference reference="container:${DEFAULT}" default="YES"/>\n            <TestPlanReference reference="container:${BENCHMARKS}"/>\n        </TestPlans>\n    </TestAction>\n`;
-const built = (entries: readonly string[], tests = PLANNED) =>
-    `<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7">\n    <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">\n        <BuildActionEntries>\n${entries.join('')}        </BuildActionEntries>\n    </BuildAction>\n${tests}</Scheme>\n`;
+const built = (actions: readonly string[], tests = PLANNED) =>
+    `<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7">\n    <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">\n        <BuildActionEntries>\n${actions.join('')}        </BuildActionEntries>\n    </BuildAction>\n${tests}</Scheme>\n`;
 const tested = (targets: readonly object[]) => `${Formatter.formatJson({ configurations: [{ id: '8A3D0F1B-5EE1-4F75-A629-83045EAA2BD4', name: 'Test Scheme Action', options: {} }], defaultOptions: { codeCoverage: false }, testTargets: targets, version: 1 }, { space: 2 })}\n`;
 const testTarget = (name: string) => ({ target: { containerPath: 'container:', identifier: name, name } });
 

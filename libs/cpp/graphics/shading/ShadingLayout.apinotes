@@ -6,6 +6,18 @@ Name: ShadingLayout
 Typedefs:
     - { Name: metal_packed_quaternion, SwiftName: PackedQuaternion }
 
+# --- [GLOBALS] --------------------------------------------------------------------------
+
+Globals:
+    - { Name: metal_gradient_scale_one, SwiftName: PerlinParameters.gradientScale1D }
+    - { Name: metal_gradient_scale_two, SwiftName: PerlinParameters.gradientScale2D }
+    - { Name: metal_gradient_scale_three, SwiftName: PerlinParameters.gradientScale3D }
+    - { Name: metal_gradient_scale_four, SwiftName: PerlinParameters.gradientScale4D }
+    - { Name: metal_largest_slope_one, SwiftName: PerlinParameters.largestSlope1D }
+    - { Name: metal_largest_slope_two, SwiftName: PerlinParameters.largestSlope2D }
+    - { Name: metal_largest_slope_three, SwiftName: PerlinParameters.largestSlope3D }
+    - { Name: metal_largest_slope_four, SwiftName: PerlinParameters.largestSlope4D }
+
 # --- [TAGS] -----------------------------------------------------------------------------
 
 Tags:
@@ -14,6 +26,7 @@ Tags:
 
     - { Name: packed_float3, SwiftName: PackedFloat3 }
     - { Name: metal_table_texture, SwiftName: TextureTableHandle }
+    - { Name: metal_table_texture_3d, SwiftName: TextureTable3DHandle }
     - { Name: metal_packed_float3x2, SwiftName: PackedFloat3x2 }
     - { Name: metal_packed_float3x3, SwiftName: PackedFloat3x3 }
     - { Name: metal_packed_float4x4, SwiftName: PackedFloat4x4 }
@@ -51,6 +64,21 @@ Tags:
       SwiftName: CameraParameters
       Fields:
           - { Name: view_to_world, SwiftName: viewToWorld }
+    - Name: metal_ray
+      SwiftName: RayRecord
+      Fields:
+          - { Name: minimum_distance, SwiftName: minimumDistance }
+          - { Name: maximum_distance, SwiftName: maximumDistance }
+    - Name: metal_plane
+      SwiftName: PlaneRecord
+      Fields:
+          - { Name: scale_across, SwiftName: scaleAcross }
+          - { Name: scale_up, SwiftName: scaleUp }
+    - Name: metal_depth_range
+      SwiftName: DepthRangeParameters
+      Fields:
+          - { Name: clear_value, SwiftName: clearValue }
+    - { Name: metal_flow_parameters, SwiftName: FlowParameters }
 
     # --- [OPTICS]
 
@@ -58,6 +86,17 @@ Tags:
     - { Name: metal_lens_distortion_parameters, SwiftName: LensDistortionParameters }
     - { Name: metal_optical_material, SwiftName: OpticalMaterial, EnumKind: CFClosedEnum }
     - { Name: metal_light_leak_parameters, SwiftName: LightLeakParameters }
+    - Name: metal_brdf_parameters
+      SwiftName: BRDFParameters
+      Fields:
+          - { Name: base_color, SwiftName: baseColor }
+          - { Name: clear_coat, SwiftName: clearCoat }
+          - { Name: coat_roughness, SwiftName: coatRoughness }
+          - { Name: film_thickness, SwiftName: filmThickness }
+          - { Name: film_ior, SwiftName: filmIOR }
+          - { Name: substrate_ior, SwiftName: substrateIOR }
+          - { Name: film_strength, SwiftName: filmStrength }
+    - { Name: metal_occlusion_parameters, SwiftName: OcclusionParameters }
 
     # --- [FIELDS]
 
@@ -107,6 +146,11 @@ Tags:
       Fields:
           - { Name: has_seed, SwiftName: hasSeed }
 
+    # --- [LINES]
+
+    - { Name: metal_surface_mark_code, SwiftName: SurfaceMark, EnumKind: CFClosedEnum }
+    - { Name: metal_hatch_filter_code, SwiftName: HatchFilter, EnumKind: CFClosedEnum }
+
     # --- [COLOR]
 
     - { Name: metal_display_encoding, SwiftName: DisplayEncoding, EnumKind: CFClosedEnum }
@@ -124,38 +168,20 @@ Enumerators:
     - { Name: metal_seed_stream_film_grain, SwiftName: filmGrain }
     - { Name: metal_seed_stream_sensor_noise, SwiftName: sensorNoise }
     - { Name: metal_seed_stream_video_sync, SwiftName: videoSync }
-    - { Name: metal_seed_stream_glitch, SwiftName: glitch }
-    - { Name: metal_seed_stream_mosaic, SwiftName: mosaic }
     - { Name: metal_seed_stream_glyph_cells, SwiftName: glyphCells }
     - { Name: metal_seed_stream_film_marks, SwiftName: filmMarks }
     - { Name: metal_seed_stream_film_flicker, SwiftName: filmFlicker }
     - { Name: metal_seed_stream_wave_warp, SwiftName: waveWarp }
-    - { Name: metal_seed_stream_turbulence, SwiftName: turbulence }
-    - { Name: metal_seed_stream_glass, SwiftName: glass }
     - { Name: metal_seed_stream_camera_shake, SwiftName: cameraShake }
     - { Name: metal_seed_stream_noise_texture, SwiftName: noiseTexture }
-    - { Name: metal_seed_stream_fog, SwiftName: fog }
-    - { Name: metal_seed_stream_starfield, SwiftName: starfield }
     - { Name: metal_seed_stream_particle_field, SwiftName: particleField }
-    - { Name: metal_seed_stream_shapes, SwiftName: shapes }
-    - { Name: metal_seed_stream_lightning, SwiftName: lightning }
-    - { Name: metal_seed_stream_grid, SwiftName: grid }
     - { Name: metal_seed_stream_lens_flare, SwiftName: lensFlare }
     - { Name: metal_seed_stream_light_rays, SwiftName: lightRays }
     - { Name: metal_seed_stream_star_glare, SwiftName: starGlare }
     - { Name: metal_seed_stream_film_weave, SwiftName: filmWeave }
     - { Name: metal_seed_stream_video_noise, SwiftName: videoNoise }
     - { Name: metal_seed_stream_video_snow, SwiftName: videoSnow }
-    - { Name: metal_seed_stream_coverage, SwiftName: coverage }
     - { Name: metal_wrap_mode_code_black, SwiftName: transparentBlack }
-
-    # --- [OPTICS]
-
-    - { Name: metal_optical_material_bk7, SwiftName: bk7 }
-    - { Name: metal_optical_material_crown, SwiftName: crown }
-    - { Name: metal_optical_material_flint, SwiftName: flint }
-    - { Name: metal_optical_material_diamond, SwiftName: diamond }
-    - { Name: metal_optical_material_water, SwiftName: water }
 
     # --- [FIELDS]
 
@@ -176,10 +202,6 @@ Enumerators:
     - { Name: metal_display_encoding_linear_srgb, SwiftName: linearSRGB }
     - { Name: metal_display_encoding_linear_display_p3, SwiftName: linearDisplayP3 }
     - { Name: metal_display_encoding_display_p3, SwiftName: displayP3 }
-    - { Name: metal_display_encoding_srgb, SwiftName: srgb }
-    - { Name: metal_pixel_alpha_premultiplied, SwiftName: premultiplied }
-    - { Name: metal_pixel_alpha_straight, SwiftName: straight }
-    - { Name: metal_pixel_alpha_opaque, SwiftName: opaque }
     - { Name: blending_mode_code_normal, SwiftName: normal }
     - { Name: blending_mode_code_multiply, SwiftName: multiply }
     - { Name: blending_mode_code_screen, SwiftName: screen }

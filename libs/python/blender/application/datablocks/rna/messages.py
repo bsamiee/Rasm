@@ -1,4 +1,8 @@
-"""Native Blender message-bus publication for RNA setting changes."""
+"""Native Blender message-bus publication and subscription for RNA setting changes."""
+
+from collections.abc import Callable
+from functools import partial
+from typing import Literal
 
 import bpy
 
@@ -7,29 +11,42 @@ from rasm.datablocks.rna.paths import definition_at, rna_definition, Struct
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type MessageKey = bpy.types.Property | bpy.types.Struct | type[Struct] | tuple[bpy.types.Struct | type[Struct], str] | Descriptor
+type MessageKey = bpy.types.bpy_prop | bpy.types.Struct | type[Struct] | tuple[bpy.types.Struct | type[Struct], str] | Descriptor
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def publish_rna(key: MessageKey, /) -> None:
-    """Notify subscribers to the registered RNA class or one of its properties."""
+    """Notifies subscribers to a registered RNA class, one of its members, or one struct's live property."""
+    _sent(key, partial(bpy.msgbus.publish_rna))
+
+
+def subscribe_rna(key: MessageKey, owner: object, notify: Callable[[], None], /, *, persistent: bool = False) -> None:
+    """Calls the function `notify` after changes to the keyed class or property until `bpy.msgbus.clear_by_owner(owner)` or a file load."""
+    options: set[Literal["PERSISTENT"]] = {"PERSISTENT"} if persistent else set()
+    _sent(key, partial(bpy.msgbus.subscribe_rna, owner=owner, args=(), notify=notify, options=options))
+
+
+def _sent(key: MessageKey, send: partial[None], /) -> None:
+    """Keys each definition by its own class, as two extensions can register property groups under one identifier."""
+
+    def held(source: object, /) -> type[Struct]:
+        return type((source if isinstance(source, bpy.types.Struct) else rna_definition(source)).type_recast())
+
     match key:
+        case bpy.types.bpy_prop():
+            send(key=key)
         case Descriptor(root=root, owner=path, prop=prop):
             owner = definition_at(rna_definition(root), path).to_optional()
             if owner is None:
                 raise LookupError(key.member)
-            bpy.msgbus.publish_rna(key=(getattr(bpy.types, owner.identifier), prop.identifier))
+            send(key=(held(owner), prop.identifier))
         case source, name:
-            schema = source if isinstance(source, bpy.types.Struct) else rna_definition(source)
-            bpy.msgbus.publish_rna(key=(getattr(bpy.types, schema.identifier, source), name))
-        case bpy.types.Property() as prop:
-            bpy.msgbus.publish_rna(key=prop)
+            send(key=(held(source), name))
         case source:
-            schema = source if isinstance(source, bpy.types.Struct) else rna_definition(source)
-            bpy.msgbus.publish_rna(key=getattr(bpy.types, schema.identifier, source))
+            send(key=held(source))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["MessageKey", "publish_rna"]
+__all__ = ["MessageKey", "publish_rna", "subscribe_rna"]

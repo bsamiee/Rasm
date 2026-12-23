@@ -39,35 +39,35 @@ const PromptArgs = Schema.Struct({ title: Schema.String, ...PromptProps.fields }
 
 const ChooseArgs = Schema.Struct({ title: Schema.String, ...ChooseProps.fields });
 
-class Complete extends Command.Service<Complete>()('@rasm/web-ui/overlay/host/Complete', { args: { outcome: Outcome } }) {}
+class OverlayComplete extends Command.Service<OverlayComplete>()('@rasm/web-ui/overlay/host/Complete', { args: { outcome: Outcome } }) {}
 
-class Confirm extends Command.Service<Confirm>()('@rasm/web-ui/overlay/host/Confirm', { args: ConfirmArgs, success: Schema.Boolean }) {
+class OverlayConfirm extends Command.Service<OverlayConfirm>()('@rasm/web-ui/overlay/host/Confirm', { args: ConfirmArgs, success: Schema.Boolean }) {
     static override readonly args = ConfirmArgs;
-    static readonly #Message = UiSchema.TaggedEnum({ Answered: { value: Confirm.success } });
-    static readonly #content = Html.component({ name: 'Confirm', props: ConfirmProps, model: Schema.Null, message: Confirm.#Message, events: Confirm.#Message }).make({
+    static readonly #Message = UiSchema.TaggedEnum({ Answered: { value: OverlayConfirm.success } });
+    static readonly #content = Html.component({ name: 'Confirm', props: ConfirmProps, model: Schema.Null, message: OverlayConfirm.#Message, events: OverlayConfirm.#Message }).make({
         init: () => null,
         update: ($, answer) => $.emit(answer),
-        view: (h) => actionsRow(h, { reject: h.props.reject, onReject: Confirm.#Message.Answered({ value: false }), accept: h.props.accept, onAccept: Confirm.#Message.Answered({ value: true }), destructive: h.props.destructive === true }),
+        view: (h) => actionsRow(h, { reject: h.props.reject, onReject: OverlayConfirm.#Message.Answered({ value: false }), accept: h.props.accept, onAccept: OverlayConfirm.#Message.Answered({ value: true }), destructive: h.props.destructive === true }),
     });
     static readonly open = (args: Command.ArgsOf<typeof ConfirmArgs>): Effect.Effect<boolean, never, Overlay> =>
         overlayCommand({
-            spec: ({ title, ...a }: Command.ArgsOf<typeof ConfirmArgs>) => ({ kind: Kind.cases.Alert.make({ title, ...(a.body !== undefined && { description: a.body }) }), result: Confirm.success, content: Confirm.#content, props: a, resolve: ({ value }) => Option.some(value) }),
+            spec: ({ title, ...a }: Command.ArgsOf<typeof ConfirmArgs>) => ({ kind: Kind.cases.Alert.make({ title, ...(a.body !== undefined && { description: a.body }) }), result: OverlayConfirm.success, content: OverlayConfirm.#content, props: a, resolve: ({ value }) => Option.some(value) }),
             finish: Option.getOrElse(() => false),
         })(args);
 }
 
-class Prompt extends Command.Service<Prompt>()('@rasm/web-ui/overlay/host/Prompt', { args: PromptArgs, success: Schema.Option(Schema.String) }) {
+class OverlayPrompt extends Command.Service<OverlayPrompt>()('@rasm/web-ui/overlay/host/Prompt', { args: PromptArgs, success: Schema.Option(Schema.String) }) {
     static override readonly args = PromptArgs;
-    static readonly #Message = UiSchema.TaggedEnum({ Edited: { value: Schema.String }, Submitted: {}, Answered: { value: Prompt.success } });
-    static readonly #content = Html.component({ name: 'Prompt', props: PromptProps, model: Validation.make({ value: {} }).State, message: Prompt.#Message, events: Prompt.#Message.cases.Answered }).make({
+    static readonly #Message = UiSchema.TaggedEnum({ Edited: { value: Schema.String }, Submitted: {}, Answered: { value: OverlayPrompt.success } });
+    static readonly #content = Html.component({ name: 'Prompt', props: PromptProps, model: Validation.make({ value: {} }).State, message: OverlayPrompt.#Message, events: OverlayPrompt.#Message.cases.Answered }).make({
         init: ($) => promptValidator($.props).init({ value: $.props.initial ?? '' }),
         update: ($, message) => {
             const v = promptValidator($.props);
-            return Prompt.#Message.match(message, {
+            return OverlayPrompt.#Message.match(message, {
                 Edited: ({ value }) => v.change($.model, 'value', value),
                 Submitted: () => {
                     const tried = v.submit($.model);
-                    return Option.match(v.validate(tried).value, { onNone: () => tried, onSome: ({ value }) => $.emit(Prompt.#Message.Answered({ value: Option.some(value) })) });
+                    return Option.match(v.validate(tried).value, { onNone: () => tried, onSome: ({ value }) => $.emit(OverlayPrompt.#Message.Answered({ value: Option.some(value) })) });
                 },
                 Answered: (answer) => $.emit(answer),
             });
@@ -76,7 +76,7 @@ class Prompt extends Command.Service<Prompt>()('@rasm/web-ui/overlay/host/Prompt
             const field = promptValidator(h.props).validate(model).fields.value;
             const { label, placeholder, reject, submit } = h.props;
             return Form(h, {
-                onEmit: { Submitted: () => Prompt.#Message.Submitted() },
+                onEmit: { Submitted: () => OverlayPrompt.#Message.Submitted() },
                 view: (form) =>
                     form
                         .root(h.form)
@@ -90,22 +90,22 @@ class Prompt extends Command.Service<Prompt>()('@rasm/web-ui/overlay/host/Prompt
                                         .children(
                                             p.label(h.label),
                                             p.error(h.div)?.children(p.errors.map((e) => h.p.key(e).children(e))),
-                                            Input(h, { element: p.control(h.input).attrs({ type: 'text', placeholder, autofocus: '' }), props: { value: field.value, disabled: p.disabled }, onUpdate: Prompt.#Message.Edited }),
+                                            Input(h, { element: p.control(h.input).attrs({ type: 'text', placeholder, autofocus: '' }), props: { value: field.value, disabled: p.disabled }, onUpdate: OverlayPrompt.#Message.Edited }),
                                         ),
                             }),
-                            actionsRow(h, { reject, onReject: Prompt.#Message.Answered({ value: Option.none() }), accept: submit }),
+                            actionsRow(h, { reject, onReject: OverlayPrompt.#Message.Answered({ value: Option.none() }), accept: submit }),
                         ),
             });
         },
     });
     static readonly open = (args: Command.ArgsOf<typeof PromptArgs>): Effect.Effect<Option.Option<string>, never, Overlay> =>
-        overlayCommand({ spec: ({ title, ...field }: Command.ArgsOf<typeof PromptArgs>) => ({ kind: Kind.cases.Dialog.make({ title }), result: Schema.String, content: Prompt.#content, props: field, resolve: ({ value }) => value }), finish: Function.identity })(args);
+        overlayCommand({ spec: ({ title, ...field }: Command.ArgsOf<typeof PromptArgs>) => ({ kind: Kind.cases.Dialog.make({ title }), result: Schema.String, content: OverlayPrompt.#content, props: field, resolve: ({ value }) => value }), finish: Function.identity })(args);
 }
 
-class Choose extends Command.Service<Choose>()('@rasm/web-ui/overlay/host/Choose', { args: ChooseArgs, success: Schema.Option(Schema.Int) }) {
+class OverlayChoose extends Command.Service<OverlayChoose>()('@rasm/web-ui/overlay/host/Choose', { args: ChooseArgs, success: Schema.Option(Schema.Int) }) {
     static override readonly args = ChooseArgs;
     static readonly #Message = UiSchema.TaggedEnum({ Answered: { value: Schema.Int } });
-    static readonly #content = Html.component({ name: 'Choose', props: ChooseProps, model: Schema.Null, message: Choose.#Message, events: Choose.#Message }).make({
+    static readonly #content = Html.component({ name: 'Choose', props: ChooseProps, model: Schema.Null, message: OverlayChoose.#Message, events: OverlayChoose.#Message }).make({
         init: () => null,
         update: ($, answer) => $.emit(answer),
         view: (h) => {
@@ -116,22 +116,20 @@ class Choose extends Command.Service<Choose>()('@rasm/web-ui/overlay/host/Choose
                     h.props.items.map(({ label, description, disabled = false }, i) =>
                         h.li
                             .key(`${i}`)
-                            .children(Button(h, { element: h.button.attr('autofocus', i === first ? '' : undefined), props: { disabled }, onPress: Choose.#Message.Answered({ value: i }) }).children(label, description === undefined ? undefined : h.span.attr('data-overlay-choice-description', '').children(description))),
+                            .children(
+                                Button(h, { element: h.button.attr('autofocus', i === first ? '' : undefined), props: { disabled }, onPress: OverlayChoose.#Message.Answered({ value: i }) }).children(label, description === undefined ? undefined : h.span.attr('data-overlay-choice-description', '').children(description)),
+                            ),
                     ),
                 );
         },
     });
     static readonly open = (args: Command.ArgsOf<typeof ChooseArgs>): Effect.Effect<Option.Option<number>, never, Overlay> =>
-        overlayCommand({ spec: ({ title, ...listing }: Command.ArgsOf<typeof ChooseArgs>) => ({ kind: Kind.cases.Dialog.make({ title }), result: Schema.Int, content: Choose.#content, props: listing, resolve: ({ value }) => Option.some(value) }), finish: Function.identity })(args);
+        overlayCommand({ spec: ({ title, ...listing }: Command.ArgsOf<typeof ChooseArgs>) => ({ kind: Kind.cases.Dialog.make({ title }), result: Schema.Int, content: OverlayChoose.#content, props: listing, resolve: ({ value }) => Option.some(value) }), finish: Function.identity })(args);
 }
 
 class Overlay extends Context.Service<Overlay, { readonly open: <A, P, E>(spec: Spec<A, P, E>) => Effect.Effect<Option.Option<A>>; readonly resolve: (outcome: (typeof Outcome)['Type']) => Effect.Effect<void> }>()('@rasm/web-ui/overlay/host/Overlay') {
     static readonly Kind = Kind;
     static readonly Outcome = Outcome;
-    static readonly Complete = Complete;
-    static readonly Confirm = Confirm;
-    static readonly Prompt = Prompt;
-    static readonly Choose = Choose;
     static readonly command = <Args, A, P, E, Out>(options: { readonly spec: (args: Args) => Spec<A, P, E>; readonly finish: (result: Option.Option<A>) => Out }) => overlayCommand(options);
     static readonly stack = Atom.make<readonly LayerEntry[]>([]).pipe(Atom.keepAlive);
     static readonly atom = UiAtom.share(Overlay.stack, { name: 'Overlay' });
@@ -152,10 +150,10 @@ class Overlay extends Context.Service<Overlay, { readonly open: <A, P, E>(spec: 
         const context = Context.make(Overlay, { open, resolve });
         const provide = Effect.provideContext(context);
         return context.pipe(
-            Context.add(Complete, ({ outcome }) => resolve(outcome)),
-            Context.add(Confirm, flow(Confirm.open, provide)),
-            Context.add(Prompt, flow(Prompt.open, provide)),
-            Context.add(Choose, flow(Choose.open, provide)),
+            Context.add(OverlayComplete, ({ outcome }) => resolve(outcome)),
+            Context.add(OverlayConfirm, flow(OverlayConfirm.open, provide)),
+            Context.add(OverlayPrompt, flow(OverlayPrompt.open, provide)),
+            Context.add(OverlayChoose, flow(OverlayChoose.open, provide)),
         );
     });
 
@@ -169,7 +167,7 @@ class Overlay extends Context.Service<Overlay, { readonly open: <A, P, E>(spec: 
 
     static readonly Host = Html.component({ name: 'Overlay', model: Schema.Null, message: Outcome, reads: { layers: Overlay.atom, locale: { provider: Messages.Locale, optional: true } } }).make({
         init: () => null,
-        update: ($, outcome) => $.run(Complete.make({ outcome })),
+        update: ($, outcome) => $.run(OverlayComplete.make({ outcome })),
         view: (h) =>
             ToastProvider(h, {
                 view: (t) =>
@@ -261,4 +259,4 @@ const overlayCommand =
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Overlay };
+export { Overlay, OverlayChoose, OverlayComplete, OverlayConfirm, OverlayPrompt };

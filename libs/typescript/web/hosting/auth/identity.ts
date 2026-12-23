@@ -9,7 +9,7 @@ import { Jwks, type JoseError, Jwt } from 'effect/jose';
 import { Head } from 'effect/ui';
 import { Html, HtmlHead, HtmlServer } from 'effect/ui/html';
 import type { App } from '#/app';
-import { CurrentUser } from '#/auth/current-user';
+import { CurrentUser, RequireAllowed, RequireSignedIn } from '#/auth/current-user';
 import { Session } from '#/auth/session';
 import { HostingError } from '#/errors';
 
@@ -106,7 +106,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
     static readonly variables = variables;
 
     static readonly provide = (...input: Parameters<typeof Identity.make>) => {
-        const services = Layer.mergeAll(Layer.effect(CurrentUser.RequireSignedIn, Identity.#middleware(Identity.requireSignedIn)), Layer.effect(CurrentUser.RequireAllowed, Identity.#middleware(Identity.requireAllowed))).pipe(Layer.provideMerge(Layer.effect(Identity, Identity.make(...input))));
+        const services = Layer.mergeAll(Layer.effect(RequireSignedIn, Identity.#middleware(Identity.requireSignedIn)), Layer.effect(RequireAllowed, Identity.#middleware(Identity.requireAllowed))).pipe(Layer.provideMerge(Layer.effect(Identity, Identity.make(...input))));
         return <A, E, R>(app: Layer.Layer<A, E, R>) => app.pipe(Layer.merge(Identity.pipe(Effect.map(Struct.get('routes')), Layer.unwrap)), HttpRouter.provideRequest(services), Layer.provide(services));
     };
 

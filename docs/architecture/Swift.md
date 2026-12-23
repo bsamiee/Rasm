@@ -2,7 +2,7 @@
 
 Division of Swift code into categories, modules, files, and folders, with the shader sources and companion targets each module holds.
 
-Use [File organization](../FileOrganization.md) for rules every language shares, and [Swift](../Swift.md) for manifests, settings, and Metal compilation.
+Use [API design](../API.md) for what callers need from a module, [File organization](../FileOrganization.md) for rules every language shares, and [Swift](../Swift.md) for manifests, settings, and Metal compilation.
 
 ## [01]-[CATEGORIES]
 
@@ -19,9 +19,11 @@ Library paths read `libs/swift/<category>/<Module>/`, and a category is a folder
 
 SwiftPM products assemble targets for clients. Each library module owns an importable SDK surface and keeps its implementation in the same module.
 - Split a module when clients need an independently useful layer or a separate linkage, framework, or host dependency
-- Publish client-facing libraries and plugins as products. Keep macro implementations, plugin executables, and private native targets as dependencies
+- Publish client-facing libraries, plugins, and each C module a public signature names as products
+- Keep macro implementations, plugin executables, and native targets behind an implementation as dependencies
 - Keep one target for Swift and native implementation of one API when SwiftPM supports mixed sources
 - Give independently consumed native layouts their own module
+- Give a dynamic library for a foreign host its own package, depending inward on library products
 
 | [INDEX] | [SMELL]                                              | [REBUILD]                                                             |
 | :-----: | :--------------------------------------------------- | :-------------------------------------------------------------------- |
@@ -129,8 +131,8 @@ Targets SwiftPM declares by kind serve library modules and sit in the category o
 - Modules declaring macros take one `.macro` target in their category folder, as each macro target builds an executable linking swift-syntax
 - Macros more than one module expands sit in the lowest module they all import, so one macro target serves them
 - Build tool plugins and their executables sit in the field category of the sources they compile, one plugin serving every module holding them
-- Swift functions a foreign host calls carry `@c` in one module per dynamic library the host loads, published as a `.dynamic` product
-- Dynamic library modules import their C header from a C module beside them, so `@c @implementation` checks each prototype
+- Swift functions a foreign host calls sit in one module per dynamic library the host loads, published as a `.dynamic` product
+- Dynamic library modules import their C header from a C module beside them, so `@implementation` checks each prototype
 - Syntax helpers of a macro target and tool code of a plugin stay `internal` to their target, with no support target beside them
 
 | [INDEX] | [SMELL]                                                            | [REBUILD]                                                    |
@@ -188,3 +190,4 @@ Names take their field's term, casing from `docs/Naming.md`, and the form below:
 |  [05]   | `no-type-alias-swift`              | `typealias` renaming a type                           | `tools/ast-grep/rules/swift/`       |
 |  [06]   | `no-module-alias`                  | SwiftPM package and module remapping                  | `tools/ast-grep/rules/swift/`       |
 |  [07]   | `no-shader-library-default-in-lib` | `ShaderLibrary.default` in a library module           | `tools/ast-grep/rules/swift/metal/` |
+|  [08]   | `packageAccess: false`             | App targets reading a library's `package` members     | App rows in `Package.swift`         |

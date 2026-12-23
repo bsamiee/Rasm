@@ -158,13 +158,13 @@ public closed record RenderSettingsSource {
         => (left, right) switch {
             (ArchivableDictionary a, ArchivableDictionary b) => a.Count == b.Count && string.Equals(a.Name, b.Name, StringComparison.Ordinal) && a.Version == b.Version
                 && a.All(pair => b.TryGetValue(pair.Key, out object value) && Same(pair.Value, value)),
-            (System.Array a, System.Array b) => StructuralComparisons.StructuralEqualityComparer.Equals(a, b),
+            (Array a, Array b) => StructuralComparisons.StructuralEqualityComparer.Equals(a, b),
             _ => Conversions.Same(left, right),
         };
 
     private static Fin<LanguageExt.Unit> Dictionary(ArchivableDictionary prior, ArchivableDictionary applied, RenderSettings current) {
         ArchivableDictionary live = current.AttachedDictionary;
-        return Calls.Each<string, LanguageExt.Unit>(toSeq(prior.Keys.Concat(applied.Keys).Distinct(StringComparer.Ordinal)), (key, _) => {
+        return Calls.Each(toSeq(prior.Keys.Concat(applied.Keys).Distinct(StringComparer.Ordinal)), (key, _) => {
             object? Value(ArchivableDictionary dictionary) => dictionary.TryGetValue(key, out object value) ? value : null;
             object? before = Value(prior);
             object? written = Value(applied);

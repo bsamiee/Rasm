@@ -11,8 +11,8 @@
 #include <span>
 #include <vector>
 
-#include "../image.hpp"
 #include "catch2/tolerance.hpp"
+#include "metal/image.hpp"
 
 extern "C" {
 #include "graphics/imaging/color/luts.h"
@@ -25,7 +25,8 @@ namespace imaging {
 TEST_CASE("A lattice interpolates by trilinear weights or by walking the fraction axes from largest to smallest, and a single entry answers every color", "[gpu][color]") {
     const auto size = GENERATE(1U, 2U);
     const auto [interpolation, combine] = GENERATE(table<Lut_interpolation_code, float (*)(float, float)>(
-        {{lut_interpolation_code_trilinear, [](float across, float down) { return across * down; }}, {lut_interpolation_code_tetrahedral, [](float across, float down) { return std::min(across, down); }}}));
+        {{lut_interpolation_code_trilinear, [](float across, float down) { return across * down; }},
+            {lut_interpolation_code_tetrahedral, [](float across, float down) { return std::min(across, down); }}}));
     CAPTURE(size, interpolation);
     constexpr auto colors = std::to_array<std::array<float, 4>>({{2, 1, 0, 0.5F}, {2, 0, 1, 0.5F}});
     constexpr float floor = 0.125F;

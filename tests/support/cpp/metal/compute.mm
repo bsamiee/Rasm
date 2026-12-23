@@ -213,19 +213,7 @@ auto with_allocations(const Compiled_command& command, auto consume) {
 
 // --- [LIFECYCLE]
 
-auto select_device() -> std::expected<id<MTLDevice>, Compute_error> {
-    @autoreleasepool {
-        NSArray<id<MTLDevice>>* const listed = MTLCopyAllDevices();
-        const id<MTLDevice> fallback = MTLCreateSystemDefaultDevice();
-        const auto candidates = std::views::indices(listed.count + 1U) | std::views::transform([listed, fallback](NSUInteger at) { return at == 0U ? fallback : listed[at - 1U]; });
-        const auto rank = [](id<MTLDevice> device) static {
-            const auto families = std::views::concat(std::views::iota(std::to_underlying(MTLGPUFamilyApple1), std::to_underlying(MTLGPUFamilyApple11) + 1),
-                std::views::iota(std::to_underlying(MTLGPUFamilyMetal3), std::to_underlying(MTLGPUFamilyMetal4) + 1));
-            return device == nil ? -1L : std::ranges::count_if(families, [device](NSInteger family) { return [device supportsFamily:static_cast<MTLGPUFamily>(family)]; });
-        };
-        return present(std::ranges::max(candidates, {}, rank), Compute_failure::device, "No Metal device");
-    }
-}
+auto default_device() -> std::expected<id<MTLDevice>, Compute_error> { return present(MTLCreateSystemDefaultDevice(), Compute_failure::device, "No default Metal device"); }
 
 auto supporting(id<MTLDevice> _Nonnull device, std::string_view capability, bool holds) -> std::expected<void, Compute_error> {
     return require(holds, Compute_failure::feature, std::format("{} lacks {}", device.name.UTF8String, capability));
@@ -246,7 +234,7 @@ auto load_library(id<MTLDevice> _Nonnull device, const std::filesystem::path& li
 
 auto Compute_harness::open(const std::filesystem::path& library_path, id<MTLDevice> _Nullable owner) -> std::expected<Compute_harness, Compute_error> {
     @autoreleasepool {
-        return (owner == nil ? select_device() : std::expected<id<MTLDevice>, Compute_error>{owner})
+        return (owner == nil ? default_device() : std::expected<id<MTLDevice>, Compute_error>{owner})
             .and_then([](id<MTLDevice> _Nonnull device) {
                 return supporting(device, "MTLGPUFamilyMetal4 command queues", [device supportsFamily:MTLGPUFamilyMetal4]).transform([device] { return device; });
             })

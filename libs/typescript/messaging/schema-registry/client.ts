@@ -9,34 +9,32 @@ const Secret = Schema.RedactedFromValue(Schema.String);
 const Bearer = { logicalCluster: Schema.String, identityPoolId: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String).pipe(Schema.mutable)])) };
 const AzureImds = Schema.Literal('OAUTHBEARER_AZURE_IMDS');
 
-class RegistryConfig extends Schema.Opaque<RegistryConfig>()(
-    Schema.Struct({
-        baseURLs: Schema.NonEmptyArray(Schema.String).pipe(Schema.mutable),
-        cacheCapacity: Schema.optionalKey(Schema.Int),
-        cacheLatestTtl: Schema.optionalKey(Schema.Finite.pipe(Schema.decodeTo(Schema.Duration, { decode: SchemaGetter.transform(Duration.seconds), encode: SchemaGetter.transform(Duration.toSeconds) }))),
-        isForward: Schema.optionalKey(Schema.Boolean),
-        basicAuthCredentials: Schema.optionalKey(
-            Schema.Union([
-                Schema.Struct({ credentialsSource: Schema.Literals(['USER_INFO', 'URL']), userInfo: Secret }),
-                Schema.Struct({ credentialsSource: Schema.Literal('SASL_INHERIT'), sasl: Schema.Struct({ mechanism: Schema.optionalKey(Schema.Literals(['PLAIN', 'SCRAM-SHA-256', 'SCRAM-SHA-512'])), username: Schema.String, password: Secret }) }),
-            ]),
-        ),
-        bearerAuthCredentials: Schema.optionalKey(
-            Schema.Union([
-                Schema.Struct({ ...Bearer, credentialsSource: Schema.Literal('STATIC_TOKEN'), token: Secret }),
-                Schema.Struct({ ...Bearer, credentialsSource: Schema.Literal('OAUTHBEARER'), issuerEndpointUrl: Schema.String, clientId: Schema.String, clientSecret: Secret, scope: Schema.String }),
-                Schema.Struct({ ...Bearer, credentialsSource: AzureImds, issuerEndpointUrl: Schema.String, issuerEndpointQuery: Schema.optionalKey(Schema.String) }),
-                Schema.Struct({ ...Bearer, credentialsSource: AzureImds, issuerEndpointQuery: Schema.String }),
-            ]),
-        ),
-        maxRetries: Schema.optionalKey(Schema.Int),
-        retriesWait: Schema.optionalKey(Schema.DurationFromMillis),
-        retriesMaxWait: Schema.optionalKey(Schema.DurationFromMillis),
-    }).pipe(Schema.encodeKeys({ cacheLatestTtl: 'cacheLatestTtlSecs', retriesWait: 'retriesWaitMs', retriesMaxWait: 'retriesMaxWaitMs' })),
-) {}
+const RegistryConfig = Schema.Struct({
+    baseURLs: Schema.NonEmptyArray(Schema.String).pipe(Schema.mutable),
+    cacheCapacity: Schema.optionalKey(Schema.Int),
+    cacheLatestTtl: Schema.optionalKey(Schema.Finite.pipe(Schema.decodeTo(Schema.Duration, { decode: SchemaGetter.transform(Duration.seconds), encode: SchemaGetter.transform(Duration.toSeconds) }))),
+    isForward: Schema.optionalKey(Schema.Boolean),
+    basicAuthCredentials: Schema.optionalKey(
+        Schema.Union([
+            Schema.Struct({ credentialsSource: Schema.Literals(['USER_INFO', 'URL']), userInfo: Secret }),
+            Schema.Struct({ credentialsSource: Schema.Literal('SASL_INHERIT'), sasl: Schema.Struct({ mechanism: Schema.optionalKey(Schema.Literals(['PLAIN', 'SCRAM-SHA-256', 'SCRAM-SHA-512'])), username: Schema.String, password: Secret }) }),
+        ]),
+    ),
+    bearerAuthCredentials: Schema.optionalKey(
+        Schema.Union([
+            Schema.Struct({ ...Bearer, credentialsSource: Schema.Literal('STATIC_TOKEN'), token: Secret }),
+            Schema.Struct({ ...Bearer, credentialsSource: Schema.Literal('OAUTHBEARER'), issuerEndpointUrl: Schema.String, clientId: Schema.String, clientSecret: Secret, scope: Schema.String }),
+            Schema.Struct({ ...Bearer, credentialsSource: AzureImds, issuerEndpointUrl: Schema.String, issuerEndpointQuery: Schema.optionalKey(Schema.String) }),
+            Schema.Struct({ ...Bearer, credentialsSource: AzureImds, issuerEndpointQuery: Schema.String }),
+        ]),
+    ),
+    maxRetries: Schema.optionalKey(Schema.Int),
+    retriesWait: Schema.optionalKey(Schema.DurationFromMillis),
+    retriesMaxWait: Schema.optionalKey(Schema.DurationFromMillis),
+}).pipe(Schema.encodeKeys({ cacheLatestTtl: 'cacheLatestTtlSecs', retriesWait: 'retriesWaitMs', retriesMaxWait: 'retriesMaxWaitMs' }));
 
 class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/schema-registry/client/SchemaRegistry', {
-    make: Effect.fnUntraced(function* (config: RegistryConfig) {
+    make: Effect.fnUntraced(function* (config: typeof RegistryConfig.Type) {
         const context = yield* Effect.context<never>();
         const dispatch = Effect.runPromiseWith(context);
         const http = yield* HttpClient.HttpClient;

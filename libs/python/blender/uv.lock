@@ -1476,9 +1476,6 @@ dependencies = [
 pack = [
     { name = "blender-asset-tracer" },
 ]
-usd = [
-    { name = "rasm-materials" },
-]
 
 [[package]]
 name = "rasm-blender-host"
@@ -1570,7 +1567,7 @@ dependencies = [
     { name = "opencolorio" },
     { name = "openimageio" },
     { name = "rasm-addons" },
-    { name = "rasm-blend-files", extra = ["pack", "usd"] },
+    { name = "rasm-blend-files", extra = ["pack"] },
     { name = "rasm-compositing" },
     { name = "rasm-datablocks" },
     { name = "rasm-editors" },
@@ -1656,7 +1653,7 @@ dependencies = [
     { name = "openimageio" },
     { name = "pytest" },
     { name = "rasm-addons" },
-    { name = "rasm-blend-files", extra = ["usd"] },
+    { name = "rasm-blend-files" },
     { name = "rasm-blender-host" },
     { name = "rasm-compositing" },
     { name = "rasm-datablocks" },

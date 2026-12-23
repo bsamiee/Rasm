@@ -18,14 +18,12 @@ const UNBOUNDED = { concurrency: 'unbounded' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({
-        outputPath: Schema.optionalKey(Schema.NonEmptyString),
-        artifactSuffixes: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Schema.NonEmptyArray(Schema.NonEmptyString))),
-        hostPackages: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString)),
-        hostLinks: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_HOST_LINKS))),
-    }),
-) {}
+const Options = Schema.Struct({
+    outputPath: Schema.optionalKey(Schema.NonEmptyString),
+    artifactSuffixes: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Schema.NonEmptyArray(Schema.NonEmptyString))),
+    hostPackages: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString)),
+    hostLinks: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_HOST_LINKS))),
+});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -64,7 +62,7 @@ const readPreset = Effect.fnUntraced(function* (
     testable: ReadonlySet<string>,
     hostPackages: Record.ReadonlyRecord<string, string>,
     hostLinks: Record.ReadonlyRecord<string, string>,
-    context: Plugin<Options>['Context'],
+    context: Plugin<typeof Options.Type>['Context'],
 ) {
     const fs = yield* FileSystem.FileSystem;
     const { workspaceRoot } = context;
@@ -169,7 +167,7 @@ const readPreset = Effect.fnUntraced(function* (
     };
 }, Effect.catchNoSuchElement);
 
-const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string, cmakeLists: CMakeLists, context: Plugin<Options>['Context']) {
+const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string, cmakeLists: CMakeLists, context: Plugin<typeof Options.Type>['Context']) {
     const { workspaceRoot, options } = context;
     const { CMakeTree: CMakeTreeCtor } = yield* Effect.promise(() => import('#/cmake-tree'));
     const tree = posix.dirname(file);

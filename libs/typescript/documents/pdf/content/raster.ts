@@ -19,13 +19,11 @@ type Page = { readonly document: PDFDocument; readonly index: number; readonly b
 
 const Resolution = Schema.Finite.check(Schema.isGreaterThan(0));
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct({ resolution: Resolution, colorSpace: Schema.Literals(Struct.keys(SPACES)), alpha: Schema.optionalKey(Schema.Boolean) })) {}
+const Options = Schema.Struct({ resolution: Resolution, colorSpace: Schema.Literals(Struct.keys(SPACES)), alpha: Schema.optionalKey(Schema.Boolean) });
 
-class Bitmap extends Schema.Opaque<Bitmap>()(
-    Schema.Struct({ data: Schema.instanceOf<abstract new () => Uint8ClampedArray<ArrayBuffer>>(Uint8ClampedArray).pipe(Transferable.schema((data) => [data.buffer])), width: Schema.Natural, height: Schema.Natural, resolution: Schema.Struct({ x: Resolution, y: Resolution }) }).check(
-        Schema.makeFilter(({ data, width, height }) => data.length === width * height * RGBA.length || `expected ${width * height * RGBA.length} samples (${width}x${height}x${RGBA.length}), got ${data.length}`),
-    ),
-) {}
+const Bitmap = Schema.Struct({ data: Schema.instanceOf<abstract new () => Uint8ClampedArray<ArrayBuffer>>(Uint8ClampedArray).pipe(Transferable.schema((data) => [data.buffer])), width: Schema.Natural, height: Schema.Natural, resolution: Schema.Struct({ x: Resolution, y: Resolution }) }).check(
+    Schema.makeFilter(({ data, width, height }) => data.length === width * height * RGBA.length || `expected ${width * height * RGBA.length} samples (${width}x${height}x${RGBA.length}), got ${data.length}`),
+);
 
 const Format = Schema.TaggedUnion({ Png: {}, Jpeg: { quality: Schema.Finite }, Pam: {} });
 
@@ -38,7 +36,7 @@ const Raster = {
     Bitmap,
     Format,
     list: (document: PDFDocument, index: number, { annotations }: Pick<Page, 'annotations'> = {}) => Effect.flatMap(Document.page(document, index), (page) => Document.acquire(() => page.toDisplayList(annotations), `page ${index + 1} display list`)),
-    render: Effect.fn('Raster.render')(function* (source: Page | DisplayList, options: Options) {
+    render: Effect.fn('Raster.render')(function* (source: Page | DisplayList, options: typeof Options.Type) {
         const { resolution, colorSpace, alpha } = yield* decodeOptions(options);
         const mupdf = yield* Document.mupdf;
         const scale = mupdf.Matrix.scale(resolution / POINTS_PER_INCH, resolution / POINTS_PER_INCH);

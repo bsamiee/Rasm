@@ -237,7 +237,7 @@ public closed record BrepEdit : GeometryEdit<Brep> {
             MergeCylinders { First: var first, Second: var second } => Step.At<Brep>(ComponentIndexType.BrepFace, [first, second], (brep, _) =>
                 brep.MergeCylindricalFaces(first, second, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
             PushPull { Face: var face, By: var by } => Faced(face, (brep, _) => brep.PushPullExtend(face, by, conditions.Tolerances.Absolute)),
-            Straighten => Fitted<Brep>(conditions.Tolerances, rhino_fit_kind.straighten, IO.pure),
+            Straighten => Fitted(conditions.Tolerances, rhino_fit_kind.straighten, IO.pure),
             ReplaceEdges { Edges: var edges, By.Lowered: var by } => Step.Then<Brep>(brep => Calls.OnGeometry(by.Guide is { } guide ? [guide] : [],
                 IO.lift(() => brep.Within(ComponentIndexType.BrepEdge, edges))
                     .Bind(held => Calls.Of(() => brep.ReplaceEdge(held, by.Method, by.Guide, conditions.Tolerances.Absolute))))),

@@ -1,10 +1,11 @@
 use core::iter;
 use std::sync::Arc;
 
+use either::Either;
 use hashbrown::HashMap;
 use indexmap::map::Entry;
 use indexmap::{IndexMap, IndexSet};
-use itertools::{Either, Itertools as _};
+use itertools::Itertools as _;
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 use petgraph::algo::{kosaraju_scc, toposort};
 use petgraph::graph::DiGraph;

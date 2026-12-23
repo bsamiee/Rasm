@@ -8,7 +8,7 @@ import { BackingStore } from '#/platforms/backing-store';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class PersistedMigration extends Schema.Opaque<PersistedMigration>()(Schema.Struct({ thread: ChatThread.ChatThread })) {}
+const PersistedMigration = Schema.Struct({ thread: ChatThread.ChatThread });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

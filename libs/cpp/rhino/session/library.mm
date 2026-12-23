@@ -1,7 +1,6 @@
 #include "rhino/session/library.h"
 
 #include <ankerl/unordered_dense.h>
-#include <magic_enum/magic_enum.hpp>
 #include <rhinoSdkPlugInDeclare.h>
 
 #include <algorithm>
@@ -35,12 +34,12 @@
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/render/holds.hpp"
 #include "rhino/session/display.h"
+#include "rhino/session/interface.h"
 #include "rhino/session/session.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"
 #include "rhino/values/callbacks.hpp"
-#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.h"
@@ -181,9 +180,11 @@ auto entry(std::optional<std::uintptr_t> key, std::optional<Out&> out, Work&& wo
 
 }
 
-// --- [LIBRARY]
+// --- [INTERFACE]
 
 extern "C" rhino_status rhino_interface_verify(uint64_t digest) noexcept { return values::status_of(values::require(digest == RHINO_INTERFACE_DIGEST, values::Rhino_error::unsupported)); }
+
+// --- [SESSIONS]
 
 extern "C" rhino_status rhino_open(rhino_uuid product, rhino_session* _Nullable* _Nonnull session) noexcept {
     return values::boundary(
@@ -222,24 +223,20 @@ extern "C" rhino_status rhino_document_close(uint32_t document) noexcept {
 
 // --- [HOLDS]
 
-extern "C" rhino_status rhino_hold_add(rhino_session* session, const rhino_hold* hold, rhino_handle* handle) noexcept {
-    return entry(
-        session_key_of(session),
-        values::borrowed(handle),
-        [](Session& held, const rhino_hold& asked) static {
-            return values::visit_enumerator(asked.kind,
-                values::Overloaded{
-                    [&](magic_enum::enum_constant<rhino_hold_kind_snapshot>) { return held.document->hold_snapshot(asked.data.document); },
-                    [&](magic_enum::enum_constant<rhino_hold_kind_history_recording>) { return held.document->pause_history(asked.data.document); },
-                    [&](magic_enum::enum_constant<rhino_hold_kind_content_changes>) { return held.render->pause(asked.data.contents.expected_changes, asked.data.contents.wait_cursor); },
-                    [&](magic_enum::enum_constant<rhino_hold_kind_main_loop>) { return held.events->continue_main_loop(); }
-                });
-        },
-        values::borrowed(hold));
+extern "C" rhino_status rhino_snapshot_hold_add(rhino_session* session, uint32_t document, rhino_handle* handle) noexcept {
+    return entry<&Session::document>(session_key_of(session), values::borrowed(handle), std::bind_back(&document::Holds::hold_snapshot, document));
 }
 
-extern "C" rhino_status rhino_hold_restore(rhino_session* session, rhino_handle handle) noexcept {
+extern "C" rhino_status rhino_snapshot_hold_restore(rhino_session* session, rhino_handle handle) noexcept {
     return entry<&Session::document>(session_key_of(session), std::bind_back(&document::Holds::restore_snapshot_hold, handle));
+}
+
+extern "C" rhino_status rhino_history_hold_add(rhino_session* session, uint32_t document, rhino_handle* handle) noexcept {
+    return entry<&Session::document>(session_key_of(session), values::borrowed(handle), std::bind_back(&document::Holds::pause_history, document));
+}
+
+extern "C" rhino_status rhino_main_loop_hold_add(rhino_session* session, rhino_handle* handle) noexcept {
+    return entry<&Session::events>(session_key_of(session), values::borrowed(handle), &events::Watchers::continue_main_loop);
 }
 
 // --- [WATCHES]
@@ -254,6 +251,12 @@ extern "C" rhino_status rhino_watch_document_register(rhino_session* session, co
         values::borrowed(handle),
         [document, callbacks](events::Watchers& held, const rhino_watch& spec) { return held.watch_document(spec, document, callbacks); },
         values::borrowed(watch));
+}
+
+// --- [CONTENTS]
+
+extern "C" rhino_status rhino_content_hold_add(rhino_session* session, int32_t expected_changes, bool wait_cursor, rhino_handle* handle) noexcept {
+    return entry<&Session::render>(session_key_of(session), values::borrowed(handle), std::bind_back(&render::Holds::pause, expected_changes, wait_cursor));
 }
 
 // --- [DRAWINGS]

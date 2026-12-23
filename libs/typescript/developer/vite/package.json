@@ -20,13 +20,13 @@
         "./package.json": "./package.json"
     },
     "dependencies": {
+        "@rasm/http": "workspace:*",
+        "@rasm/process": "workspace:*",
         "unplugin-macros": "catalog:"
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@nx/devkit": "catalog:",
-        "@rasm/http": "workspace:*",
-        "@rasm/process": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vite": "catalog:"
@@ -34,19 +34,11 @@
     "peerDependencies": {
         "@effect/platform-node": "catalog:peers",
         "@nx/devkit": "catalog:peers",
-        "@rasm/http": "workspace:^",
-        "@rasm/process": "workspace:^",
         "effect": "catalog:peers",
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
         "@nx/devkit": {
-            "optional": true
-        },
-        "@rasm/http": {
-            "optional": true
-        },
-        "@rasm/process": {
             "optional": true
         }
     }

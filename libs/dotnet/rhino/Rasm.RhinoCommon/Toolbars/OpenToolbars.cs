@@ -142,7 +142,7 @@ public sealed record OpenToolbarFile(Guid Id, string Name, FilePath Path) {
     internal static Fin<OpenToolbarFile> Of(ToolbarFile file) => FilePath.From(file.Path).Map(path => new OpenToolbarFile(file.Id, file.Name, path));
 
     internal IO<ToolbarFile> Host
-        => IO.lift(() => OpenToolbars.DirectOpen(Path, Id).Match<Fin<ToolbarFile>>(
+        => IO.lift(() => OpenToolbars.DirectOpen(Path, Id).Match(
             Some: Fin.Succ, None: () => Fault.Of(File.Exists(Path.To()) ? RhinoReason.Unavailable : RhinoReason.Missing, (Id, Path)))).OnMainThread;
 
     private OpenContainer Container(ToolbarGroup group)
@@ -307,7 +307,7 @@ public static class OpenToolbars {
 
     public static IO<OpenToolbarFile> Find(ToolbarLocator file)
         => IO.lift(() => file switch {
-            ToolbarLocator.Path { File: var path } => Optional(RhinoApp.ToolbarFiles.FindByPath(path.To())).Match<Fin<ToolbarFile>>(
+            ToolbarLocator.Path { File: var path } => Optional(RhinoApp.ToolbarFiles.FindByPath(path.To())).Match(
                 Some: Fin.Succ, None: () => Fault.Of(File.Exists(path.To()) ? RhinoReason.Unavailable : RhinoReason.Missing, path)),
             ToolbarLocator.Id { File: var id } => FindById(id),
             ToolbarLocator.Name { Text: var text, IgnoringCase: var ignoring } => FindNamed(text, ignoring),

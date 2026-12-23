@@ -317,4 +317,4 @@ def held_structs[P: bpy.types.Property](bound: ResolvedMember[P], holder: Struct
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Items", "Section", "SectionDraws", "Selection", "field_rows"]
+__all__ = ["Holders", "Items", "Section", "SectionDraws", "Selection", "field_rows"]

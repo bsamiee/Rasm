@@ -167,7 +167,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
         let missingLayout = await #expect(throws: WindowControlError.self) { try await controller.execute(.workspace(action: .applyNamed(name: "Nonexistent"))) }
         expectNoDifference(missingLayout?.reason[case: \.layoutNotFound], "Nonexistent")
 
-        _ = await controller.shutdown()
+        try await controller.shutdown()
         #expect(await controller.state.stash.entries.isEmpty)
     }
 

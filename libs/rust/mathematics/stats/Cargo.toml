@@ -1,11 +1,13 @@
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 [package]
-name              = "rasm-stats"
-version           = "0.1.0"
-edition.workspace = true
-publish           = false
-description       = "Statistics over named bounded spaces: summaries, designs, intervals, calibration, and sensitivity"
+name                 = "rasm-stats"
+version              = "0.1.0"
+edition.workspace    = true
+license.workspace    = true
+repository.workspace = true
+publish              = false
+description          = "Statistics over named bounded spaces: summaries, designs, intervals, calibration, and sensitivity"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -36,7 +38,7 @@ average              = { workspace = true, public = true }
 nalgebra             = { workspace = true, public = true }
 num-complex          = { workspace = true }
 num-traits           = { workspace = true }
-rand                 = { workspace = true, public = true }
+rand                 = { workspace = true }
 rand_core            = { workspace = true, public = true }
 sobol_burley         = { workspace = true }
 statrs               = { workspace = true, public = true }

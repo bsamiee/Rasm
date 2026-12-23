@@ -55,7 +55,7 @@ public struct ImagePresentation: Sendable {
         let conversion = try colorRecord(color, from: source, to: target)
         return Pass(
             vertex: "present_vertex", fragment: conversion == nil ? "present_fragment" : "present_color_fragment", into: target, vertexCount: 3, blend: blend, load: load, library: .rendering,
-            fragmentBindings: conversion.map { [.buffer(1): .value($0)] } ?? [:], sharedBindings: Pass.bindings([source], buffers: [.value(try uniforms(for: source))]))
+            fragmentBindings: Pass.bindings([source], buffers: [.value(try uniforms(for: source)), conversion.map { .value($0) }]))
     }
 
     public func projected(

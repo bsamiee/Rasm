@@ -21,6 +21,7 @@ from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
 from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.trees.links import endpoints
 from rasm.nodes.trees.ownership import owned
 from rasm.nodes.trees.reconciliation import install_group
 from rasm.records.stores import content_hash
@@ -142,7 +143,8 @@ def test_interface_keys_exceed_63_bytes_and_preserve_nested_panels_and_toggles(i
     assert reconciled.sockets == socket_ids
     assert tuple(item.identifier for item in inner_panel.interface_items if isinstance(item, bpy.types.NodeTreeInterfaceSocketFloat)) == (other.identifier, value.identifier)
     (link,) = tree.links
-    assert link.from_socket.identifier == value.identifier
+    _, outlet, _, _ = endpoints(link)
+    assert outlet.identifier == value.identifier
 
 
 def test_multi_input_link_sort_order_reconciles_top_to_bottom(identity: Identity) -> None:

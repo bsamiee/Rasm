@@ -474,6 +474,7 @@ __all__ = [
     "Panorama",
     "PanoramaView",
     "Panoramas",
+    "Ray",
     "Rectilinear",
     "Stereographic",
     "folded",

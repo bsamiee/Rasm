@@ -248,7 +248,7 @@ const listings: Record.ReadonlyRecord<string, (call: CallExpr, dialect: Dialect)
     variable: ({ assigns }) => assigns.flatMap(({ name }) => (name === null ? [] : [[name.value, '']])),
     alias: ({ args, assigns }, dialect) => {
         const assigned = assigns.map(({ name, value }) => Option.map(literal(value, dialect), (written): Pair => [name?.value ?? '', written]));
-        const spelled = Option.flatMap(literal(args[1], dialect), (pair) =>
+        const spelled = Option.flatMap(literal(args.at(-1), dialect), (pair) =>
             String.indexOf(pair, '=').pipe(
                 Option.filter((cut) => cut > 0),
                 Option.map((cut): Pair => [pair.slice(0, cut), pair.slice(cut + 1)]),

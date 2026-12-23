@@ -2,7 +2,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { join, posix, relative } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
-import { NxWorkspace } from '@rasm/nx/workspace';
+import { NxWorkspace, WorkspaceDependencies } from '@rasm/nx/workspace';
 import { Array, Effect, Option, Order, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { PulumiProject } from '#/project';
 
@@ -17,7 +17,7 @@ const PACKAGES_INPUT = { json: posix.join('{projectRoot}', PulumiProject.file), 
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Manifest = Schema.fromJsonString(PulumiProject.Package.mapFields((fields) => ({ ...fields, bin: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])), name: Schema.optionalKey(Schema.String), ...NxWorkspace.Dependencies.fields })));
+const Manifest = Schema.fromJsonString(PulumiProject.Package.mapFields((fields) => ({ ...fields, bin: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])), name: Schema.optionalKey(Schema.String), ...WorkspaceDependencies.fields })));
 const decodeLink = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['link:', Schema.String]));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -97,7 +97,7 @@ const plugin = Plugin({
                     const projectName = readProjectName(root);
                     const compiler = Array.findFirst(['@typescript/native', 'typescript'] as const, (name) => Option.map(Option.fromUndefinedOr(NxWorkspace.findManifest(name, join(workspaceRoot, manifestFile))), (installed) => ({ name, installed })));
                     const sdkPaths = new Set(Record.keys(packages).map((name) => posix.join(PulumiProject.sdks, name, PulumiProject.language)));
-                    const generated = Array.dedupe(Struct.keys(NxWorkspace.Dependencies.fields).flatMap((section) => Record.keys(Record.filter(pkg[section], (range) => Option.exists(decodeLink(range), ([, path]) => sdkPaths.has(NxWorkspace.normalizeRoot(path)))))));
+                    const generated = Array.dedupe(Struct.keys(WorkspaceDependencies.fields).flatMap((section) => Record.keys(Record.filter(pkg[section], (range) => Option.exists(decodeLink(range), ([, path]) => sdkPaths.has(NxWorkspace.normalizeRoot(path)))))));
                     const inspected = inspect(root, entry, { seeds: ['@pulumi/pulumi'], sdksRoot: join(workspaceRoot, root, PulumiProject.sdks), generated });
                     const hosted = (appConfig === undefined ? Array.empty<string>() : (yield* glob([`**/${escapeGlob(appConfig)}`])).flat().toSorted(Order.String))
                         .map((configFile) => ({ configFile, root: NxWorkspace.normalizeRoot(posix.dirname(configFile)) }))

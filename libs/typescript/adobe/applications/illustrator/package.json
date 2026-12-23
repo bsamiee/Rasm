@@ -29,5 +29,14 @@
         "@adobe-uxp-types/uxp": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "@adobe-uxp-types/uxp": "catalog:peers",
+        "effect": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@adobe-uxp-types/uxp": {
+            "optional": true
+        }
     }
 }

@@ -158,3 +158,29 @@ def amended[T: msgspec.Struct, V](kind: type[V], record: T, lens: Lens, change: 
             return Some(rebuilt) if isinstance(rebuilt, type(record)) else NOTHING
         case _:
             return NOTHING
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = [
+    "AtLeastOne",
+    "Bearing",
+    "Case",
+    "Count",
+    "Dated",
+    "Finite",
+    "Frozen",
+    "History",
+    "Inclination",
+    "Lens",
+    "Name",
+    "NonNegative",
+    "Percent",
+    "Positive",
+    "Retention",
+    "Unit",
+    "amended",
+    "focused",
+    "label",
+    "words",
+]

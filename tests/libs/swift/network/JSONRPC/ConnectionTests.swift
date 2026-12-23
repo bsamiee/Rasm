@@ -44,6 +44,14 @@ private struct Peer: Sendable {
         incoming.yield(try JSONEncoder().encode(envelope) + [UInt8(ascii: "\n")])
     }
 
+    static func drain<Event: Sendable>(_ events: some AsyncSequence<Event, JSONRPCError> & Sendable) async -> (delivered: [Event], ending: JSONRPCError?) {
+        var delivered: [Event] = []
+        do throws(any Error) {
+            try await events.reduce(into: ()) { _, event in delivered.append(event) }
+            return (delivered, nil)
+        } catch { return (delivered, error as? JSONRPCError) }
+    }
+
     static func total(of params: JSONValue?) -> Int128? {
         switch params {
         case .array(let terms):
@@ -169,11 +177,11 @@ private struct Peer: Sendable {
 
             _ = await connection.waitUntilClosed()
             let late = connection.subscribe(.progress, to: [String: Int].self)
-            let delivered = await [Array(progress), Array(sum), Array(late)]
-            let notifications = try delivered.map { try $0.dropLast().map { try $0.get() } }
+            let drained = await [Peer.drain(progress), Peer.drain(sum), Peer.drain(late)]
+            let notifications = try drained.map { events in try events.delivered.map { try $0.get() } }
             expectNoDifference(notifications, [[["done": 4], ["done": 9]], [["total": 17]], []])
-            try delivered.forEach { events in
-                let ending = try #require(events.last?[case: \.failure], "Expected a terminal error after buffered notifications")
+            try drained.forEach { events in
+                let ending = try #require(events.ending, "Expected a terminal error after buffered notifications")
                 switch reset {
                 case let failure?: #expect((ending.reason[case: \.transport] as? POSIXError)?.code == failure.code)
                 case nil: #expect(ending.reason.is(\.closed))

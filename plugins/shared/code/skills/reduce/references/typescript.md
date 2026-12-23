@@ -70,17 +70,17 @@ Command outputs read by their own rules:
 
 ## [04]-[MECHANISMS]
 
-TypeScript states each domain concept once through algebraic classes, schemas, and expression combinators. Reductions collapse multi-export utility modules, `typeof` cascades, and branch chains into single declarations. Root compiler settings (`erasableSyntaxOnly`, `verbatimModuleSyntax`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `noPropertyAccessFromIndexSignature`) enforce erasable ESM output.
+TypeScript states each domain concept once through schemas, tagged unions, and classes. Reductions collapse utility modules, repeated types, and branch chains into single declarations. Root compiler settings (`erasableSyntaxOnly`, `verbatimModuleSyntax`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `noPropertyAccessFromIndexSignature`) enforce erasable ESM output.
 
 [NAMES]:
 - Module exports: name the primary class, service, or schema and keep its companion declarations in the same file
-- Companion types: share one identifier between value and type (`class X extends Schema.Opaque<X>()(…) {}`, `export { X }`)
+- Companion types: share one identifier between value and type (`type X = typeof X.Type` beside `const X`, `export { X }`)
 - Zero aliasing: omit `import`/`export { X as Y }`, `import * as`, `export *`, and destructure renames (`{ root: cwd }`)
 - Literal ownership: define finite string unions once through `Schema.Literals`, reusing `.literals` for config and ordering
 
 [DERIVATION]:
-- Schema classes: replace `Schema.Struct` with `typeof X.Type` by `Schema.Opaque`, `Schema.Class`, or `Schema.TaggedClass`
-- Union variants: extract cases through `Data.TaggedEnum.Value<U, 'Tag'>` and `Item['field']`, deleting `typeof X.cases.Y.Type` cascades
+- Schema types: read a record as `typeof X.Type`, and keep `Schema.Opaque` or `Schema.Class` for members, a brand, or a type callers name
+- Union variants: read a case as `typeof X.cases.Y.Type` from a schema union and `Data.TaggedEnum.Value<U, 'Tag'>` from a data enum
 - Service shapes: read shapes through `MyService['Service']` instead of duplicating interfaces or calling `Context.Service.Shape<typeof S>`
 - Entity projections: replace parallel wire, insert, update, and public structs with `Model.Class` and `VariantSchema.make`
 - Algebraic instances: derive `Order`, `Equivalence`, `Reducer`, and `Differ` from schemas, structs, and `Newtype` helpers
@@ -111,15 +111,16 @@ TypeScript code repeats patterns below, each a candidate the map confirms before
 |  [01]   | Forwarded or renamed members  | `detect: X.detect`, `read: readClipboard`      | Declare in place or read through the owner           |
 |  [02]   | Positional parameter lists    | Over 3 positional or `(...[a, b, c])`          | Options record keyed by role                         |
 |  [03]   | Product facts in shared libs  | Hardcoded product names, schemas, or paths     | Parameterize operations over caller data/seams       |
-|  [04]   | Redundant service layers      | Single-impl `Context.Service`, no resource     | Replace with pure functions or statics               |
-|  [05]   | Parallel name families        | Sibling `Foo`, `FooSchema`, `makeFoo`, `isFoo` | Collapse into `Schema.Opaque` or `Schema.Class`      |
+|  [04]   | Redundant service layers      | Single-impl `Context.Service`, no resource     | Replace with pure functions                          |
+|  [05]   | Parallel name families        | Sibling `Foo`, `FooSchema`, `makeFoo`, `isFoo` | One schema `Foo` with its `make` and `Schema.is`     |
 |  [06]   | Parallel tag maps and scans   | Repeated `Array.find` or split tag maps        | Index via `Record.fromIterableBy` or one table       |
 |  [07]   | Non-shrinking error recovery  | Partial `catchReason` leaving wrapper in `E`   | Exhaust reasons, add `orElse`, or `unwrapReason`     |
 |  [08]   | Match-per-step pipes          | Pipe of `Match` or `Option.match` per step     | `zipWith`, `tap`, `filterOrFail`, `catchTag`, `when` |
-|  [09]   | Redundant boundary decoding   | Re-validating domain values via `Struct`       | Decode once at boundary, pass domain classes         |
+|  [09]   | Redundant boundary decoding   | Re-validating domain values via `Struct`       | Decode once at boundary, pass domain values          |
 |  [10]   | Duplicated entity DTOs        | Separate create, update, wire, and DB structs  | Derive via `Model.Class` or `VariantSchema`          |
 |  [11]   | Hand-rolled domain algorithms | Custom diffs, tries, graphs, semver, ratios    | `TextDiff`, `Trie`, `Graph`, `SemVerRange`           |
 |  [12]   | Ad-hoc locks and caches       | Module `Map` caches, locks, polling loops      | `Effect.tx`, `Cache`, `RcMap`, `Pool`                |
+|  [13]   | Class behind another's static | `static readonly Line = Line`, `Line` private  | Export the class, or make it a schema value          |
 
 Rows hold under conditions below:
 - Single-implementation services: keep `Context.Service` when tests substitute doubles or startup acquires a scoped handle

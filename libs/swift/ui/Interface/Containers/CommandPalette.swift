@@ -79,7 +79,7 @@ private struct WindowCommandPalette: ViewModifier {
                 case (let center?, let overlays?, let mount?) where overlays.mountID == mount:
                     let width = configuration.maxWidth.isFinite && configuration.maxWidth > 0 ? configuration.maxWidth : fallbackWidth
                     let descriptor = OverlayDescriptor<Void>(
-                        lane: .commandPalette, layout: OverlayLayout(placement: .top, maxWidth: width), interaction: .modal(), transition: .scaleFade(scale: scaleFadeFactor, anchor: .top))
+                        lane: .commandPalette, placement: .top, maxWidth: width, interaction: .modal(), transition: .scaleFade(scale: scaleFadeFactor, anchor: .top))
                     _ = try await overlays.presentValue(descriptor) { handle in
                         CommandPaletteView(
                             center: center, configuration: configuration,

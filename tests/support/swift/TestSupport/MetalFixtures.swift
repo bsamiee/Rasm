@@ -52,7 +52,7 @@ extension MTLDevice {
     package func makeTexture(
         width: Int, height: Int, pixelFormat: MTLPixelFormat = .rgba8Unorm, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget], storageMode: MTLStorageMode = .shared
     ) throws(TextureFixtureError) -> any MTLTexture {
-        let limit = pixelTransferMaximumRowBlocks(self, type: .type2D, block: PixelBlock(bytes: 1, width: 1, height: 1))
+        let limit = PixelBlock.maximumTextureWidth(on: self, type: .type2D)
         switch (width, height) {
         case (1..., 1...) where width <= limit && height <= limit:
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)

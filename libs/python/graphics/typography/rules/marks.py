@@ -12,16 +12,15 @@ lazy from expression.extra.result import catch
 lazy from fontTools.misc.transform import Offset, Scale, Transform
 lazy import pathops
 
+from rasm.typography.faces.declaration import Em, Ratio, Recipe, Script
+from rasm.typography.rules import measures
 lazy from rasm.records.faults import Outcome
-
-from ..faces.declaration import Em, Ratio, Recipe, Script
-from . import measures
-lazy from ..faces.glyphs import Glyph, Mark, Point, Side, Source, traced
-lazy from ..faces.joining import Joinings
-lazy from ..faces.layout import Chain, Contextual, Ligatures, Single
-lazy from ..faces.names import Form, GlyphName
-lazy from ..outlines import measure, paths
-lazy from ..shaping.runs import Binary
+lazy from rasm.typography.faces.glyphs import Glyph, Mark, Point, Side, Source, traced
+lazy from rasm.typography.faces.joining import Joinings
+lazy from rasm.typography.faces.layout import Chain, Contextual, Ligatures, Single
+lazy from rasm.typography.faces.names import Form, GlyphName
+lazy from rasm.typography.outlines import measure, paths
+lazy from rasm.typography.shaping.runs import Binary
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -249,3 +248,8 @@ def _fit(contours: tuple[tuple[Point, ...], ...], scale: Callable[[paths.Box], f
             return contours
         case own:
             return paths.transformed(contours, Scale(scale(own)).translate(-own.middle[0], -own.ymin))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Marks", "QuranicMarks", "WordSigns"]

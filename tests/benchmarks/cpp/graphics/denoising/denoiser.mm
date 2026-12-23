@@ -379,7 +379,7 @@ auto oracle_of(const Scene& scene, const Frame& frame) -> std::expected<Oracle, 
 }
 
 auto fixture_of(Extent extent, Fixture_spec spec) -> std::expected<Fixture, std::string> {
-    return test::metal::select_device()
+    return test::metal::default_device()
         .transform_error(described)
         .and_then([&](id<MTLDevice> _Nonnull device) {
             return session_of(device).and_then(

@@ -8,7 +8,7 @@ import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.n
 import { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationError } from '@rasm/macos-automation/errors';
-import { Server } from '@rasm/mcp/server';
+import { ServerHandle, ServerHandleStore } from '@rasm/mcp/server';
 import { Array, Deferred, Duration, Effect, Fiber, Option, Predicate, Ref, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { TestClock } from 'effect/testing';
@@ -16,7 +16,7 @@ import { SyntheticApplication } from '#/synthetic-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const state = Server.Handle.use((handle) => handle.get(Target));
+const state = ServerHandle.use((handle) => handle.get(Target));
 const decodeLaunched = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ launched: Schema.JsonObject })));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -45,7 +45,7 @@ it.effect('reopens an application when open is given the instance id of a proces
         const gone = Instance.fields.instance.make('321@654');
         const relaunched = Instance.Watched.make(Struct.assign(instance, { instance: Instance.fields.instance.make('777@888') }));
         const held = { bundle: installation.url.href, instance: gone };
-        const restored = { handle: '019b76da-a800-7000-8000-000000000456', body: Server.HandleStore.Record.make({ state: { [Target.key]: { held, named: installation.url.href, attached: [installation.url.href], seen: [held], opened: [gone] } }, dropped: 0, notices: [], calls: 2, running: [] }) };
+        const restored = { handle: '019b76da-a800-7000-8000-000000000456', body: ServerHandleStore.Record.make({ state: { [Target.key]: { held, named: installation.url.href, attached: [installation.url.href], seen: [held], opened: [gone] } }, dropped: 0, notices: [], calls: 2, running: [] }) };
         const publish = yield* Deferred.make<SubscriptionRef.SubscriptionRef<readonly Instance[]>>();
         const { run, running, states } = yield* open({
             restored,
@@ -54,7 +54,7 @@ it.effect('reopens an application when open is given the instance id of a proces
             launch: Effect.fnUntraced(function* ({ url }, launching) {
                 assert.strictEqual(url.href, installation.url.href);
                 yield* SubscriptionRef.set(yield* Deferred.await(publish), [relaunched]);
-                const began = { _tag: 'launched' as const, instance: relaunched.instance, identifier: relaunched.identifier, created: true };
+                const began = { _tag: 'launched' as const, instance: relaunched.instance, identifier: relaunched.identifier, created: true, replacedOnDisk: false };
                 yield* launching(began);
                 return { ...began, state: Option.some(relaunched.state), opened: Option.none(), failed: [] };
             }),
@@ -107,7 +107,7 @@ it.effect('keeps the target of an open while the running list changes during it'
                 });
                 yield* push([other]);
                 yield* push([other, instance]);
-                const began = { _tag: 'launched' as const, instance: instance.instance, identifier: instance.identifier, created: true };
+                const began = { _tag: 'launched' as const, instance: instance.instance, identifier: instance.identifier, created: true, replacedOnDisk: false };
                 yield* launching(began);
                 return { ...began, state: Option.some(instance.state), opened: Option.none(), failed: [] };
             }),
@@ -136,7 +136,7 @@ it.effect('refuses the target to a launch an open after it overtook', () =>
             client: { watch: ({ instance: given }) => Effect.succeed(given === newer.instance ? newer : instance) },
             launch: Effect.fnUntraced(function* ({ documents }, launching) {
                 const { selected, held } = launches.get(documents?.[0]?.pathname ?? '') ?? { selected: newer, held: Effect.void };
-                const began = { _tag: 'launched' as const, instance: selected.instance, identifier: selected.identifier, created: true };
+                const began = { _tag: 'launched' as const, instance: selected.instance, identifier: selected.identifier, created: true, replacedOnDisk: false };
                 yield* launching(began);
                 yield* held;
                 return { ...began, state: Option.some(selected.state), opened: Option.none(), failed: [] };

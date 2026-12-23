@@ -192,7 +192,7 @@ extension LogLine {
             }, uniquingKeysWith: max)
         let (batches, delivery) = AsyncStream<(lines: [Self], failures: [HostingError])>.makeStream()
         let initial: (followed: Set<Inode>, found: [(file: URL, descriptor: SharedDescriptor, from: Int64)]) = ([], [])
-        let found = FileEvent.events(of: [folder.url]).reductions(into: initial) { held, batch in
+        let found = FileEvent.events(of: [folder.url]).results().reductions(into: initial) { held, batch in
             let listed = Result { () throws(HostingError) -> [URL] in
                 let delivery =
                     switch batch {

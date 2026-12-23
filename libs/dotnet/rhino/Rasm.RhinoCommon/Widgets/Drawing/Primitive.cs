@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
+using Rasm.Skia;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Values;
 using Rhino;
@@ -313,7 +314,7 @@ public closed record Primitive {
         public Option<Curve> Clip { get; init; }
     }
 
-    public sealed record Painting(Rasm.Skia.View View, ScalarPoint At, Scalar Width) : Primitive {
+    public sealed record Painting(View View, ScalarPoint At, Scalar Width) : Primitive {
         public bool Interactive { get; init; } = true;
     }
 
@@ -329,7 +330,7 @@ public closed record Primitive {
         public Option<DirectionMark> Direction { get; init; }
         public Option<string> Dot { get; init; }
 
-        internal Option<Rhino.Display.PointStyle> Point
+        internal Option<PointStyle> Point
             => Marker.Map(static shape => shape switch {
                 GripUserInterfaceObjectShape.Circle => PointStyle.RoundControlPoint,
                 GripUserInterfaceObjectShape.Square => PointStyle.ControlPoint,

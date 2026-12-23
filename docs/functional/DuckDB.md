@@ -49,6 +49,7 @@ CREATE MACRO tally
 
 Signature rules:
 - Macro calls pass named arguments with `:=`, as `=` compares and passes a boolean positionally
+- `CREATE MACRO lib.f(x)` stores a macro in attached database `lib`, called by the same path, and `CREATE TEMP MACRO` ends with its connection
 - Table macro bodies bind at `CREATE`, and a file name reaches a call only as a parameter (`read_pipe(src := '/dev/stdin')`)
 - `COLUMNS([key])` selects a column by exact name from a parameter, and `COLUMNS(key)` reads a string as a regular expression
 - Lambdas hold scalar expressions without subqueries, and names resolve to inner lambda, outer lambda, column, then macro parameter

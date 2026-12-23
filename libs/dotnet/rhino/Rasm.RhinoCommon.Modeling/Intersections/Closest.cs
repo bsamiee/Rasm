@@ -37,7 +37,7 @@ public closed record Closest {
                 .Map(foot => foot.Map(on => new ClosestPair(on, new ClosestPoint(held.Point, None, [], None), on.Point.DistanceTo(held.Point)))))),
             ToAny held when subject is Curve curve => Calls.OnGeometry(held.Candidates.Add(curve), Paired(curve, held.Candidates)),
             ToMesh held when subject is Mesh mesh => Calls.OnGeometry([mesh, held.Mesh], IO.lift(() => Native.Available
-                ? Reach(Within).Bind(_ => Measured(mesh, held.Mesh, held.Threaded))
+                ? Measured(mesh, held.Mesh, held.Threaded)
                 : Fault.Of(RhinoReason.Unavailable, nameof(ToMesh)))),
             ToAny or ToMesh => IO.fail<Option<ClosestPair>>(Fault.Of(RhinoReason.Mismatched, subject.ObjectType)),
         }).Bind(found => IO.lift(found.IsSome || Within.IsSome ? Fin.Succ(found) : Fault.Of(RhinoReason.Missing, subject.ObjectType)));
@@ -60,10 +60,9 @@ public closed record Closest {
 
     [SupportedOSPlatform("macos")]
     private unsafe Fin<Option<ClosestPair>> Measured(Mesh first, Mesh second, bool threaded)
-        => Native.Value<rhino_mesh_proximity>((first.ObjectType, second.ObjectType), pair => ModelingNative.rhino_closest_points_read(
+        => Reach(Within).Bind(_ => Native.Value<rhino_mesh_proximity>((first.ObjectType, second.ObjectType), pair => ModelingNative.rhino_closest_points_read(
                 (void*)Interop.NativeGeometryConstPointer(first), (void*)Interop.NativeGeometryConstPointer(second),
-                Conversions.Unset(Within.Filter(double.IsFinite)), threaded, pair), first, second)
-            .Found
+                Conversions.Unset(Within.Filter(double.IsFinite)), threaded, pair), first, second).Found)
             .Map(found => found.Map(pair => new ClosestPair(Located(first, pair.a), Located(second, pair.b), pair.a.point.DistanceTo(pair.b.point))));
 
     private static ClosestPoint Located(Mesh mesh, rhino_mesh_location at)

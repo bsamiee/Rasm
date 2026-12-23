@@ -179,7 +179,7 @@ auto overrides_of(const CRhinoDoc& found, std::span<const rhino_uuid> objects) -
            | std::views::join
            | std::views::transform([](const CRhinoObject& object) static {
                  return display_modes_of(object.Attributes()) | std::views::transform([id = values::identity_of(object).id](const rhino_display_mode_entry& entry) {
-                     return rhino_override{.object_id = id, .viewport = entry.viewport, .material = entry.mode};
+                     return rhino_override{.object_id = id, .viewport = entry.viewport, .mode = entry.mode};
                  });
              })
            | std::views::join

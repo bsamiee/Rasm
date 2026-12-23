@@ -42,7 +42,7 @@ public closed record ProfilePlacing {
             (Driven drive, [var profile]) =>
                 from placed in IO.lift(() => new FrameArray.Along(rail, drive.Spacing).Placements(conditions.Tolerances, drive.Basis, drive.Placement))
                 from present in IO.lift(Fault.Unless(!placed.IsEmpty, RhinoReason.Missing, drive.Spacing))
-                from copies in Scopes.Acquired(Transformed.Copies<Curve>([profile], placed.Map(static row => row.Xform)))
+                from copies in Scopes.Acquired(Transformed.Copies([profile], placed.Map(static row => row.Xform)))
                 from result in action(copies.Values, placed.Map(static row => row.Station.Parameter))
                 select result,
             (At or Driven or AsDrawn or OnBoth, _) => IO.fail<TResult>(Fault.Of(RhinoReason.Mismatched, (Placing: this, Profiles: profiles.Count))),

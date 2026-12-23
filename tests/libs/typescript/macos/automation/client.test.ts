@@ -36,7 +36,7 @@ const LISTED = { _tag: 'installations', installations: [APP], unreadable: [] } a
 const INSTANCES = { _tag: 'instances', read: [PROCESS] } as const;
 const READY = [LISTED, INSTANCES] as const;
 const MALFORMED = { _tag: 'instances', read: 'not an instance snapshot' } as const;
-const LAUNCHED = { _tag: 'launched', instance: PROCESS.instance, identifier: APP.identifier, created: true } as const;
+const LAUNCHED = { _tag: 'launched', instance: PROCESS.instance, identifier: APP.identifier, created: true, replacedOnDisk: false } as const;
 const FAILURE = { _tag: 'AutomationError', reason: 'notOpen', values: ['document'], message: 'document not open', recoverySuggestion: 'choose a sample', cause: { name: 'TestDomain', message: 'sandbox denied' } } as const;
 const SECOND_FAILURE = { _tag: 'AutomationError', reason: 'noChangeSeen', values: [], message: 'palette unchanged' } as const;
 const makeServerProcess = Effect.gen(function* () {
@@ -270,7 +270,7 @@ describe('AutomationClient.launch', () => {
                 { _tag: 'failed', failure: SECOND_FAILURE },
             );
             const { failed, ...last } = yield* Effect.fromResult(result);
-            assert.deepStrictEqual(last, { _tag: 'launched', instance: INSTANCE_81, identifier: 'example.canvas', created: false, state: Option.some({ ...RUNNING, active: true }), opened: Option.some({ shapes: 3 }) });
+            assert.deepStrictEqual(last, { _tag: 'launched', instance: INSTANCE_81, identifier: 'example.canvas', created: false, replacedOnDisk: false, state: Option.some({ ...RUNNING, active: true }), opened: Option.some({ shapes: 3 }) });
             assert.deepStrictEqual(failed.map(Struct.get('message')), ['document not open', 'palette unchanged']);
             assert.deepStrictEqual(notified, ['42@100', '81@300']);
         }),

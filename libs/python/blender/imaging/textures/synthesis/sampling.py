@@ -172,7 +172,8 @@ def field_sampler(target: Raster, patch_shape: tuple[int, int], captures: tuple[
         packed = numpy.concatenate((filtered[..., None], numpy.where(present, planes, 0.0), present), axis=-1)
         rows, columns = (numpy.arange(0, size, factor) for size, factor in zip(packed.shape[:2], factors, strict=True))
         vertical = numpy.add.reduceat(packed, rows, axis=0, dtype=numpy.float64)
-        return numpy.add.reduceat(vertical, columns, axis=1) / math.prod(factors)
+        pooled: FloatPlane = numpy.add.reduceat(vertical, columns, axis=1) / math.prod(factors)
+        return pooled
 
     def sample(
         place: Placement, pixels: tuple[NDArray[numpy.intp | numpy.float64], NDArray[numpy.intp | numpy.float64]], required: Phase, pitch: int = 1, *, identify: bool = False

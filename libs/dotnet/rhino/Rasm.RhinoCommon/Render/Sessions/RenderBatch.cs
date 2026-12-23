@@ -225,13 +225,14 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
                from destination in take.Output.Traverse(output => initial.Destination.Match(Some: IO.pure, None: () => output.Address(doc))).As()
                from restored in Recovered(current, initial)
                let completed = restored.Completed
-               from done in shots.Zip(Option<CameraView>.None.Cons(shots.Map(static moment => moment.Camera))).FoldM(restored, (state, shot) => completed.Contains(shot.First.Number)
-                   ? IO.pure(state)
-                   : (take.RecoverFiles?.Invoke(shot.First) ?? IO.pure(Option<Seq<StagedFile>>.None))
-                       .Bind(recovered => recovered.Match<IO<TakeProgress>>(
-                           Some: files => Republished(take, shot.First, destination, files, current),
-                           None: () => Rendered(doc, report, index, take, shot.First, shot.Second, destination, current))))
+               from done in shots.Zip(Option<CameraView>.None.Cons(shots.Map(static moment => moment.Camera))).FoldM(restored, (state, shot) =>
+                   completed.Contains(shot.First.Number) ? IO.pure(state) : Produced(current, destination, shot.First, shot.Second))
                select done;
+
+        IO<TakeProgress> Produced(TakeJournal current, Option<OutputAddress> destination, RenderMoment moment, Option<CameraView> previous)
+            => (take.RecoverFiles?.Invoke(moment) ?? IO.pure(Option<Seq<StagedFile>>.None)).Bind(recovered => recovered.Match(
+                Some: files => Republished(take, moment, destination, files, current),
+                None: () => Rendered(doc, report, index, take, moment, previous, destination, current)));
 
         IO<TakeProgress> Recovered(TakeJournal current, TakeProgress held)
             => (from place in held.Destination

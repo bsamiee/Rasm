@@ -80,7 +80,7 @@ internal static class Telemetry {
     internal static Fin<HostSession> Open(Either<Skin, PlugIn> host, Assembly assembly, Seq<string> instrumentation, Func<HostSession, IO<Unit>> configure)
         => Session.Run(Scopes.Transfer(() => new SessionLogger(Composed(host, assembly.GetName(), instrumentation)),
                 logger => Session.Open(host, assembly, logger)), nameof(Session.Open))
-            .Bind(owner => owner.Run(configure(owner).Scoped(), nameof(Session.Open)).Match<Fin<HostSession>>(
+            .Bind(owner => owner.Run(configure(owner).Scoped(), nameof(Session.Open)).Match(
                 Succ: _ => owner,
                 Fail: error => owner.Shutdown().Match<Fin<HostSession>>(Succ: _ => error, Fail: cleanup => error + cleanup)));
 

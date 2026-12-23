@@ -99,12 +99,12 @@ public struct ImageConvolution: Sendable {
         let input = source.dimensions.extents
         let filter = weights.dimensions.extents
         let output = target.dimensions.extents
-        let (width, height, kernel) = (Int(feature_width), Int(feature_height), Int(feature_kernel))
+        let (width, height, kernel) = (Convolution.featureWidth, Convolution.featureHeight, Convolution.featureKernel)
         func count(_ extent: Int, _ block: Int) -> Int { 1 + (extent - 1) / block }
         try RenderingError.require(tensors.allSatisfy { $0.dimensions.rank > 0 && $0.dimensions.extents.allSatisfy { (1...Int(Int32.max)).contains($0) } }, .parameters)
         let channels = output[0]
         try RenderingError.require(bias.dimensions.extents == [channels], .parameters)
-        let bands = count(channels, Int(feature_channels))
+        let bands = count(channels, Convolution.featureChannels)
         let (shader, groups): (String, MTLSize)
         switch input.count {
         case 2 where filter == [channels, input[0]] && output == [channels, input[1]]:
@@ -118,6 +118,6 @@ public struct ImageConvolution: Sendable {
         }
         return Pass(
             shader, bindings: Pass.bindings(buffers: [.tensor(source), nil, .tensor(weights), .tensor(bias), .tensor(target), .value(negativeSlope)]), library: .rendering,
-            grid: .cooperative(groups, simdgroups: Int(feature_simdgroups)))
+            grid: .cooperative(groups, simdgroups: Convolution.featureSIMDGroups))
     }
 }

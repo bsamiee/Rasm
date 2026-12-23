@@ -44,3 +44,8 @@ class Collector:
             client_certificate_file=self.client_certificate_file,
             max_request_size=self.max_request_size,
         )
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Collector"]

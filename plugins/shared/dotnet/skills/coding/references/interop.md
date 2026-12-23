@@ -25,9 +25,11 @@ Covers the C# half of a C interface, from generated bindings to statuses, handle
 |  [15]   | `--log exclusions`                                     | Prints each declaration no binding holds                             |
 |  [16]   | `--exclude <Name> --remap <Name>=<Type>`               | Binds an aggregate or mask to a managed type of its layout           |
 |  [17]   | `--namespace`, `--method-class-name`, `--library-path` | Names the namespace, the class of entries, the library               |
-|  [18]   | `--with-access-specifier *=Internal`                   | Declares every generated member `internal`                           |
+|  [18]   | `--with-access-specifier *=Internal <Record>=Public`   | Hides native entries, keeps records clients fill `public`            |
 
+- Exact names win over `*` in `--with-*` options, and a `public` record's field types and enumerations take the same level (CS0052)
 - Entries become `[DllImport("<library>", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]` over blittable types
+- `DllImportResolver` callbacks return 0 for a library they cannot find, as the runtime then runs its own search and a throw ends it
 - `size_t` becomes `nuint`, and a function pointer field becomes `delegate* unmanaged[Cdecl]<...>`
 - Binding assemblies declare `DisableRuntimeMarshalling` nowhere else, as a second one fails CS0579
 - Generated structs remapped to a managed type pass unconverted only where both state one layout in every release a product loads in

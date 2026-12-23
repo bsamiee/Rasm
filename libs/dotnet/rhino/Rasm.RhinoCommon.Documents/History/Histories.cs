@@ -216,10 +216,7 @@ public static unsafe class Histories {
     public static IO<T> PauseRecording<T>(RhinoDoc doc, IO<T> body)
         => IO.lift(static () => Native.Available).Bind(native => native
             ? IO.lift(() => doc.RuntimeSerialNumber).OnMainThread
-                .Bind(static serial => Native.Acquire(serial, (session, handle) => {
-                    rhino_hold hold = new() { kind = rhino_hold_kind.history_recording, data = new() { document = serial } };
-                    return DocumentNative.rhino_hold_add(session, &hold, handle);
-                }))
+                .Bind(static serial => Native.Acquire(serial, (session, handle) => DocumentNative.rhino_history_hold_add(session, serial, handle)))
                 .Bind(_ => body).Bracket()
             : Paused(
                 s_recordingPause,

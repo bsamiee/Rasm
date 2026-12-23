@@ -6,7 +6,7 @@ import { bench } from '@rasm/nx-swift/executors/bench/executor';
 import { install } from '@rasm/nx-swift/executors/install/executor';
 import { pack } from '@rasm/nx-swift/executors/pack/executor';
 import { run } from '@rasm/nx-swift/executors/run/executor';
-import { executor } from '@rasm/nx/executor';
+import { ExecutorStep } from '@rasm/nx/executor';
 import { upgrade } from '@rasm/nx/executors/upgrade/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Formatter, Record, Schema } from 'effect';
@@ -22,7 +22,7 @@ const Settings = Schema.Struct({ buildSettings: Schema.Struct({ DSTROOT: Schema.
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeEntries = Schema.decodeUnknownSync(Schema.Array(executor.Step.Entry));
+const decodeEntries = Schema.decodeUnknownSync(Schema.Array(ExecutorStep.Entry));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -225,10 +225,13 @@ describe('targets of native and shader modules', () => {
         });
     });
 
-    it('gives a test target of a module holding Metal shaders a test-host target on the Metal host', async ({ workspace, swiftpm }) => {
+    it('gives a test target linking Metal a test-host target on the Metal host, and one depending on a shader module alone none', async ({ workspace, swiftpm }) => {
         const graph = await workspace
             .write({
-                ...swiftpm({ 'Package.swift': 'let package = Package(name: "Shading", platforms: [.macOS(.v27)], targets: [.target(name: "Effects"), .target(name: "Plain"), .testTarget(name: "EffectsTests", dependencies: ["Effects"]), .testTarget(name: "PlainTests", dependencies: ["Plain"])])\n' }),
+                ...swiftpm({
+                    'Package.swift':
+                        'let package = Package(name: "Shading", platforms: [.macOS(.v27)], targets: [.target(name: "Effects"), .target(name: "Plain"), .testTarget(name: "EffectsTests", dependencies: ["Effects"], linkerSettings: [.linkedFramework("Metal")]), .testTarget(name: "PlainTests", dependencies: ["Effects", "Plain"])])\n',
+                }),
                 'Sources/Effects/Shaders/blur.metal': '#include <metal_stdlib>\n',
                 'Sources/Effects/Effects.swift': 'public let effects = 1\n',
                 'Sources/Plain/Plain.swift': 'public let plain = 1\n',

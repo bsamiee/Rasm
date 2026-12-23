@@ -2,9 +2,9 @@ import { Box } from '@rasm/vector/primitives/box';
 import { Length } from '@rasm/vector/primitives/length';
 import { Array, type Cause, Effect, Equivalence, Filter, Graph, type JsonPatch, Option, Predicate, Schema, type Scope, Stream, Struct, TextDiff } from 'effect';
 import type { PDFDocument } from 'mupdf';
-import { Inspection } from '#/content/inspection';
+import { Inspection, InspectionInventory } from '#/content/inspection';
 import { Raster } from '#/content/raster';
-import { Text } from '#/content/text';
+import { Text, TextMatching } from '#/content/text';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
 
@@ -14,7 +14,7 @@ type Placed = { readonly page: number; readonly word: typeof Text.Word.Type; rea
 
 type Sample = { readonly bitmap: typeof Raster.Bitmap.Type; readonly x: number; readonly y: number };
 
-class Passage extends Schema.Opaque<Passage>()(Schema.Struct({ page: Schema.Natural, words: Schema.NonEmptyArray(Text.Word) })) {}
+const Passage = Schema.Struct({ page: Schema.Natural, words: Schema.NonEmptyArray(Text.Word) });
 
 const Passages = Schema.NonEmptyArray(Passage);
 
@@ -22,14 +22,17 @@ const Change = Schema.TaggedUnion({ Inserted: { after: Passages }, Deleted: { be
 
 const PageDifference = Schema.TaggedUnion({ Compared: { before: Schema.Natural, after: Schema.Natural, mismatched: Schema.Natural, difference: Raster.Bitmap, regions: Schema.Array(Box) }, Resized: { before: Schema.Natural, after: Schema.Natural, sizes: Schema.Struct({ before: Box, after: Box }) } });
 
-class PixelOptions extends Schema.Opaque<PixelOptions>()(
-    Schema.Struct({ resolution: Raster.Options.fields.resolution, threshold: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))), antialiasing: Schema.optionalKey(Schema.Boolean), pages: Schema.Tuple([Schema.Natural, Schema.Natural]).pipe(Schema.Array, Schema.optionalKey) }),
-) {}
+const PixelOptions = Schema.Struct({
+    resolution: Raster.Options.fields.resolution,
+    threshold: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
+    antialiasing: Schema.optionalKey(Schema.Boolean),
+    pages: Schema.Tuple([Schema.Natural, Schema.Natural]).pipe(Schema.Array, Schema.optionalKey),
+});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodePixelOptions = Schema.decodeEffect(PixelOptions);
-const inventoryDiffer = Schema.toDifferJsonPatch(Inspection.Inventory);
+const inventoryDiffer = Schema.toDifferJsonPatch(InspectionInventory);
 
 const placed = (document: PDFDocument, options: typeof Text.Options.Type, fold: (text: string) => string): Effect.Effect<readonly Placed[], PdfError> =>
     Stream.runCollect(Text.pages(document, options)).pipe(
@@ -37,7 +40,7 @@ const placed = (document: PDFDocument, options: typeof Text.Options.Type, fold: 
         Effect.catchTag('NoSuchElementError', Effect.die),
     );
 
-const passages = (items: readonly Placed[]): Option.Option<Array.NonEmptyReadonlyArray<Passage>> =>
+const passages = (items: readonly Placed[]): Option.Option<Array.NonEmptyReadonlyArray<typeof Passage.Type>> =>
     Option.liftPredicate(items, Array.isReadonlyArrayNonEmpty).pipe(
         Option.map((held) =>
             Array.map(
@@ -52,9 +55,9 @@ const Comparison = {
     Change,
     PageDifference,
     PixelOptions,
-    text: Effect.fn('Comparison.text')(function* (before: PDFDocument, after: PDFDocument, { maxEdits, ...options }: typeof Text.Options.Type & typeof Text.Matching.Type & { readonly maxEdits?: number } = {}) {
-        const fold = Text.Matching.fold(Struct.pick(options, Struct.keys(Text.Matching.fields)));
-        const extraction = Struct.omit(options, Struct.keys(Text.Matching.fields));
+    text: Effect.fn('Comparison.text')(function* (before: PDFDocument, after: PDFDocument, { maxEdits, ...options }: typeof Text.Options.Type & TextMatching & { readonly maxEdits?: number } = {}) {
+        const fold = TextMatching.fold(Struct.pick(options, Struct.keys(TextMatching.fields)));
+        const extraction = Struct.omit(options, Struct.keys(TextMatching.fields));
         const [first, second] = yield* Effect.all([placed(before, extraction, fold), placed(after, extraction, fold)]);
         const edits = TextDiff.diffWith(Equivalence.mapInput(Equivalence.String, (item: Placed) => item.key))(first, second, { maxEdits });
         return Array.isReadonlyArrayNonEmpty(edits)
@@ -67,7 +70,7 @@ const Comparison = {
               })
             : [];
     }),
-    pixels: (before: PDFDocument, after: PDFDocument, options: PixelOptions): Stream.Stream<typeof PageDifference.Type, PdfError | Cause.NoSuchElementError | Schema.SchemaError> =>
+    pixels: (before: PDFDocument, after: PDFDocument, options: typeof PixelOptions.Type): Stream.Stream<typeof PageDifference.Type, PdfError | Cause.NoSuchElementError | Schema.SchemaError> =>
         Effect.gen(function* () {
             const { resolution, threshold, antialiasing, pages = Array.zip(Document.indices(before), Document.indices(after)) } = yield* decodePixelOptions(options);
             const { default: pixelmatch } = yield* Effect.tryPromise({ try: () => import('pixelmatch'), catch: PdfError.from({ _tag: 'Unavailable' }, 'pixelmatch') });

@@ -13,7 +13,7 @@ const PositiveIntFromString = PositiveIntString.pipe(Schema.decodeTo(Schema.Fini
 const PositiveByteSize = Schema.ByteSize.check(Schema.makeIsGreaterThan({ order: ByteSize.Order })(ByteSize.zero));
 const PositiveDuration = Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMinimum: true, exclusiveMaximum: true }));
 
-class Policy extends Schema.Opaque<Policy>()(Schema.Struct({ size: PositiveByteSize, age: PositiveDuration, backups: Schema.Int.check(Schema.isGreaterThan(0)) })) {}
+const Policy = Schema.Struct({ size: PositiveByteSize, age: PositiveDuration, backups: Schema.Int.check(Schema.isGreaterThan(0)) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

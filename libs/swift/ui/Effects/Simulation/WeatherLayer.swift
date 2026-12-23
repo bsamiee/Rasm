@@ -73,7 +73,7 @@ public enum WeatherLayer: Sendable {
         let validDistance = distance.lowerBound >= 0 && distance.upperBound > distance.lowerBound
         let validMotion = [shutter, rate, speed, gusts, sway].allSatisfy { $0 >= 0 } && (gustFrequency.map { $0.isFinite && $0 >= 0 } ?? true)
         let validAppearance = unit.allSatisfy((Float.zero...1).contains) && [appearance.trailLengthInCells, appearance.opacityFalloff].allSatisfy(\.isFinite)
-        let validScatter = flakeSpacing > 0 && amount.value.isFinite && (radius?.value.isFinite ?? true) && (1...Int(shader_weather_maximum_layers)).contains(layers)
+        let validScatter = flakeSpacing > 0 && amount.value.isFinite && (radius?.value.isFinite ?? true) && (1...WeatherRecord.maximumLayers).contains(layers)
         let validTrail = appearance.trailLengthInCells >= 0 && appearance.opacityFalloff > 0
         let valid = [validDistance, validMotion, validAppearance, validScatter, validTrail, scalar.allSatisfy(\.isFinite), light.isFinite].allSatisfy(\.self)
         try RenderingError.require(valid, .parameters)
@@ -89,8 +89,8 @@ public enum WeatherLayer: Sendable {
         let boundedHaze = max(0, haze)
         let record = WeatherRecord(
             scatter: scatter.record(at: Double(time)), tint: tintColor, camera: camera, wind: velocity, view: SIMD2(distance.lowerBound, distance.upperBound), shutter: shutter, gusts: gusts,
-            sway: sway, haze: boundedHaze, layers: UInt32(layers), gust_rate: gustFrequency ?? -1, trail_cells: appearance.trailLengthInCells, tail_width: appearance.tailWidth,
-            tail_opacity: appearance.tailOpacity, head_opacity: appearance.headOpacity, trail_falloff: appearance.opacityFalloff, edge_softness: appearance.edgeSoftness)
+            sway: sway, haze: boundedHaze, layers: UInt32(layers), gustRate: gustFrequency ?? -1, trailCells: appearance.trailLengthInCells, tailWidth: appearance.tailWidth,
+            tailOpacity: appearance.tailOpacity, headOpacity: appearance.headOpacity, trailFalloff: appearance.opacityFalloff, edgeSoftness: appearance.edgeSoftness)
         let effect = EffectLibrary.pass("weather_layer", textures: [destination, source, worldPosition, rayDirections], buffers: [.value(record)])
         try EffectLibrary.encode([effect], into: &graph)
     }
@@ -114,8 +114,8 @@ public enum WeatherLayer: Sendable {
         let slope = SIMD2(cos(slopeDegrees.upperBound * .pi / 180), cos(slopeDegrees.lowerBound * .pi / 180))
         let record = SnowCoverRecord(
             tint: tint, sun: appearance.directLight, sky: appearance.diffuseLight, light: direction / directionSquared.squareRoot(), slope: slope, amount: min(max(0, amount), 1), grain: grain,
-            height: height, feather: feather, erosion: edgeNoise, shade: depthShade, seed: seed, sparkle: appearance.sparkle, sparkle_density: appearance.sparkleDensity,
-            occlusion: appearance.edgeOcclusion, relief: appearance.relief, sky_fill: appearance.skyFill, sparkle_scale: appearance.sparkleScale, reserved: 0)
+            height: height, feather: feather, erosion: edgeNoise, shade: depthShade, seed: seed, sparkle: appearance.sparkle, sparkleDensity: appearance.sparkleDensity,
+            occlusion: appearance.edgeOcclusion, relief: appearance.relief, skyFill: appearance.skyFill, sparkleScale: appearance.sparkleScale, reserved: 0)
         let effect = EffectLibrary.pass("snow_cover", textures: [destination, source, worldPosition, normals, skyExposure], buffers: [.value(record)])
         try EffectLibrary.encode([effect], into: &graph)
     }

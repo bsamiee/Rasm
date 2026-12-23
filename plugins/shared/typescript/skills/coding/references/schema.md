@@ -2,15 +2,17 @@
 
 ## [01]-[DOMAIN_DECLARATIONS]
 
-Schema classes give runtime schema, static type, and derived operations one identifier:
+Records start as `Schema.Struct` values, and a class adds a brand, members, or a type callers name:
 
 ```ts
 import { Array, Number, Schema, Struct } from 'effect';
 
+const Line = Schema.Struct({ title: Schema.NonEmptyString, quantity: Schema.Natural });
+
 class Invoice extends Schema.Opaque<Invoice, { readonly Invoice: unique symbol }>()(
     Schema.Struct({
         id: Schema.NonEmptyString.pipe(Schema.brand('InvoiceId')),
-        lines: Schema.NonEmptyArray(Schema.Struct({ title: Schema.NonEmptyString, quantity: Schema.Natural })),
+        lines: Schema.NonEmptyArray(Line),
         note: Schema.optionalKey(Schema.String),
     }),
 ) {
@@ -19,6 +21,7 @@ class Invoice extends Schema.Opaque<Invoice, { readonly Invoice: unique symbol }
 }
 ```
 
+- `Schema.Struct` values read as `typeof Line.Type`, and derived schemas and operations of a class sit in its statics
 - `Schema.Opaque` stays structural until its brand argument holds a `unique symbol` key, then only `make` and decoders produce the type
 - `Schema.Class` and `Schema.TaggedClass` construct instances for values read by member or `instanceof`
 - `Base.extend<Self>('Sub')({ … })` gives a subclass its own `Type`, `{}` adding methods alone, while plain `extends Base` decodes to `Base`

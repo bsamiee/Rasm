@@ -1,4 +1,4 @@
-import type { Overlay } from '@rasm/web-ui/overlay/host';
+import type { OverlayConfirm } from '@rasm/web-ui/overlay/host';
 import { Array, Function, Result } from 'effect';
 import type { Command } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
@@ -26,7 +26,7 @@ const UploadRecovery = <Msg>(
         readonly discardError: typeof EditorState.DiscardUploadOutcome.cases.Failed.Type | null;
         readonly queued: readonly (typeof EditorState.UploadItem.Type)[];
         readonly onRefresh: Msg;
-        readonly onDiscard: (prompt: Command.ArgsOf<typeof Overlay.Confirm.args>, upload: typeof Api.Recovery.Type) => Msg;
+        readonly onDiscard: (prompt: Command.ArgsOf<typeof OverlayConfirm.args>, upload: typeof Api.Recovery.Type) => Msg;
     },
 ) => {
     const { recovery, discarding, discardError, queued, onRefresh, onDiscard } = options;

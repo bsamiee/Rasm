@@ -4,7 +4,7 @@ import { getOutputs } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
 import { Array, Console, Effect, FileSystem, Function, Glob, Option, Order, Path, Record, Result, Schema, String } from 'effect';
 import { expandOutputs } from 'nx/src/native';
-import { executor } from '#/executor';
+import { executor, ExecutorCommand, ExecutorFolder } from '#/executor';
 import { NxWorkspace } from '#/workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -15,20 +15,20 @@ const parentDirs = (at: string) => NxWorkspace.ancestors(at).filter((dir) => dir
 
 const clean = executor(
     Schema.Struct({
-        commands: executor.defaulted(Schema.Array(executor.Command.Entry), [], 'Commands run in order up to the first failure before any removal, each accepting an argv list or an object with per-command cwd and env'),
+        commands: executor.defaulted(Schema.Array(ExecutorCommand.Entry), [], 'Commands run in order up to the first failure before any removal, each accepting an argv list or an object with per-command cwd and env'),
         cwd: executor.defaulted(Schema.String, '.', 'Default folder commands run in, relative to the workspace root'),
-        folders: executor.defaulted(Schema.Array(executor.Folder), [], 'Folders emptied while preserving Nx workspace data and other project roots, each directory relative to its variable or, when unset, the fallback under the user home directory'),
+        folders: executor.defaulted(Schema.Array(ExecutorFolder), [], 'Folders emptied while preserving Nx workspace data and other project roots, each directory relative to its variable or, when unset, the fallback under the user home directory'),
         patterns: executor.defaulted(Schema.Array(Schema.String), [], 'Globs removed beside declared target outputs, relative to the workspace root, each led by ! keeping its matches from every other glob'),
         cache: executor.defaulted(Schema.Boolean, false, 'Includes cacheCommands, cacheFolders, and cachePatterns when true'),
-        cacheCommands: executor.defaulted(Schema.Array(executor.Command.Entry), [], 'Additional commands run when cache is true'),
-        cacheFolders: executor.defaulted(Schema.Array(executor.Folder), [], 'Additional folders emptied when cache is true'),
+        cacheCommands: executor.defaulted(Schema.Array(ExecutorCommand.Entry), [], 'Additional commands run when cache is true'),
+        cacheFolders: executor.defaulted(Schema.Array(ExecutorFolder), [], 'Additional folders emptied when cache is true'),
         cachePatterns: executor.defaulted(Schema.Array(Schema.String), [], 'Additional globs removed when cache is true, joining patterns and its ! exclusions'),
         dryRun: executor.dryRun.annotate({ description: 'Prints planned commands and removals without modifying files, default from NX_DRY_RUN' }),
     }).annotate({ description: 'Runs clean commands up to the first failure, then removes declared outputs of every target of the project and glob matches except tracked files, and empties configured folders' }),
     function* ({ commands, cwd, folders, patterns, cache, cacheCommands, cacheFolders, cachePatterns, dryRun, __unparsed__ }, { project, projectGraph, root }) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const activePatterns = cache ? [...patterns, ...cachePatterns] : patterns;
-        yield* Effect.forEach(cache ? [...commands, ...cacheCommands] : commands, (entry) => executor.Command.run(entry, { root, cwd, dryRun, __unparsed__ }), { discard: true });
+        yield* Effect.forEach(cache ? [...commands, ...cacheCommands] : commands, (entry) => ExecutorCommand.run(entry, { root, cwd, dryRun, __unparsed__ }), { discard: true });
         const targetOutputs = Record.toEntries(project.data.targets ?? {})
             .filter(([, { outputs }]) => outputs !== undefined && outputs.length > 0)
             .map(([target, config]) => {
@@ -42,8 +42,8 @@ const clean = executor(
         const held = new Set(tracked.flatMap((at) => [at, ...parentDirs(at)]));
         const matched = Array.dedupe([...targetOutputs.flatMap(({ positive, negated }) => positive.flatMap((o) => expandOutputs(root, [o, ...negated]))), ...expandOutputs(root, [...activePatterns])]);
         const removed = Array.dedupe(matched.flatMap((at) => (held.has(at) ? expandOutputs(root, [posix.join(escapeGlob(at), '**')]) : [at])).filter((at) => !held.has(at)));
-        const unemptied = yield* executor.Folder.empty(cache ? [...folders, ...cacheFolders] : folders, { root, project, projectGraph, dryRun });
-        const unremoved = yield* executor.Folder.remove(removed, { root, dryRun });
+        const unemptied = yield* ExecutorFolder.empty(cache ? [...folders, ...cacheFolders] : folders, { root, project, projectGraph, dryRun });
+        const unremoved = yield* ExecutorFolder.remove(removed, { root, dryRun });
         const projectDir = path.resolve(root, project.data.root);
         const parents = dryRun ? [] : Array.dedupe(removed.flatMap(parentDirs)).filter((at) => path.resolve(root, at) !== projectDir && Option.isSome(path.resolveWithin(projectDir, path.relative(projectDir, path.resolve(root, at)))));
         const [, unpruned] = yield* Effect.partition(Array.sort(parents, Order.flip(Order.String)), (parent) =>

@@ -19,3 +19,4 @@ pub mod telemetry;
 pub use errors::McpError;
 pub use hub::{Connection, Hub, Publisher};
 pub use progress::Progress;
+pub use rmcp::model::Implementation;

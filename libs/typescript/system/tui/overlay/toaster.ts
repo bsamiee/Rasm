@@ -9,16 +9,16 @@ import { Theme } from '#/theme';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Toast extends Schema.Opaque<Toast>()(Schema.Struct({ id: Schema.String, tone: pipe(ColorScheme.fields.seeds.fields, Struct.omit(['light', 'dark']), Struct.keys, Schema.Literals), text: Schema.String, duration: Schema.optionalKey(Schema.Duration) })) {}
+const Toast = Schema.Struct({ id: Schema.String, tone: pipe(ColorScheme.fields.seeds.fields, Struct.omit(['light', 'dark']), Struct.keys, Schema.Literals), text: Schema.String, duration: Schema.optionalKey(Schema.Duration) });
 
-class Props extends Schema.Opaque<Props>()(Schema.Struct({ ground: ColorScheme.Ground, limit: Schema.Int.check(Schema.isGreaterThan(0)) })) {}
+const Props = Schema.Struct({ ground: ColorScheme.Ground, limit: Schema.Int.check(Schema.isGreaterThan(0)) });
 
 const Action = UiSchema.TaggedEnum({ Pushed: { toast: Toast }, Dismissed: { id: Toast.fields.id } });
 
 const Message = UiSchema.TaggedEnum({ Synced: { toasts: Schema.Array(Toast) }, Dismissed: { id: Toast.fields.id } });
 
-const queue: Atom.Writable<readonly Toast[], (typeof Action)['Type']> = Atom.writable(
-    (): readonly Toast[] => [],
+const queue: Atom.Writable<readonly (typeof Toast.Type)[], (typeof Action)['Type']> = Atom.writable(
+    (): readonly (typeof Toast.Type)[] => [],
     (context, action: (typeof Action)['Type']) => {
         const held = context.get(queue);
         context.setSelf(
@@ -76,9 +76,9 @@ const component = OpenTui.component({ name: 'Toaster', props: Props, model: Sche
 
 const Toaster = Object.assign(component, {
     Toast,
-    push: (toast: Toast) => AtomRegistry.AtomRegistry.useSync((registry) => registry.set(queue, Action.Pushed({ toast }))),
-    dismiss: (id: Toast['id']) => AtomRegistry.AtomRegistry.useSync((registry) => registry.set(queue, Action.Dismissed({ id }))),
-    layer: ({ limit, placement }: Pick<Props, 'limit'> & { readonly placement: (typeof Overlay.Placement.cases.Edge)['Type'] }) =>
+    push: (toast: typeof Toast.Type) => AtomRegistry.AtomRegistry.useSync((registry) => registry.set(queue, Action.Pushed({ toast }))),
+    dismiss: (id: (typeof Toast.Type)['id']) => AtomRegistry.AtomRegistry.useSync((registry) => registry.set(queue, Action.Dismissed({ id }))),
+    layer: ({ limit, placement }: Pick<typeof Props.Type, 'limit'> & { readonly placement: (typeof Overlay.Placement.cases.Edge)['Type'] }) =>
         Layer.effectDiscard(
             Effect.gen(function* () {
                 const overlay = yield* Overlay;

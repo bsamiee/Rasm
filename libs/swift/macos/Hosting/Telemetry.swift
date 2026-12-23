@@ -244,7 +244,7 @@ enum Telemetry {
         watching file: URL, filter: LogFilter, reporting logger: Logging.Logger, didReload: @escaping @Sendable () -> Void, _ refresh: @escaping @Sendable () -> LogFilter.Rules
     ) -> ClosureService {
         ClosureService {
-            await FileEvent.events(of: [file]).cancelOnGracefulShutdown().forEach { change in
+            await FileEvent.events(of: [file]).results().cancelOnGracefulShutdown().forEach { change in
                 let report: (() -> Void)? =
                     switch change {
                     case .failure(let failure): { logger.warning("Settings watch failed", error: failure) }

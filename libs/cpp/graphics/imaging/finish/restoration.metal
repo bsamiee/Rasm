@@ -1,4 +1,3 @@
-#include "graphics/effects/finishing_operations.h"
 #include "graphics/imaging/finish/restoration.h"
 #include "graphics/imaging/grid.h"
 #include "graphics/shading/sampling.h"

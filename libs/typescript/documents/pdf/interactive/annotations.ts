@@ -69,7 +69,7 @@ const CalloutLine = Schema.Union([Schema.Tuple([Point, Point]), Schema.Tuple([Po
 
 const Content = Schema.TaggedUnion({ Image: { bytes: Schema.Uint8Array }, Text: { text: Schema.NonEmptyString, font: Schema.NonEmptyString, size: Schema.Finite.check(Schema.isGreaterThan(0)), program: Schema.optionalKey(Schema.Uint8Array), color: Schema.optionalKey(Color) } });
 
-class Stamping extends Schema.Opaque<Stamping>()(Schema.Struct({ content: Content, placement: Box.NonEmpty, opacity: Schema.optionalKey(Unit) })) {}
+const Stamping = Schema.Struct({ content: Content, placement: Box.NonEmpty, opacity: Schema.optionalKey(Unit) });
 
 const isColor = Schema.is(Color);
 const isCalloutLine = Schema.is(CalloutLine);
@@ -330,7 +330,7 @@ const Annotations = {
             catch: PdfError.from(ENGINE, `page ${index + 1} redaction`),
         });
     }, Effect.scoped),
-    stamp: Effect.fn('Annotations.stamp')(function* (document: PDFDocument, pages: readonly number[], { behind = false, group, ...request }: Stamping & { readonly behind?: boolean; readonly group?: PDFObject }) {
+    stamp: Effect.fn('Annotations.stamp')(function* (document: PDFDocument, pages: readonly number[], { behind = false, group, ...request }: typeof Stamping.Type & { readonly behind?: boolean; readonly group?: PDFObject }) {
         const { content, placement, opacity = 1 } = yield* decodeStamping(request);
         const drawing = PdfError.from(ENGINE, 'stamp drawing');
         const engine = yield* Document.mupdf;

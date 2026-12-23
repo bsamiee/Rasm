@@ -27,7 +27,9 @@
         "@types/node": "catalog:"
     },
     "peerDependencies": {
-        "@nx/devkit": "catalog:peers"
+        "@nx/devkit": "catalog:peers",
+        "@nx/js": "catalog:peers",
+        "nx": "catalog:peers"
     },
     "executors": "./executors.json"
 }

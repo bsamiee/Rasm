@@ -122,7 +122,6 @@ const SwiftPackage = {
     products: (scratchDir: string, configuration: 'Debug' | 'Release') => join(scratchDir, 'out', 'Products', configuration),
     traited: (scratchDir: string, traits: readonly string[]) => Array.match(traits, { onEmpty: () => ({ scratch: scratchDir, flags: Array.empty<string>() }), onNonEmpty: (enabled) => ({ scratch: `${scratchDir}-${enabled.join('-')}`, flags: ['--traits', enabled.join(',')] }) }),
     buildCache,
-    NewerToolsError,
     open: Effect.fnUntraced(function* ({ workspaceRoot, manifests, cacheRoot }: { readonly workspaceRoot: string; readonly manifests: readonly string[]; readonly cacheRoot: string }) {
         const limit = yield* Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_SWIFT_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600), Config.map(Duration.seconds));
         const deadline = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(limit);
@@ -239,4 +238,4 @@ type SwiftPackage = Effect.Success<ReturnType<Effect.Success<ReturnType<typeof S
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { SwiftPackage };
+export { NewerToolsError, SwiftPackage };

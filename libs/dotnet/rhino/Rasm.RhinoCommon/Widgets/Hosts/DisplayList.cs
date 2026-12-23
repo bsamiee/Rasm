@@ -10,6 +10,7 @@ using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia.Hosting;
+using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
@@ -70,7 +71,7 @@ internal sealed unsafe class DisplayList {
         => parts.TraverseM(part => (part < _laid.Count ? _laid[(int)part].Authored : None)
             .ToFin(Fault.Of(RhinoReason.OutOfRange, part))).As().Map(static rows => rows.Distinct().Strict());
 
-    internal Fin<double> Scrubbed(uint index, Point3d motion, Option<Rasm.Skia.Styling.SolvedTheme> theme)
+    internal Fin<double> Scrubbed(uint index, Point3d motion, Option<SolvedTheme> theme)
         => index < _laid.Count && _laid[(int)index].Part.Input is PartInput.Hold hold
             ? hold.Drag.Scrubbed(motion, theme)
             : Fault.Of(RhinoReason.OutOfRange, index);

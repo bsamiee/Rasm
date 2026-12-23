@@ -39,7 +39,8 @@
 
     <ItemGroup Label="Bindings">
         <NativeLibrary Include="$(RhinoInterfaceLibrary)" />
-        <BindingHeader Include="$(RhinoInterface)values/*.h;$(RhinoInterface)document/*.h;$(RhinoInterface)events/*.h;$(RhinoInterface)session/library.h"
-            MethodClassName="DocumentNative" Access="Public" />
+        <BindingHeader Include="$(RhinoInterface)document/*.h;$(RhinoInterface)events/*.h;$(RhinoInterface)session/interface.h;$(RhinoInterface)session/library.h"
+            MethodClassName="DocumentNative" />
+        <BindingHeader Include="$(RhinoInterface)values/*.h" MethodClassName="NativeValues" Access="Public" LibraryPath="" />
     </ItemGroup>
 </Project>

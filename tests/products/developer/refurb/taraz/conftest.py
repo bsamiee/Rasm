@@ -13,6 +13,7 @@ import pytest
 lazy from refurb.error import Error, ErrorCode
 lazy from refurb.main import get_source_lines, run_refurb
 lazy from refurb.settings import load_settings
+
 lazy from refurb_taraz.edits import applied
 lazy from refurb_taraz.fixes import main
 lazy from refurb_taraz.rules import Rule

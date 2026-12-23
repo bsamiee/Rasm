@@ -62,8 +62,8 @@ public struct WorldTexture: Equatable, Sendable {
             }
         let record = WorldTextureRecord(
             origin: SIMD4(origin, 0), tile: tileSize.isFinite && tileSize > 0 ? tileSize : 0.000001, sharpness: min(max(sharpness, 1), 32), rotation: Float(rotation.radians),
-            variation: min(max(variation, 0), 1), seed: seed, rotation_variation: min(max(rotationVariation ?? variation, 0), 1), blend_exponent: min(max(blendExponent, 0.25), 16),
-            normal_strength: max(normalStrength, 0))
+            variation: min(max(variation, 0), 1), seed: seed, rotationVariation: min(max(rotationVariation ?? variation, 0), 1), blendExponent: min(max(blendExponent, 0.25), 16),
+            normalStrength: max(normalStrength, 0))
         try EffectLibrary.encode([EffectLibrary.pass(kernel, textures: [output, positions, normals, objectIDs, tile, charts], buffers: [.value(record)])], into: &graph)
     }
 

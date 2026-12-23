@@ -6,7 +6,6 @@
 #include <array>
 #include <utility>
 
-#include "rhino/events/events.h"
 #include "rhino/library_session.hpp"
 #include "rhino/render/contents.h"
 #include "rhino/values/buffers.h"

@@ -5,11 +5,11 @@ from typing import override, Self
 
 from mypy.nodes import CallExpr, ConditionalExpr, Expression, FuncDef, GeneratorExpr, ListComprehension, ListExpr, MemberExpr, NameExpr, RefExpr, ReturnStmt, StarExpr, TupleExpr
 
-from .edits import Edit
-from .modules import Module
-from .rules import Rule
-from .symbols import based, fullname, resolved
-from .traversal import descended, evaluated
+from refurb_taraz.edits import Edit
+from refurb_taraz.modules import Module
+from refurb_taraz.rules import Rule
+from refurb_taraz.symbols import based, fullname, resolved
+from refurb_taraz.traversal import descended, evaluated
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

@@ -415,7 +415,7 @@ extension AccessibilityElement {
 
     var columns: [ID] { (values[.header]?.elements ?? []) + (values[.visibleColumns]?.elements ?? []) }
 
-    var position: Int? { values[.ariaPosInSet]?.integer.map { place in place - 1 } }
+    var position: Int? { values[.ariaPosInSet]?.index.flatMap { place in place > 0 ? place - 1 : nil } }
 
     func children(paging page: AccessibilitySnapshot.Page?) -> [ID] {
         let visible: [ID]? =

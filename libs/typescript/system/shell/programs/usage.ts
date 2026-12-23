@@ -9,7 +9,7 @@ const Default = <S extends Schema.Top & Schema.WithoutConstructorDefault>(schema
 const List = <S extends Schema.Top>(item: S) => Default(Schema.Array(item), []);
 const Optional = <S extends Schema.Top>(schema: S) => Schema.OptionFromOptionalKey(schema).pipe(Schema.withConstructorDefault(Effect.succeedNone));
 const Arity = Schema.Literals(['none', 'one', 'optional', 'rest']);
-class Slot extends Schema.Opaque<Slot>()(
+class UsageSlot extends Schema.Opaque<UsageSlot>()(
     Schema.Struct({
         roles: List(Schema.Literals(['read', 'write', 'create', 'delete', 'execute', 'copy', 'directory', 'host', 'user', 'container', 'assignment', 'variable', 'unset', 'command', 'shell', 'script', 'code', 'placeholder'])),
         count: Default(Arity.pick(['one', 'optional', 'rest']), 'one'),
@@ -18,17 +18,17 @@ class Slot extends Schema.Opaque<Slot>()(
         holes: Optional(Schema.RegExp),
     }),
 ) {}
-class Flag extends Schema.Opaque<Flag>()(Schema.Struct({ spellings: Schema.NonEmptyArray(Schema.String), arity: Arity })) {}
+class UsageFlag extends Schema.Opaque<UsageFlag>()(Schema.Struct({ spellings: Schema.NonEmptyArray(Schema.String), arity: Arity })) {}
 const FlagFromTuple = Schema.TupleWithRest(Schema.Tuple([Arity, Schema.String]), [Schema.String]).pipe(
-    Schema.decodeTo(Flag, { decode: SchemaGetter.transform(([arity, first, ...rest]) => ({ spellings: Array.make(first, ...rest), arity })), encode: SchemaGetter.transform(({ spellings, arity }) => [arity, ...spellings] as const) }),
+    Schema.decodeTo(UsageFlag, { decode: SchemaGetter.transform(([arity, first, ...rest]) => ({ spellings: Array.make(first, ...rest), arity })), encode: SchemaGetter.transform(({ spellings, arity }) => [arity, ...spellings] as const) }),
 );
 const fields = {
     name: Schema.String,
     aliases: List(Schema.String),
     ...Struct.Record(['flags', 'inherited'], List(FlagFromTuple)),
-    values: Default(Schema.Record(Schema.String, Slot), {}),
-    operands: Slot.pipe(Schema.Array, Optional),
-    ...Struct.Record(['input', 'output'], Optional(Slot)),
+    values: Default(Schema.Record(Schema.String, UsageSlot), {}),
+    operands: UsageSlot.pipe(Schema.Array, Optional),
+    ...Struct.Record(['input', 'output'], Optional(UsageSlot)),
     ...Struct.Record(['abbreviates', 'interspersed'], Optional(Schema.Boolean)),
 };
 
@@ -40,15 +40,26 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
         }),
     ),
 ) {
-    static readonly Flag = Flag;
     static readonly blank = Usage.make({ name: '' });
 
-    static from({ name, aliases = [], flags = [], inherited = [], commands = [] }: { readonly name: string; readonly aliases?: readonly string[] | undefined; readonly flags?: readonly Flag[] | undefined; readonly inherited?: readonly Flag[] | undefined; readonly commands?: readonly Usage[] | undefined }): Usage {
+    static from({
+        name,
+        aliases = [],
+        flags = [],
+        inherited = [],
+        commands = [],
+    }: {
+        readonly name: string;
+        readonly aliases?: readonly string[] | undefined;
+        readonly flags?: readonly UsageFlag[] | undefined;
+        readonly inherited?: readonly UsageFlag[] | undefined;
+        readonly commands?: readonly Usage[] | undefined;
+    }): Usage {
         const persistent = overlay([], inherited, true);
         return Usage.make({ name, aliases, flags: overlay([], flags, true).filter(disjoint(persistent)), inherited: persistent, commands });
     }
 
-    flag(spelling: string): Option.Option<Flag> {
+    flag(spelling: string): Option.Option<UsageFlag> {
         const { spellings } = index(this);
         const abbreviates = Option.contains(this.abbreviates, true) && spelling.startsWith('--');
         return Trie.get(spellings, spelling).pipe(Option.orElse(() => (abbreviates ? pipe(Trie.valuesWithPrefix(spellings, spelling), Array.dedupe, Option.liftPredicate(Predicate.isTupleOf(1)), Option.map(Array.headNonEmpty)) : Option.none())));
@@ -59,7 +70,7 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
         return commands.pipe(HashMap.get(word), Option.map(descend));
     }
 
-    value(flag: Pick<Flag, 'spellings'>): Option.Option<Slot> {
+    value(flag: Pick<UsageFlag, 'spellings'>): Option.Option<UsageSlot> {
         return Array.findFirst(flag.spellings, (spelling) => Record.get(this.values, spelling));
     }
 
@@ -83,12 +94,12 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const disjoint = (flags: readonly Flag[]) => {
+const disjoint = (flags: readonly UsageFlag[]) => {
     const taken = new Set(flags.flatMap(Struct.get('spellings')));
-    return ({ spellings }: Flag) => taken.isDisjointFrom(new Set(spellings));
+    return ({ spellings }: UsageFlag) => taken.isDisjointFrom(new Set(spellings));
 };
 
-const overlay = (base: readonly Flag[], over: readonly Flag[], absorbs: boolean): readonly Flag[] =>
+const overlay = (base: readonly UsageFlag[], over: readonly UsageFlag[], absorbs: boolean): readonly UsageFlag[] =>
     over.reduce((flags, flag) => {
         const taken = new Set(flag.spellings);
         const [cut, whole] = Array.partition(flags, (held) => {
@@ -107,4 +118,4 @@ const index = Function.memoize((usage: Usage) => ({
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Usage };
+export { Usage, UsageFlag, UsageSlot };

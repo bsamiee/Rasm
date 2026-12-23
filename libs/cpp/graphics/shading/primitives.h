@@ -38,6 +38,18 @@ typedef struct packed_float4 {
     float z;
     float w;
 } packed_float4;
+
+typedef struct simd_float2 {
+    alignas(2U * sizeof(float)) float x;
+    float y;
+} simd_float2;
+
+typedef struct simd_float4 {
+    alignas(4U * sizeof(float)) float x;
+    float y;
+    float z;
+    float w;
+} simd_float4;
 #endif
 
 typedef struct packed_float3 {

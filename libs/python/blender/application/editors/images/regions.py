@@ -209,7 +209,7 @@ def regioned(record: Picked, located: tuple[bpy.types.SpaceImageEditor, bpy.type
 
 def quad_pixels(quad: Quad, frame: Rect) -> NDArray[numpy.float64]:
     """Returns quad corners in pixels from the frame origin."""
-    return numpy.asarray(quad.corners) * (frame.width, frame.height)
+    return numpy.asarray(quad.corners, dtype=numpy.float64) * numpy.asarray((frame.width, frame.height), dtype=numpy.float64)
 
 
 def cage_frame(pixels: NDArray[numpy.float64]) -> Matrix:

@@ -15,11 +15,15 @@
         "./package.json": "./package.json"
     },
     "dependencies": {
+        "@effect/sql-sqlite-node": "catalog:",
         "@rasm/database": "workspace:*",
         "@rasm/macos-automation": "workspace:*"
     },
     "devDependencies": {
         "@types/node": "catalog:",
         "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
     }
 }

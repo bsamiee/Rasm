@@ -1,4 +1,4 @@
-if(NOT TARGET rasm-bench-metal OR NOT TARGET rasm-effects-layouts)
+if(NOT TARGET rasm-bench-metal OR NOT TARGET rasm-imaging-shaders)
     return()
 endif()
 

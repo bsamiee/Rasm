@@ -16,6 +16,7 @@
 #include "rhino/runtime.hpp"
 #include "rhino/session/library.h"
 #include "rhino/values/arguments.hpp"
+#include "rhino/values/events.h"
 
 namespace bench {
 

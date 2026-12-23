@@ -3,7 +3,7 @@ import { Comparison } from '@rasm/pdf/comparison';
 import { Inspection } from '@rasm/pdf/content/inspection';
 import { Text } from '@rasm/pdf/content/text';
 import { Document } from '@rasm/pdf/document';
-import { Structure } from '@rasm/pdf/interchange/structure';
+import { Structure, StructureElement } from '@rasm/pdf/interchange/structure';
 import { Array, Effect, Option, Stream, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 import { specSheets } from '#/spec-sheets';
@@ -18,7 +18,7 @@ const outline = (forest: readonly (typeof Structure.Node.Type)[]): readonly (str
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const element = (name: string, kids: readonly (typeof Structure.Node.Type)[]) => Structure.Element.make({ role: Option.none(), name, namespace: Option.none(), ...Struct.Record(['title', 'alt', 'actualText', 'expansion', 'language', 'id'], Option.none<string>()), attributes: [], kids });
+const element = (name: string, kids: readonly (typeof Structure.Node.Type)[]) => StructureElement.make({ role: Option.none(), name, namespace: Option.none(), ...Struct.Record(['title', 'alt', 'actualText', 'expansion', 'language', 'id'], Option.none<string>()), attributes: [], kids });
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

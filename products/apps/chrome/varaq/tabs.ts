@@ -4,7 +4,7 @@ import { Storage } from '@rasm/web-extension/storage';
 import { Array, Effect, Function, HashMap, MutableRef, Option, Record, Result, Semaphore, Stream, Struct } from 'effect';
 import { Defaults } from '#/defaults';
 import type { Message } from '#/message';
-import { Rank } from '#/rank';
+import { Rank, RankLedger } from '#/rank';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -26,15 +26,15 @@ const updateTab = (tabId: number, label: string, patch: (tab: chrome.tabs.Tab) =
         Effect.asVoid,
     );
 
-const advance = (held: typeof Rank.Ledger.Type, change: typeof Rank.Change.Type) =>
+const advance = (held: RankLedger, change: typeof Rank.Change.Type) =>
     Effect.reduce(
         Rank.unseen(held, change),
         () => held,
         (state, window) => read('window tab', () => browser.tabs.query({ active: true, windowId: window })).pipe(Effect.map((tabs) => tabs.reduce((current, { id, windowId }) => (id === undefined ? current : Rank.record(current, Rank.Change.cases.Activated.make({ tabId: id, windowId }))), state))),
     ).pipe(Effect.map((sampled) => Rank.record(sampled, change)));
 
-const ledger = Storage.get('session', Defaults.storage.visits, Rank.Ledger).pipe(
-    Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => Effect.flatMap(focusedTabs, (tabs) => Effect.reduce(tabs, Function.constant(Rank.Ledger.empty), (held, { windowId }) => advance(held, Rank.Change.cases.Focused.make({ windowId })))) })),
+const ledger = Storage.get('session', Defaults.storage.visits, RankLedger).pipe(
+    Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => Effect.flatMap(focusedTabs, (tabs) => Effect.reduce(tabs, Function.constant(RankLedger.empty), (held, { windowId }) => advance(held, Rank.Change.cases.Focused.make({ windowId })))) })),
 );
 
 const settle = (change: typeof Rank.Change.Type) =>

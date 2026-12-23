@@ -11,17 +11,34 @@ public import SwiftUI
 
 public enum MetalCanvasScheduling: Equatable, Sendable {
     case synchronizedWithOverlays
-    case dedicatedRenderThread(stackSize: Int? = nil, cadence: EffectPass.Cadence = .display)
+    case main(cadence: EffectPass.Cadence = .demand)
+    case background(cadence: EffectPass.Cadence = .display, on: MetalSurfaceExecutionPolicy = .sharedRunLoop())
+
+    fileprivate var cadence: EffectPass.Cadence {
+        switch self {
+        case .synchronizedWithOverlays: .demand
+        case .main(let cadence), .background(let cadence, _): cadence
+        }
+    }
+
+    fileprivate func program<State: Equatable & Sendable>(
+        bundle: Bundle?, passes: @escaping @Sendable (Frame, State, EffectContext, EffectBudget) throws(RenderingError) -> [Pass]
+    ) -> MetalSurfaceProgram<State> {
+        switch self {
+        case .synchronizedWithOverlays, .main: .main(.passes(bundle: bundle, passes))
+        case .background(_, let execution): .background(.passes(bundle: bundle, passes), on: execution)
+        }
+    }
 }
 
 public struct CanvasPresentation<Content: Equatable & Sendable>: Equatable, Sendable {
     public let viewport: CanvasViewport
     public let content: Content
-    public let revision: UInt64?
+    public let invalidation: MetalSurfaceInvalidation
 
     func damage(from presented: Self?, comparing worldDamage: (Self, Self) -> CGRect?) -> CanvasFrame<Content>.Damage {
-        switch presented {
-        case let previous? where previous.viewport == viewport:
+        switch (presented, invalidation) {
+        case (let previous?, .change) where previous.viewport == viewport:
             let bounds = previous == self ? CGRect.null : worldDamage(previous, self)
             return switch bounds {
             case let region? where region.isNull || (!region.isInfinite && region.origin.isFinite && region.size.isFinite && region.maxX.isFinite && region.maxY.isFinite):
@@ -72,19 +89,22 @@ public struct CanvasFrame<Content: Equatable & Sendable>: Sendable {
 public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: View {
     @Binding private var viewport: CanvasViewport
     @State private var presented: CanvasPresentation<Content>?
-    @State private var surfaceStatus: MetalSurfaceStatus = .idle
+    @State private var isSurfaceActive = false
     private let content: Content
-    private let revision: UInt64?
+    private let invalidation: MetalSurfaceInvalidation
     private let mode: MetalCanvasScheduling
     private let configuration: MetalSurfaceConfiguration
     private let bundle: Bundle?
     private let contentBounds: CGRect?
+    private let limits: CanvasLimits
     private let fit: CanvasFit
     private let rubberBand: RubberBand?
     private let isNavigationEnabled: Bool
     private let navigation: CanvasNavigation
     private let wheelPolicy: CanvasWheelPolicy?
     private let shortcuts: CanvasZoomShortcuts
+    private let grid: CanvasGridPolicy?
+    private let snapping: CanvasSnapping
     private let authoredColors: Set<Color>
     private let pipelines: Set<EffectLibrary.Pipeline>
     private let worldDamage: @Sendable (CanvasPresentation<Content>, CanvasPresentation<Content>) -> CGRect?
@@ -94,34 +114,34 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
     private let overlay: (CanvasPresentation<Content>) -> Overlay
 
     public init(
-        viewport: Binding<CanvasViewport>, content: Content, revision: UInt64? = nil, mode: MetalCanvasScheduling = .synchronizedWithOverlays, configuration: MetalSurfaceConfiguration? = nil,
-        bundle: Bundle? = nil, contentBounds: CGRect? = nil, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil, isNavigationEnabled: Bool = true, navigation: CanvasNavigation = .all,
-        wheelPolicy: CanvasWheelPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init(), authoredColors: Set<Color> = [], pipelines: Set<EffectLibrary.Pipeline> = [],
+        viewport: Binding<CanvasViewport>, content: Content, invalidation: MetalSurfaceInvalidation = .change(), mode: MetalCanvasScheduling = .synchronizedWithOverlays,
+        configuration: MetalSurfaceConfiguration = .init(), bundle: Bundle? = nil, contentBounds: CGRect? = nil, limits: CanvasLimits = .content, fit: CanvasFit = .init(),
+        rubberBand: RubberBand? = nil, isNavigationEnabled: Bool = true, navigation: CanvasNavigation = .all, wheelPolicy: CanvasWheelPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init(),
+        grid: CanvasGridPolicy? = nil, snapping: CanvasSnapping = .free, authoredColors: Set<Color> = [], pipelines: Set<EffectLibrary.Pipeline> = [],
         worldDamage: @escaping @Sendable (_ previous: CanvasPresentation<Content>, _ current: CanvasPresentation<Content>) -> CGRect? = { _, _ in nil }, onNavigation: (() -> Void)? = nil,
         onSelection: ((CGPoint, CanvasPresentation<Content>) -> Void)? = nil, @PassBuilder passes: @escaping @Sendable (CanvasFrame<Content>) throws(RenderingError) -> [Pass],
         @ContentBuilder overlay: @escaping (CanvasPresentation<Content>) -> Overlay
     ) {
         _viewport = viewport
         self.content = content
-        self.revision = revision
+        self.invalidation = invalidation
         self.mode = mode
-        let baseConfiguration = configuration ?? MetalSurfaceConfiguration(presentsWithTransaction: mode == .synchronizedWithOverlays)
-        self.configuration = baseConfiguration.with { settings in
+        self.configuration = configuration.with { settings in
             settings.contentsGravity = .topLeft
             settings.emptyFrame = .clear
-            switch mode {
-            case .dedicatedRenderThread(let stackSize?, _): settings.executionPolicy = .dedicatedThread(stackSize: stackSize)
-            case .synchronizedWithOverlays, .dedicatedRenderThread(nil, _): ()
-            }
+            settings.presentsWithTransaction = mode == .synchronizedWithOverlays || settings.presentsWithTransaction
         }
         self.bundle = bundle
         self.contentBounds = contentBounds
+        self.limits = limits
         self.fit = fit
         self.rubberBand = rubberBand
         self.isNavigationEnabled = isNavigationEnabled
         self.navigation = navigation
         self.wheelPolicy = wheelPolicy
         self.shortcuts = shortcuts
+        self.grid = grid
+        self.snapping = snapping
         self.authoredColors = authoredColors
         self.pipelines = pipelines
         self.worldDamage = worldDamage
@@ -132,62 +152,56 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
     }
 
     public init(
-        viewport: Binding<CanvasViewport>, content: Content, revision: UInt64? = nil, mode: MetalCanvasScheduling = .synchronizedWithOverlays, configuration: MetalSurfaceConfiguration? = nil,
-        bundle: Bundle? = nil, contentBounds: CGRect? = nil, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil, isNavigationEnabled: Bool = true, navigation: CanvasNavigation = .all,
-        wheelPolicy: CanvasWheelPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init(), authoredColors: Set<Color> = [], pipelines: Set<EffectLibrary.Pipeline> = [],
+        viewport: Binding<CanvasViewport>, content: Content, invalidation: MetalSurfaceInvalidation = .change(), mode: MetalCanvasScheduling = .synchronizedWithOverlays,
+        configuration: MetalSurfaceConfiguration = .init(), bundle: Bundle? = nil, contentBounds: CGRect? = nil, limits: CanvasLimits = .content, fit: CanvasFit = .init(),
+        rubberBand: RubberBand? = nil, isNavigationEnabled: Bool = true, navigation: CanvasNavigation = .all, wheelPolicy: CanvasWheelPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init(),
+        grid: CanvasGridPolicy? = nil, snapping: CanvasSnapping = .free, authoredColors: Set<Color> = [], pipelines: Set<EffectLibrary.Pipeline> = [],
         worldDamage: @escaping @Sendable (_ previous: CanvasPresentation<Content>, _ current: CanvasPresentation<Content>) -> CGRect? = { _, _ in nil }, onNavigation: (() -> Void)? = nil,
         onSelection: ((CGPoint, CanvasPresentation<Content>) -> Void)? = nil, @PassBuilder passes: @escaping @Sendable (CanvasFrame<Content>) throws(RenderingError) -> [Pass]
     ) where Overlay == EmptyView {
         self.init(
-            viewport: viewport, content: content, revision: revision, mode: mode, configuration: configuration, bundle: bundle, contentBounds: contentBounds, fit: fit, rubberBand: rubberBand,
-            isNavigationEnabled: isNavigationEnabled, navigation: navigation, wheelPolicy: wheelPolicy, shortcuts: shortcuts, authoredColors: authoredColors, pipelines: pipelines,
-            worldDamage: worldDamage, onNavigation: onNavigation, onSelection: onSelection, passes: passes, overlay: { _ in EmptyView() })
+            viewport: viewport, content: content, invalidation: invalidation, mode: mode, configuration: configuration, bundle: bundle, contentBounds: contentBounds, limits: limits, fit: fit,
+            rubberBand: rubberBand, isNavigationEnabled: isNavigationEnabled, navigation: navigation, wheelPolicy: wheelPolicy, shortcuts: shortcuts, grid: grid, snapping: snapping,
+            authoredColors: authoredColors, pipelines: pipelines, worldDamage: worldDamage, onNavigation: onNavigation, onSelection: onSelection, passes: passes, overlay: { _ in EmptyView() })
     }
 
     public init(
-        viewport: Binding<CanvasViewport>, revision: UInt64? = nil, mode: MetalCanvasScheduling = .synchronizedWithOverlays, configuration: MetalSurfaceConfiguration? = nil, bundle: Bundle? = nil,
-        contentBounds: CGRect? = nil, isNavigationEnabled: Bool = true, onSelection: ((CGPoint, CanvasPresentation<EmptySurfaceState>) -> Void)? = nil,
-        @PassBuilder passes: @escaping @Sendable (CanvasFrame<EmptySurfaceState>) throws(RenderingError) -> [Pass],
+        viewport: Binding<CanvasViewport>, invalidation: MetalSurfaceInvalidation = .update, mode: MetalCanvasScheduling = .synchronizedWithOverlays,
+        configuration: MetalSurfaceConfiguration = .init(), bundle: Bundle? = nil, contentBounds: CGRect? = nil, isNavigationEnabled: Bool = true,
+        onSelection: ((CGPoint, CanvasPresentation<EmptySurfaceState>) -> Void)? = nil, @PassBuilder passes: @escaping @Sendable (CanvasFrame<EmptySurfaceState>) throws(RenderingError) -> [Pass],
         @ContentBuilder overlay: @escaping (CanvasPresentation<EmptySurfaceState>) -> Overlay = { _ in EmptyView() }
     ) where Content == EmptySurfaceState {
         self.init(
-            viewport: viewport, content: EmptySurfaceState(), revision: revision, mode: mode, configuration: configuration, bundle: bundle, contentBounds: contentBounds,
+            viewport: viewport, content: EmptySurfaceState(), invalidation: invalidation, mode: mode, configuration: configuration, bundle: bundle, contentBounds: contentBounds,
             isNavigationEnabled: isNavigationEnabled, onSelection: onSelection, passes: passes, overlay: overlay)
     }
 
-    private var usesPresentedLock: Bool {
-        switch (surfaceStatus, presented) {
-        case (.active, .some): true
-        default: false
-        }
-    }
-
     public var body: some View {
-        let displayed = usesPresentedLock ? presented : nil
+        let displayed = isSurfaceActive ? presented : nil
         let effectivePresentation: CanvasViewportPresentation =
             switch displayed {
             case let snapshot?: .presented(snapshot.viewport)
             case nil: .live
             }
-        let build = Self.makePassBuilder(passes: passes, worldDamage: worldDamage, displayed: displayed)
+        let program = mode.program(bundle: bundle, passes: Self.makePassBuilder(passes: passes, worldDamage: worldDamage, displayed: displayed))
         InfiniteCanvas(
-            viewport: $viewport, presentation: effectivePresentation, contentBounds: contentBounds, fit: fit, rubberBand: rubberBand, isNavigationEnabled: isNavigationEnabled, navigation: navigation,
-            wheelPolicy: wheelPolicy, shortcuts: shortcuts, onNavigation: onNavigation,
-            onSelection: onSelection.map { select in { point in select(point, displayed ?? CanvasPresentation(viewport: viewport, content: content, revision: revision)) } },
+            viewport: $viewport, presentation: effectivePresentation, contentBounds: contentBounds, limits: limits, fit: fit, rubberBand: rubberBand, isNavigationEnabled: isNavigationEnabled,
+            navigation: navigation, wheelPolicy: wheelPolicy, shortcuts: shortcuts, grid: grid, snapping: snapping, onNavigation: onNavigation,
+            onSelection: onSelection.map { select in { point in select(point, displayed ?? CanvasPresentation(viewport: viewport, content: content, invalidation: invalidation)) } },
             background: { current in
-                let requested = CanvasPresentation(viewport: current, content: content, revision: revision)
-                let scheduling: MetalSurfaceScheduling<CanvasPresentation<Content>> =
-                    switch mode {
-                    case .synchronizedWithOverlays: .onDemandPasses(state: requested, bundle: bundle, revision: requested.revision, passes: build)
-                    case .dedicatedRenderThread(let stackSize, let cadence):
-                        .dedicatedPasses(
-                            stackSize: stackSize ?? MetalSurfaceExecutionPolicy.defaultStackSize, state: requested, bundle: bundle, cadence: cadence, revision: requested.revision, passes: build)
-                    }
+                let requested = CanvasPresentation(viewport: current, content: content, invalidation: invalidation)
                 MetalSurface(
-                    scheduling: scheduling, configuration: configuration, authoredColors: authoredColors, pipelines: pipelines,
-                    onPresentation: { presentation in withTransaction(\.disablesAnimations, true) { presented = presentation } }, onStatusChange: { next in surfaceStatus = next }
+                    MetalSurfaceContent(state: requested, program: program, cadence: mode.cadence, invalidation: invalidation), configuration: configuration, authoredColors: authoredColors,
+                    pipelines: pipelines, onPresentation: { presentation in withTransaction(\.disablesAnimations, true) { presented = presentation } },
+                    onStatusChange: { status in
+                        isSurfaceActive =
+                            switch status {
+                            case .active: true
+                            case .idle, .preparing, .paused, .faulted, .unavailable: false
+                            }
+                    }
                 ).allowsHitTesting(false)
-            }, content: { activeViewport in overlay(displayed ?? CanvasPresentation(viewport: activeViewport, content: content, revision: revision)) })
+            }, content: { activeViewport in overlay(displayed ?? CanvasPresentation(viewport: activeViewport, content: content, invalidation: invalidation)) })
     }
 
     private static func makePassBuilder(

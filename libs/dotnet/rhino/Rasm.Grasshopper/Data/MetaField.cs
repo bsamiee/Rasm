@@ -30,7 +30,7 @@ public sealed record MetaField<T>(MetaName Name) where T : notnull {
             byte[] bytes when type.IsInstanceOfType(bytes) => Some<object>(bytes.ToArray()),
             _ when type.IsInstanceOfType(value) => Some(value),
             double number when type == typeof(float) && number.Equals((double)(float)number) => Some<object>((float)number),
-            _ => HostValues.Paired(type).Filter(pair => pair.Host.IsInstanceOfType(value)).Match<Fin<Option<object>>>(
+            _ => HostValues.Paired(type).Filter(pair => pair.Host.IsInstanceOfType(value)).Match(
                 Some: pair => pair.Decoded(value).Map(static held => Some(held)),
                 None: () => Fault.Of(RhinoReason.Mismatched, (Name, Actual: value.GetType(), Expected: type))),
         };

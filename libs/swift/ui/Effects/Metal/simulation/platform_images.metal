@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/effects/enhancement.h"
+#include "graphics/imaging/finish/enhancement.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/instantiation.h"

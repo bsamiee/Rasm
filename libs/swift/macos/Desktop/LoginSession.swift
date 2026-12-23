@@ -43,11 +43,14 @@ public struct LoginSession: Codable, Equatable, Sendable {
             asleep: !displays.isEmpty && displays.allSatisfy { display in CGDisplayIsAsleep(display) != 0 }, secureInput: isSecureInputEnabled())
     }
 
-    public static func changes(on triggers: some AsyncSequence<Void, Never> & Sendable = systemEvents(), read: @escaping @Sendable () -> Self = current) -> some AsyncSequence<Self, Never> & Sendable {
+    public static func changes(read: @escaping @Sendable () -> Self = current) throws(DesktopError) -> some AsyncSequence<Self, Never> & Sendable { changes(on: try systemEvents(), read: read) }
+
+    public static func changes(on triggers: some AsyncSequence<Void, Never> & Sendable, read: @escaping @Sendable () -> Self = current) -> some AsyncSequence<Self, Never> & Sendable {
         chain([()].async, triggers).map { _ in read() }.removeDuplicates()
     }
 
-    public static func systemEvents() -> some AsyncSequence<Void, Never> & Sendable {
+    public static func systemEvents() throws(DesktopError) -> some AsyncSequence<Void, Never> & Sendable {
+        let displays = try Display.changes()
         let workspace = NSWorkspace.shared.notificationCenter
         let (activity, active) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let tokens = [
@@ -57,11 +60,6 @@ public struct LoginSession: Codable, Equatable, Sendable {
         active.onTermination = { _ in tokens.forEach { token in workspace.removeObserver(token) } }
         let screens = merge(workspace.messages(for: NSWorkspace.ScreensDidSleepMessage.self).map { _ in () }, workspace.messages(for: NSWorkspace.ScreensDidWakeMessage.self).map { _ in () }, activity)
         let locks = DistributedNotification.stream(names: ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"])
-        let displays: AsyncStream<Void> =
-            switch Result(catching: { () throws(DesktopError) in try Display.changes() }) {
-            case .success(let stream): stream
-            case .failure: AsyncStream(unfolding: { nil })
-            }
         return merge(screens, displays, locks)
     }
 }

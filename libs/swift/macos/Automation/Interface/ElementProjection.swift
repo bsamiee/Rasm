@@ -40,9 +40,7 @@ public struct TextProjection<Value: Sendable>: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AXParameterizedAttribute where Parameter == Int {
-    static var lineForIndex: AXParameterizedAttribute<Int, Int> {
-        .init(.lineForIndex, encoding: Self.index, decoding: { raw in AttributeValue.decode(raw)?.integer.flatMap { line in Self.index(line).map { _ in line } } })
-    }
+    static var lineForIndex: AXParameterizedAttribute<Int, Int> { .init(.lineForIndex, encoding: Self.index, decoding: { raw in AttributeValue.decode(raw)?.index }) }
 
     static var rangeForLine: AXParameterizedAttribute<Int, Range<Int>> {
         .init(.rangeForLine, encoding: Self.index, decoding: { raw in AttributeValue.decode(raw)?.range.map { range in range.location..<(range.location + range.length) } })

@@ -187,4 +187,4 @@ def held_owner(holder: object) -> Option[tuple[bpy.types.Scene, str]]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ENTRY_LOCKS", "SETTING_LOCKS", "EntryLocks", "Locks"]
+__all__ = ["ENTRY_LOCKS", "SETTING_LOCKS", "EntryLocks", "LockRequest", "Locking", "Locks", "Toggle"]

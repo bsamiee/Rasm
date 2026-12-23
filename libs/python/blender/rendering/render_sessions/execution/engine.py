@@ -270,7 +270,9 @@ def write_tile(engine: bpy.types.RenderEngine, canvas: bpy.types.RenderResult, l
             return (
                 Error(Fault.of(Reason.ABSENT, result, member=pass_.name))
                 if found is None
-                else catch(found.rect.foreach_set, exception=TypeError)(plane[top - height : top, left : left + width][::-1].ravel()).map_error(partial(Fault.of, Reason.INVALID, pass_.name))
+                else catch(found.rect.foreach_set, exception=TypeError)(memoryview(plane[top - height : top, left : left + width][::-1].ravel())).map_error(
+                    partial(Fault.of, Reason.INVALID, pass_.name)
+                )
             )
 
         def publish(_: tuple[None, ...]) -> int:

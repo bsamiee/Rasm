@@ -160,6 +160,14 @@ extension AutomationError.Reason {
             }
     }
 
+    init(_ error: DesktopError) {
+        self =
+            switch error.reason {
+            case .graphics(_, let status): .windowServer(status)
+            case .size: .foundation(error as NSError)
+            }
+    }
+
     public init(_ error: RenderingError) {
         self =
             switch error.reason {
@@ -186,6 +194,8 @@ extension AutomationError {
     init(_ error: ApplicationError) { self.init(Reason(error)) }
 
     public init(_ error: WindowServerError) { self.init(Reason(error)) }
+
+    init(_ error: DesktopError) { self.init(Reason(error)) }
 
     public init(_ error: RenderingError) { self.init(Reason(error)) }
 

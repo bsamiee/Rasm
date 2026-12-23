@@ -28,6 +28,7 @@
         "./package.json": "./package.json"
     },
     "dependencies": {
+        "@effect/sql-sqlite-node": "catalog:",
         "@rasm/database": "workspace:*",
         "@rasm/errors": "workspace:*",
         "@rasm/process": "workspace:*",
@@ -39,6 +40,12 @@
         "effect": "catalog:"
     },
     "peerDependencies": {
+        "@types/node": "catalog:peers",
         "effect": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@types/node": {
+            "optional": true
+        }
     }
 }

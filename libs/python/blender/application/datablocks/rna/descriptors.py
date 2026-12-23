@@ -162,7 +162,7 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
             lambda owner: defined(owner).filter(lambda held: try_downcast(bpy.types.Property, held.properties.get(self.prop.identifier)) == self.prop).is_some() and (inactive or effective(owner))
         )
 
-    def leaves(self, compound: tuple[type[Struct], ...] = (), entered: frozenset[str] = frozenset()) -> "tuple[Descriptor, ...]":
+    def leaves(self, compound: tuple[type[Struct], ...] = (), entered: frozenset[str] = frozenset()) -> "tuple[Descriptor[P] | Descriptor, ...]":
         """Expands a setting into the leaf members a snapshot captures, keeping `compound` pointers whole."""
         prop = self.prop
         if isinstance(prop, bpy.types.PointerProperty) and (kind := target_type(prop)) is not None:
@@ -220,19 +220,18 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
 
     # --- [ACCESS]
 
-    def array(self, owner: Struct) -> bpy.types.bpy_prop_array:
+    def array(self, owner: Struct) -> "bpy.types.bpy_prop_array[bool | int | float]":
         """Returns the owner's uncoerced array of a numeric array member, raising `TypeError` for any other member."""
-        match resolve_path(owner, (self.prop.identifier,)):
-            case bpy.types.bpy_prop_array() as held:
-                return held
-            case other:
-                raise TypeError(other)
+        held = resolve_path(owner, (self.prop.identifier,))
+        if not _is_array(held):
+            raise TypeError(held)
+        return held
 
     def shape(self, owner: Struct) -> tuple[int, ...]:
         """Returns live array dimensions, outer length read from the owner's uncoerced array."""
         return self._shape(owner, self.array(owner))
 
-    def _shape(self, owner: Struct, array: bpy.types.bpy_prop_array) -> tuple[int, ...]:
+    def _shape(self, owner: Struct, array: "bpy.types.bpy_prop_array[bool | int | float]") -> tuple[int, ...]:
         return (length_hint(array), *self.dimensions(rna_definition(owner).properties[self.prop.identifier])[1:])
 
     def read(self, owner: Native) -> Value:
@@ -358,6 +357,11 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _is_array(value: object, /) -> TypeIs["bpy.types.bpy_prop_array[bool | int | float]"]:
+    """Distinguishes a live numeric array from any other member value."""
+    return isinstance(value, bpy.types.bpy_prop_array)
 
 
 def is_definition(root: type[Struct] | Native, /) -> TypeIs[type[Struct]]:

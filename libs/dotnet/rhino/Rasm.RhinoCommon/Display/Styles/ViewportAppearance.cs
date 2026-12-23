@@ -75,13 +75,13 @@ public closed record ViewportFace {
 
     public static ViewportFace ReadBack(DisplayPipelineAttributes attributes)
         => attributes.BackfaceDisplayStyle switch {
-            DisplayPipelineAttributes.BackfaceStyle.UseFrontFaceSettings => new ViewportFace.MatchFront(),
-            DisplayPipelineAttributes.BackfaceStyle.CullBackfaces => new ViewportFace.Culled(),
-            DisplayPipelineAttributes.BackfaceStyle.UseObjectColor => new ViewportFace.ObjectColor(),
-            DisplayPipelineAttributes.BackfaceStyle.SingleColorAllBackfaces => new ViewportFace.Solid(attributes.BackMaterialDiffuseColor),
-            DisplayPipelineAttributes.BackfaceStyle.UseRenderMaterial => new ViewportFace.Assigned(),
-            DisplayPipelineAttributes.BackfaceStyle.CustomMaterialAllBackfaces => new ViewportFace.Material(ViewportMaterial.Read(attributes.BackMaterial)),
-            _ => new ViewportFace.MatchFront(),
+            DisplayPipelineAttributes.BackfaceStyle.UseFrontFaceSettings => new MatchFront(),
+            DisplayPipelineAttributes.BackfaceStyle.CullBackfaces => new Culled(),
+            DisplayPipelineAttributes.BackfaceStyle.UseObjectColor => new ObjectColor(),
+            DisplayPipelineAttributes.BackfaceStyle.SingleColorAllBackfaces => new Solid(attributes.BackMaterialDiffuseColor),
+            DisplayPipelineAttributes.BackfaceStyle.UseRenderMaterial => new Assigned(),
+            DisplayPipelineAttributes.BackfaceStyle.CustomMaterialAllBackfaces => new Material(ViewportMaterial.Read(attributes.BackMaterial)),
+            _ => new MatchFront(),
         };
 
     internal static ModeSetting<(bool Enabled, bool Assigned, bool Solid, bool Custom, Color Color, bool DisableTransparency, ViewportMaterial Surface)> FrontSettings { get; }

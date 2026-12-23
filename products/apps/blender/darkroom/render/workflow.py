@@ -6,7 +6,7 @@ from bl_ui.properties_freestyle import VIEWLAYER_PT_freestyle
 from bl_ui.properties_output import RENDER_PT_output
 from bl_ui.properties_render import RENDER_PT_color_management
 from bl_ui.properties_view_layer import VIEWLAYER_PT_layer, VIEWLAYER_PT_layer_passes
-from bl_ui.space_image import IMAGE_MT_image, IMAGE_PT_render_slots
+from bl_ui.space_image import IMAGE_MT_image, IMAGE_PT_image_properties
 from bl_ui.space_node import NODE_MT_node
 from bl_ui.space_topbar import TOPBAR_MT_render
 from bl_ui.space_view3d import VIEW3D_MT_object_context_menu
@@ -146,7 +146,7 @@ rows: Final = (
     Panel(section=FREESTYLE, at=Child(parent=VIEWLAYER_PT_freestyle)),
     Panel(section=production[0], at=Beside(RENDER_PT_color_management)),
     Panel(section=_queue_sections[0], at=Beside(RENDER_PT_color_management), children=_queue_sections[1:]),
-    Panel(section=_slots.section, at=Beside(IMAGE_PT_render_slots)),
+    Panel(section=_slots.section, at=Beside(IMAGE_PT_image_properties)),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

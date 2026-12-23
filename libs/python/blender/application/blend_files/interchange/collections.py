@@ -12,7 +12,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
 
-from rasm.blend_files.interchange.usd import UsdShading, write_stage
+from rasm.blend_files.interchange.usd import ExportHook, UsdShading, write_stage
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.ids.blocks import retained
 from rasm.datablocks.operators import called, dotted, Operation, operator_type, Setting
@@ -138,8 +138,10 @@ def importer_configured(
             return configure(collection)
 
 
-def exported(operator: Operation, collection: bpy.types.Collection, path: Path, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, **params: Setting) -> Outcome[Path]:
-    """Exports a collection and publishes the USD layer after its material and texture dependencies."""
+def exported(
+    operator: Operation, collection: bpy.types.Collection, path: Path, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, hook: ExportHook | None = None, **params: Setting
+) -> Outcome[Path]:
+    """Exports a collection and publishes the USD layer after its material and texture dependencies. USD material networks require `hook`."""
     override = Some(bpy.context.temp_override(scene=scene, view_layer=view_layer))
     values: dict[str, Setting] = {"collection": "" if collection == scene.collection else collection.name, **params}
 
@@ -151,20 +153,20 @@ def exported(operator: Operation, collection: bpy.types.Collection, path: Path, 
             prop = definition.properties[name]
             return values.get(name, prop.default) if isinstance(prop, bpy.types.BoolProperty) else False
 
-        return write_stage(path, read, run, engine=scene.render.engine)
+        return write_stage(path, read, run, engine=scene.render.engine, hook=hook)
 
     return operator_type(operator).bind(write) if dotted(operator) == dotted(bpy.ops.wm.usd_export) else run(path, {}).map(lambda _: path)
 
 
 def usd_exported(
-    collection: bpy.types.Collection, path: Path, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, shading: UsdShading = UsdShading.MATERIALX, **params: Setting
+    collection: bpy.types.Collection, path: Path, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, hook: ExportHook | None, shading: UsdShading = UsdShading.MATERIALX, **params: Setting
 ) -> Outcome[Path]:
-    """Exports native USD and fills a missing universal surface alongside exported OpenPBR."""
-    return exported(bpy.ops.wm.usd_export, collection, path, scene=scene, view_layer=view_layer, **{**shading.settings, **params})
+    """Exports native USD, `hook` filling a missing universal surface alongside exported OpenPBR. Shading without material networks takes `None`."""
+    return exported(bpy.ops.wm.usd_export, collection, path, scene=scene, view_layer=view_layer, hook=hook, **{**shading.settings, **params})
 
 
-def exporters_run(collection: bpy.types.Collection, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, exporter: Option[str] = NOTHING) -> Outcome[None]:
-    """Runs the collection's configured exporters in order, or runs one by name."""
+def exporters_run(collection: bpy.types.Collection, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, exporter: Option[str] = NOTHING, hook: ExportHook | None = None) -> Outcome[None]:
+    """Runs the collection's configured exporters in order, or runs one by name. USD exporters writing material networks require `hook`."""
     override = Some(bpy.context.temp_override(collection=collection, scene=scene, view_layer=view_layer))
     operator = bpy.ops.collection.exporter_export
 
@@ -179,7 +181,7 @@ def exporters_run(collection: bpy.types.Collection, *, scene: bpy.types.Scene, v
             with ExitStack() as temporary:
                 return edited(temporary, item, {"filepath": str(target)}).bind(lambda _: edited(temporary, props, changes)).bind(lambda _: run())
 
-        return write_stage(Path(item.filepath), partial(getattr, props), write, engine=scene.render.engine).map(lambda _: None)
+        return write_stage(Path(item.filepath), partial(getattr, props), write, engine=scene.render.engine, hook=hook).map(lambda _: None)
 
     return exporter.map(
         lambda name: Ok(collection.exporters.find(name)).filter_with(lambda index: index >= 0, lambda _: Fault.of(Reason.ABSENT, f"{collection!r}.exporters", member=name)).bind(export)

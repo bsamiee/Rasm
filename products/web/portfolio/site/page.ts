@@ -10,7 +10,7 @@ import { Button, DialogTrigger } from 'effect/ui/kit';
 import { ArrowDown, ArrowUp, Plus } from 'lucide';
 import { MediaFigure } from '#/media/figure';
 import { Labels } from '#/model/labels';
-import { Portfolio } from '#/model/portfolio';
+import { Portfolio, PortfolioComposition } from '#/model/portfolio';
 import { Chapter } from '#/site/chapter';
 import { SiteNavigation } from '#/site/navigation';
 import { SiteState } from '#/site/state';
@@ -23,9 +23,7 @@ const focusOpener = HtmlCommand.Focus.make({ ref: OpenerRef, options: { preventS
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class SiteModel extends Schema.Opaque<SiteModel>()(
-    Schema.Struct({ editor: SiteState.DialogPhase, revised: Schema.NullOr(Portfolio.Data), preview: Schema.NullOr(Portfolio.Data), activeEntry: Schema.NullOr(Portfolio.Entry.fields.id), selections: Schema.Record(Portfolio.Entry.fields.id, Portfolio.Composition.fields.id), reducedMotion: Schema.Boolean }),
-) {}
+const SiteModel = Schema.Struct({ editor: SiteState.DialogPhase, revised: Schema.NullOr(Portfolio.Data), preview: Schema.NullOr(Portfolio.Data), activeEntry: Schema.NullOr(Portfolio.Entry.fields.id), selections: Schema.Record(Portfolio.Entry.fields.id, PortfolioComposition.fields.id), reducedMotion: Schema.Boolean });
 
 const SiteMessage = UiSchema.TaggedEnum({
     PublishedRevised: { published: Portfolio.Data },
@@ -43,9 +41,9 @@ const SiteMessage = UiSchema.TaggedEnum({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const activeDocument = (model: SiteModel, props: typeof SiteState.Bootstrap.Type) => model.preview ?? model.revised ?? props.published;
+const activeDocument = (model: typeof SiteModel.Type, props: typeof SiteState.Bootstrap.Type) => model.preview ?? model.revised ?? props.published;
 
-const select = ({ project, composition }: Omit<typeof SiteNavigation.Event.cases.HashChanged.Type, '_tag'>) => ({ activeEntry: project, ...(project !== null && composition !== undefined && { selections: (held: SiteModel['selections']) => ({ ...held, [project]: composition }) }) });
+const select = ({ project, composition }: Omit<typeof SiteNavigation.Event.cases.HashChanged.Type, '_tag'>) => ({ activeEntry: project, ...(project !== null && composition !== undefined && { selections: (held: (typeof SiteModel.Type)['selections']) => ({ ...held, [project]: composition }) }) });
 
 const LazyEditor = Component.lazy('EditorPanel', () => import('#/editor/panel').then((module) => module.EditorPanel));
 

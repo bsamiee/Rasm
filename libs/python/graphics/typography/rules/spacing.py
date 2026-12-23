@@ -13,17 +13,16 @@ lazy from fontTools.otlLib.builder import LOOKUP_FLAG_IGNORE_MARKS
 lazy import numpy
 lazy from scipy.ndimage import maximum_filter1d
 
+from rasm.typography.faces.declaration import Band, Em, Ratio, Script
+from rasm.typography.rules import measures
 lazy from rasm.records.faults import Outcome
-
-from ..faces.declaration import Band, Em, Ratio, Script
-from . import measures
-lazy from ..faces.glyphs import Glyph, Letter, Ligature, Mark, Side, Source
-lazy from ..faces.joining import Joining
-lazy from ..faces.layout import Adjustment, Chain, Lifts, Pairs
-lazy from ..faces.names import Form
-lazy from ..outlines import measure, paths
-lazy from ..shaping.corpus import Corpus
-lazy from ..shaping.runs import Binary
+lazy from rasm.typography.faces.glyphs import Glyph, Letter, Ligature, Mark, Side, Source
+lazy from rasm.typography.faces.joining import Joining
+lazy from rasm.typography.faces.layout import Adjustment, Chain, Lifts, Pairs
+lazy from rasm.typography.faces.names import Form
+lazy from rasm.typography.outlines import measure, paths
+lazy from rasm.typography.shaping.corpus import Corpus
+lazy from rasm.typography.shaping.runs import Binary
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -143,3 +142,8 @@ class Spacing(measures.Rule, frozen=True, kw_only=True):
                 )
             case Error() as refused:
                 return refused
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Spacing"]

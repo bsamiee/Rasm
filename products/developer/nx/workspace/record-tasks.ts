@@ -10,7 +10,7 @@ const outcomes = ['failure', 'miss', 'uncacheable', 'stopped', 'remote_hit', 'lo
 
 const range = { min: '50 millis', max: '1 hour', precision: 0.35 } as const;
 const runDuration = Operation.duration('nx.run.duration', range);
-const task = Operation.make({ duration: Operation.duration('nx.task.duration', range), count: Metric.counter('nx.tasks', { incremental: true, attributes: { unit: '{task}' } }) });
+const taskOperation = Operation.make({ duration: Operation.duration('nx.task.duration', range), count: Metric.counter('nx.tasks', { incremental: true, attributes: { unit: '{task}' } }) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -42,7 +42,7 @@ const recordTasks = ({ taskResults, startTime, endTime }: Parameters<PostTasksEx
             const wallTime = elapsed(startTime, endTime);
             const groups = Array.groupBy(rows, (row) => row.outcome);
             const runOutcome = groups['failure']?.[0].outcome ?? groups['stopped']?.[0].outcome ?? 'success';
-            const metrics = Effect.forEach(rows, ({ duration, project, target, outcome }) => task.record(duration, { 'nx.task.project': project, 'nx.task.target': target, 'nx.task.outcome': outcome }), { discard: true }).pipe(
+            const metrics = Effect.forEach(rows, ({ duration, project, target, outcome }) => taskOperation.record(duration, { 'nx.task.project': project, 'nx.task.target': target, 'nx.task.outcome': outcome }), { discard: true }).pipe(
                 Effect.andThen(runDuration.pipe(Metric.withAttributes({ 'nx.run.outcome': runOutcome }), Metric.update(wallTime))),
                 Effect.andThen(exportMetrics),
                 Effect.provideService(Metric.MetricRegistry, new Map()),

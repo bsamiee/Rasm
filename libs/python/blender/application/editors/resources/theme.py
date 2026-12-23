@@ -21,7 +21,7 @@ type Color = tuple[float, float, float, float]
 
 CLEAR: Final[Color] = (0.0, 0.0, 0.0, 0.0)
 
-type Shade = mathutils.Color | bpy.types.bpy_prop_array | Iterable[float]
+type Shade = mathutils.Color | Iterable[float]
 
 
 class Spacing(IntEnum):

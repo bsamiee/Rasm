@@ -74,7 +74,7 @@ def written(
         index = indexed_catalogs(existing, (mark.catalog for _, mark in entries), namespace, limit, selected=catalog_id, subject=catalog)
         if isinstance(index, Error):
             return index
-        uids, added = index.value
+        uids, added = index.ok
         with ExitStack() as marks, ExitStack() as staging:
             blocks = accumulated(mark.marked(namespace, block, str(uids[mark.catalog]), rollback=marks, preview=False) for block, mark in entries)
             if isinstance(blocks, Error):
@@ -82,7 +82,7 @@ def written(
             with NamedTemporaryFile(dir=target.parent, prefix=f".{target.stem}-", suffix=target.suffix, delete=False) as temporary:
                 stage = Path(temporary.name)
             staging.callback(stage.unlink, missing_ok=True)
-            bpy.data.libraries.write(str(stage), set(blocks.value), path_remap="RELATIVE_ALL", fake_user=True, compress=compress)
+            bpy.data.libraries.write(str(stage), set(blocks.ok), path_remap="RELATIVE_ALL", fake_user=True, compress=compress)
             if added and isinstance(saved := committed(catalog, format_catalogs(added, prior=prior.to_optional()).encode()), Error):
                 return saved
             result = catch(stage.replace, exception=OSError)(target).map_error(partial(Fault.of, Reason.UNWRITABLE, target))

@@ -4,7 +4,7 @@ import { Chat, type ChatAdapter, ChatInteraction, ChatMarkdown, type ChatMessage
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Decision extends Schema.Opaque<Decision>()(Schema.Struct({ approvalId: Schema.NonEmptyString, ...Struct.pick(Prompt.ToolApprovalResponsePart.fields, ['approved', 'reason']), ...Struct.pick(ChatInteraction.ButtonClicked.fields, ['userId', 'thread', 'messageId']) })) {}
+const Decision = Schema.Struct({ approvalId: Schema.NonEmptyString, ...Struct.pick(Prompt.ToolApprovalResponsePart.fields, ['approved', 'reason']), ...Struct.pick(ChatInteraction.ButtonClicked.fields, ['userId', 'thread', 'messageId']) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -43,7 +43,7 @@ const Agent = {
         approve,
         reject,
         actions,
-        toPromptMessage: (decision: Decision) => Prompt.toolMessage({ content: [Prompt.toolApprovalResponsePart(Struct.pick(decision, ['approvalId', 'approved', 'reason']))] }),
+        toPromptMessage: (decision: typeof Decision.Type) => Prompt.toolMessage({ content: [Prompt.toolApprovalResponsePart(Struct.pick(decision, ['approvalId', 'approved', 'reason']))] }),
         postRequest: Effect.fn('Agent.Approval.postRequest')(function* (
             thread: ChatThread.ChatThread,
             request: Pick<Response.ToolApprovalRequestPart, 'approvalId' | 'toolCallId'> & {
@@ -61,9 +61,9 @@ const Agent = {
             const messageId = yield* UndefinedOr.match(edit, { onUndefined: () => Effect.map(chat.post(thread, rendered), ({ id }) => id), onDefined: ({ messageId: id }) => Effect.as(chat.edit(thread, id, rendered), id) });
             return { messageId, degraded };
         }),
-        group: <R = never>(onDecision: (decision: Decision) => Effect.Effect<ChatInteraction.ClickReply, never, R>) => {
+        group: <R = never>(onDecision: (decision: typeof Decision.Type) => Effect.Effect<ChatInteraction.ClickReply, never, R>) => {
             const group = ChatInteraction.group(approve, reject);
-            return { group, layer: group.toLayer(Record.map({ [approve.id]: true, [reject.id]: false }, (approved) => (click: ChatInteraction.Click<Pick<Decision, 'approvalId'>>) => onDecision({ ...click.value, approved, ...Struct.pick(click, ['userId', 'thread', 'messageId']) }))) };
+            return { group, layer: group.toLayer(Record.map({ [approve.id]: true, [reject.id]: false }, (approved) => (click: ChatInteraction.Click<Pick<typeof Decision.Type, 'approvalId'>>) => onDecision({ ...click.value, approved, ...Struct.pick(click, ['userId', 'thread', 'messageId']) }))) };
         },
     },
     degradeContent,

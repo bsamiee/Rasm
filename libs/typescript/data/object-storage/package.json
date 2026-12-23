@@ -42,6 +42,7 @@
         "@aws-sdk/client-s3": "catalog:peers",
         "@aws-sdk/lib-storage": "catalog:peers",
         "@azure/storage-blob": "catalog:peers",
+        "@cloudflare/workers-types": "catalog:peers",
         "@effect/platform-node": "catalog:peers",
         "@google-cloud/storage": "catalog:peers",
         "effect": "catalog:peers"
@@ -54,6 +55,9 @@
             "optional": true
         },
         "@azure/storage-blob": {
+            "optional": true
+        },
+        "@cloudflare/workers-types": {
             "optional": true
         },
         "@effect/platform-node": {

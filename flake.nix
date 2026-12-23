@@ -286,6 +286,7 @@
                   NUGET_FALLBACK_PACKAGES = NUGET_LOCAL_SOURCE;
                   NUGET_LOCAL_SOURCE = "${config.packages.nuget-local}";
                   NX_DOTNET_REQUIRE_PROJECT_GRAPH = "true";
+                  RhinoMacAssemblies = "${config.packages.rhino-mac-assemblies}";
                 }
                 // lib.optionalAttrs isLinux {
                   LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.fontconfig ];
@@ -467,6 +468,7 @@
                   pkgs.local.mq
                   pkgs.local.docker-client
                   pkgs.regctl
+                  pkgs.dash
                   pkgs.openssh
                   pkgs.zsh
                 ];
@@ -567,6 +569,15 @@
                   pkgs.local.rhino-sdk-dotnet
                 ];
               };
+              rhino-mac-assemblies =
+                let
+                  inherit (lib.importJSON "${inputs.platform}/modules/packages/pins.json") rhino-mac;
+                in
+                pkgs.runCommand "rhino-mac-assemblies-${rhino-mac.version}" { nativeBuildInputs = [ pkgs._7zz ]; }
+                  ''
+                    7zz e -bso0 -o"$out" ${pkgs.fetchurl { inherit (rhino-mac) url hash; }} \
+                      '*/Rhino ${lib.versions.major rhino-mac.version}.app/Contents/Frameworks/RhCore.framework/Versions/A/Resources/System.Drawing.Common.dll'
+                  '';
               rustc-source = inputs.platform.lib.envs.fetchRustcSource pkgs {
                 toolchain = ./rust-toolchain.toml;
                 hash = "sha256-TSjsDysM35eCnMcddOQunzxeZDrGzdF+tYB1ZOmIdRE=";
@@ -591,6 +602,13 @@
                 "cmake"
                 "llvm"
               ];
+              folders = pkgs.linkFarm "windows-toolchain-folders" {
+                inherit (config.devEnvs.slices.dotnet.variables)
+                  NUGET_FALLBACK_PACKAGES
+                  NUGET_LOCAL_SOURCE
+                  RhinoMacAssemblies
+                  ;
+              };
             };
           };
       }

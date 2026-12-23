@@ -59,9 +59,14 @@ endforeach()
 # --- [FRAMEWORKS]
 
 function(target_frameworks target scope)
-    foreach(framework IN LISTS ARGN)
+    cmake_parse_arguments(PARSE_ARGV 2 link "" "" "NEEDED")
+    foreach(framework IN LISTS link_UNPARSED_ARGUMENTS link_NEEDED)
         find_library(${framework}_framework ${framework} NO_CACHE REQUIRED)
-        target_link_libraries(${target} ${scope} "$<BUILD_INTERFACE:${${framework}_framework}>" "$<INSTALL_INTERFACE:$<LINK_LIBRARY:FRAMEWORK,${framework}>>")
+        set(feature FRAMEWORK)
+        if(framework IN_LIST link_NEEDED)
+            set(feature NEEDED_FRAMEWORK)
+        endif()
+        target_link_libraries(${target} ${scope} "$<BUILD_INTERFACE:$<LINK_LIBRARY:${feature},${${framework}_framework}>>" "$<INSTALL_INTERFACE:$<LINK_LIBRARY:${feature},${framework}>>")
     endforeach()
 endfunction()
 

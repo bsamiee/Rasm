@@ -1,3 +1,4 @@
+import { lookup } from 'node:dns/promises';
 import { BoundSocket } from 'node:net';
 import { posix } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
@@ -68,7 +69,8 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
                 ),
                 Effect.map(({ stdout }) => stdout),
             );
-        const endpoint = (inside: number) => ({ inside, dial: { host: container.getHost(), port: container.getMappedPort(inside) } });
+        const listener = yield* Effect.tryPromise({ try: () => lookup(container.getHost(), { order: 'ipv4first' }), catch: (cause) => new Cause.UnknownError(cause, 'sshd container host did not resolve') });
+        const endpoint = (inside: number) => ({ inside, dial: { host: listener.address, port: container.getMappedPort(inside) } });
         const destination = (name: string, fields: Readonly<Record<string, unknown>> = {}) =>
             Schema.decodeEffect(Destination)({ name, user: 'root', ...endpoint(served).dial, identity: { _tag: 'Key', file: files.client }, trust: { _tag: 'HostKeys', keys: [trusted] }, route: { _tag: 'Direct', preferred: [] }, persist: 30_000, ...fields });
         const free = yield* Queue.bounded<number>(spare.length);

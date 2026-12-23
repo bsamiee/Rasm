@@ -29,14 +29,14 @@ UNITS: Final = 10
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Mark = Literal["LINES", "LINE_STRIP", "POINTS", "TRIS"]
+type Primitive = Literal["LINES", "LINE_STRIP", "POINTS", "TRIS"]
 type NumericArray = NDArray[numpy.float32] | NDArray[numpy.float64] | NDArray[numpy.uint32] | NDArray[numpy.int64]
 
 
 class Layer(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """Immutable plot-fraction geometry uploaded on its first draw."""
 
-    primitive: Mark
+    primitive: Primitive
     _positions: bytes
     _colors: bytes
     _elements: Option[tuple[bytes, tuple[int, ...]]]
@@ -45,7 +45,14 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     @classmethod
     def of(
-        cls, primitive: Mark, positions: NDArray[numpy.float32], color: Color | NDArray[numpy.float32], *, indices: Option[NDArray[numpy.uint32]] = NOTHING, blend: Blend = "ALPHA", width: float = 1.0
+        cls,
+        primitive: Primitive,
+        positions: NDArray[numpy.float32],
+        color: Color | NDArray[numpy.float32],
+        *,
+        indices: Option[NDArray[numpy.uint32]] = NOTHING,
+        blend: Blend = "ALPHA",
+        width: float = 1.0,
     ) -> Self:
         """Retains chart geometry and vertex colors without requiring an active GPU context."""
         points = numpy.asarray(positions, dtype=numpy.float32).reshape(-1, 2)
@@ -91,10 +98,15 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         else:
             polyline: Polyline = "POLYLINE_UNIFORM_COLOR" if uniform else "POLYLINE_FLAT_COLOR"
             name, program = polyline, partial(Canvas.lines, width=self.width, shader=polyline)
-        attributes = {"pos": points} if uniform else {"pos": points, "color": colors}
-        batch = batch_for_shader(gpu.shader.from_builtin(name), primitive, attributes, indices=None if indices is None else memoryview(indices))
-        uniforms = {"color": tuple(map(float, colors[0]))} if uniform else {}
-        return lambda canvas: draw_batch(batch, program(canvas), **uniforms)
+        attributes = (("pos", points),) if uniform else (("pos", points), ("color", colors))
+        batch = batch_for_shader(
+            gpu.shader.from_builtin(name),
+            primitive,
+            {attribute: gpu.types.Buffer("FLOAT", values.shape, memoryview(values)) for attribute, values in attributes},
+            indices=None if indices is None else memoryview(indices),
+        )
+        paint = partial(draw_batch, batch, color=tuple(map(float, colors[0]))) if uniform else partial(draw_batch, batch)
+        return lambda canvas: paint(program(canvas))
 
     def drawn(self, canvas: Canvas) -> None:
         """Draws cached geometry under its blend."""
@@ -305,4 +317,4 @@ def vectorscope_chart(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["GRID", "TRACE", "Chart", "Label", "Layer", "PresentedChart", "Sample", "ruled", "stop_histogram_chart", "vectorscope_chart"]
+__all__ = ["GRID", "TRACE", "Chart", "Label", "Layer", "PresentedChart", "Primitive", "Sample", "ruled", "stop_histogram_chart", "vectorscope_chart"]

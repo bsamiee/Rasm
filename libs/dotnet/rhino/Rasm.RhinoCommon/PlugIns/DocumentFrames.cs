@@ -272,7 +272,7 @@ public static class DocumentArchive {
             (skipped, outcome) = opened
                 ? Try.lift(() => archive.Read3dmChunkVersion(out major, out minor)).Run()
                     .MapFail(error => Fault.Of(RhinoReason.Unreadable, (code, position), inner: error))
-                    .Bind(_ => Try.lift<(bool Skipped, Option<T> Value)>(() => handle(code, major, minor)).Run())
+                    .Bind(_ => Try.lift(() => handle(code, major, minor)).Run())
                     .Match<(bool, Fin<Option<T>>)>(Succ: static result => (result.Skipped, result.Value), Fail: static error => (true, error))
                 : (true, Fault.Of(RhinoReason.Unreadable, position));
         } finally {

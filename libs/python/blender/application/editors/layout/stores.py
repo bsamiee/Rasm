@@ -36,7 +36,7 @@ from rasm.records.fields import Retention
 type Replacement = Callable[[Member], RowContent]
 
 
-class Lock(bpy.types.PropertyGroup):
+class FieldLock(bpy.types.PropertyGroup):
     """Member a lock button names, each store declaring the enum of its own form members in a subclass."""
 
     field: str
@@ -85,9 +85,9 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
         """Command operators over the attachment key."""
         stem, form = self.attachment.key, self.attachment.form
 
-        def locked() -> type[Lock]:
+        def locked() -> type[FieldLock]:
             field = bpy.props.EnumProperty(name="Member", description="Member to lock or unlock", items=tuple((name, name, "") for name in annotated(form)), options={"HIDDEN"})
-            return type(f"{form.__name__}Lock", (Lock,), {"__annotations__": {"field": field}})
+            return type(f"{form.__name__}Lock", (FieldLock,), {"__annotations__": {"field": field}})
 
         locking = self.presets.map(lambda _: {StoreCommand.LOCK: StoreCommand.LOCK.command(stem, locked(), self.lock_value)}).default_value(dict[StoreCommand, Command]())
         return MappingProxyType({
@@ -155,7 +155,7 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
         """Removes a value set from history."""
         return self._held(call.identity, call.context).bind(lambda held: held[0].forgotten(held[1], call.properties.offset)).map(concluded)
 
-    def lock_value(self, call: Call[Lock]) -> Outcome[Answer]:
+    def lock_value(self, call: Call[FieldLock]) -> Outcome[Answer]:
         """Keeps the member's value when presets apply."""
         return self._held(call.identity, call.context).bind(lambda held: held[0].toggled(held[1], call.properties.field)).map(lambda _: Done())
 
@@ -254,4 +254,4 @@ def concluded[V](change: Option[V]) -> Answer:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Replacement", "Store"]
+__all__ = ["FieldLock", "Replacement", "Store"]

@@ -78,12 +78,11 @@ const decodePlatform = Schema.decodeUnknownOption(Schema.TemplateLiteralParser([
 
 // --- [OPTIONS]
 
-const OptionsSchema = Schema.Struct({
+const Options = Schema.Struct({
     ...Struct.Record(['outputPath', 'environmentPath', 'benchmarkPath'], Schema.optionalKey(Schema.NonEmptyString)),
     hostedManifests: Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     typeCheckFiles: Schema.Record(Schema.NonEmptyString, Schema.Array(Schema.NonEmptyString)).pipe(Schema.optionalKey),
 });
-class Options extends Schema.Opaque<Options>()(OptionsSchema) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

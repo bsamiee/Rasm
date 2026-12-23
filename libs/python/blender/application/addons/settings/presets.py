@@ -51,10 +51,11 @@ class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=
         return isinstance(source, Path) and source.parent == self.folder(identity)
 
     def listed(self, identity: Identity) -> Mapping[str, T | Path]:
-        """Returns stock records then files by case-folded stem, cached by preset directory mtime/ctime stats."""
+        """Returns stock records then files by case-folded stem, a later host path overriding an earlier one."""
         user = self.folder(identity)
-        folders = tuple(sorted(map(Path, bpy.utils.preset_paths(self._subdirectory(identity))), key=lambda folder: folder == user))
-        return MappingProxyType(dict(self.stock) | discovered(tuple(stamp for folder in folders for stamp in revision(folder).to_list())))
+        folders = sorted(map(Path, bpy.utils.preset_paths(self._subdirectory(identity))), key=lambda folder: folder == user)
+        files = {path.stem: path for folder in folders for path in sorted(folder.glob("*.json"))}
+        return MappingProxyType(dict(self.stock) | dict(sorted(files.items(), key=lambda pair: (pair[0].casefold(), pair[0]))))
 
     @staticmethod
     def titled(stem: str, source: msgspec.Struct | Path) -> str:
@@ -134,15 +135,8 @@ class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=
 
 
 def revision(path: Path, /) -> Option[Revision]:
-    """File or directory identity and nanosecond metadata for read-through caches."""
+    """File identity and nanosecond metadata for read-through caches."""
     return catch(path.stat, exception=OSError)().to_option().map(lambda stat: (path, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
-
-
-@lru_cache(maxsize=128)
-def discovered(revisions: tuple[Revision, ...], /) -> dict[str, Path]:
-    """Finds preset files in host path precedence, sorted by their case-folded stems."""
-    files = {path.stem: path for folder, *_ in revisions for path in sorted(folder.glob("*.json"))}
-    return dict(sorted(files.items(), key=lambda pair: (pair[0].casefold(), pair[0])))
 
 
 def named_stem(name: str) -> Outcome[str]:

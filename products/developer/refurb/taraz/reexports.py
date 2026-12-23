@@ -3,8 +3,8 @@
 from collections.abc import Iterable
 from typing import override, Self
 
-from .modules import Module
-from .rules import Rule
+from refurb_taraz.modules import Module
+from refurb_taraz.rules import Rule
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
@@ -15,7 +15,7 @@ class ErrorReexport(Rule):
     Bad:
 
     ```
-    from ._shapes import Circle
+    from geometry._shapes import Circle
 
     __all__ = ["Circle", "area"]
     ```

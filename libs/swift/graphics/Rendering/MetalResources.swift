@@ -18,7 +18,7 @@ extension MTL4RenderPassDescriptor {
 }
 
 extension MTLDevice {
-    public var maximumTexture2DExtent: Int { pixelTransferMaximumRowBlocks(self, type: .type2D, block: PixelBlock(bytes: 1, width: 1, height: 1)) }
+    public var maximumTexture2DExtent: Int { PixelBlock.maximumTextureWidth(on: self, type: .type2D) }
 
     package func buffer<Element: BitwiseCopyable>(of _: Element.Type, count: Int, options: MTLResourceOptions = .storageModePrivate, label: String? = nil) throws(RenderingError) -> any MTLBuffer {
         let stride = MemoryLayout<Element>.stride

@@ -19,9 +19,9 @@ const Colorant = Schema.String.pipe(
 
 const Output = { Composite: Schema.TemplateLiteralParser([FILE.prefix, Schema.Int, FILE.suffix]), Separation: Schema.TemplateLiteralParser([FILE.prefix, Schema.Int, '(', Colorant, `)${FILE.suffix}`]) };
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct({ resolution: Raster.Options.fields.resolution, pages: Schema.optionalKey(Schema.Natural.pipe(Schema.NonEmptyArray)) })) {}
+const Options = Schema.Struct({ resolution: Raster.Options.fields.resolution, pages: Schema.optionalKey(Schema.Natural.pipe(Schema.NonEmptyArray)) });
 
-class Coverage extends Schema.Opaque<Coverage>()(Schema.Struct({ ...Options.fields, limit: Schema.optionalKey(Box.Extent) })) {}
+const Coverage = Schema.Struct({ ...Options.fields, limit: Schema.optionalKey(Box.Extent) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -40,7 +40,7 @@ const measure = (samples: Uint8ClampedArray<ArrayBuffer> | Uint16Array<ArrayBuff
     return samples.length === 0 ? { mean: 0, peak: 0, area: 0 } : { mean: stats.sum / (samples.length * SAMPLE_MAX), peak: stats.peak / SAMPLE_MAX, area: stats.count / samples.length };
 };
 
-const plates = Effect.fn('Separations.plates')(function* (bytes: Uint8Array, options: Options) {
+const plates = Effect.fn('Separations.plates')(function* (bytes: Uint8Array, options: typeof Options.Type) {
     const { resolution, pages } = yield* decodeOptions(options);
     const selected = Option.map(Option.fromUndefinedOr(pages), (indices) => Array.dedupe(Array.sort(indices, Order.Number)));
     const { files } = yield* Ghostscript.run({ device: 'tiffsep', input: bytes, output: `${FILE.prefix}%d${FILE.suffix}`, parameters: { DEVICEXRESOLUTION: resolution, DEVICEYRESOLUTION: resolution, ...Record.getSomes({ PageList: Option.map(selected, (indices) => indices.map(Number.increment).join(',')) }) } });
@@ -70,7 +70,7 @@ const Separations = {
     Options,
     Coverage,
     plates,
-    coverage: Effect.fn('Separations.coverage')(function* (bytes: Uint8Array, options: Coverage) {
+    coverage: Effect.fn('Separations.coverage')(function* (bytes: Uint8Array, options: typeof Coverage.Type) {
         const { limit = 0, ...rendered } = yield* decodeCoverage(options);
         const mupdf = yield* Document.mupdf;
         const sheets = yield* plates(bytes, rendered);

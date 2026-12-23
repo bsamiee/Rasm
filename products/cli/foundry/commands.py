@@ -7,9 +7,8 @@ from typing import Annotated
 
 from cyclopts import Parameter
 
+from rasm.foundry.builds import Builds, Report
 from rasm.records.faults import Outcome
-
-from .builds import Builds, Report
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -53,3 +52,8 @@ async def publish(declaration: Path, destination: Path, /, name: str | None = No
         One report per face in declaration order, or the faults of staging, verification, or writing a published file.
     """
     return await _performed(partial(Builds.publish, destination=destination), declaration, name, output=output, cache=cache)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["approve", "build", "check", "publish", "run", "source"]

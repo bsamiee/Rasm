@@ -45,7 +45,9 @@ class RegionBounds(Protocol):
         """Constructs a rectangle of the concrete type from an origin and extent."""
 
 
-class _ViewportOptions(TypedDict, total=False):
+class ViewportOptions(TypedDict, total=False):
+    """Scene and drawing choices of a viewport capture. Omitted choices use the window's scene and view layer, draw the background, and skip overlays and color management."""
+
     scene: bpy.types.Scene | None
     view_layer: bpy.types.ViewLayer | None
     do_color_management: bool
@@ -103,7 +105,7 @@ def viewport[T](
     consume: Callable[[gpu.types.GPUOffScreen, gpu.types.Buffer | None], Outcome[T]],
     *,
     readback: bool = False,
-    **options: Unpack[_ViewportOptions],
+    **options: Unpack[ViewportOptions],
 ) -> Outcome[T]:
     """Renders a projection or evaluated camera and lends the native target and optional readback buffer."""
     window = at.window
@@ -137,13 +139,13 @@ def viewport[T](
 
 
 def viewport_texture[T](
-    pool: OffscreenPool, surface: Offscreen, at: Located, projection: CameraProjection | bpy.types.Object, consume: Callable[[gpu.types.GPUTexture], Outcome[T]], **options: Unpack[_ViewportOptions]
+    pool: OffscreenPool, surface: Offscreen, at: Located, projection: CameraProjection | bpy.types.Object, consume: Callable[[gpu.types.GPUTexture], Outcome[T]], **options: Unpack[ViewportOptions]
 ) -> Outcome[T]:
     """Lends the viewport's resident color texture through the consumer's GPU work."""
     return viewport(pool, surface, at, projection, lambda target, _: consume(target.texture_color), **options)
 
 
-def read_view3d(pool: OffscreenPool, surface: Offscreen, at: Located, camera: bpy.types.Object, **options: Unpack[_ViewportOptions]) -> Outcome[NDArray[numpy.float32]]:
+def read_view3d(pool: OffscreenPool, surface: Offscreen, at: Located, camera: bpy.types.Object, **options: Unpack[ViewportOptions]) -> Outcome[NDArray[numpy.float32]]:
     """Captures a camera view as owned, top-first RGBA."""
 
     def read(target: gpu.types.GPUOffScreen, data: gpu.types.Buffer | None) -> Outcome[NDArray[numpy.float32]]:
@@ -160,4 +162,4 @@ def viewport_camera(scene: bpy.types.Scene, space: bpy.types.SpaceView3D, /) -> 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RegionBounds", "camera_frame", "capture_projection", "read_view3d", "viewport", "viewport_camera", "viewport_texture"]
+__all__ = ["RegionBounds", "ViewportOptions", "camera_frame", "capture_projection", "read_view3d", "viewport", "viewport_camera", "viewport_texture"]

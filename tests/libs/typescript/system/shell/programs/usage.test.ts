@@ -1,6 +1,6 @@
 import { assert, describe, it, layer } from '@effect/vitest';
 import { assertSome, assertTrue } from '@effect/vitest/utils';
-import { Usage } from '@rasm/shell/programs/usage';
+import { Usage, UsageFlag } from '@rasm/shell/programs/usage';
 import { Shell } from '@rasm/shell/shell';
 import { Dialect } from '@rasm/shell/syntax/dialect';
 import { Array, Effect, FileSystem, Layer, Option, PlatformError, Record, Result, Schema, Struct } from 'effect';
@@ -93,8 +93,8 @@ describe('usage', () => {
     it('joins flags sharing a spelling under the later arity, and drops a local flag a persistent one spells', () => {
         const usage = Usage.from({
             name: 'paint',
-            flags: [Usage.Flag.make({ arity: 'none', spellings: ['-a', '--all'] }), Usage.Flag.make({ arity: 'one', spellings: ['--all', '--every'] }), Usage.Flag.make({ arity: 'none', spellings: ['-v'] })],
-            inherited: [Usage.Flag.make({ arity: 'one', spellings: ['-v', '--verbose'] })],
+            flags: [UsageFlag.make({ arity: 'none', spellings: ['-a', '--all'] }), UsageFlag.make({ arity: 'one', spellings: ['--all', '--every'] }), UsageFlag.make({ arity: 'none', spellings: ['-v'] })],
+            inherited: [UsageFlag.make({ arity: 'one', spellings: ['-v', '--verbose'] })],
         });
         assert.deepStrictEqual(encode(usage), { name: 'paint', flags: [['one', '--all', '--every', '-a']], inherited: [['one', '-v', '--verbose']] });
     });

@@ -138,15 +138,14 @@ public sealed unsafe class Snapshots : NamedTable {
 
     private static Fin<DocumentHold> HoldNative(NativeSession session, uint serial)
         => session.Invoke<rhino_handle>(serial, (host, handle) => {
-            rhino_hold hold = new() { kind = rhino_hold_kind.snapshot, data = new rhino_hold_data { document = serial } };
-            rhino_status status = DocumentNative.rhino_hold_add(host, &hold, handle);
+            rhino_status status = DocumentNative.rhino_snapshot_hold_add(host, serial, handle);
             if (handle->pool is not 0 && status is not rhino_status.done) _ = DocumentNative.rhino_release(host, *handle);
             return status;
         }).Map(handle => {
             int released = 0;
             return new DocumentHold(
                 IO.lift(() => Volatile.Read(ref released) is 0
-                    ? session.Invoke<byte>(serial, (host, _) => DocumentNative.rhino_hold_restore(host, handle)).Map(static _ => unit)
+                    ? session.Invoke<byte>(serial, (host, _) => DocumentNative.rhino_snapshot_hold_restore(host, handle)).Map(static _ => unit)
                     : Fault.Of(RhinoReason.Missing, serial)).OnMainThread,
                 IO.lift(() => Interlocked.Exchange(ref released, 1) is 0
                     ? session.Invoke<byte>(serial, (host, _) => DocumentNative.rhino_release(host, handle)).Map(static _ => unit)

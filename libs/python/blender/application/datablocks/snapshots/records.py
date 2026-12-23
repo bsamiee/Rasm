@@ -1,6 +1,5 @@
 """Durable RNA value snapshots, projection, and JSON interchange."""
 
-from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping
 import copy
 from functools import partial
@@ -16,7 +15,7 @@ from rasm.datablocks.rna.availability import effective
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import Native, rna_definition, RnaPath, Struct
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.snapshots.assignments import Applied, applied_tree
+from rasm.datablocks.snapshots.assignments import Applied, applied_tree, owned_tree
 from rasm.datablocks.snapshots.capture import Capture
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.trees import merge, Owner, transfer, Tree
@@ -35,13 +34,7 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def of[P: RnaPath](cls, struct: type[Struct], values: Mapping[P, Value]) -> Self:
         """Returns snapshot of member values, each path placed under the owner its last identifier names."""
-        rows: defaultdict[RnaPath, list[tuple[RnaPath, Value]]] = defaultdict(list)
-
-        for path, value in values.items():
-            last = max((index for index, step in enumerate(path) if isinstance(step, str)), default=0)
-            rows[path[:last]].append((path[last:], value))
-        owners = tuple(sorted(rows, key=len))
-        return cls(struct=rna_definition(struct).identifier, tree=Tree(roots=owners, rows=tuple((owner, Owner[Value, RnaPath, RnaPath](rows=tuple(rows[owner]))) for owner in owners)))
+        return cls(struct=rna_definition(struct).identifier, tree=owned_tree(values))
 
     @classmethod
     def capture(cls, owner: Native, selection: Option[tuple[Descriptor, ...]] = NOTHING, *, owned: Callable[[str], bool] = lambda _: False, inactive: bool = False) -> Outcome[Self]:

@@ -180,7 +180,7 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
             select (new Point2d(at.X / Pixels.Width, at.Y / Pixels.Height), pixels));
 
     public Fin<Line> Sight(Point2d normalized)
-        => Read<Line>(camera => normalized.IsValid
+        => Read(camera => normalized.IsValid
             ? Viewports.Sight(camera.GetFrustumLine(normalized.X * Pixels.Width, normalized.Y * Pixels.Height), camera.CameraZ).ToFin(Fault.Of(RhinoReason.Declined, normalized))
             : Fault.Of(RhinoReason.Invalid, normalized));
 

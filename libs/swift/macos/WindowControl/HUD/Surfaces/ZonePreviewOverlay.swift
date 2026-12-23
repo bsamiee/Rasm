@@ -89,7 +89,7 @@ public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
     public init() {}
 
     fileprivate func footprintPadding(morphing: Bool, pointsPerPixel: CGFloat) -> CGFloat {
-        let reach = CGFloat(max(glowRadius, max(shadowFeather, 0.5))) * CGFloat(overlay_standard_falloff_extent)
+        let reach = CGFloat(max(glowRadius, max(shadowFeather, 0.5))) * CGFloat(standardFalloffExtent)
         return max(padding, reach + (morphing ? CGFloat(morphK) : 0) + 2 * pointsPerPixel)
     }
 

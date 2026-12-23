@@ -9,6 +9,7 @@ import pytest
 
 from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.plugin import CallOp, Registered
+from rasm.datablocks.rna.writes import written
 from rasm.records.faults import Reason
 from rasm.scene_editing.cameras.framing import framed, widened
 from rasm.scene_editing.lights.groups import light_groups_assign, light_split, light_split_toggle, light_unsplit
@@ -114,7 +115,7 @@ def test_lights_solo_bulk_groups_split_and_sun_study(registered: Registered, cal
     sun_att = Attachment(key="sun", form=SunSetup, owner=bpy.types.Scene)
     active = registered((sun_att, light_solo, light_unsolo, light_bulk, light_groups_assign, light_split, light_split_toggle, light_unsplit, sun_place, sun_remove))
 
-    scene.render.engine = "CYCLES"
+    settled(written(scene.render, ("engine",), "CYCLES"))
     l1_data = bpy.data.lights.new("KeyLight", "AREA")
     assert isinstance(l1_data, bpy.types.AreaLight)
     l1_data.energy = 100.0

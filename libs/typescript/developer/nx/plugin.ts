@@ -87,6 +87,7 @@ type TargetRow = ({ readonly name: string; readonly verb?: never } | { readonly 
     readonly merge?: boolean;
     readonly channels?: readonly (typeof Launch.Channel.Type)[];
     readonly sampling?: typeof Launch.Sampling.Type;
+    readonly toolchain?: typeof Launch.Toolchain.Type;
 };
 type Described = Pick<TargetRow, 'technology'> & { readonly description?: string; readonly help?: string };
 type ProjectDefinition = Omit<ProjectConfiguration, 'root' | 'targets'> & { readonly targets?: Record.ReadonlyRecord<string, TargetConfiguration> | readonly TargetRow[]; readonly clean?: CleanContribution };
@@ -316,7 +317,11 @@ const imports = (input: { readonly workspaceRoot: string; readonly file?: string
         const resolvePkgs = (edges: readonly (readonly [string, string])[]): PackageClosure => {
             const manifests = Reach.from(
                 edges.filter(([s]) => !isBuiltin(s) && !/^[#.]/v.test(s)).flatMap(([s, from]) => Array.fromNullishOr(manifestOf(s, from))),
-                (at) => (NxWorkspace.isWorkspacePath(NxWorkspace.relativize(realRoot, realpathOf(at))) ? Record.keys(readJsonFile<PackageJson>(realpathOf(at)).dependencies ?? {}).flatMap((d) => Array.fromNullishOr(manifestOf(d, realpathOf(at)))) : []),
+                (at) => {
+                    const real = realpathOf(at);
+                    const { dependencies, optionalDependencies } = NxWorkspace.isWorkspacePath(NxWorkspace.relativize(realRoot, real)) ? readJsonFile<PackageJson>(real) : {};
+                    return Record.keys({ ...dependencies, ...optionalDependencies }).flatMap((name) => Array.fromNullishOr(manifestOf(name, real)));
+                },
             );
             const [workspace, packages] = Array.partition(Array.dedupe(manifests.map(realpathOf)), (real) => {
                 const rel = NxWorkspace.relativize(realRoot, real);
@@ -587,7 +592,7 @@ const Plugin = Object.assign(
                         const base = Record.isEmptyRecord(alone) ? spread : { ...spread, configurations: { ...spread.configurations, ...alone } };
                         const annotated = { ...(row.technology !== undefined && row.technology !== null && { technologies: [row.technology] }), ...base.metadata };
                         const name = row.verb === undefined ? row.name : resolveTargetName(raw, row.verb);
-                        const policy = { ...(row.sampling !== undefined && { sampling: stepped ? Struct.omit(row.sampling, ['flags']) : row.sampling }), ...(suite && { suite: resolveTargetName(raw, verb) }) };
+                        const policy = { ...(row.sampling !== undefined && { sampling: stepped ? Struct.omit(row.sampling, ['flags']) : row.sampling }), ...(row.toolchain !== undefined && { toolchain: row.toolchain }), ...(suite && { suite: resolveTargetName(raw, verb) }) };
                         const details = launch ? { ...annotated, launch: policy } : annotated;
                         const entry = { name, target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) }, release: row.release === true, suppressed: row.technology === null };
                         return launch && suite && row.sampling !== undefined ? [entry, { ...entry, name: resolveTargetName(raw, 'explore'), target: { ...base, cache: false, metadata: { ...annotated, launch: { ...policy, fresh: true } } } }] : [entry];
@@ -751,9 +756,9 @@ const Plugin = Object.assign(
             const inputs = configInputs({ workspaceRoot, root, input: context.input(root), loaded: evaluated.loaded, packages: deps.packages, folders: folders ?? [root], ...(codegen !== undefined && { codegen }) });
             return { root, evaluated, ...deps, ...inputs, sources: Array.dedupe([...evaluated.loaded, ...inputs.tsconfigs, ...extraSources].map(escapeGlob)) };
         }),
-        bench: (context: Pick<PluginContext<unknown>, 'executor'>, spec: Described & Pick<TargetConfiguration, 'executor' | 'dependsOn' | 'inputs' | 'outputs' | 'configurations' | 'weight'> & Pick<TargetRow, 'channels'> & { readonly options?: Record.ReadonlyRecord<string, unknown> }): TargetRow => {
+        bench: (context: Pick<PluginContext<unknown>, 'executor'>, spec: Described & Pick<TargetConfiguration, 'executor' | 'dependsOn' | 'inputs' | 'outputs' | 'configurations' | 'weight'> & Pick<TargetRow, 'channels' | 'toolchain'> & { readonly options?: Record.ReadonlyRecord<string, unknown> }): TargetRow => {
             const target: TargetConfiguration = { ...Struct.pick(spec, ['dependsOn', 'inputs', 'outputs', 'configurations', 'weight']), executor: spec.executor ?? context.executor('bench'), parallelism: false, options: spec.options ?? {}, metadata: describe(spec) };
-            return { verb: 'bench', ...(spec.technology !== undefined && { technology: spec.technology }), ...(spec.channels !== undefined && { channels: spec.channels }), target };
+            return { verb: 'bench', ...Struct.pick(spec, ['technology', 'channels', 'toolchain']), target };
         },
     },
 );

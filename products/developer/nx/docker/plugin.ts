@@ -4,7 +4,7 @@ import { escapeGlob } from '@nx/devkit';
 import { getLockFileName, readModulePackageJson } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
-import { NxWorkspace } from '@rasm/nx/workspace';
+import { NxWorkspace, WorkspaceDependencies } from '@rasm/nx/workspace';
 import { Array, Effect, Filter, Function, Match, Option, Record, Result, Schema, Struct } from 'effect';
 import { Yaml } from 'effect/encoding';
 
@@ -19,7 +19,7 @@ const Strings = Schema.Record(Schema.String, Schema.String).pipe(Schema.withDeco
 const Versioned = Schema.Record(Schema.String, Schema.Struct({ version: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
 const Snapshots = Schema.Record(Schema.String, Schema.Struct({ dependencies: Strings, optionalDependencies: Strings })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
 
-class PackageManifest extends Schema.Opaque<PackageManifest>()(Schema.Struct({ ...NxWorkspace.Dependencies.fields, nx: Schema.optionalKey(Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ docker: Schema.optionalKey(Schema.Struct({ images: Strings })) })) })) })) {}
+const PackageManifest = Schema.Struct({ ...WorkspaceDependencies.fields, nx: Schema.optionalKey(Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ docker: Schema.optionalKey(Schema.Struct({ images: Strings })) })) })) });
 
 const decodeLockfile = Schema.decodeUnknownOption(
     Schema.Struct({ importers: Schema.Record(Schema.String, Schema.Struct({ dependencies: Versioned, devDependencies: Versioned, optionalDependencies: Versioned })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))), snapshots: Schema.optionalKey(Snapshots), packages: Schema.optionalKey(Snapshots) }),
@@ -37,7 +37,7 @@ const plugin = Plugin({
         const clients = new Set(context.options.clients);
         const testTarget = context.targetName('test');
         const dockerfilesByRoot = Array.groupBy(context.configFiles.filter((file) => CONTAINERFILE.test(posix.basename(file))).toSorted(), (file) => NxWorkspace.normalizeRoot(posix.dirname(file)));
-        const hasImages = (manifest: Option.Option<PackageManifest>) => Option.exists(manifest, (stated) => !Record.isEmptyRecord(stated.nx?.metadata?.docker?.images ?? {}));
+        const hasImages = (manifest: Option.Option<typeof PackageManifest.Type>) => Option.exists(manifest, (stated) => !Record.isEmptyRecord(stated.nx?.metadata?.docker?.images ?? {}));
         const upgradeRow = ({ manifest, dockerfiles }: { readonly manifest?: string; readonly dockerfiles: readonly string[] }): Plugin['TargetRow'] =>
             context.upgrade({
                 options: { commands: [{ executor: context.executor('upgrade'), options: { ...(manifest !== undefined && { manifest }), dockerfiles } }] },
@@ -119,7 +119,7 @@ const plugin = Plugin({
                                           return direct || Reach.from(packages, (entry) => production(entry).packages).some((entry) => clients.has(entry.packageJson.name) || production(entry).direct);
                                       };
                                       const tested = reaches(Record.keys(manifest.devDependencies));
-                                      return { root, tested, matched: tested || reaches(NxWorkspace.Dependencies.names(manifest, ['dependencies', 'optionalDependencies'])) };
+                                      return { root, tested, matched: tested || reaches(WorkspaceDependencies.names(manifest, ['dependencies', 'optionalDependencies'])) };
                                   }),
                               );
                               return emitRoots(roots, { consumers: new Set(probed.filter(Struct.get('matched')).map(Struct.get('root'))), tested: new Set(probed.filter(Struct.get('tested')).map(Struct.get('root'))) }, { file: at, listings: [LOCKFILE, '**/package.json'], installed: [...installed.keys()] });

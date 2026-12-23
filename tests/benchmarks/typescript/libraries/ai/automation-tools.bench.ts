@@ -2,7 +2,7 @@ import { InterfaceIndex } from '@rasm/automation-tools/handle/interface-index';
 import { Workload } from '@rasm/bench/workload';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { Element } from '@rasm/macos-automation/interface/element';
-import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import { InterfaceMap, InterfaceMapEntry } from '@rasm/macos-automation/interface/map.node';
 import { Array, HashMap, Option, Record, Schema } from 'effect';
 import { assert, describe, it } from 'vitest';
 
@@ -34,7 +34,7 @@ describe('@rasm/automation-tools', () => {
                                 map: new InterfaceMap({
                                     application: InterfaceMap.empty.application,
                                     containers: {
-                                        [CLOSED.locator]: Schema.decodeSync(InterfaceMap.Entry)({
+                                        [CLOSED.locator]: Schema.decodeSync(InterfaceMapEntry)({
                                             container: { title: CLOSED.title, kind: 'dialog', modal: true, scopes: [], stats: STATS, openers: [] },
                                             controls: Record.fromEntries(Array.makeBy(count, (index) => [`remembered-${index}`, { role: 'AXTextField', positional: false, stats: STATS, ...control(index) }])),
                                         }),

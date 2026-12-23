@@ -147,7 +147,7 @@ public sealed record PlugInDefinition {
            let body = session.Assembly
            from dependencies in InstalledPlugIns.Load(Dependencies)
            let root = HostLifecycle.PackageFolder().ToOption() || FilePath.From(body.Location).ToOption().Map(static file => file.Folder)
-           from folders in AssemblyFolders.MapM(folder => IO.lift<FolderPath>(folder switch {
+           from folders in AssemblyFolders.MapM(folder => IO.lift(folder switch {
                OutputFolder.Absolute { Folder: var absolute } => absolute,
                OutputFolder.BesideDocument { Segments: var segments } => root
                    .ToFin(Fault.Of(RhinoReason.Missing, folder))

@@ -10,7 +10,7 @@ const STEP = /(?<separator>\/\/?)(?<kind>@?[A-Za-z][\w\-]*)(?:\[(?:(?<index>-?\d
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Selector = Schema.TaggedUnion({ Index: { index: Schema.Int }, Key: { key: Schema.String.check(Schema.isPattern(/^[^"=\]]+$/v)), value: Schema.Union([Schema.Int, Schema.String]) } });
-class Step extends Schema.Opaque<Step>()(Schema.Struct({ separator: Schema.Literals(['/', '//']), kind: Schema.String.check(Schema.isPattern(/^@?[A-Za-z][\w\-]*$/v)), selector: Schema.optionalKey(Selector) })) {}
+const Step = Schema.Struct({ separator: Schema.Literals(['/', '//']), kind: Schema.String.check(Schema.isPattern(/^@?[A-Za-z][\w\-]*$/v)), selector: Schema.optionalKey(Selector) });
 
 class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol }>('Specifier')(
     Schema.Struct({ steps: Schema.Array(Step), end: Step.pipe(Schema.NonEmptyArray, Schema.optionalKey) }).check(Schema.makeFilter(({ steps, end }) => end === undefined || Array.isReadonlyArrayNonEmpty(steps), { expected: 'range specifier with non-empty start steps' })),
@@ -76,8 +76,8 @@ class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const formatSelector = Selector.match({ Index: ({ index }) => `[${index}]`, Key: ({ key, value }) => `[@${key}=${Predicate.isNumber(value) ? value : `"${value.replaceAll(QUOTE, globalThis.String.raw`\$&`)}"`}]` });
-const formatStep = ({ kind, selector }: Step): string => (selector === undefined ? kind : `${kind}${formatSelector(selector)}`);
-const formatSteps = (steps: readonly Step[]): string => (Array.isReadonlyArrayEmpty(steps) ? '/' : Array.map(steps, (step) => `${step.separator}${formatStep(step)}`).join(''));
+const formatStep = ({ kind, selector }: typeof Step.Type): string => (selector === undefined ? kind : `${kind}${formatSelector(selector)}`);
+const formatSteps = (steps: readonly (typeof Step.Type)[]): string => (Array.isReadonlyArrayEmpty(steps) ? '/' : Array.map(steps, (step) => `${step.separator}${formatStep(step)}`).join(''));
 const format = ({ steps, end }: typeof Specifier.Encoded): string => (end === undefined ? formatSteps(steps) : `(${formatSteps(steps)}${RANGE}${formatSteps(end)})`);
 const parseSteps = (text: string) =>
     Option.map(Option.liftPredicate(Array.fromIterable(text.matchAll(STEP)), Array.isReadonlyArrayNonEmpty), (matches) => ({

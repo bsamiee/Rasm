@@ -2,7 +2,7 @@
 
 Division of C, C++, Objective-C, Objective-C++, and MSL into categories, CMake packages, targets, files, and folders, and the surface each level exposes.
 
-Use [File organization](../FileOrganization.md) for rules every language shares, and [C++](../Cpp.md) for presets, toolchains, member manifests, and publishing.
+Use [API design](../API.md) for what callers need from a package, [File organization](../FileOrganization.md) for rules every language shares, and [C++](../Cpp.md) for presets, toolchains, member manifests, and publishing.
 
 ## [01]-[CATEGORIES]
 
@@ -48,7 +48,8 @@ Packages declare one primary target named for the package, and a second target o
 C++ reads no file as a package root, so `CMakeLists.txt` roots each package and a source entry file exists only where a reader requires one:
 - `CMakeLists.txt` declares targets, links, and file sets by role, its `HEADERS` set holding the package's public headers
 - Manifests glob their own folder with `CONFIGURE_DEPENDS` where extension decides role, and list files where one extension takes 2 roles
-- `module.modulemap` and `<Module>.apinotes` sit beside `CMakeLists.txt` in a `clang_module` file set so header verification skips them
+- `module.modulemap` sits beside `CMakeLists.txt` in a `clang_module` file set, which header verification skips
+- `<Module>.apinotes` joins that set where a header's other readers refuse the attribute stating a refinement
 - `module.cppm` exists where a package is a named module, holding `export module <category>.<package>;` and `export import :<concept>;` per partition
 - Refusing packages declare one refusal type in `errors.hpp` and their C status in a public header, `errors.h` across components
 - Components of one shared library read both files from the component every other one links, declaring none of their own
@@ -156,6 +157,7 @@ Objective-C, Objective-C++, and MSL files sit in the package of their domain bes
 - `.m` units define C declarations over Apple frameworks where no C++ takes part
 - Shared host/shader layouts sit in freestanding C `.h` files with `static_assert` size, alignment, and `__builtin_offsetof` checks beside `.metal`
 - Packages hold the kernels and MSL headers of their domain, which consumers compile into their own `.metallib` through the `kernels` file set
+- Kernels sit in the package that links every other package they include, so links between packages run one way
 - `.metal` files hold one effect family each, in domain folders named for the effect (optics, color, procedural)
 
 | [INDEX] | [SMELL]                                                          | [REBUILD]                                              |
@@ -190,7 +192,7 @@ Names derive from the path, `<library>` being an installed package's name after 
 |  [01]   | Category                          | Field term in kebab case, one across languages, `_` for `-` in namespaces and modules |
 |  [02]   | Package, domain folder            | Field noun in `snake_case`, no parent's word                                          |
 |  [03]   | File                              | Concept it holds in `snake_case`, other than its folder's name                        |
-|  [04]   | Installed project, primary target | `<prefix>-<package>`, unique across the language's categories                         |
+|  [04]   | Installed project, primary target | `<prefix>-<package>`, unique across Nx projects of every language                     |
 |  [05]   | Component project, primary target | `<prefix>-<category>-<package>`                                                       |
 |  [06]   | Composing project, shared library | `<prefix>-<category>`                                                                 |
 |  [07]   | Second target                     | `<primary target>-<part>`, the part naming what its reader links it for               |

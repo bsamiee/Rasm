@@ -1,5 +1,6 @@
 public import CoreGraphics
 public import Effects
+internal import Foundation
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -37,6 +38,25 @@ public struct CanvasGridPolicy: Equatable, Sendable {
         self.maximumVisibleIntervals = max(1, maximumVisibleIntervals)
         self.color = color
         self.opacity = opacity.isFinite ? min(max(0, opacity), 1) : Self.defaultOpacity
+    }
+
+    public func worldStep(in viewport: CanvasViewport) -> CGFloat {
+        let step = spacing * exp2(max(0, ceil(log2(minimumSpacing) - log2(spacing * viewport.scale))))
+        return viewport.showsPixelGrid ? 1 : step.isFinite ? step : spacing
+    }
+}
+
+public enum CanvasSnapping: Equatable, Sendable {
+    case free
+    case grid
+    case spacing(CGFloat)
+
+    func worldStep(in viewport: CanvasViewport, grid: CanvasGridPolicy) -> CGFloat? {
+        switch self {
+        case .free: nil
+        case .grid: grid.worldStep(in: viewport)
+        case .spacing(let spacing): spacing.isFinite && spacing > 0 ? spacing : nil
+        }
     }
 }
 

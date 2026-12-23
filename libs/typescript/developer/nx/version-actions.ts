@@ -6,7 +6,7 @@ import { Array, Cause, Effect, FileSystem, Match, Option, Predicate, type Record
 import { type AfterAllProjectsVersioned, type ResolveVersionForDependency, VersionActions } from 'nx/release';
 import { NxError } from '#/errors';
 import { Runtime } from '#/runtime';
-import { NxWorkspace } from '#/workspace';
+import { WorkspaceDependencies } from '#/workspace';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -155,7 +155,7 @@ const versionActions = Object.assign(
             new Set(
                 Match.value(setting).pipe(
                     Match.when(false, Array.empty<DependencyCollection>),
-                    Match.when(Predicate.or(Predicate.isBoolean, Predicate.isUndefined), () => Struct.keys(NxWorkspace.Dependencies.fields)),
+                    Match.when(Predicate.or(Predicate.isBoolean, Predicate.isUndefined), () => Struct.keys(WorkspaceDependencies.fields)),
                     Match.orElse((list) => list),
                 ),
             ),

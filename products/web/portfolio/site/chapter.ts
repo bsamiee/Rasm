@@ -8,7 +8,7 @@ import { ArrowLeft, ArrowRight, Grid2x2 } from 'lucide';
 import { CompositionGrid } from '#/media/composition-grid';
 import { MediaFigure } from '#/media/figure';
 import { Labels } from '#/model/labels';
-import { Portfolio } from '#/model/portfolio';
+import { Portfolio, PortfolioComposition } from '#/model/portfolio';
 import { SiteNavigation } from '#/site/navigation';
 import { SiteState } from '#/site/state';
 
@@ -16,7 +16,7 @@ import { SiteState } from '#/site/state';
 
 const entrySchema: Schema.Codec<typeof Portfolio.Entry.Type> = Schema.toType(Portfolio.Entry);
 
-class ChapterProps extends Schema.Opaque<ChapterProps>()(Schema.Struct({ entry: entrySchema, selected: Schema.optional(Portfolio.Composition.fields.id) })) {}
+const ChapterProps = Schema.Struct({ entry: entrySchema, selected: Schema.optional(PortfolioComposition.fields.id) });
 
 const ChapterModel = Schema.Struct({ selectedSnap: Schema.Int, near: Schema.Boolean, visible: Schema.Boolean, overview: SiteState.DialogPhase });
 
@@ -28,9 +28,9 @@ const ChapterEvents = UiSchema.TaggedEnum({ SelectedComposition: SiteNavigation.
 
 const LazyOverview = Component.lazy('Overview', () => import('#/site/overview').then((module) => module.Overview));
 
-const slideOf = (entry: (typeof Portfolio.Entry)['Type'], selected: (typeof Portfolio.Composition)['Type']['id'] | undefined) => Array.findFirstIndex(entry.compositions, ({ id }) => id === selected).pipe(Option.getOrElse(() => 0));
+const slideOf = (entry: (typeof Portfolio.Entry)['Type'], selected: PortfolioComposition['id'] | undefined) => Array.findFirstIndex(entry.compositions, ({ id }) => id === selected).pipe(Option.getOrElse(() => 0));
 
-const selection = ({ entry }: ChapterProps, from: number, to: number) => (from === to ? [] : [ChapterEvents.SelectedComposition({ project: entry.id, composition: entry.compositions[to]?.id })]);
+const selection = ({ entry }: typeof ChapterProps.Type, from: number, to: number) => (from === to ? [] : [ChapterEvents.SelectedComposition({ project: entry.id, composition: entry.compositions[to]?.id })]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

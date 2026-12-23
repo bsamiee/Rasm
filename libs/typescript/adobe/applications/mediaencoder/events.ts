@@ -5,7 +5,7 @@ import { MediaEncoder } from '#/scripting/application';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Payload extends Schema.Opaque<Payload>()(Schema.Struct({ jobId: Schema.optionalKey(Schema.String), status: Schema.optionalKey(Schema.Int), isOkToMoveFile: Schema.optionalKey(Schema.Boolean) })) {}
+const Payload = Schema.Struct({ jobId: Schema.optionalKey(Schema.String), status: Schema.optionalKey(Schema.Int), isOkToMoveFile: Schema.optionalKey(Schema.Boolean) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

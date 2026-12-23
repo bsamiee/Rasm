@@ -161,7 +161,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
             HashMap<Key, Seq<double>> values = toHashMap(codecs.Map(codec => (codec.Bound.Key, Initial(scope, codec))));
             double At(Bound binding, int index) => values.Find(binding.Key).Bind(parts => parts.At(index))
                 .IfNone(() => scope.InitialComponent.IfNone(scope.Component)(binding, index));
-            return (drag, scope with { Component = At, InitialComponent = Some<Func<Bound, int, double>>(At) });
+            return (drag, scope with { Component = At, InitialComponent = Some(At) });
         });
     }
 

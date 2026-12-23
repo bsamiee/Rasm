@@ -1,4 +1,3 @@
-using AppKit;
 using Eto.Forms;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -25,11 +24,9 @@ public enum HeldKey {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class HeldKeys {
-    private static readonly Seq<(Keys Key, HeldKey Held, KeyModifiers Shortcut, uint Native)> s_modifiers = [
-        (Keys.Shift, HeldKey.Shift, KeyModifiers.Shift, (uint)NSEventModifierMask.ShiftKeyMask),
-        (Keys.Application, HeldKey.Command, KeyModifiers.Primary, (uint)NSEventModifierMask.CommandKeyMask),
-        (Keys.Alt, HeldKey.Option, KeyModifiers.Option, (uint)NSEventModifierMask.AlternateKeyMask),
-        (Keys.Control, HeldKey.Control, KeyModifiers.Control, (uint)NSEventModifierMask.ControlKeyMask),
+    private static readonly Seq<(Keys Key, HeldKey Held, KeyModifiers Shortcut)> s_modifiers = [
+        (Keys.Shift, HeldKey.Shift, KeyModifiers.Shift), (Keys.Application, HeldKey.Command, KeyModifiers.Primary),
+        (Keys.Alt, HeldKey.Option, KeyModifiers.Option), (Keys.Control, HeldKey.Control, KeyModifiers.Control),
     ];
 
     private static readonly Seq<(MouseButtons Button, HeldKey Held)> s_buttons = [
@@ -40,9 +37,6 @@ public static class HeldKeys {
 
     internal static KeyModifiers Modifiers(HeldKey held)
         => s_modifiers.Filter(row => held.HasFlag(row.Held)).Fold(KeyModifiers.None, static (keys, row) => keys | row.Shortcut);
-
-    internal static uint NativeModifiers(KeyModifiers modifiers)
-        => s_modifiers.Filter(row => modifiers.HasFlag(row.Shortcut)).Fold(0u, static (keys, row) => keys | row.Native);
 
     internal static unsafe IO<HeldKey> Current
         => IO.lift(static () => Native.Available

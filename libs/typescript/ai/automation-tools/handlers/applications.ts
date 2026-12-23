@@ -6,13 +6,13 @@ import { AutomationError } from '@rasm/macos-automation/errors';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { Server } from '@rasm/mcp/server';
+import { Server, ServerHandle } from '@rasm/mcp/server';
 import { SearchError } from '@rasm/search/errors';
 import { Array, Cause, Context, Duration, Effect, Equivalence, Function, HashSet, Number, Option, Predicate, Record, Result, Schema, Stream, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
 import { AutomationToolsError } from '#/errors';
 import { InterfaceIndex } from '#/handle/interface-index';
-import { Target } from '#/target';
+import { Target, type TargetState } from '#/target';
 import type { Tools } from '#/tools';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -29,7 +29,7 @@ const Opens = Context.Reference<{ readonly latest: number }>('@rasm/automation-t
 
 const isWindow = Schema.is(Element.cases.container.fields.kind.pick(['window', 'dialog', 'panel', 'sheet', 'prompt']));
 
-const aimed = ({ held }: Target, rows: readonly Instance[]) =>
+const aimed = ({ held }: TargetState, rows: readonly Instance[]) =>
     held.pipe(
         Option.filter(({ instance }) => Record.has(Instance.running(rows), instance)),
         Option.match({ onNone: () => ({}), onSome: ({ instance }) => ({ target: instance }) }),
@@ -41,7 +41,7 @@ const Applications = {
     run: Effect.fnUntraced(function* ({ action = 'list', application, documents = [], installed = false, activate = false, wait, ...given }: Tool.Parameters<typeof Tools.applications>) {
         return yield* {
             open: Effect.fnUntraced(function* () {
-                const [server, handle, { call }] = yield* Effect.all([AutomationClient, Server.Handle, ToolCall]);
+                const [server, handle, { call }] = yield* Effect.all([AutomationClient, ServerHandle, ToolCall]);
                 const preferred = Effect.gen(function* () {
                     const bundle = Equivalence.mapInput(Equivalence.String, ({ url }: Installation) => url.href);
                     const listings = yield* Effect.forEach(documents, (document) => Effect.map(server.installationsOpening({ document }), Struct.get('installations')));
@@ -77,10 +77,7 @@ const Applications = {
                 const targets = yield* Server.use(({ states }) => Stream.runHead(states(Target)));
                 const read = yield* InterfaceIndex.read({ row, live }).pipe(Effect.mapError(AutomationError.normalize), Effect.result);
                 const launched = {
-                    ...Option.match(opened.launched, {
-                        onNone: () => ({ created: false, replacedOnDisk: false, failed: [] }),
-                        onSome: (begun) => ({ ...Struct.pick(begun, ['created', 'failed']), replacedOnDisk: begun.replacedOnDisk ?? false, ...Option.match(begun.opened, { onNone: () => ({}), onSome: (reply) => ({ reply }) }) }),
-                    }),
+                    ...Option.match(opened.launched, { onNone: () => ({ created: false, replacedOnDisk: false, failed: [] }), onSome: (begun) => ({ ...Struct.pick(begun, ['created', 'replacedOnDisk', 'failed']), ...Option.match(begun.opened, { onNone: () => ({}), onSome: (reply) => ({ reply }) }) }) }),
                     otherAgents: Option.match(targets, { onNone: () => 0, onSome: (held) => Number.max(0, Array.countBy(held, (each) => each.targets(live.instance)) - 1) }),
                 };
                 return {
@@ -92,7 +89,7 @@ const Applications = {
                 } satisfies Listed;
             }, Effect.scoped),
             close: Effect.fnUntraced(function* () {
-                const [server, handle] = yield* Effect.all([AutomationClient, Server.Handle]);
+                const [server, handle] = yield* Effect.all([AutomationClient, ServerHandle]);
                 const chosen = yield* Option.fromUndefinedOr(application).pipe(Option.map(Target.resolve), Effect.transposeOption);
                 const [instances, target] = yield* Effect.all([SubscriptionRef.get(server.running), handle.get(Target)]);
                 const found = Option.map(chosen, target.matching(instances));
@@ -131,7 +128,7 @@ const Applications = {
             list: () =>
                 UndefinedOr.match(application, {
                     onDefined: Effect.fnUntraced(function* (named: string) {
-                        const [server, maps, handle, row] = yield* Effect.all([AutomationClient, InterfaceMap.Store, Server.Handle, Target.find(named)]);
+                        const [server, maps, handle, row] = yield* Effect.all([AutomationClient, InterfaceMap.Store, ServerHandle, Target.find(named)]);
                         const [dictionary, mapped, instances, target] = yield* Effect.all([
                             Option.isNone(row.drivenBy) ? Effect.asSome(server.dictionary({ url: row.url }).pipe(Effect.mapError(AutomationError.normalize), Effect.result)) : Effect.succeedNone,
                             maps.read(row.identifier).pipe(Effect.mapError(AutomationError.normalize), Effect.result),
@@ -144,7 +141,7 @@ const Applications = {
                         return { ...aimed(target, instances), installation: row, ...Option.match(opening, { onNone: () => ({}), onSome: ({ parameters }) => ({ opening: parameters }) }), maps: coverage, instances: target.matching(instances)(row).matched, unread } satisfies Listed;
                     }),
                     onUndefined: Effect.fnUntraced(function* () {
-                        const [catalog, server, handle] = yield* Effect.all([ApplicationCatalog, AutomationClient, Server.Handle]);
+                        const [catalog, server, handle] = yield* Effect.all([ApplicationCatalog, AutomationClient, ServerHandle]);
                         const [bundles, instances, target, listings, registered] = yield* Effect.all([catalog.byBundle, SubscriptionRef.get(server.running), handle.get(Target), Effect.forEach(documents, (document) => server.installationsOpening({ document })), SubscriptionRef.get(server.installed)]);
                         const entries = Record.values(bundles);
                         const runs = target.matching(instances);

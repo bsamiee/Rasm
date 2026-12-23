@@ -2,33 +2,33 @@ import { assert, it } from '@effect/vitest';
 import { assertNone, assertSome } from '@effect/vitest/utils';
 import { InterfaceIndex } from '@rasm/automation-tools/handle/interface-index';
 import { Target } from '@rasm/automation-tools/target';
-import { Event } from '@rasm/macos-automation/application/event';
-import { Instance } from '@rasm/macos-automation/application/instance';
-import type { Element } from '@rasm/macos-automation/interface/element';
-import { Server } from '@rasm/mcp/server';
+import { InstanceEvent } from '@rasm/macos-automation/application/event';
+import { CrashReport, type Instance } from '@rasm/macos-automation/application/instance';
+import type { InterfaceTree } from '@rasm/macos-automation/interface/element';
+import { ServerHandle } from '@rasm/mcp/server';
 import { DateTime, Deferred, Effect, Fiber, PubSub, Schema, Struct, SubscriptionRef } from 'effect';
 import { SyntheticApplication } from '#/synthetic-application';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const { Launching, Quitting } = Target.Hold;
-const Notice = Schema.Struct({ application: Schema.String, ...Struct.pick(Event.InstanceEvent.fields, ['instance', 'change']), unresponsiveSince: Schema.optionalKey(Schema.DateTimeUtcFromString) });
+const Notice = Schema.Struct({ application: Schema.String, ...Struct.pick(InstanceEvent.fields, ['instance', 'change']), unresponsiveSince: Schema.optionalKey(Schema.DateTimeUtcFromString) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeNotice = Schema.decodeUnknownEffect(Schema.toCodecJson(Notice), { onExcessProperty: 'error' });
 const decodeHeard = Schema.decodeUnknownEffect(Schema.Struct({ notices: Schema.Array(Schema.Unknown).pipe(Schema.optionalKey) }));
-const held = Server.Handle.use((handle) => handle.get(Target));
+const held = ServerHandle.use((handle) => handle.get(Target));
 const heard = ({ result }: { readonly result: { readonly structuredContent?: unknown } }) => Effect.flatMap(decodeHeard(result.structuredContent), ({ notices = [] }) => Effect.forEach(notices, (each) => decodeNotice(each)));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { container, installation, instance, open, supervised, target } = SyntheticApplication;
-const UNREAD: typeof Element.InterfaceTree.Type = { sequence: 1, elements: [] };
+const UNREAD: InterfaceTree = { sequence: 1, elements: [] };
 const notice = (change: (typeof Notice.Type)['change'], unresponsiveSince?: DateTime.Utc): typeof Notice.Type => ({ application: installation.name, instance: instance.instance, change, ...(unresponsiveSince !== undefined && { unresponsiveSince }) });
 const targeted = Effect.fnUntraced(function* (settle: Effect.Effect<void>, shown = UNREAD) {
     const { run, events, running } = yield* open({ read: (scope) => Effect.succeed(scope._tag === 'application' ? shown : { ...shown, elements: [] }) });
-    const happen = (sequence: number, change: typeof Event.InstanceEvent.fields.change.Type) => PubSub.publish(events, Event.InstanceEvent.make({ instance: instance.instance, sequence, at: DateTime.makeUnsafe(sequence * 1000), change })).pipe(Effect.andThen(settle));
+    const happen = (sequence: number, change: typeof InstanceEvent.fields.change.Type) => PubSub.publish(events, InstanceEvent.make({ instance: instance.instance, sequence, at: DateTime.makeUnsafe(sequence * 1000), change })).pipe(Effect.andThen(settle));
     yield* run(Target.set({ row: installation, instance: instance.instance }));
     yield* run(InterfaceIndex.read(target));
     yield* happen(1, { _tag: 'started', name: installation.name, url: installation.url });
@@ -74,9 +74,9 @@ it.effect('reports hang reports and samples of a stalled application alone, each
     supervised(
         Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
             const { happen, next } = yield* targeted(settle);
-            const stalled = { _tag: 'status', status: { _tag: 'unresponsive', thread: 'sleeping' } } as const;
+            const stalled = { _tag: 'status', status: { _tag: 'unresponsive', thread: 'sleeping', source: 'accessibility' } } as const;
             const recovered = { _tag: 'status', status: { _tag: 'responding' } } as const;
-            const reported = { _tag: 'reported', report: Instance.Report.make({ url: new URL('file:///synthetic/hang.ips'), kind: 'hang', date: DateTime.makeUnsafe(3000), pid: 123 }) } as const;
+            const reported = { _tag: 'reported', report: CrashReport.make({ url: new URL('file:///synthetic/hang.ips'), kind: 'hang', date: DateTime.makeUnsafe(3000), pid: 123 }) } as const;
             const sampled = { _tag: 'sampled', report: new URL('file:///synthetic/sample.txt') } as const;
             const start = DateTime.makeUnsafe(4000);
             yield* happen(2, reported);
@@ -84,7 +84,7 @@ it.effect('reports hang reports and samples of a stalled application alone, each
             assert.deepStrictEqual(yield* next, []);
 
             yield* happen(4, stalled);
-            yield* happen(5, { _tag: 'status', status: { _tag: 'unresponsive', thread: 'running' } });
+            yield* happen(5, { _tag: 'status', status: { _tag: 'unresponsive', thread: 'running', source: 'accessibility' } });
             yield* happen(6, reported);
             yield* happen(7, sampled);
             assert.deepStrictEqual(yield* next, [notice(stalled), notice(reported, start), notice(sampled, start)]);

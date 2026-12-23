@@ -1,12 +1,12 @@
 internal import AppKit
-public import Applications
+internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
 internal import Desktop
 internal import Encoding
-public import Foundation
+internal import Foundation
 internal import Host
 internal import Hosting
 internal import JSONRPC
@@ -54,7 +54,7 @@ private struct ClaimedListing: Encodable, Sendable {
 
     init(_ listing: Installation.Listing) {
         let reads = listing.installations.map { installation in Result { () throws(ApplicationError) in try ClaimedInstallation(installation) } }
-        (installations, unreadable) = (reads.compactMap { read in read[case: \.success] }, listing.unreadable + reads.compactMap { read in read[case: \.failure] })
+        (installations, unreadable) = (reads.compactMap { read in read[case: \.success] }, listing.unreadable.map(\.failure) + reads.compactMap { read in read[case: \.failure] })
     }
 }
 
@@ -114,7 +114,7 @@ extension AutomationRequest {
                 switch await Installation.search(
                     NSCompoundPredicate(andPredicateWithSubpredicates: [
                         predicate, NSPredicate(format: "%K CONTAINS[cd] %@ OR %K CONTAINS[cd] %@", NSMetadataItemDisplayNameKey, name, NSMetadataItemFSNameKey, name)
-                    ]), in: []
+                    ])
                 ).first(where: { _ in true })
             {
             case let found?: .value(ClaimedListing(found))
@@ -163,7 +163,7 @@ extension AutomationRequest {
         case .quit(let process, let mode): return try await .value(QuitResult(sessions.resolve(process, matching: matching).quit(mode)))
         case .dictionary(let url):
             return try await .value(
-                sessions.dictionaries.dictionary(of: AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in try Installation(at: url, matching: predicate) }))
+                sessions.scriptingDictionary(of: AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in try Installation(at: url, matching: predicate) }))
         case .execute(let process, let arguments): return try await .value(ExecuteResult(sessions.resolve(process, matching: matching).execute(arguments: arguments)))
         case .capture(let process, let source, let longestSide, .still(let annotations, let text)):
             return try await .value(CaptureResult(sessions.resolve(process, matching: matching).capture(source, longestSide: longestSide, annotations: annotations, recognizeText: text ?? false)))
@@ -186,7 +186,7 @@ extension AutomationRequest {
         claim: ServerClaim?, matching: @Sendable () -> NSPredicate, sessions: SessionRegistry, listeningPortLifetime: Duration, clock: Timing
     ) async -> JSONRPC::Server.Response {
         let claimed: @Sendable (NSRunningApplication) -> Bool = { application in claim.map { claim in claim.matches(application) } ?? true }
-        let listings = await Installation.search(matching(), in: FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask)).map { listing in
+        let listings = await Installation.search(matching(), in: .directories(FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask))).map { listing in
             [Pushed.installations(ClaimedListing(listing))]
         }
         let ports: [ProcessInstance: (at: Timing.Instant, status: InstanceState.Activity.Status, read: Result<[in_port_t], Errno>)] = [:]
@@ -286,28 +286,24 @@ public enum AutomationServer: Sendable {
             return policy
         }
 
-        public var cachedDefinition: @Sendable (Installation) -> URL?
         public var listeningPortLifetime: Duration
         public var sessionPolicy: SessionPolicy
         public var actionPolicy: ActionPolicy
 
-        public init(
-            cachedDefinition: @escaping @Sendable (Installation) -> URL? = { _ in nil }, listeningPortLifetime: Duration = .seconds(2), sessionPolicy: SessionPolicy = defaultSessionPolicy(),
-            actionPolicy: ActionPolicy = ActionPolicy()
-        ) { (self.cachedDefinition, self.listeningPortLifetime, self.sessionPolicy, self.actionPolicy) = (cachedDefinition, listeningPortLifetime, sessionPolicy, actionPolicy) }
+        public init(listeningPortLifetime: Duration = .seconds(2), sessionPolicy: SessionPolicy = defaultSessionPolicy(), actionPolicy: ActionPolicy = ActionPolicy()) {
+            (self.listeningPortLifetime, self.sessionPolicy, self.actionPolicy) = (listeningPortLifetime, sessionPolicy, actionPolicy)
+        }
     }
 
     @MainActor public static func main(configuration: Configuration = Configuration()) -> Never {
         let serving = Result { () throws(Errno) in try FileDescriptor.standardInput.stat() }.map { stat in [FileType.fifo, .socket].contains(stat.type) } == .success(true)
         let service = ClosureService {
-            var policy = configuration.sessionPolicy
-            policy.cachedDefinition = configuration.cachedDefinition
             let claim = try ServerClaim.declared(by: Installation(at: Bundle.main.bundleURL))
             let watchTurns = TurnQueue<ProcessInstance>()
             let logger = Logger(label: String(reflecting: AutomationRequest.self))
             let onDrop: @Sendable (JSONRPCError) -> Void = { failure in logger.debug("dropped", error: failure) }
             do throws(JSONRPCError) {
-                try await SessionRegistry.withSessions(policy: policy) { sessions throws(JSONRPCError) in
+                try await SessionRegistry.withSessions(policy: configuration.sessionPolicy) { sessions throws(JSONRPCError) in
                     try await JSONRPC::Server(on: .standardStreams, onDrop: onDrop) { (request: AutomationRequest) in
                         try await request.perform(claim: claim, sessions: sessions, watchTurns: watchTurns, configuration: configuration)
                     }.run()

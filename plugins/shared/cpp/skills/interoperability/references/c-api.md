@@ -4,7 +4,7 @@ Covers shared C declarations and their C++ resource implementations.
 
 ## [01]-[HEADER]
 
-Declare types and ownership for all callers. The header uses Clang's nullability annotations. Keep client-specific projections in binding configuration.
+Declare types and ownership for all callers. The header uses Clang's nullability annotations. Projections another reader refuses go in binding configuration.
 
 ```c
 #pragma once

@@ -755,6 +755,24 @@ wheels = [
 ]
 
 [[package]]
+name = "boto3-stubs"
+version = "1.45.7"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "botocore-stubs" },
+    { name = "types-s3transfer" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/72/30/edd5e2372c639d3c918ee6785f8b5d1dcbb2be43c0c6a2ebc984f1b26cf9/boto3_stubs-1.45.7.tar.gz", hash = "sha256:f6afb3731150a6f9196d503fb0a8dd00eac6c27dfeef8d52269e65ee535263a0", size = 109754, upload-time = "2026-12-22T23:10:48.288Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c1/ab/ee3fae057903895a5473c4f957e22d39a99e3097203bf9d9080f18d268cd/boto3_stubs-1.45.7-py3-none-any.whl", hash = "sha256:000e6a64e0b880a2ef44100b87aed6041db331f648ab946862715ea78be4f14a", size = 74309, upload-time = "2026-12-22T23:10:44.21Z" },
+]
+
+[package.optional-dependencies]
+s3 = [
+    { name = "mypy-boto3-s3" },
+]
+
+[[package]]
 name = "botocore"
 version = "1.45.7"
 source = { registry = "https://pypi.org/simple" }
@@ -766,6 +784,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/92/6e/2829f26cecc60d84ccf83b3d2709187792734eeebe1e47ed02794adef93f/botocore-1.45.7.tar.gz", hash = "sha256:792a8b1e0bb8b8468be4f75520410ab484f39d17a735eff4ea3a1c84388da3e6", size = 18048847, upload-time = "2026-12-22T20:25:33.448Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b2/0f/368162ef0a7d09b22901f0b3b2a4038bbf3cc1db3080c5319915be72bf38/botocore-1.45.7-py3-none-any.whl", hash = "sha256:dd1e5b2b43fa5025d6e6ad326cec4abe18b5513e34716a41ae540597afaf6d75", size = 17738660, upload-time = "2026-12-22T20:25:30.712Z" },
+]
+
+[[package]]
+name = "botocore-stubs"
+version = "1.43.126"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/8c/7a/717e3dec2e4721f76621ddb397b4035ec1aff0c174b80f5c439512a352e9/botocore_stubs-1.43.126.tar.gz", hash = "sha256:15b14ba9066f6eec50a5861407fede151b4395e986036c8d564f4b908835f820", size = 42882, upload-time = "2026-11-06T22:57:14.723Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/66/23/10b0f6ce12d3d85cfaf24d2e420f76e8e744970289e447d43846e51db32d/botocore_stubs-1.43.126-py3-none-any.whl", hash = "sha256:07f1b96c89d787b95ebf0cc5f22fc2b7f61c179e704c289b377505d8d61d5d49", size = 67248, upload-time = "2026-11-06T22:57:12.732Z" },
 ]
 
 [[package]]
@@ -4683,6 +4710,15 @@ wheels = [
 ]
 
 [[package]]
+name = "mypy-boto3-s3"
+version = "1.45.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/21/3c/640344406c49b13fc17ab8945003f18947c252cda963f0db82cae3790b01/mypy_boto3_s3-1.45.0.tar.gz", hash = "sha256:6b9ec1ff8937e309160d4713094aad2a3d6e38363eaae709186ca36a14fbe7ec", size = 80654, upload-time = "2026-12-14T22:08:23.731Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e5/e9/70c0738f0048a3e0afe6011b6c6d7354a8519beda416ca7c54938c46533a/mypy_boto3_s3-1.45.0-py3-none-any.whl", hash = "sha256:56ba87927cb8b516abdd7bd39e508c67d0bd20cafbf231c70e826f4b3777380c", size = 88177, upload-time = "2026-12-14T22:08:22.437Z" },
+]
+
+[[package]]
 name = "mypy-extensions"
 version = "1.2.0"
 source = { registry = "https://pypi.org/simple" }
@@ -6524,6 +6560,18 @@ wheels = [
 ]
 
 [[package]]
+name = "pyarrow-stubs"
+version = "26.0.1.20261223"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pyarrow" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a1/65/85a7fdb4f5cd827e82d93bba40d886ac365889b13a5b28d15a7af4a90a88/pyarrow_stubs-26.0.1.20261223.tar.gz", hash = "sha256:8d33c90e987e207e16f626567ba002e8f2a1ce79f77b2dd6e0a498bc9a911254", size = 381836, upload-time = "2026-12-23T02:47:43.15Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/1d/0a/bf6943166f48f40974accdc047348218b3fc59c9c96d543d3616de85f969/pyarrow_stubs-26.0.1.20261223-py3-none-any.whl", hash = "sha256:80164ed81244a859ef5b5c846f503709fa3079c8aa6523850e0fd18ba90bf01c", size = 247829, upload-time = "2026-12-23T02:47:41.859Z" },
+]
+
+[[package]]
 name = "pyasn1"
 version = "0.6.5"
 source = { registry = "https://pypi.org/simple" }
@@ -7877,6 +7925,7 @@ core = [
 data-exchange = [
     { name = "asyncssh" },
     { name = "boto3" },
+    { name = "boto3-stubs", extra = ["s3"] },
     { name = "brotli" },
     { name = "cloudevents" },
     { name = "confluent-kafka", extra = ["avro", "json", "protobuf", "schemaregistry"] },
@@ -7900,6 +7949,8 @@ data-exchange = [
     { name = "standardwebhooks" },
     { name = "stream-unzip" },
     { name = "stream-zip" },
+    { name = "types-jsonschema" },
+    { name = "types-python-dateutil" },
     { name = "universal-pathlib" },
     { name = "zlib-ng" },
     { name = "zstandard" },
@@ -7917,6 +7968,7 @@ data-storage = [
     { name = "pgvector" },
     { name = "psycopg", extra = ["binary", "pool"] },
     { name = "pyarrow" },
+    { name = "pyarrow-stubs" },
     { name = "pyiceberg" },
     { name = "redis", extra = ["hiredis"] },
     { name = "sqlite-vec" },
@@ -7958,6 +8010,7 @@ diagrams = [
     { name = "rustworkx" },
     { name = "schemdraw" },
     { name = "svgelements" },
+    { name = "types-networkx" },
     { name = "ziafont" },
     { name = "ziamath" },
 ]
@@ -8055,6 +8108,8 @@ geospatial = [
     { name = "shapely" },
     { name = "stac-geoparquet" },
     { name = "types-geopandas" },
+    { name = "types-pyogrio" },
+    { name = "types-rasterio" },
     { name = "xvec" },
 ]
 identification = [
@@ -8161,6 +8216,7 @@ security = [
     { name = "google-crc32c" },
     { name = "hvac" },
     { name = "keyring" },
+    { name = "types-hvac" },
 ]
 statistics = [
     { name = "arviz" },
@@ -9473,6 +9529,30 @@ wheels = [
 ]
 
 [[package]]
+name = "types-hvac"
+version = "2.4.0.20261102"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "requests" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/56/83/6af171c78dd0c2ac33a7f26b319d594592e1a7eb2e93ccc00e074a7ffbfd/types_hvac-2.4.0.20261102.tar.gz", hash = "sha256:46bf867f46d02b866a632eb9ce4809eb32c7b7fcd0556bbea2b515f6ab74e0ac", size = 25553, upload-time = "2026-11-02T08:32:08.051Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4e/c3/fbc07dbeb9ff3665bb31e6eac5b3033d0331607ca7651120ed9f054a9f67/types_hvac-2.4.0.20261102-py3-none-any.whl", hash = "sha256:945ae9612e8bcf0bacc3585b0cfed1a768a805df7c1fdc97a596ceb467448813", size = 43084, upload-time = "2026-11-02T08:32:07.079Z" },
+]
+
+[[package]]
+name = "types-jsonschema"
+version = "4.26.0.20261223"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "referencing" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/3c/7a/cb53cfec12495372054826ecda070e5a5056d3928b05fc402d6385fbb570/types_jsonschema-4.26.0.20261223.tar.gz", hash = "sha256:5bce92265d78c84d883e10af814007c84646e5b22f309a2acf851007c2373aeb", size = 17032, upload-time = "2026-12-23T07:59:19.811Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e2/44/07aba2b0a2dac43a62fd037fc9bdf1f841e73793e1552b1ca5d8220be26a/types_jsonschema-4.26.0.20261223-py3-none-any.whl", hash = "sha256:4e38dfcf2b43f85566371f9be0f7a4c20e34b72bc0d9f07e1d1d255ad7e637ba", size = 16195, upload-time = "2026-12-23T07:59:19.014Z" },
+]
+
+[[package]]
 name = "types-lxml"
 version = "2026.2.16"
 source = { registry = "https://pypi.org/simple" }
@@ -9485,6 +9565,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/dd/ad/c70ac8cbdc28eb58a17301c69b4925af54b614e47f9b2ebc9de5cc10f786/types_lxml-2026.2.16.tar.gz", hash = "sha256:b3a1340cc06db98d541c785732f6f68bea438daff4e2b7809ef748d545d01406", size = 161204, upload-time = "2026-02-17T02:34:50.855Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/5f/5c/03ec9befbf4bb5309bfd576c6a5ac1c75633f78f6b64cf1f594e97cd3d23/types_lxml-2026.2.16-py3-none-any.whl", hash = "sha256:5dd81ffa54830e5f361988737c5f1d6a0ae48b2742790637ec560df790ea0401", size = 97040, upload-time = "2026-02-17T02:34:49.286Z" },
+]
+
+[[package]]
+name = "types-networkx"
+version = "3.7.0.20261221"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/71/57/427c57e9d1ce88e7d6afe71c7cc2911050a2cbd6faec6208b361e0e507fd/types_networkx-3.7.0.20261221.tar.gz", hash = "sha256:6ad83dd72b1878070882fc8267038da1b71982e98164d2a431cf04c210ae3d7a", size = 79808, upload-time = "2026-12-21T08:00:05.092Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ac/a9/a6afb8988248a460e0b79f63b4a1c17e1e21ffa1d767adc622b15d6c3633/types_networkx-3.7.0.20261221-py3-none-any.whl", hash = "sha256:e664759bbb90522db8ed71d8f82a86f8ef38e363c360e66446243bd3438ff834", size = 169942, upload-time = "2026-12-21T08:00:03.786Z" },
 ]
 
 [[package]]
@@ -9515,6 +9604,18 @@ wheels = [
 ]
 
 [[package]]
+name = "types-pyogrio"
+version = "0.13.0.20261206"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ff/c6/66c074f9d338b6570980a5c3f5b53f70c56f0627c9615605e3a1b7c36710/types_pyogrio-0.13.0.20261206.tar.gz", hash = "sha256:f543da61d1b3a57b64ba1b563651245a29c07c35961d67f41496eb122c8d9051", size = 11579, upload-time = "2026-12-06T09:36:06.165Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e7/d4/b6f77671b5813463a208cb1122731898632573dd1292f3e53b290fffaff4/types_pyogrio-0.13.0.20261206-py3-none-any.whl", hash = "sha256:f3ea2e223fdb176af43ae0b8d8f06a7cba64253e09d3c8ed9dc6c7c0b0fc83f8", size = 12286, upload-time = "2026-12-06T09:36:05.47Z" },
+]
+
+[[package]]
 name = "types-pyphen"
 version = "0.19.0.20261216"
 source = { registry = "https://pypi.org/simple" }
@@ -9524,12 +9625,45 @@ wheels = [
 ]
 
 [[package]]
+name = "types-python-dateutil"
+version = "2.9.0.20261223"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/c5/ba/b1b8afafe594b0c62632b976e4773fe58f913b4c29255577006bab2d1293/types_python_dateutil-2.9.0.20261223.tar.gz", hash = "sha256:3342316c003a8380f8eef165ac0b73433b527e25d75ff4762e56d1f31c33accf", size = 18218, upload-time = "2026-12-23T07:58:59.931Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ee/ce/a2d9947c503e6b4d21134c0faedbecd89ddfe93e55724442b8d43bddfefa/types_python_dateutil-2.9.0.20261223-py3-none-any.whl", hash = "sha256:69d4c9846c9deed050d3f561c618d91fd9c1431854870985ba60d48a677bf468", size = 18564, upload-time = "2026-12-23T07:58:59.172Z" },
+]
+
+[[package]]
+name = "types-rasterio"
+version = "1.5.2.20261217"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "affine" },
+    { name = "click", version = "8.1.7", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
+    { name = "click", version = "8.3.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/5c/47/de7f1b8e24969b22363b28aef0c6cceaab974a8cf8d68ec9864ee1e9cdf9/types_rasterio-1.5.2.20261217.tar.gz", hash = "sha256:9fc5c3de4a2642a7383788a4d01d28480f9da2caa0fb19fc604a47f1763e069e", size = 28410, upload-time = "2026-12-17T07:53:04.316Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/11/ee/4372b85abd321ac81639b22d0d4c1b0765b1d0d377b698d81c0c720a89d6/types_rasterio-1.5.2.20261217-py3-none-any.whl", hash = "sha256:b4f19dff7d67e5198caaac0fc8925542d0958d1f2c0320073e2fca2acce10ba1", size = 39111, upload-time = "2026-12-17T07:53:03.586Z" },
+]
+
+[[package]]
 name = "types-reportlab"
 version = "5.1.3.20261221"
 source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/89/99/b16f7218cea48a99ec86d1db4140ce1412fd577774e0a0ebc811783a5268/types_reportlab-5.1.3.20261221.tar.gz", hash = "sha256:541214de17ed5bd00b788dabce01471a56a4b73b5aff3c6c898f1c42509db149", size = 74496, upload-time = "2026-12-21T08:00:20.528Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/8c/da/183aaf418a13b36d8f3252d566f54e3467f2172d357b13655e02c5d4b6d9/types_reportlab-5.1.3.20261221-py3-none-any.whl", hash = "sha256:a5b92fc861dfa3968c12568d6d7e510b1a8970d0f8f0216db5db94227bb737aa", size = 114611, upload-time = "2026-12-21T08:00:19.254Z" },
+]
+
+[[package]]
+name = "types-s3transfer"
+version = "0.19.3"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/89/b2/4f2d72b5d234c81caa07dee688cacee2c8dc5bd793e9ae70a573f00d6425/types_s3transfer-0.19.3.tar.gz", hash = "sha256:99422ef028a5f854cd92d1e72cf4208bd0569f68a87936ca02fb9f91a68cdcd3", size = 13780, upload-time = "2026-10-20T02:24:19.016Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f5/98/972fa03c9a6e1cc9184a28ea0354af50a6764bb172fe2d0751798a295f07/types_s3transfer-0.19.3-py3-none-any.whl", hash = "sha256:6843143f3b79e3cb73e58b6f45738e28e88d9f681fd32cc5ef7fa16f0c193356", size = 19476, upload-time = "2026-10-20T02:24:17.682Z" },
 ]
 
 [[package]]

@@ -4,12 +4,13 @@ pnpm workspace layout, compiler configuration, Vitest suites, and package publis
 
 [GUIDES]:
 
-| [INDEX] | [GUIDE]                            | [COVERS]                                                                         |
-| :-----: | :--------------------------------- | :------------------------------------------------------------------------------- |
-|  [01]   | [Compiler](typescript/Compiler.md) | Native `tsc` and `tsgo`, `tsconfig` layout, `@effect/tsgo`, variance, decorators |
-|  [02]   | [Node](typescript/Node.md)         | Type stripping, `.node.ts` boundaries, built-ins, `Zip`, flags, `@types/node`    |
-|  [03]   | [Effect](typescript/Effect.md)     | Unstable and experimental modules of `effect` and `@effect/*`, usage rules       |
-|  [04]   | [Naming](Naming.md)                | Identifier, file, and error naming rules enforced by Oxlint                      |
+| [INDEX] | [GUIDE]                               | [COVERS]                                                                        |
+| :-----: | :------------------------------------ | :------------------------------------------------------------------------------ |
+|  [01]   | [Compiler](typescript/Compiler.md)    | Native `tsc` and `tsgo`, `@effect/tsgo`, flags, checker cost, decorators        |
+|  [02]   | [Node](typescript/Node.md)            | Type stripping, `.node.ts` boundaries, built-ins, `Zip`, flags, `@types/node`   |
+|  [03]   | [Effect](typescript/Effect.md)        | Unstable and experimental modules of `effect` and `@effect/*`, usage rules      |
+|  [04]   | [Reference](typescript/TypeScript.md) | Inference, codecs, Effect graphs, declaration emit, package resolution, runtime |
+|  [05]   | [Naming](Naming.md)                   | Identifier, file, and error naming rules enforced by Oxlint                     |
 
 ## [01]-[STANDARDS]
 
@@ -69,28 +70,31 @@ Published libraries expose their source modules directly in the workspace.
 - `@rasm/vite/checks` resolves queries such as `#/style.css?inline`. Oxlint enforces internal import spelling and Knip flags unused mappings
 - Use `sideEffects: false` for pure modules. List registration files (`host.*`) and asset globs (`./styles/*.css`) when importing them has effects
 - `os` limits a package to the systems it runs on
-- Workspace packages depending on an `os`-limited package, development dependencies included, inherit its limit into `metadata.platforms`
+- Packages inherit the `os` limits of workspace `dependencies` and `devDependencies` into `metadata.platforms`
+- Optional workspace dependencies pass on their limit when both packages hold a `tsconfig.json`
 - Keep `nx` for metadata and target options that Nx cannot infer
 
 ## [03]-[TSCONFIG]
 
 Each program owns a file set, runtime globals and emit policy. Vite and Vitest strip types, so Nx runs type checking separately.
 
-| [INDEX] | [FILE]                    | [ROLE]                                                                                        |
-| :-----: | :------------------------ | :-------------------------------------------------------------------------------------------- |
-|  [01]   | Root `tsconfig.base.json` | Shared compiler options with `${configDir}` paths and no input files or ambient types         |
-|  [02]   | Root `tsconfig.json`      | Extends the base for Nx solution detection and references workspace projects with `files: []` |
-|  [03]   | Root `tsconfig.node.json` | Checks root tooling, the pnpm hook and its JSON import, skill scripts and Derang fixtures     |
-|  [04]   | Package program           | Extends the workspace base and selects runtime options, file boundaries and dependencies      |
-|  [05]   | Package solution          | Extends the workspace base and lists child programs in `references` with `files: []`          |
-|  [06]   | UXP `tsconfig.base.json`  | Self-contained published options for the UXP runtime, applied after the workspace base        |
-|  [07]   | Hook `tsconfig.base.json` | Extends the workspace base and lists the declarations `@rasm/claude-harness:typegen` writes   |
-|  [08]   | Test `tsconfig.base.json` | Extends the workspace base with `noEmit` and Node types for every suite and benchmark program |
+| [INDEX] | [FILE]                         | [ROLE]                                                                                        |
+| :-----: | :----------------------------- | :-------------------------------------------------------------------------------------------- |
+|  [01]   | Root `tsconfig.base.json`      | Shared compiler options with `${configDir}` paths and no input files or ambient types         |
+|  [02]   | Root `tsconfig.json`           | Extends the base for Nx solution detection and references workspace projects with `files: []` |
+|  [03]   | Root `tsconfig.node.json`      | Checks root tooling, the pnpm hook and its JSON import, skill scripts and Derang fixtures     |
+|  [04]   | Package program                | Extends the workspace base and selects runtime options, file boundaries and dependencies      |
+|  [05]   | Package solution               | Extends the workspace base and lists child programs in `references` with `files: []`          |
+|  [06]   | `@rasm/uxp/tsconfig.base.json` | Published options for the UXP runtime, extended after the workspace base                      |
+|  [07]   | Hook `tsconfig.base.json`      | Extends the workspace base and lists the declarations `@rasm/claude-harness:typegen` writes   |
+|  [08]   | Test `tsconfig.base.json`      | Extends the workspace base with `noEmit` and Node types for every suite and benchmark program |
 
 - Use `tsconfig.json` for a package with one program, or as the solution for packages with per-runtime `tsconfig.<runtime>.json` programs
+- Package solutions extend the base, as referenced projects need its `composite` (TS6306) and its `outDir` holds their build info
+- Published `tsconfig` files extend nothing outside their tarball
 - Omit `include` when compiler discovery suffices. List runtime splits, generated declarations, and local JSON imported by composite programs
 - For browser and Worker tests, match the Vitest glob recursively in both the runtime program's `include` and the Node program's `exclude`
-- See [Compiler](typescript/Compiler.md) for the runtime base paths and project reference constraints
+- Emitting programs list `dist` in an explicit `exclude`, as one replaces the compiler's defaults, `outDir` included
 
 | [INDEX] | [OPTION]                             | [VALUE]                   | [REASON]                                                        |
 | :-----: | :----------------------------------- | :------------------------ | :-------------------------------------------------------------- |
@@ -111,7 +115,8 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 - Keep `composite` enabled and resolve packages through their manifests. UXP apps inherit `@adobe-uxp-types/uxp/with-protocol` from the runtime base
 - ExtendScript programs use `lib: ["es5"]` over ES3 with `es5-shim` and `es5-sham`; Vite and swc targets derive from `UxpManifest.engine`
 - Worker configs import constructors from `@cloudflare/config/public`. Run `nx typegen <project>` to write `.cloudflare/types/index.d.ts`
-- Claude Code hook programs list the `.artifacts/claude-code/@rasm/claude-harness` declarations of `@rasm/claude-harness:typegen` in `files`
+- Claude Code hook programs extend the harness base by relative path, which Rolldown and Vitest resolve
+- Hook programs list the `.artifacts/claude-code/@rasm/claude-harness` declarations of `@rasm/claude-harness:typegen` in `files`
 - Declare `@types/node` in `devDependencies` when a program requests Node globals or code generation runs `node` or `tsdown`
 - `nx sync` updates references through `@nx/js:typescript-sync`. Maintain `references` by hand in custom Node, browser, and Worker configs
 - Web apps under `products/web` use `"outDir": "${configDir}/.types"` to keep declarations and build info outside Vite's `dist/`
@@ -142,7 +147,8 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 |  [03]   | Hybrid TS and Vite app | `tsc`, then `vite build`                | `check` (oxlint)                             |
 |  [04]   | Pure Vite application  | `vite build`                            | `check` (`tsc --noEmit` + oxlint)            |
 
-- Type checks depend on `build` of referenced projects. Incremental `noEmit` programs without an explicit `tsBuildInfoFile` write their state under `$CACHE_DIR/tsc/`, mirroring the config path
+- Type checks depend on `build` of referenced projects
+- Incremental `noEmit` programs without a `tsBuildInfoFile` write their state under `$CACHE_DIR/tsc/`, at the path of their config
 - `tsc` emits library ES modules into `dist/`. The `files` allowlist includes JavaScript, declarations and any required assets, schemas or executables
 - `.config/pnpmfile.mjs` rewrites `exports` and `imports` targets at pack time, including conditional targets (`./a/b.ts` to `./dist/a/b.js`)
 - Declaration and asset paths stay intact

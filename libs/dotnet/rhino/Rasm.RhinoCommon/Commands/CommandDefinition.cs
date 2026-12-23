@@ -49,7 +49,7 @@ public closed record OptionGrammar {
             (Any, _) => unit,
             (Optional, ScriptValue.Named { Value: var text }) when StringComparer.OrdinalIgnoreCase.Equals(text, ScriptValue.Absent.Value) => unit,
             (Optional { Inner: var inner }, _) => inner.Matches(word, value),
-            (QuotedText { Rules.Length: var length }, ScriptValue.Quoted { Value: var text }) => length.Match<Fin<Unit>>(
+            (QuotedText { Rules.Length: var length }, ScriptValue.Quoted { Value: var text }) => length.Match(
                 Some: limit => Fault.Unless(text.Length <= limit, RhinoReason.OutOfRange, (word, text.Length, limit)),
                 None: static () => unit),
             (FilePath { Rules: var rules }, ScriptValue.Quoted { Value: var path }) => Fault.Unless(
@@ -239,13 +239,13 @@ public sealed class CommandProperties {
         => new(
             scale,
             !typeof(T).IsEnum && Type.GetTypeCode(typeof(T)) is >= TypeCode.SByte and <= TypeCode.UInt64,
-            number => Domain.Numbered(current, number).Match<Fin<Unit>>(
+            number => Domain.Numbered(current, number).Match(
                 Some: static made => made.Map(static _ => unit),
                 None: static () => unit));
 
     private sealed record MaybeGrammar : IShapeReader<OptionGrammar> {
         public OptionGrammar Read<TInner>() where TInner : notnull
-            => new OptionGrammar.Optional(GrammarOf<TInner>(new Domain<TInner>.Any(), None));
+            => new OptionGrammar.Optional(GrammarOf(new Domain<TInner>.Any(), None));
     }
 }
 

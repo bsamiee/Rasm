@@ -1,7 +1,7 @@
 """Applies captured RNA values in native order, reporting writes by path."""
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 import copy
 from functools import partial
 from itertools import starmap
@@ -20,7 +20,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import LEADING, sequenced
 from rasm.datablocks.snapshots.capture import MAX_DEPTH
 from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
-from rasm.records.trees import Tree
+from rasm.records.trees import Owner, Tree
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -76,6 +76,16 @@ class Applied(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def owned_tree[P: RnaPath, W](values: Mapping[P, W], /) -> Tree[W, RnaPath, RnaPath]:
+    """Places each member value under the owner path its last identifier names, shallow owners first."""
+    rows: defaultdict[RnaPath, list[tuple[RnaPath, W]]] = defaultdict(list)
+    for path, value in values.items():
+        last = max((index for index, step in enumerate(path) if isinstance(step, str)), default=0)
+        rows[path[:last]].append((path[last:], value))
+    owners = tuple(sorted(rows, key=len))
+    return Tree(roots=owners, rows=tuple((owner, Owner[W, RnaPath, RnaPath](rows=tuple(rows[owner]))) for owner in owners))
 
 
 def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: Callable[[W], Value | Struct | Tree[W, RnaPath, RnaPath]]) -> Applied:

@@ -158,7 +158,8 @@ def tagged_file(path: Path, image: bpy.types.Image, config: PyOpenColorIO.Config
         header = reader.spec()
         if reader.format_name() == "openexr" and (reader.seek_subimage(1, 0) or header.getattribute("multiView") is not None or any(channel.rpartition(".")[0] for channel in header.channelnames)):
             return Error(Fault.of(Reason.UNMET, path, member="single-layer input image"))
-        tags = Ok(ImageTag.from_settings(image)) if image.colorspace_settings.interop_id != "NONE" else ImageTag.of(image)
+        settings = ImageTag.from_settings(image)
+        tags = Ok(settings) if settings.interop_id != "NONE" else ImageTag.of(image)
 
         def tagged(tag: ImageTag) -> Outcome[tuple[ImageFile, ImageTag]]:
             source = Ok((tag.colorspace, True)) if tag.is_data else tag.resolved(config).map(lambda space: (space.getName(), space.isData()))

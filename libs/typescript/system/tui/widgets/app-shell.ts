@@ -20,21 +20,19 @@ const Side = Pane.pick(['sidebar', 'inspector']);
 
 const Event = UiSchema.TaggedEnum({ Focused: { pane: Pane }, Toggled: { pane: Side }, Executed: { id: KeyMap.Command.fields.id } });
 
-class Props extends Schema.Opaque<Props>()(
-    Schema.Struct({
-        title: Schema.String,
-        subtitle: Schema.String.pipe(Schema.optionalKey),
-        focus: Pane,
-        titles: Schema.Record(Pane, Schema.String.pipe(Schema.optionalKey)).pipe(Schema.optionalKey),
-        hidden: Side.pipe(Schema.Array, Schema.optionalKey),
-        toggles: Schema.Record(Side, Schema.String.pipe(Schema.optionalKey)).pipe(Schema.optionalKey),
-        palette: CommandPalette.props.pipe(Schema.optionalKey),
-    }),
-) {}
+const Props = Schema.Struct({
+    title: Schema.String,
+    subtitle: Schema.String.pipe(Schema.optionalKey),
+    focus: Pane,
+    titles: Schema.Record(Pane, Schema.String.pipe(Schema.optionalKey)).pipe(Schema.optionalKey),
+    hidden: Side.pipe(Schema.Array, Schema.optionalKey),
+    toggles: Schema.Record(Side, Schema.String.pipe(Schema.optionalKey)).pipe(Schema.optionalKey),
+    palette: CommandPalette.props.pipe(Schema.optionalKey),
+});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const arrange = ({ focus, hidden = [] }: Props) => {
+const arrange = ({ focus, hidden = [] }: typeof Props.Type) => {
     const order = Array.difference(Pane.literals, hidden);
     return { order, focused: Array.contains(order, focus) ? focus : 'main' };
 };

@@ -1,12 +1,11 @@
 import { Array, Data, Equal, Function, Match, Option, Result } from 'effect';
 import type { Stmt, Word } from 'sh-syntax';
-import type { Arguments } from '#/analysis/arguments';
+import type { Arguments, CommandWord } from '#/analysis/arguments';
 import type { Field } from '#/evaluation/field';
 import type { Origin } from '#/evaluation/origin';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type CommandWord = Arguments['subcommands'][number];
 type Place = Data.TaggedEnum<{ Local: { readonly cwd: Field }; Remote: { readonly host: Field } }>;
 type Program = Data.TaggedEnum<{ Builtin: { readonly name: string }; Function: { readonly name: string }; External: { readonly name: string }; Unknown: { readonly origin: Origin } }>;
 type Within = Data.TaggedEnum<{ Function: { readonly name: string }; Substitution: object; Subshell: object; Eval: object; Wrapper: { readonly name: string }; File: { readonly path: string } }>;

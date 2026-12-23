@@ -44,7 +44,7 @@ macOS has no strategy for a SwiftUI view, and `ImageRenderer` draws one at a sta
 - `NSView` of zero size traps under `.image`, so its frame is set before
 - Hosted `Text` is drawn at one pixel per point and enlarged, so a check of type takes `ImageRenderer`
 - `List` draws no row in either form, so its row view takes the snapshot
-- Shader effects (`.colorEffect`) are missing from a hosted bitmap with no report, and `ImageRenderer` draws them
+- Shader effects (`.colorEffect`) are missing from a hosted bitmap with no report, so their cases draw through `ImageRenderer` in a Metal test target
 
 ## [02]-[TEXT]
 

@@ -305,4 +305,4 @@ def selected_slot(scope: ExitStack, context: bpy.types.Context, scene: bpy.types
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RENDER_HISTORY", "RenderSlots"]
+__all__ = ["RENDER_HISTORY", "Isolation", "Launch", "RenderBinding", "RenderOverride", "RenderSlots", "TargetSlot"]

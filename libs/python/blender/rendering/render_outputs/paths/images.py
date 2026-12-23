@@ -10,7 +10,7 @@ from types import MappingProxyType
 from typing import Final
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 
 from rasm.datablocks.errors import HostReason
@@ -131,7 +131,7 @@ def file_output_path(
 
 def project_path_variable(project: bpy.types.BlenderProject, name: str) -> Option[str]:
     """Returns the native path spelling of a project directory variable."""
-    return Some(project.root_path) if name == PROJECT_ROOT else catch(project.variables.__getitem__, exception=KeyError)(name).to_option().bind(_project_path_value)
+    return Some(project.root_path) if name == PROJECT_ROOT else option.of_optional(project.variables.get(name)).bind(_project_path_value)
 
 
 def _project_path_value(variable: bpy.types.ProjectVariable) -> Option[str]:

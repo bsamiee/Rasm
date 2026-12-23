@@ -83,16 +83,6 @@ package struct FrameWritePolicy: Equatable, Sendable {
     }
 }
 
-package struct FocusDriver: Sendable {
-    package static let skyLight = Self(
-        serial: ProcessSerial.of, postHandoff: { serial throws(WindowServerError) in try serial.postFocusHandoff() },
-        focusKeyWindow: { serial, windowID, options throws(WindowServerError) in try serial.focusKeyWindow(windowID, options: options) })
-
-    package let serial: @Sendable (pid_t) -> ProcessSerial?
-    package let postHandoff: @Sendable (ProcessSerial) throws(WindowServerError) -> Void
-    package let focusKeyWindow: @Sendable (ProcessSerial, CGWindowID, ProcessSerial.FrontOptions) throws(WindowServerError) -> Void
-}
-
 package final class FrameWriter: Sendable {
     private struct Pending: Sendable {
         let generation = UUID()
@@ -299,52 +289,6 @@ package final class FrameWriter: Sendable {
         case .success(let enabled): enabled
         case .failure(Self.unanswered), .failure(Self.unsupported): false
         case .failure(let error): throw error
-        }
-    }
-
-    // --- [FOCUS]
-
-    package func focus(
-        windowID: CGWindowID, pid: pid_t, handoff: Duration? = nil, frontOptions: ProcessSerial.FrontOptions = .causedByUser, driver: FocusDriver = .skyLight,
-        clock: any Clock<Duration> = ContinuousClock()
-    ) async throws(WindowServerError) {
-        let fallbackPID: pid_t? = try await WindowServerError.catching {
-            try Task.checkCancellation()
-            return pid == getpid()
-                ? try await MainActor.run { () throws(any Error) -> pid_t? in
-                    try Task.checkCancellation()
-                    switch Self.localWindow(windowID) {
-                    case let window?:
-                        window.makeKeyAndOrderFront(nil)
-                        return nil
-                    case nil: return pid
-                    }
-                } : pid
-        }
-        switch fallbackPID {
-        case nil: ()
-        case let pid?:
-            let serial: ProcessSerial =
-                switch driver.serial(pid) {
-                case let serial?: serial
-                case nil: throw .init(.noSuchProcess)
-                }
-            try await WindowServerError.catching {
-                try Task.checkCancellation()
-                switch handoff {
-                case let settle?:
-                    try driver.postHandoff(serial)
-                    try await clock.sleep(for: settle)
-                case nil: ()
-                }
-                try Task.checkCancellation()
-            }
-            try await accessor.perform(pid: pid, priority: .high) { [accessor] () throws(WindowServerError) in
-                try withTaskCancellationShield { () throws(WindowServerError) in
-                    try driver.focusKeyWindow(serial, windowID, frontOptions)
-                    try accessor.performRaise(windowID, pid)
-                }
-            }
         }
     }
 }

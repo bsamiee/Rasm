@@ -56,21 +56,18 @@ Reads hold by root:
 ## [03]-[MAPPING]
 
 Maps list what each target file declares and exports and who reads it, one command per step, each run once over `<paths>`:
-1. Exports: `__all__` size per file and module-level names neither `_` names nor listed, the level each name leaves unstated
-2. Levels: names private modules' `__all__` lists and their package entry omits, with files naming each, 1 meaning its own file alone
-3. Name families: module-level names differing by case, underscore, plural, or joined builder word, each family read whole before judging it
-4. Constants: upper-case module names with lines naming each in its file, 2 meaning one reader
-5. Classes: instance fields, static methods, and methods per class, leads for namespace classes and data classes
-6. Operations: module functions with first parameter taking a class their own file declares, each a lead for a member of the class
-7. Importers: files importing each unit module, package entry importers standing for its private modules' readers
-8. Text: sites spelling names as strings (`__all__`, `bl_idname`, `bpy.ops.<category>.<name>`, wire tags, entry points, `importlib`) and mentions
-9. Like work: compare the target with sibling implementations across `<roots>`
-10. Nesting: block depth per site past one level, deepest first, then local `def` depth per function
+1. Exports: `__all__` size per file and module-level names it omits, each traced to signatures of listed names
+2. Name families: module-level names differing by case, underscore, plural, or joined builder word, each family read whole before judging it
+3. Constants: upper-case module names with lines naming each in its file, 2 meaning one reader
+4. Classes: instance fields, static methods, and methods per class, leads for namespace classes and data classes
+5. Operations: module functions with first parameter taking a class their own file declares, each a lead for a member of the class
+6. Importers: files importing each unit module, siblings in its distribution apart from other packages and applications
+7. Text: sites spelling names as strings (`__all__`, `bl_idname`, `bpy.ops.<category>.<name>`, wire tags, entry points, `importlib`) and mentions
+8. Like work: compare the target with sibling implementations across `<roots>`
+9. Nesting: block depth per site past one level, deepest first, then local `def` depth per function
 
 ```bash
 <python> -c "import ast, sys; [print(p, len(a), ' '.join(sorted(d - a)), sep='\t') for p in sys.argv[1:] for b in [ast.parse(open(p, encoding='utf-8').read()).body] for a in [{n for s in b if isinstance(s, ast.Assign) and ast.unparse(s.targets[0]) == '__all__' for n in ast.literal_eval(s.value)}] for d in [{ast.unparse(getattr(s, 'name', None) or s.target) if isinstance(s, (ast.TypeAlias, ast.AnnAssign)) else s.name for s in b if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.TypeAlias, ast.AnnAssign))} | {ast.unparse(t) for s in b if isinstance(s, ast.Assign) for t in s.targets} - {'__all__'}] for d in [{n for n in d if not n.startswith('_')}]]" <paths>
-comm -13 <(rg -oUIN '^__all__ = \[[^\]]*\]' <package>/__init__.py | rg -o '"\w+"' | tr -d '"' | sort -u) <(rg -oUIN '^__all__ = \[[^\]]*\]' -g '*.py' -g '!__init__.py' <package> | rg -o '"\w+"' | tr -d '"' | sort -u) |
-    rg -ow --no-heading -g '*.py' -f - . | sort -u | cut -d: -f2 | sort | uniq -c | sort -n
 ast-grep outline <paths> --items structure --json=stream | jq -nr '[inputs | (.path | split("/") | last) as $f | .items[] | select(.name != "__all__") | {name, $f}] | unique
     | group_by(.name | ascii_downcase | sub("^_+"; "") | sub("^(make|run|to|from|new|create|build|get|with|as)_"; "") | sub("(_of|_for|_from|s)$"; "") | gsub("_"; ""))[]
     | select(length > 1) | "\(length)\t\(map("\(.name)@\(.f)") | join(" "))"' | sort -rn
@@ -90,9 +87,7 @@ ast-grep outline <paths> --items structure --view expanded --json=stream | jq -r
 ```
 
 Commands read by their own rules:
-- Exports: package entries list names they import, and step 1 prints their `__all__` size with no unlisted names
-- Levels: one run per package entry, its count read repository-wide, as products and other members read library names
-- Namespaces: entry `__all__` naming private module (`"units"`) publishes its names as `units.<name>`, a form `rg -w` counts
+- Exports: names siblings alone import stay omitted, and a type a listed signature names joins the list
 - Families: class, its default instance, and its builder print as one family (`Clock`, `CLOCK`, `clock`), one concept under each name
 - Classes: columns count fields (`ClassVar` none, `__slots__` one), static methods, and methods, `0` fields beside static methods marking a namespace
 - Nesting: ruff `PLR1702` counts `if`, `for`, `while`, `try`, `with`, and `match` blocks, exiting 1 on sites past `max-nested-blocks`
@@ -105,8 +100,9 @@ Python binds every name at runtime in its module or class namespace, and classes
 [NAMES]:
 - Classes: class holds its constructors (`X.of`), defaults (`X()`), shared values (`ClassVar`), and derived facts (`@property`) under one name
 - Modules: module is namespace of functions and values, `history.folder` reading as one concept where static-method classes restate it
-- Entries: entry `__all__` row naming private module (`"units"`) exports module's whole `__all__` under one name, read as `units.meter`
-- Levels: `_` makes names file-private, `_` module's `__all__` package-internal, and entry `__init__.py` `__all__` public to type checkers
+- Public names: defining module's `__all__` lists names other distributions use, each at one import path
+- Internal names: `__all__` omits names siblings alone import, and `_` marks names one file reads
+- Imports: statements spell a defining module's installed path in full, and extensions a host names import their own modules relatively
 - Keys: `__name__`, `__qualname__`, enum `.name`, `msgspec.structs.fields`, `__set_name__`, and `__init_subclass__` turn declared names into keys
 - Enums: member value holds any object (data tuple `__init__` unpacks, `enum.member` callable), and iteration lists every member
 - Decoding: `auto()` on `StrEnum` spells each member's lowercase name, and `X[name]` or `X(value)` reads members from boundary strings
@@ -157,20 +153,20 @@ Host, checker, and codec rules bind where they read code, each read from its sou
 
 Python code repeats patterns below, each a lead the map confirms before any rebuild:
 
-| [INDEX] | [PATTERN]         | [LOOK_FOR]                                                          | [REBUILD]                                     |
-| :-----: | :---------------- | :------------------------------------------------------------------ | :-------------------------------------------- |
-|  [01]   | Statement loops   | Loops appending, counting, or flagging for later reads, index loops | Comprehension, fold, builtin, `itertools`     |
-|  [02]   | Hand results      | `.is_some()` arms, `Some(v) if c else NOTHING`, one-call `try`      | Combinator, `of_optional`, `catch`            |
-|  [03]   | Result batches    | Results appended before `accumulated`, `values, faults` lists       | `accumulated` over a generator, `partition`   |
-|  [04]   | Namespace classes | No instance fields, `@staticmethod` members, `ClassVar` state       | Module functions and values                   |
-|  [05]   | Loose operations  | Functions taking their file's own record first (`lattice_of`)       | Record method or property                     |
-|  [06]   | Hand records      | `__init__` storing fields, `@dataclass`, `dict`, `X(a=y.a, b=y.b)`  | Frozen `msgspec.Struct`, `replace`, `convert` |
-|  [07]   | Name families     | `X` beside `X_DEFAULT`, `x`, `x_of`, `make_x`, `x_` prefix          | One class with defaults and `X.of`            |
-|  [08]   | Keyed constants   | `_WIDTH = Socket(key="width")`, name restating its string key       | Fields or members named as keys               |
-|  [09]   | Case branches     | `X if self is M.A else Y`, `case "MIX":` arms, `isinstance` chains  | Member value, tagged union, class patterns    |
-|  [10]   | Restated sources  | `Literal` of host identifiers, record copying host or package type  | `rna_enums` literal, source type              |
-|  [11]   | Nested local defs | Local `def` holding another (`a.b.c`), each passed to `bind`        | Flat chain, tuple `match`, `effect.result`    |
-|  [12]   | Export levels     | Public names outside `__all__`, `__all__` names one file reads      | `_` prefix, one `__all__` per level           |
+| [INDEX] | [PATTERN]         | [LOOK_FOR]                                                           | [REBUILD]                                     |
+| :-----: | :---------------- | :------------------------------------------------------------------- | :-------------------------------------------- |
+|  [01]   | Statement loops   | Loops appending, counting, or flagging for later reads, index loops  | Comprehension, fold, builtin, `itertools`     |
+|  [02]   | Hand results      | `.is_some()` arms, `Some(v) if c else NOTHING`, one-call `try`       | Combinator, `of_optional`, `catch`            |
+|  [03]   | Result batches    | Results appended before `accumulated`, `values, faults` lists        | `accumulated` over a generator, `partition`   |
+|  [04]   | Namespace classes | No instance fields, `@staticmethod` members, `ClassVar` state        | Module functions and values                   |
+|  [05]   | Loose operations  | Functions taking their file's own record first (`lattice_of`)        | Record method or property                     |
+|  [06]   | Hand records      | `__init__` storing fields, `@dataclass`, `dict`, `X(a=y.a, b=y.b)`   | Frozen `msgspec.Struct`, `replace`, `convert` |
+|  [07]   | Name families     | `X` beside `X_DEFAULT`, `x`, `x_of`, `make_x`, `x_` prefix           | One class with defaults and `X.of`            |
+|  [08]   | Keyed constants   | `_WIDTH = Socket(key="width")`, name restating its string key        | Fields or members named as keys               |
+|  [09]   | Case branches     | `X if self is M.A else Y`, `case "MIX":` arms, `isinstance` chains   | Member value, tagged union, class patterns    |
+|  [10]   | Restated sources  | `Literal` of host identifiers, record copying host or package type   | `rna_enums` literal, source type              |
+|  [11]   | Nested local defs | Local `def` holding another (`a.b.c`), each passed to `bind`         | Flat chain, tuple `match`, `effect.result`    |
+|  [12]   | Public names      | Omitted type a listed signature names, imported name `__all__` lists | Listed by its defining module alone           |
 
 Rebuilds skip code matching each condition:
 - Row [02] -> entry points reading a result once through `match` stay
@@ -183,7 +179,7 @@ Rebuilds skip code matching each condition:
 - Row [09] -> identifiers Blender or wire formats spell keep their value, and arms computing different results over shared data stay one `match`
 - Row [10] -> wire records differing from their domain record in names, units, or nesting stay
 - Row [11] -> local `def` holding type parameters stay
-- Row [12] -> names Blender or codecs read by name (`register`, operator functions) stay public
+- Row [12] -> names Blender or codecs read by name (`register`, operator functions) take no `_`, listed or not
 
 ## [06]-[TOOLS]
 

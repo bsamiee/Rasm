@@ -114,7 +114,16 @@ internal sealed class CameraPresentation(
     private readonly Atom<HashMap<CropKey, (TimeProvider Clock, TimingCurve Curve, Morph<UnitRect> Motion, NodaTime.Duration Viewed)>> _clips
         = Atom(HashMap<CropKey, (TimeProvider, TimingCurve, Morph<UnitRect>, NodaTime.Duration)>());
 
-    internal IO<Unit> Enabled
+    internal static IO<Ref<HashMap<uint, CameraSample>>> Shown(
+        Atom<Seq<CameraPicture>> pictures, Atom<HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>> ready, RhinoDoc document)
+        => from scope in IO.env
+           from tolerances in Tolerances.Read(document)
+           from samples in IO.lift(static () => Ref(HashMap<uint, CameraSample>()))
+           from progressed in MainLoop.Mailbox<SlotKey, IO<Unit>>(static rows => Calls.Each(toSeq(rows.Values)).Map(unit).OnMainThread)
+           from enabled in new CameraPresentation(pictures, ready, document, samples, tolerances, scope, progressed).Enabled
+           select samples;
+
+    private IO<Unit> Enabled
         => Scopes.Released((_pages.Exchange(static _ => []).Map(unit) >> Observations(static (_, _) => true)).OnMainThread)
             >> new ViewConduit(Seq(FrameStage.Overlay, FrameStage.AfterObjects, FrameStage.Foreground)
                 .Map<ConduitChannel>(stage => new ConduitChannel.Drawn(stage, args => Draw(args, stage)))).Enable(new Redraw.Overlays())

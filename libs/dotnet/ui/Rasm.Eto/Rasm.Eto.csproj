@@ -12,7 +12,6 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Assemblies">
-        <Reference Include="$(PkgRhinoCommon)/lib/net8.0/Eto.dll" Private="false" Condition="'$(PkgRhinoCommon)' != ''" />
         <WindowsDesktopReference Include="UIAutomationProvider;UIAutomationTypes" />
     </ItemGroup>
 
@@ -23,7 +22,7 @@
         <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="PolySharp" />
-        <PackageReference Include="RhinoCommon" ExcludeAssets="all" GeneratePathProperty="true" PrivateAssets="all" />
+        <PackageReference Include="RhinoCommon" />
         <PackageReference Include="SkiaSharp" />
         <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>

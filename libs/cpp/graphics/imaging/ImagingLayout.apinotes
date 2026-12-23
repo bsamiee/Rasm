@@ -126,6 +126,11 @@ Tags:
       Fields:
           - { Name: domain_minimum, SwiftName: domainMinimum }
           - { Name: domain_maximum, SwiftName: domainMaximum }
+    - Name: Cube3d_parameters
+      SwiftName: CubeLUT3DParameters
+      Fields:
+          - { Name: domain_minimum, SwiftName: domainMinimum }
+          - { Name: domain_maximum, SwiftName: domainMaximum }
     - { Name: Monotonic_span_parameters, SwiftName: MonotonicSpan }
     - Name: Channel_curve_parameters
       SwiftName: ChannelCurveParameters
@@ -240,6 +245,7 @@ Tags:
 
     # --- [FINISHING]
 
+    - { Name: Dither_tile, SwiftName: DitherTile, EnumKind: CFClosedEnum }
     - { Name: Dither_parameters, SwiftName: DitherParameters }
     - Name: Uniform_parameters
       SwiftName: UniformQuantizationParameters
@@ -259,13 +265,13 @@ Tags:
           - { Name: scratch_count, SwiftName: scratchCount }
           - { Name: scratch_width, SwiftName: scratchWidth }
           - { Name: scratch_drift, SwiftName: scratchDrift }
-          - { Name: scratch_run, SwiftName: scratchRun }
           - { Name: hair_count, SwiftName: hairCount }
           - { Name: hair_width, SwiftName: hairWidth }
           - { Name: hair_length, SwiftName: hairLength }
           - { Name: hair_curl, SwiftName: hairCurl }
           - { Name: hair_drift, SwiftName: hairDrift }
           - { Name: strand_octaves, SwiftName: strandOctaves }
+          - { Name: scratch_run, SwiftName: scratchRun }
     - { Name: Flicker_gain, SwiftName: FlickerGain }
     - Name: Glitch_offsets
       SwiftName: GlitchOffsets
@@ -307,6 +313,63 @@ Tags:
           - { Name: wrinkle_band, SwiftName: wrinkleBand }
           - { Name: switch_band, SwiftName: switchBand }
           - { Name: head_peak, SwiftName: headPeak }
+    - Name: Surface_print
+      SwiftName: SurfacePrintParameters
+      Fields:
+          - { Name: has_normals, SwiftName: hasNormals }
+    - Name: Isoline_band
+      SwiftName: IsolineBandParameters
+      Fields:
+          - { Name: index_width, SwiftName: indexWidth }
+    - Name: Guided_moments
+      SwiftName: GuidedMomentsParameters
+      Fields:
+          - { Name: external_guide, SwiftName: externalGuide }
+    - { Name: Guided_average, SwiftName: GuidedAverageParameters }
+    - { Name: Guided_reconstruction, SwiftName: GuidedReconstructionParameters }
+    - { Name: Dark_channel, SwiftName: DarkChannelParameters }
+    - { Name: Depth_haze, SwiftName: DepthHazeParameters }
+    - Name: Remove_haze
+      SwiftName: HazeRemovalParameters
+      Fields:
+          - { Name: minimum_transmission, SwiftName: minimumTransmission }
+    - { Name: Detail_pyramid, SwiftName: DetailPyramidParameters }
+    - { Name: Detail_level, SwiftName: DetailLevelParameters }
+    - Name: Depth_relight
+      SwiftName: DepthRelightParameters
+      Fields:
+          - { Name: shadow_bias, SwiftName: shadowBias }
+          - { Name: prior_illumination, SwiftName: priorIllumination }
+          - { Name: has_normals, SwiftName: hasNormals }
+          - { Name: has_albedo, SwiftName: hasAlbedo }
+    - { Name: Camera_blur, SwiftName: CameraBlurParameters }
+    - { Name: Camera_velocity, SwiftName: CameraVelocityParameters }
+    - { Name: Deband, SwiftName: DebandParameters }
+    - { Name: Antialias, SwiftName: AntialiasParameters }
+    - Name: Gain_encode
+      SwiftName: GainMapEncodingParameters
+      Fields:
+          - { Name: standard_offset, SwiftName: standardOffset }
+          - { Name: alternate_offset, SwiftName: alternateOffset }
+    - Name: Gain_decode
+      SwiftName: GainMapDecodingParameters
+      Fields:
+          - { Name: standard_offset, SwiftName: standardOffset }
+          - { Name: alternate_offset, SwiftName: alternateOffset }
+    - { Name: Light_leak, SwiftName: ColoredLightLeakParameters }
+    - { Name: Engraving, SwiftName: EngravingParameters }
+    - Name: Render_occlusion
+      SwiftName: OcclusionRenderingParameters
+      Fields:
+          - { Name: has_normals, SwiftName: hasNormals }
+    - Name: Filter_occlusion
+      SwiftName: OcclusionFilterParameters
+      Fields:
+          - { Name: normal_power, SwiftName: normalPower }
+    - Name: Render_shadow
+      SwiftName: ShadowRenderingParameters
+      Fields:
+          - { Name: has_normals, SwiftName: hasNormals }
 
     # --- [OPTICS]
 
@@ -322,9 +385,9 @@ Tags:
     - Name: Bokeh_depth_parameters
       SwiftName: BokehDepthParameters
       Fields:
+          - { Name: radius_scale, SwiftName: radiusScale }
           - { Name: focus_distance, SwiftName: focusDistance }
           - { Name: focus_distance_residual, SwiftName: focusDistanceResidual }
-          - { Name: radius_scale, SwiftName: radiusScale }
     - Name: metal_bokeh_gather_parameters
       SwiftName: BokehGatherParameters
       Fields:
@@ -365,8 +428,6 @@ Tags:
           - { Name: bar_length, SwiftName: barLength }
           - { Name: bar_thickness, SwiftName: barThickness }
           - { Name: bar_turn, SwiftName: barTurn }
-          - { Name: bar_fall, SwiftName: barFalloff }
-          - { Name: ghost_spacing, SwiftName: ghostSpacing }
           - { Name: ring_gain, SwiftName: ringGain }
           - { Name: ring_radius, SwiftName: ringRadius }
           - { Name: ring_width, SwiftName: ringWidth }
@@ -379,6 +440,8 @@ Tags:
           - { Name: ghost_variation, SwiftName: ghostVariation }
           - { Name: ghost_softness, SwiftName: ghostSoftness }
           - { Name: ghost_count, SwiftName: ghostCount }
+          - { Name: bar_fall, SwiftName: barFalloff }
+          - { Name: ghost_spacing, SwiftName: ghostSpacing }
     - { Name: Flare_occlusion, SwiftName: FlareOcclusionParameters }
     - { Name: Ray_occlusion, SwiftName: RayOcclusionParameters }
     - { Name: Ray_march, SwiftName: RayMarchParameters }
@@ -396,6 +459,7 @@ Tags:
     - { Name: Kuwahara_quadrants_parameters, SwiftName: KuwaharaQuadrantParameters }
     - { Name: Kuwahara_quadrants_varied_parameters, SwiftName: KuwaharaQuadrantVariedParameters }
     - { Name: Kuwahara_sectors_parameters, SwiftName: KuwaharaSectorParameters }
+    - { Name: Brush_resolve_parameters, SwiftName: BrushResolveParameters }
     - { Name: Outline_claim, SwiftName: OutlineClaim }
     - { Name: Jump_flood, SwiftName: JumpFloodParameters }
     - Name: Outlines_parameters
@@ -410,6 +474,8 @@ Tags:
       Fields:
           - { Name: step_squared, SwiftName: stepSquared }
     - { Name: Tone_stops, SwiftName: ToneStops }
+    - { Name: Tone_splat, SwiftName: ToneSplatParameters }
+    - { Name: Tone_blur, SwiftName: ToneBlurParameters }
     - Name: Local_tone_parameters
       SwiftName: LocalToneParameters
       Fields:
@@ -449,6 +515,13 @@ Tags:
 
     - { Name: pixel_block, SwiftName: PixelBlock }
     - { Name: pixel_layout, SwiftName: PixelLayout }
+    - Name: pixel_transfer
+      SwiftName: PixelTransfer
+      Fields:
+          - { Name: row_stride, SwiftName: rowStride }
+          - { Name: image_stride, SwiftName: imageStride }
+          - { Name: image_bytes, SwiftName: imageBytes }
+          - { Name: required_bytes, SwiftName: requiredBytes }
 
     # --- [PRESENTATION]
 
@@ -508,12 +581,12 @@ Tags:
     - Name: Particle_layer
       SwiftName: ParticleLayer
       Fields:
-          - { Name: cat_eye, SwiftName: catEye }
-          - { Name: drop_range, SwiftName: dropRange }
           - { Name: twinkle_rate, SwiftName: twinkleRate }
           - { Name: colors_count, SwiftName: colorCount }
           - { Name: coating_count, SwiftName: coatingCount }
           - { Name: glow_count, SwiftName: glowCount }
+          - { Name: cat_eye, SwiftName: catEye }
+          - { Name: drop_range, SwiftName: dropRange }
     - { Name: Dust_field, SwiftName: DustField }
     - { Name: Gradient_kind_code, SwiftName: GradientKind, EnumKind: CFClosedEnum }
     - { Name: Grid_pattern_code, SwiftName: GridPattern, EnumKind: CFClosedEnum }
@@ -579,6 +652,9 @@ Enumerators:
     - { Name: chromatic_weight_code_uniform, SwiftName: uniform }
     - { Name: chromatic_weight_code_powered, SwiftName: powered }
     - { Name: chromatic_weight_code_linear_luma, SwiftName: linearLuma }
+    - { Name: sky_profile_threads, SwiftName: SkyProfile.threadCount }
+    - { Name: sky_coarse_stride, SwiftName: SkyProfile.coarseStride }
+    - { Name: image_row_sort_threads, SwiftName: RowSortStage.threadCount }
 
     # --- [COLOR]
 
@@ -630,6 +706,11 @@ Enumerators:
     - { Name: jpeg_color_code_rgb, SwiftName: rgb }
     - { Name: jpeg_color_code_cmyk, SwiftName: cmyk }
     - { Name: jpeg_color_code_ycck, SwiftName: ycck }
+    - { Name: dither_tile_width, SwiftName: width }
+    - { Name: dither_tile_apron, SwiftName: apron }
+    - { Name: dither_tile_height, SwiftName: height }
+    - { Name: dither_tile_span, SwiftName: span }
+    - { Name: dither_tile_rows, SwiftName: rows }
 
     # --- [OPTICS]
 
@@ -647,6 +728,13 @@ Enumerators:
     - { Name: displacement_code_wave, SwiftName: wave }
     - { Name: displacement_code_turbulence, SwiftName: turbulence }
     - { Name: displacement_code_kaleidoscope, SwiftName: kaleidoscope }
+    - { Name: feature_inputs, SwiftName: Convolution.featureInputs }
+    - { Name: feature_width, SwiftName: Convolution.featureWidth }
+    - { Name: feature_height, SwiftName: Convolution.featureHeight }
+    - { Name: feature_channels, SwiftName: Convolution.featureChannels }
+    - { Name: feature_simdgroups, SwiftName: Convolution.featureSIMDGroups }
+    - { Name: feature_kernel, SwiftName: Convolution.featureKernel }
+    - { Name: tone_max_slices, SwiftName: ToneStops.maximumSlices }
 
     # --- [PROCEDURAL]
 
@@ -672,4 +760,6 @@ Enumerators:
 
 Functions:
     - { Name: pixel_format_layout, SwiftName: 'PixelLayout.init(format:options:)' }
-    - { Name: pixel_transfer_maximum_row_blocks, SwiftName: 'pixelTransferMaximumRowBlocks(_:type:block:)' }
+    - { Name: pixel_transfer_footprint, SwiftName: 'PixelTransfer.init(block:extent:rowStride:imageStride:)' }
+    - { Name: pixel_texture_maximum_width, SwiftName: 'PixelBlock.maximumTextureWidth(on:type:)' }
+    - { Name: pixel_transfer_maximum_row_blocks, SwiftName: 'PixelBlock.maximumRowBlocks(on:type:self:)' }

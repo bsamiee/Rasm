@@ -29,7 +29,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 
 [CONTRACT]: `HttpApiBuilder` serves and `HttpApiClient.make(Api)` inside `Command.make` calls one `Api` over `StoredPortfolio`, and editor mutations encode resolved `Portfolio`:
 - Expected failures are `HttpApiError` variants and `Api` member `Schema.TaggedError` classes with `httpApiStatus`, matched on `_tag`
-- `CurrentUser.RequireAllowed` (`@rasm/web-hosting/auth/current-user`) is an `HttpApiMiddleware.Service` gating endpoints except asset `read`
+- `RequireAllowed` (`@rasm/web-hosting/auth/current-user`) is an `HttpApiMiddleware.Service` gating endpoints except asset `read`
 - `Identity.provide` wraps `app` in `server/main.ts` and refuses cross-origin unsafe requests via `OriginPolicy`
 - Asset `read` types its path and failures in `Api` and answers with a ranged `HttpServerResponse` from `ObjectStorage` `serve`
 - Rendered page is the only `HttpRouter` route
@@ -102,7 +102,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - Draft and recovery loads each hold one `Remote` case (`Loading`, `Loaded`, `Failed`), and `busy` names the one running save, reload, or delete
 - `workspace` holds the entries panel as one `Workspace` case (list, entry with composition, or placement with file) and `tab` holds the active panel
 - Discard and upload mutations return `Schema.TaggedUnion` outcomes so the editor refreshes recovery state directly after completion
-- Precondition failures keep local edits and offer reload or overwrite of stored revision, each confirmed through `Overlay.Confirm`
+- Precondition failures keep local edits and offer reload or overwrite of stored revision, each confirmed through `OverlayConfirm`
 - Pending uploads block publish and reload
 - ALWAYS map typed failures to owner copy stating what stayed kept and the next step
 - ALWAYS state consequences code cannot enforce (whole PDF public, captions burned in, keep tab open during uploads)
@@ -116,7 +116,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - Upload items hold the picked `File` and one `UploadStatus` case (`Queued`, `Reading`, `Uploading`, `Saving`, `Done`, `Failed`)
 - Preprocessing failures name their remedy: unlocked export for protected PDFs, new export for refused files, or retry for failed loads
 - File destinations stay editable until processing starts; PDF sheets are chosen after upload, and successes insert compositions in queue order
-- Upload recovery lists incomplete uploads and removals, each with a discard action confirmed through `Overlay.Confirm`
+- Upload recovery lists incomplete uploads and removals, each with a discard action confirmed through `OverlayConfirm`
 
 ## [07]-[HOSTING]
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/materials/field.h"
+#include "graphics/effects/materials/field.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

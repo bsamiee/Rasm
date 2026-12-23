@@ -10,13 +10,12 @@ lazy from expression.collections import Block
 lazy from expression.extra.result import catch, traverse
 lazy from fontTools.misc.transform import Offset, Transform
 
+from rasm.typography.faces.names import Form, GlyphName
 lazy from rasm.records.faults import combined, Fault, Outcome, Reason
-
-from ..faces.names import Form, GlyphName
-lazy from ..faces.glyphs import Anchor, Component, Glyph, Letter, Point, role, Side, Source
-lazy from ..faces.joining import Joinings
-lazy from ..outlines import paths
-lazy from ..shaping.runs import Binary
+lazy from rasm.typography.faces.glyphs import Anchor, Component, Glyph, Letter, Point, role, Side, Source
+lazy from rasm.typography.faces.joining import Joinings
+lazy from rasm.typography.outlines import paths
+lazy from rasm.typography.shaping.runs import Binary
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -160,3 +159,8 @@ def seated(glyph: Glyph, vowels: tuple[tuple[str, tuple[tuple[Point, ...], ...]]
 def middle(values: tuple[float, ...], /, default: float = 0.0) -> float:
     """Returns the median of measured values, the default where nothing was measured."""
     return median(values) if values else default
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ()

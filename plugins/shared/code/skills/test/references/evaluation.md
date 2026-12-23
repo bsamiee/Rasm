@@ -180,7 +180,7 @@ Machines are legitimate subjects when a product's contract names the platform, t
 | [INDEX] | [KIND]            | [SIGN]                                                                                                    |
 | :-----: | :---------------- | :-------------------------------------------------------------------------------------------------------- |
 |  [01]   | Ambient answer    | Platform, zone, locale, host name, or environment variable decides an input, expected value, or assertion |
-|  [02]   | Inventory         | Expected list, or the item picked from it, is whatever is installed, running, or open                     |
+|  [02]   | Inventory         | Expected list, or the item picked from it, is whatever is installed, attached, running, or open           |
 |  [03]   | Ambient user      | Login shell, real home, preferences, keychain, launch folder, or a child inheriting its environment       |
 |  [04]   | Default rendering | Installed font, keyboard layout, or display scale feeds layout or pixels                                  |
 |  [05]   | Wall clock        | Real timestamps meet a time window in code, or elapsed real time has an upper bound                       |

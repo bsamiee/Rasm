@@ -111,12 +111,6 @@ static inline auto surface_steps(const metal::texture2d<float, metal::access::re
     return point.w > 0.0F && present(point) ? sampled() : Traced_location{};
 }
 
-static inline auto same_chart(const metal::texture2d<uint, metal::access::read> charts, const uint2 pixel) {
-    const bool mapped = !metal::is_null_texture(charts);
-    const uint chart = mapped ? charts.read(pixel).x : 0U;
-    return [=](const uint2 neighbor) { return !mapped || chart == charts.read(neighbor).x; };
-}
-
 static inline auto traced(const metal::texture2d<float, metal::access::read> positions, const metal::texture2d<uint, metal::access::read> charts, const uint2 pixel, const shader_surface_finish finish)
     -> Traced_location {
     const auto place = surface_steps(positions, pixel, positions.read(pixel), same_chart(charts, pixel));

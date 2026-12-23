@@ -206,8 +206,8 @@ public enum ColorGradeEffect: DrawnEffect {
         case .clarity(let radius, let clarity, let spatialSigma, let rangeSigma, let shadows, let highlights):
             let record = ClarityRecord(
                 tone: SIMD4(shadows?.lowerBound ?? -.infinity, shadows?.upperBound ?? -.infinity, highlights?.lowerBound ?? .infinity, highlights?.upperBound ?? .infinity),
-                radius: radius.isFinite ? Float(max(0, radius * budget.sampleScale)) : 0, amount: held(clarity, -1...2), spatial_sigma: spatialSigma > .ulpOfOne ? spatialSigma : .ulpOfOne,
-                range_sigma: rangeSigma > .ulpOfOne ? rangeSigma : .ulpOfOne)
+                radius: radius.isFinite ? Float(max(0, radius * budget.sampleScale)) : 0, amount: held(clarity, -1...2), spatialSigma: spatialSigma > .ulpOfOne ? spatialSigma : .ulpOfOne,
+                rangeSigma: rangeSigma > .ulpOfOne ? rangeSigma : .ulpOfOne)
             return EffectDraw(ColorFunction.clarity, record, reach: CGSize(width: CGFloat(record.radius), height: CGFloat(record.radius)))
         case .blend(let color, let opacity, let mode, let seed):
             return EffectDraw(ColorFunction.blend, ColorBlendRecord(seed: seed, mode: mode), colors: [context.resolveColor(color, fallback: \.accent, opacity: min(max(opacity, 0), 1))])
@@ -219,8 +219,8 @@ public enum ColorGradeEffect: DrawnEffect {
                 : .unchanged
         case .chromaKey(let keyColor, let tolerance, let softness, let chroma, let spill, let spillWidth, let spillSoftness):
             let record = ChromaKeyRecord(
-                tolerance: held(tolerance, 0...1), softness: held(softness, 0...1), chroma: SIMD2(chroma.lowerBound, chroma.upperBound), spill: held(spill, 0...1),
-                spill_width: held(spillWidth, 0...1), spill_softness: held(spillSoftness, 0...1))
+                tolerance: held(tolerance, 0...1), softness: held(softness, 0...1), chroma: SIMD2(chroma.lowerBound, chroma.upperBound), spill: held(spill, 0...1), spillWidth: held(spillWidth, 0...1),
+                spillSoftness: held(spillSoftness, 0...1))
             return EffectDraw(ColorFunction.chromaKey, record, colors: [context.resolveRGBA(keyColor ?? Self.greenScreen)])
         case .vignette(let strength, let roundness, let center, let reach, let color, let highlights):
             let record = VignetteRecord(
@@ -229,7 +229,7 @@ public enum ColorGradeEffect: DrawnEffect {
             return EffectDraw(ColorFunction.vignette, record, colors: [context.resolveRGBA(color)])
         case .threshold(let mode, let threshold, let softness, let foreground, let background, let contourRadius):
             let radius = mode == .edgeContour && contourRadius.isFinite && Float(contourRadius).isFinite ? Float(max(0, contourRadius)) : 0
-            let record = MatteRecord(threshold: held(threshold, 0...1), softness: held(softness, 0...1), hasBackground: background == nil ? 0 : 1, contour_radius: radius)
+            let record = MatteRecord(threshold: held(threshold, 0...1), softness: held(softness, 0...1), hasBackground: background == nil ? 0 : 1, contourRadius: radius)
             let support = CGFloat(radius) * context.pixelLength
             return EffectDraw(
                 mode == .threshold ? ColorFunction.threshold : .contour, record,

@@ -5,7 +5,11 @@ internal import Foundation
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 @main enum Atelier {
-    @MainActor static func main() { AutomationServer.main(configuration: .init(cachedDefinition: cachedDefinition)) }
+    @MainActor static func main() {
+        var configuration = AutomationServer.Configuration()
+        configuration.sessionPolicy.scriptingDiscovery.fallbackDefinition = cachedDefinition
+        AutomationServer.main(configuration: configuration)
+    }
 
     @Sendable private static func cachedDefinition(of installation: Installation) -> URL? {
         switch installation.version?.split(separator: ".").prefix(2) {

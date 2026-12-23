@@ -38,63 +38,38 @@
   },
   "testTargets": [
     {
-      "selectedTags": {
-        "tags": [
-          "metal"
-        ]
-      },
       "target": {
         "containerPath": "container:../..",
-        "identifier": "RenderingTests",
-        "name": "RenderingTests"
+        "identifier": "RenderingMetalTests",
+        "name": "RenderingMetalTests"
       }
     },
     {
-      "selectedTags": {
-        "tags": [
-          "metal"
-        ]
-      },
       "target": {
         "containerPath": "container:../..",
-        "identifier": "WindowServerTests",
-        "name": "WindowServerTests"
+        "identifier": "WindowControlMetalTests",
+        "name": "WindowControlMetalTests"
       }
     },
     {
-      "selectedTags": {
-        "tags": [
-          "metal"
-        ]
-      },
       "target": {
         "containerPath": "container:../..",
-        "identifier": "WindowControlTests",
-        "name": "WindowControlTests"
+        "identifier": "WindowServerMetalTests",
+        "name": "WindowServerMetalTests"
       }
     },
     {
-      "selectedTags": {
-        "tags": [
-          "metal"
-        ]
-      },
       "target": {
         "containerPath": "container:../..",
-        "identifier": "EffectsTests",
-        "name": "EffectsTests"
+        "identifier": "CanvasMetalTests",
+        "name": "CanvasMetalTests"
       }
     },
     {
-      "selectedTags": {
-        "tags": [
-          "metal"
-        ]
-      },
       "target": {
         "containerPath": "container:../..",
-        "identifier": "CanvasTests",
-        "name": "CanvasTests"
+        "identifier": "EffectsMetalTests",
+        "name": "EffectsMetalTests"
       }
     }
   ],

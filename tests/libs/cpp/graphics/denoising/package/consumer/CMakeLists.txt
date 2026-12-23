@@ -23,7 +23,7 @@ endforeach()
 
 add_executable(denoiser denoiser.mm)
 target_link_libraries(denoiser PRIVATE rasm-denoising::rasm-denoising)
-target_frameworks(denoiser PRIVATE Metal Foundation)
+target_frameworks(denoiser PRIVATE Foundation Metal NEEDED CoreGraphics)
 
 list(PREPEND runtime rasm-denoising::rasm-denoising)
 list(TRANSFORM runtime REPLACE "^(.+)$" "$<TARGET_FILE:\\1>")

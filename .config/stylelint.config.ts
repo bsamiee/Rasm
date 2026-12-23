@@ -45,10 +45,10 @@ const systemColors = keywords('system-color');
 
 // --- [STYLESHEET_REFERENCES]
 
-const decodeManifest = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ ...Struct.Record(['dependencies', 'devDependencies', 'peerDependencies'], Schema.optionalKey(Schema.Record(Schema.String, Schema.String))), name: Schema.optionalKey(Schema.String) })));
+const decodeManifest = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ ...Struct.Record(['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'], Schema.optionalKey(Schema.Record(Schema.String, Schema.String))), name: Schema.optionalKey(Schema.String) })));
 
 const themeCss = (theme: Theme) => Result.getOrThrow(theme.toCss());
-const defaultTheme = themeReference(fileURLToPath(import.meta.resolve('@rasm/web-ui/theme')), async () => themeCss((await import('@rasm/web-ui/theme')).Theme.default));
+const defaultTheme = themeReference(fileURLToPath(import.meta.resolve('@rasm/web-ui/theme')), () => import('@rasm/web-ui/theme').then((module) => themeCss(module.Theme.default)));
 const sheets = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--deduplicate', '--', ':(glob)**/*.css', ...IGNORED.map((glob) => `:(exclude,glob)${glob}`)], { cwd: WORKSPACE_ROOT, encoding: 'utf-8' })
     .split('\0')
     .filter(String.isNonEmpty)

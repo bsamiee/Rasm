@@ -1,21 +1,20 @@
 # [NO_REDUNDANT_SCHEMA_TYPE]
 
-`taraz/no-redundant-schema-type` reports a one-reader alias for a decoded schema type and an empty opaque class that only forwards a struct to its owner.
+`taraz/no-redundant-schema-type` reports a private alias for the decoded type of a schema.
 
 ## [01]-[REASON]
 
-Read the decoded type from its schema or its derived case or field. Public contracts, heritage clauses, and readers where another binding shadows the schema retain the type declaration. A class merge preserves construction order and bindings, and keeps recursive, branded, and behavioral classes.
+Read the decoded type from its schema or its derived case or field. Exported aliases, aliases with more than one reader, heritage clauses, and readers where another binding shadows the schema retain the type declaration.
 
 ## [02]-[REFUSED]
 
 ```ts
 import { Schema } from 'effect';
 
-class Names extends Schema.Opaque<Names>()(Schema.Struct({ publisher: Schema.String })) {}
+const Page = Schema.Struct({ title: Schema.String });
+type Input = typeof Page.Type;
 
-export class Store {
-    static readonly Names = Names;
-}
+export const titleOf = (page: Input) => page.title;
 ```
 
 ## [03]-[ACCEPTED]
@@ -23,12 +22,10 @@ export class Store {
 ```ts
 import { Schema } from 'effect';
 
-export class Store {
-    static readonly Names = Schema.Struct({ publisher: Schema.String });
-}
-```
+const Page = Schema.Struct({ title: Schema.String });
 
-Consumers use `typeof Store.Names.Type` for decoded inputs.
+export const titleOf = (page: typeof Page.Type) => page.title;
+```
 
 ## [04]-[FIX]
 

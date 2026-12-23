@@ -8,13 +8,12 @@ lazy from expression import Ok
 lazy from expression.collections import Map
 lazy from fontTools.misc.transform import Offset
 
+from rasm.typography.faces.declaration import Em, Ratio
+from rasm.typography.rules import measures
 lazy from rasm.records.faults import Outcome
-
-from ..faces.declaration import Em, Ratio
-from . import measures
-lazy from ..faces.glyphs import Glyph, Ornament, Point, Source
-lazy from ..faces.names import GlyphName
-lazy from ..outlines import paths
+lazy from rasm.typography.faces.glyphs import Glyph, Ornament, Point, Source
+lazy from rasm.typography.faces.names import GlyphName
+lazy from rasm.typography.outlines import paths
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -80,3 +79,8 @@ class Ornaments(measures.Rule, frozen=True, kw_only=True):
         )
         rest = tuple(glyph for glyph in source.glyphs if not isinstance(glyph.role, Ornament) and glyph.name.text not in spaces)
         return Ok(msgspec.structs.replace(source, glyphs=(*rest, *words, *kept), metrics=msgspec.structs.replace(source.metrics, x_height=0, cap_height=0), lookups=()))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Ornaments"]

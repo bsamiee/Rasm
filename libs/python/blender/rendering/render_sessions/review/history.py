@@ -9,7 +9,6 @@ from typing import ClassVar, Final
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
-from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
@@ -220,12 +219,14 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
         def published(_: Path) -> Outcome[None]:
             cache = COMPLETED[identity]
             self.served(identity, current)
-            seq.iter(lambda path: cache.pop(path, None))(
+            stale = (
                 self.frame(identity, entry.value)
                 for entry in current.history.past
                 for stem in (entry.value.hex(),)
                 if (before.origins.get(stem), before.samples.get(stem)) != (current.origins.get(stem), current.samples.get(stem))
             )
+            for path in stale:
+                cache.pop(path, None)
             return paired(self.signal[identity].fired(), accumulated(erased(entry.value) for entry in before.history.past if entry.value.hex() not in live)).map(lambda _: None)
 
         with ExitStack() as rollback:

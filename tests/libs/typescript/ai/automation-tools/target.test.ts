@@ -8,13 +8,13 @@ import { Event } from '@rasm/macos-automation/application/event';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { AutomationError } from '@rasm/macos-automation/errors';
-import { Server } from '@rasm/mcp/server';
+import { ServerHandle, ServerHandleStore } from '@rasm/mcp/server';
 import { Deferred, Effect, Fiber, HashSet, Option, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { SyntheticApplication } from '#/synthetic-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const state = Server.Handle.use((handle) => handle.get(Target));
+const state = ServerHandle.use((handle) => handle.get(Target));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -124,7 +124,7 @@ it.effect('waits for the first watch of a restored target, and fails where the p
     Effect.gen(function* () {
         const unwatched = Instance.make({ instance: instance.instance, identifier: installation.identifier, name: installation.name, url: installation.url, state: instance.state, listeningPorts: Result.succeed([]) });
         const held = { bundle: installation.url.href, instance: unwatched.instance };
-        const restored = { handle: '019b76da-a800-7000-8000-000000000777', body: Server.HandleStore.Record.make({ state: { [Target.key]: { held, named: installation.url.href, attached: [installation.url.href], seen: [held], opened: [unwatched.instance] } }, dropped: 0, notices: [], calls: 1, running: [] }) };
+        const restored = { handle: '019b76da-a800-7000-8000-000000000777', body: ServerHandleStore.Record.make({ state: { [Target.key]: { held, named: installation.url.href, attached: [installation.url.href], seen: [held], opened: [unwatched.instance] } }, dropped: 0, notices: [], calls: 1, running: [] }) };
         const watched = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
         const { run, running } = yield* open({ restored, client: { watch: () => Deferred.succeed(watched, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.as(instance)) } });
@@ -144,7 +144,7 @@ it.effect('clears a restored target whose process is gone, and reports it gone',
     Effect.gen(function* () {
         const gone = Instance.fields.instance.make('321@654');
         const held = { bundle: installation.url.href, instance: gone };
-        const restored = { handle: '019b76da-a800-7000-8000-000000000123', body: Server.HandleStore.Record.make({ state: { [Target.key]: { held, named: installation.url.href, attached: [installation.url.href], seen: [held], opened: [gone] } }, dropped: 0, notices: [], calls: 2, running: [] }) };
+        const restored = { handle: '019b76da-a800-7000-8000-000000000123', body: ServerHandleStore.Record.make({ state: { [Target.key]: { held, named: installation.url.href, attached: [installation.url.href], seen: [held], opened: [gone] } }, dropped: 0, notices: [], calls: 2, running: [] }) };
         const { run, states } = yield* open({ restored });
         yield* states(Target).pipe(
             Stream.filter((targets) => targets.some(({ held: target, opened }) => Option.isNone(target) && !HashSet.has(opened, gone))),
@@ -178,7 +178,7 @@ it.effect('states what departs from an ordinary session', () =>
 
 it.effect.each([
     { trouble: 'a call reports trouble', status: { _tag: 'responding' }, troubled: true },
-    { trouble: 'the target stopped responding', status: { _tag: 'unresponsive', thread: 'running' }, troubled: false },
+    { trouble: 'the target stopped responding', status: { _tag: 'unresponsive', thread: 'running', source: 'accessibility' }, troubled: false },
 ] as const)('states the pressure on the machine where $trouble', ({ status, troubled }) =>
     Effect.gen(function* () {
         const pressure = { memory: { pressure: 'DISPATCH_MEMORYPRESSURE_WARN', freePercentage: 18 }, thermal: 'kOSThermalPressureLevelHeavy', advisory: { user: 'kIOSystemLoadAdvisoryLevelBad' }, lowPowerMode: true } as const;

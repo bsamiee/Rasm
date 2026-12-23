@@ -115,3 +115,24 @@ public enum QueryParameter: String, CaseIterable, Codable, Hashable, Sendable {
         }
     }
 }
+
+extension WindowControlError {
+    static func joined(_ failures: [Self?]) -> Self? {
+        let found = failures.compactMap(\.self)
+        return found.count > 1 ? Self(.failures(found)) : found.first
+    }
+
+    static func failure(of body: () throws(Self) -> Void) -> Self? {
+        do throws(Self) {
+            try body()
+            return nil
+        } catch { return error }
+    }
+
+    static func failure(of body: () async throws(Self) -> Void) async -> Self? {
+        do throws(Self) {
+            try await body()
+            return nil
+        } catch { return error }
+    }
+}

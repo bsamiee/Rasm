@@ -73,6 +73,7 @@
         <MeziantouAnalysisMode>all-errors</MeziantouAnalysisMode>
         <MSBuildTreatWarningsAsErrors>true</MSBuildTreatWarningsAsErrors>
         <NoWarn>$(NoWarn);NU5104</NoWarn>
+        <RhinoEnableWindowsFormsTargeting>false</RhinoEnableWindowsFormsTargeting>
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     </PropertyGroup>
 

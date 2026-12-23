@@ -33,7 +33,7 @@ public static class DocumentValues {
     public static IO<Option<T>> Read<T>(Document document, DocumentValueKey<T> key) where T : notnull
         => ReadEnvelope(document, key).Map(static envelope => envelope.Present);
 
-    public static IO<Rasm.Storage.Documents.Envelope<T, JsonNode>> ReadEnvelope<T>(Document document, DocumentValueKey<T> key) where T : notnull
+    public static IO<Storage.Documents.Envelope<T, JsonNode>> ReadEnvelope<T>(Document document, DocumentValueKey<T> key) where T : notnull
         => IO.lift(() => key.Open(document).Bind(format => format.Read<T>(key.Migrations))).OnMainThread;
 
     public static IO<Unit> Write<T>(Document document, DocumentValueKey<T> key, T value) where T : notnull
@@ -45,7 +45,7 @@ public static class DocumentValues {
     public static IO<Option<ReadOnlyMemory<byte>>> ReadBytes(Document document, DocumentValueKey<byte[]> key)
         => ReadBytesEnvelope(document, key).Map(static envelope => envelope.Present);
 
-    public static IO<Rasm.Storage.Documents.Envelope<ReadOnlyMemory<byte>, JsonNode>> ReadBytesEnvelope(Document document, DocumentValueKey<byte[]> key)
+    public static IO<Storage.Documents.Envelope<ReadOnlyMemory<byte>, JsonNode>> ReadBytesEnvelope(Document document, DocumentValueKey<byte[]> key)
         => IO.lift(() => key.Open(document).Bind(static format => format.Bytes)).OnMainThread;
 
     public static IO<Unit> WriteBytes(Document document, DocumentValueKey<byte[]> key, ReadOnlyMemory<byte> payload)

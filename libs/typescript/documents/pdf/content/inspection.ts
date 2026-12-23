@@ -62,8 +62,8 @@ const ANNOTATIONS = {
 
 type Mark = Data.TaggedEnum<{
     Paint: { readonly bounds: Box; readonly space: Option.Option<typeof Space.Type>; readonly alpha: number; readonly width: Option.Option<number> };
-    Image: { readonly bounds: Box; readonly alpha: number; readonly image: Image; readonly facts: ImageFacts; readonly resolution: Inventory['images'][number]['resolution'] };
-    Group: TransparencyGroup & { readonly bounds: Box; readonly alpha: number };
+    Image: { readonly bounds: Box; readonly alpha: number; readonly image: Image; readonly facts: typeof ImageFacts.Type; readonly resolution: InspectionInventory['images'][number]['resolution'] };
+    Group: typeof TransparencyGroup.Type & { readonly bounds: Box; readonly alpha: number };
     Mask: { readonly bounds: Box };
 }>;
 
@@ -79,21 +79,19 @@ const Subtype = Schema.Literals(['Type1', 'MMType1', 'TrueType', 'Type3', 'CIDFo
 
 const OverprintMode = Schema.Literals([0, 1]);
 
-class TransparencyGroup extends Schema.Opaque<TransparencyGroup>()(Schema.Struct({ isolated: Schema.Boolean, knockout: Schema.Boolean, blend: Schema.Literals(Struct.keys(BLENDS)) })) {}
+const TransparencyGroup = Schema.Struct({ isolated: Schema.Boolean, knockout: Schema.Boolean, blend: Schema.Literals(Struct.keys(BLENDS)) });
 
-class ImageFacts extends Schema.Opaque<ImageFacts>()(Schema.Struct({ width: Schema.Int, height: Schema.Int, bitsPerComponent: Schema.Int, components: Schema.Int, colorSpace: Schema.Option(Space), mask: Schema.Boolean })) {}
+const ImageFacts = Schema.Struct({ width: Schema.Int, height: Schema.Int, bitsPerComponent: Schema.Int, components: Schema.Int, colorSpace: Schema.Option(Space), mask: Schema.Boolean });
 
-class PageFacts extends Schema.Opaque<PageFacts>()(
-    Schema.Struct({
-        boundaries: Schema.Record(Document.Boundary, Box),
-        declared: Schema.ReadonlySet(Document.Boundary),
-        rotation: Schema.Literals([0, 90, 180, 270]),
-        label: Schema.String,
-        annotations: Schema.Array(Schema.Struct({ type: Schema.Literals(Struct.keys(ANNOTATIONS)), bounds: Box, contents: Schema.Option(Schema.String), author: Schema.Option(Schema.String) })),
-    }),
-) {}
+const PageFacts = Schema.Struct({
+    boundaries: Schema.Record(Document.Boundary, Box),
+    declared: Schema.ReadonlySet(Document.Boundary),
+    rotation: Schema.Literals([0, 90, 180, 270]),
+    label: Schema.String,
+    annotations: Schema.Array(Schema.Struct({ type: Schema.Literals(Struct.keys(ANNOTATIONS)), bounds: Box, contents: Schema.Option(Schema.String), author: Schema.Option(Schema.String) })),
+});
 
-class Inventory extends Schema.Class<Inventory, { readonly brand: unique symbol }>('Inventory')({
+class InspectionInventory extends Schema.Class<InspectionInventory, { readonly brand: unique symbol }>('Inventory')({
     ...PageFacts.fields,
     fonts: Schema.Array(Schema.Struct({ resource: Schema.String, baseFont: Schema.Option(Schema.String), subtype: Schema.Option(Subtype), embedded: Schema.Boolean, subset: Schema.Boolean, toUnicode: Schema.Boolean })),
     images: Schema.Array(Schema.Struct({ ...ImageFacts.fields, resolution: Schema.Struct({ x: Schema.Finite.check(Schema.isGreaterThan(0)), y: Schema.Finite.check(Schema.isGreaterThan(0)) }), source: Source })),
@@ -104,11 +102,11 @@ class Inventory extends Schema.Class<Inventory, { readonly brand: unique symbol 
     strokes: Schema.Array(Schema.Struct({ width: Box.Extent, bounds: Box })),
     painted: Schema.Option(Box),
 }) {
-    hairlines(width: number): Inventory['strokes'] {
+    hairlines(width: number): InspectionInventory['strokes'] {
         return this.strokes.filter((stroke) => stroke.width < width);
     }
-    thinnest(): Option.Option<Inventory['strokes'][number]> {
-        return Option.liftPredicate(this.strokes, Array.isReadonlyArrayNonEmpty).pipe(Option.map(Array.min(Order.mapInput(Order.Number, ({ width }: Inventory['strokes'][number]) => width))));
+    thinnest(): Option.Option<InspectionInventory['strokes'][number]> {
+        return Option.liftPredicate(this.strokes, Array.isReadonlyArrayNonEmpty).pipe(Option.map(Array.min(Order.mapInput(Order.Number, ({ width }: InspectionInventory['strokes'][number]) => width))));
     }
     transparent(): boolean {
         return this.transparency.softMask || this.transparency.blendModes.size > 0 || this.transparency.alpha < 1;
@@ -120,7 +118,7 @@ class Inventory extends Schema.Class<Inventory, { readonly brand: unique symbol 
 const decodeSpace = Schema.decodeUnknownOption(Space);
 const decodeOverprintMode = Schema.decodeUnknownOption(OverprintMode);
 const decodeSubtype = Schema.decodeUnknownOption(Subtype);
-const decodeInventory = Schema.decodeUnknownEffect(Inventory);
+const decodeInventory = Schema.decodeUnknownEffect(InspectionInventory);
 const decodePageFacts = Schema.decodeUnknownEffect(PageFacts);
 const decodeImageFacts = Schema.decodeEffect(ImageFacts);
 
@@ -139,7 +137,7 @@ const family = (mupdf: Effect.Success<typeof Document.mupdf>, colorSpace: ColorS
         ),
     );
 
-const picture = (image: Image, colorSpace: Option.Option<typeof Space.Type>): ImageFacts => ({ width: image.getWidth(), height: image.getHeight(), bitsPerComponent: image.getBitsPerComponent(), components: image.getNumberOfComponents(), colorSpace, mask: image.getImageMask() });
+const picture = (image: Image, colorSpace: Option.Option<typeof Space.Type>): typeof ImageFacts.Type => ({ width: image.getWidth(), height: image.getHeight(), bitsPerComponent: image.getBitsPerComponent(), components: image.getNumberOfComponents(), colorSpace, mask: image.getImageMask() });
 
 const isImage = (xobject: PDFObject): boolean => xobject.isStream() && xobject.get('Subtype').asName() === 'Image';
 
@@ -360,7 +358,6 @@ const Inspection = {
     Source,
     ImageFacts,
     PageFacts,
-    Inventory,
     page: Effect.fn('Inspection.page')(function* (document: PDFDocument, index: number) {
         const subject = `page ${index + 1}`;
         const loaded = yield* Document.page(document, index);
@@ -395,9 +392,9 @@ const Inspection = {
         const image = yield* Document.acquire(() => document.loadImage(xobject), subject);
         return yield* Document.acquire(() => image.toPixmap(), `${subject} pixmap`);
     }),
-    document: (document: PDFDocument): Effect.Effect<readonly Inventory[], PdfError> => Effect.forEach(Document.indices(document), (index) => inventory(document, index)).pipe(Effect.catchTag('NoSuchElementError', Effect.die)),
+    document: (document: PDFDocument): Effect.Effect<readonly InspectionInventory[], PdfError> => Effect.forEach(Document.indices(document), (index) => inventory(document, index)).pipe(Effect.catchTag('NoSuchElementError', Effect.die)),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Inspection };
+export { Inspection, InspectionInventory };

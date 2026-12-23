@@ -263,6 +263,7 @@
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Skia": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
+          "RhinoCommon": "[9.4.26356.14001-daily, 9.5.0)",
           "SkiaSharp": "[4.159.0, )",
           "Wacton.Unicolour": "[8.0.0, )"
         }

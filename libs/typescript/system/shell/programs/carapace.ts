@@ -2,7 +2,7 @@ import { run } from '@rasm/process/child/run';
 import { Array, Effect, flow, Option, Order, pipe, Record, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { ShellError } from '#/errors';
-import { Usage } from '#/programs/usage';
+import { Usage, UsageFlag } from '#/programs/usage';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -11,7 +11,7 @@ const switches: ReadonlySet<string> = new Set(['bool', 'boolfunc', 'boolSlice', 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Pflag = Schema.Struct({ ...Struct.Record(['Longhand', 'Shorthand', 'NoOptDefVal'], Schema.optionalKey(Schema.String)), Type: Schema.String }).pipe(
-    Schema.decodeTo(Usage.Flag, {
+    Schema.decodeTo(UsageFlag, {
         decode: SchemaGetter.transformEffect((declared, options) => {
             const valued = declared.NoOptDefVal === undefined ? ('one' as const) : ('optional' as const);
             const spellings = [...Array.fromNullishOr(declared.Longhand).map((name) => `--${name}`), ...Array.fromNullishOr(declared.Shorthand).map((name) => `-${name}`)];

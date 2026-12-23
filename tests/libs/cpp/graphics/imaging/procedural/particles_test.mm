@@ -6,7 +6,7 @@
 #include <array>
 #include <cstdint>
 
-#include "../image.hpp"
+#include "metal/image.hpp"
 
 extern "C" {
 #include "graphics/imaging/procedural/particles.h"

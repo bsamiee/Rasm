@@ -100,7 +100,8 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
                         case candidate if candidate is not None and tuple((mark.job, mark.frame) for mark in candidate.marks) == expected_marks:
                             settled(candidate.requested(request))
                             return
-                    await anyio.sleep(0.01)
+                        case _:
+                            await anyio.sleep(0.01)
             pytest.fail(f"Supervisor exited before cancellation at {progress.path}: {progress.found()}\n{interrupted.read_text(encoding='utf-8')}")
 
         anyio.run(stop_after_base_job)

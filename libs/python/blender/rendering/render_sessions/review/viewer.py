@@ -444,4 +444,4 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Baseline", "Browsing", "HistoryBrowser", "Noting"]
+__all__ = ["Baseline", "Browsing", "HistoryBrowser", "Noting", "ReferenceFrame"]

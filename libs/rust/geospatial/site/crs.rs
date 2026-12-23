@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use geo_types::{Rect, coord};
 use proj::wkt::WktVersion;
 use proj::{Area, Identifier, Proj, ProjCreateError, ProjError};
-use serde::{Deserialize, Deserializer, Serialize, de};
+use serde::{Deserialize, Serialize};
+use serde_core::{Deserializer, de};
 
 use crate::location::half_turn;
 use crate::{Position, SiteError};

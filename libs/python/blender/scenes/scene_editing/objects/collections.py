@@ -15,7 +15,7 @@ from rasm.datablocks.errors import attempt, HostReason
 from rasm.datablocks.ids.blocks import copied_block, kept_block, released, retained
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.edits import assigned, edited
-from rasm.datablocks.rna.paths import Struct
+from rasm.datablocks.rna.paths import is_collection, Native, Struct
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, completed, Fault, joined, Outcome, Reason
 from rasm.records.trees import reached
@@ -23,19 +23,21 @@ from rasm.scene_editing.objects.creation import spawned
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Member = bpy.types.Object | bpy.types.Collection
+type CollectionMember = bpy.types.Object | bpy.types.Collection
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [MEMBERSHIP]
 
 
-def collection_entries(collection: bpy.types.Collection) -> dict[Member, bpy.types.CollectionObject | bpy.types.CollectionChild]:
+def collection_entries(collection: bpy.types.Collection) -> dict[CollectionMember, bpy.types.CollectionObject | bpy.types.CollectionChild]:
     """Returns the entry of each member by member, children before objects."""
-    return dict[Member, bpy.types.CollectionObject | bpy.types.CollectionChild](chain(zip(collection.children, collection.collection_children), zip(collection.objects, collection.collection_objects)))
+    return dict[CollectionMember, bpy.types.CollectionObject | bpy.types.CollectionChild](
+        chain(zip(collection.children, collection.collection_children), zip(collection.objects, collection.collection_objects))
+    )
 
 
-def membership(collection: bpy.types.Collection, item: Member, /) -> tuple[Callable[[], None], Callable[[], None]]:
+def membership(collection: bpy.types.Collection, item: CollectionMember, /) -> tuple[Callable[[], None], Callable[[], None]]:
     match item:
         case bpy.types.Object():
             return partial(collection.objects.link, item), partial(collection.objects.unlink, item)
@@ -43,13 +45,13 @@ def membership(collection: bpy.types.Collection, item: Member, /) -> tuple[Calla
             return partial(collection.children.link, item), partial(collection.children.unlink, item)
 
 
-def order_of(collection: bpy.types.Collection, /, *, parented: bool = False) -> dict[Member, int]:
+def order_of(collection: bpy.types.Collection, /, *, parented: bool = False) -> dict[CollectionMember, int]:
     """Reads native Outliner indices, or the parented indices of object entries."""
     rows = collection_entries(collection).items()
     return {member: entry.parented_sort_index for member, entry in rows if isinstance(entry, bpy.types.CollectionObject)} if parented else {member: entry.sort_index for member, entry in rows}
 
 
-def reordered(collection: bpy.types.Collection, order: Mapping[Member, int], /, *, parented: Mapping[bpy.types.Object, int] | None = None) -> Outcome[None]:
+def reordered(collection: bpy.types.Collection, order: Mapping[CollectionMember, int], /, *, parented: Mapping[bpy.types.Object, int] | None = None) -> Outcome[None]:
     """Writes native Outliner indices and optionally object indices within parents."""
     entries = collection_entries(collection)
     writes = (*((member, "sort_index", index) for member, index in order.items()), *((member, "parented_sort_index", index) for member, index in (parented or {}).items()))
@@ -64,19 +66,19 @@ def reordered(collection: bpy.types.Collection, order: Mapping[Member, int], /, 
     ).bind(apply)
 
 
-def relinked(collection: bpy.types.Collection, members: tuple[Member, ...], *, linked: bool, scope: Option[ExitStack] = NOTHING) -> Outcome[tuple[Member, ...]]:
+def relinked(collection: bpy.types.Collection, members: tuple[CollectionMember, ...], *, linked: bool, scope: Option[ExitStack] = NOTHING) -> Outcome[tuple[CollectionMember, ...]]:
     """Changes native membership as a unit and optionally restores it when a caller's scope unwinds."""
     entries = collection_entries(collection)
     changed = tuple(item for item in dict.fromkeys(members) if (item in entries) is not linked)
 
-    def restored(item: Member, link: Callable[[], None], snapshot: Snapshot, /) -> None:
+    def restored(item: CollectionMember, link: Callable[[], None], snapshot: Snapshot, /) -> None:
         link()
         snapshot.apply(collection_entries(collection)[item])
 
-    def applied(prior: Iterable[Snapshot | None]) -> Outcome[tuple[Member, ...]]:
+    def applied(prior: Iterable[Snapshot | None]) -> Outcome[tuple[CollectionMember, ...]]:
         with ExitStack() as rollback:
 
-            def change(item: Member, snapshot: Snapshot | None) -> Outcome[None]:
+            def change(item: CollectionMember, snapshot: Snapshot | None) -> Outcome[None]:
                 link, unlink = membership(collection, item)
                 action, undo = (link, unlink) if snapshot is None else (unlink, partial(restored, item, link, snapshot))
                 return attempt(collection, action).map(lambda _: rollback.callback(undo)).map(lambda _: None)
@@ -190,15 +192,15 @@ def copy_hierarchy(collection: bpy.types.Collection, parent: bpy.types.Collectio
                 ).map(lambda _: None)
 
             @cache
-            def references(owner: Struct, /) -> tuple[tuple[bpy.types.PointerProperty | bpy.types.CollectionProperty, object], ...]:
+            def references(owner: Struct, /) -> tuple[tuple[bpy.types.PointerProperty | bpy.types.CollectionProperty, Native | None], ...]:
                 return tuple((prop, getattr(owner, prop.identifier)) for prop in owner.bl_rna.properties if isinstance(prop, bpy.types.PointerProperty | bpy.types.CollectionProperty))
 
             def children(owner: Struct, /) -> Iterable[Struct]:
                 return (
                     child
-                    for prop, value in references(owner)
-                    for child in (value if isinstance(prop, bpy.types.CollectionProperty) and isinstance(value, Iterable) else (value,))
-                    if isinstance(child, bpy.types.bpy_struct) and not isinstance(child, bpy.types.ID) and child.id_data in owned
+                    for _, value in references(owner)
+                    for child in (value if is_collection(value) else (value,))
+                    if child is not None and not isinstance(child, bpy.types.ID) and child.id_data in owned
                 )
 
             def repaired(owner: Struct, /) -> Iterable[Outcome[None]]:
@@ -232,7 +234,7 @@ def copy_hierarchy(collection: bpy.types.Collection, parent: bpy.types.Collectio
                 at = ordered.index(collection) + 1
                 members = (*ordered[:at], made, *ordered[at:])
 
-                def ordered_after(entries: dict[Member, bpy.types.CollectionObject | bpy.types.CollectionChild]) -> Outcome[bpy.types.Collection]:
+                def ordered_after(entries: dict[CollectionMember, bpy.types.CollectionObject | bpy.types.CollectionChild]) -> Outcome[bpy.types.Collection]:
                     updates = {item: index for index, item in enumerate(members) if entries[item].sort_index != index}
                     return placement.apply(entries[made]).outcome.bind(lambda _: reordered(parent, updates)).map(lambda _: made)
 
@@ -288,4 +290,19 @@ def parented(collection: bpy.types.Collection, parent: Option[bpy.types.Collecti
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["active_editable", "cloned", "collection_entries", "created", "deleted", "duplicated", "grouped", "instanced", "order_of", "relinked", "reordered", "ungrouped", "walked"]
+__all__ = [
+    "CollectionMember",
+    "active_editable",
+    "cloned",
+    "collection_entries",
+    "created",
+    "deleted",
+    "duplicated",
+    "grouped",
+    "instanced",
+    "order_of",
+    "relinked",
+    "reordered",
+    "ungrouped",
+    "walked",
+]

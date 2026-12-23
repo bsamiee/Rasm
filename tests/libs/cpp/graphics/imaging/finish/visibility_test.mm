@@ -12,8 +12,8 @@
 #include <ranges>
 #include <span>
 
-#include "../image.hpp"
 #include "catch2/tolerance.hpp"
+#include "metal/image.hpp"
 #include "surface.hpp"
 
 extern "C" {

@@ -38,7 +38,7 @@ from rasm.datablocks.rna.values import converted_value
 from rasm.image_data.color.views import working_space
 from rasm.image_data.sources.tags import Tag
 from rasm.materials.exchange.imports.operations import added_shaders, FRAME_AXES, HeightField, mixed_values, native_operation, normal_map, Opinion, packed_value, PortValue, shading_frame
-from rasm.materials.surfaces.closures import bsdf, conductor_bsdf, mix_shader
+from rasm.materials.surfaces.closures import bsdf, conductor_bsdf
 from rasm.materials.surfaces.inputs import product, unit_factor
 from rasm.materials.surfaces.normals import displacement, uv_frame
 from rasm.materials.texture_maps.sampling import ADDRESS_MODES, IMAGE_INTERPOLATION, image_texture
@@ -358,7 +358,7 @@ def unlit_surface(_: Definitions, node: PlacedNode, /) -> PortValue:
     transmitted = Expr.of(bpy.types.ShaderNodeBsdfTransparent, attenuated, socket_type=bpy.types.NodeSocketShader)
     uncovered = Expr.of(bpy.types.ShaderNodeBsdfTransparent, socket_type=bpy.types.NodeSocketShader)
     surface = emitted if transmission == 0.0 else added_shaders(emitted, transmitted)
-    return PortValue(mix_shader(opacity, uncovered, surface))
+    return PortValue(mixed_values(opacity, uncovered, surface))
 
 
 def volume_coefficients(*coefficients: tuple[str, Term]) -> Expr:

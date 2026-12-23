@@ -205,3 +205,8 @@ def reached[T: Hashable | type](seeds: Iterable[T], children: Callable[[T], Iter
                 pending.pop()
 
     return Block(walked())
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Deleted", "Edit", "Inserted", "Moved", "Owner", "Place", "Reparametrized", "Tree", "diff", "merge", "reached", "revert", "transfer"]

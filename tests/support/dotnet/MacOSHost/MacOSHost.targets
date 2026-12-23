@@ -1,9 +1,4 @@
 <Project>
-    <PropertyGroup Condition="'$(RunWithOpen)' == 'false'">
-        <RunCommand>$([MSBuild]::NormalizePath('$(TargetDir)', '$(_AppBundleName)$(AppBundleExtension)', 'Contents/MacOS', '$(_NativeExecutableName)'))</RunCommand>
-        <RunArguments />
-    </PropertyGroup>
-
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Runtime">

@@ -91,6 +91,17 @@ public static unsafe class Attributes {
     public static IO<HashMap<Option<Guid>, Guid>> DisplayModeOverrides(ObjectAttributes attributes)
         => IO.lift(() => ReadDisplayModeOverrides(attributes)).OnMainThread;
 
+    public static IO<HashMap<Guid, HashMap<Option<Guid>, Guid>>> DisplayModeOverrides(RhinoDoc doc, Seq<Guid> objects)
+        => IO.lift(() => Native.Pinned(objects, ids => Native.Rows<rhino_override, (Guid Object, Option<Guid> Viewport, Guid Mode)>(
+            (Document: doc.RuntimeSerialNumber, Objects: objects.Count),
+            static row => (row.object_id, Conversions.Present(row.viewport), row.mode),
+            rows => DocumentNative.rhino_overrides_read(doc.RuntimeSerialNumber, ids, (nuint)objects.Count, *rows),
+            doc)))
+            .Map(static rows => toHashMap(rows
+                .GroupBy(static row => row.Object)
+                .Select(static held => (held.Key, toHashMap(held.Select(static row => (row.Viewport, row.Mode)))))))
+            .OnMainThread;
+
     internal static Fin<HashMap<Option<Guid>, Guid>> ReadDisplayModeOverrides(ObjectAttributes attributes)
         => Native.Available
             ? Native.Rows<rhino_display_mode_entry, (Option<Guid> Viewport, Guid Mode)>(

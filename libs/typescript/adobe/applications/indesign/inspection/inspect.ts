@@ -5,8 +5,8 @@ import { Query } from '@rasm/search/query';
 import type { Application, CellStyle, CharacterStyle, Document, FindChangeTextOption, FindTextPreference, Font, InDesignDOMObject, MasterSpread, ObjectStyle, Page, ParagraphStyle, Spread, TableStyle, Text, TextFrame, TextPath, TextStyleRange } from 'adobe:indesign';
 import { Array, Effect, Equal, Function, Match, Number, Option, Predicate, Record, Result, type Schema, Struct } from 'effect';
 import { Inspection } from '#/inspection/views';
-import { preflight } from '#/preflight';
-import type { RequestPayloads } from '#/requests/payloads';
+import { PreflightProcess } from '#/preflight';
+import type { InspectRequest } from '#/requests/payloads';
 import { InDesign } from '#/scripting/application';
 import { Properties } from '#/scripting/properties';
 import { findChange } from '#/search/find-change';
@@ -59,7 +59,7 @@ const readings = Effect.fn('readings')(function* (found: InDesignDOMObject<unkno
         ),
     );
 });
-const inspect = Effect.fn('inspect')(function* ({ target, fields, slice }: RequestPayloads['Inspect']) {
+const inspect = Effect.fn('inspect')(function* ({ target, fields, slice }: InspectRequest) {
     const [found, host] = yield* Effect.all([InDesign.resolve(target), InDesign]);
     const { cases } = view;
     return yield* InDesign.domObject(found)
@@ -189,7 +189,7 @@ const inspect = Effect.fn('inspect')(function* ({ target, fields, slice }: Reque
                           return yield* Properties.pick(cases.Font, face, () => ({ uses: [...Array.flatMap(searched, ({ matches }) => Array.map(matches, Struct.get('specifier'))), ...styled], installed }));
                       }),
                   ),
-                  Match.when(InDesign.preflightProcess, (process) => Properties.pick(preflight.PreflightProcess, process, () => ({ aggregatedResults: preflight.PreflightProcess.aggregated(process) }))),
+                  Match.when(InDesign.preflightProcess, (process) => Properties.pick(PreflightProcess, process, () => ({ aggregatedResults: PreflightProcess.aggregated(process) }))),
                   Match.when(
                       (value: unknown): value is InDesignDOMObject<unknown> => InDesign.domObject(value) && Array.contains(Struct.keys(cases), value.constructorName),
                       (object) => Properties.pick(view, object),

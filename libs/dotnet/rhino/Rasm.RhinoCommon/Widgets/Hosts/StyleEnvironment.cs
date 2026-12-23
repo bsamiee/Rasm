@@ -11,6 +11,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Media;
+using Rasm.Skia.Styling;
 using Rhino.ApplicationSettings;
 using Wacton.Unicolour;
 
@@ -65,7 +66,7 @@ internal sealed class StyleEnvironment(
             let shown = key.Opaque ? key.On.Mix(new Unicolour(ColourSpace.Rgb, color.Rgb.R, color.Rgb.G, color.Rgb.B), ColourSpace.Rgb, color.Alpha.A) : color
             select Native.Argb(RhinoTheme.ToColor(shown)));
 
-    internal static IO<StyleEnvironment> Of(Option<Rasm.Skia.Styling.SolvedTheme> theme, Option<StyleEnvironment> prior) {
+    internal static IO<StyleEnvironment> Of(Option<SolvedTheme> theme, Option<StyleEnvironment> prior) {
         LanguageExt.HashSet<DisplayChoice> choices = theme.Map(static held => held.Host.Choices).IfNone(HashSet<DisplayChoice>());
         return IO.lift(() => (Face: WidgetStyle.DefaultFace(theme), Pickbox: ModelAidSettings.MousePickboxRadius,
             Culture: theme.Map(static held => held.Host.Format.Culture).IfNone(static () => CultureInfo.GetCultureInfo(AppearanceSettings.LanguageIdentifier)))).Bind(current =>

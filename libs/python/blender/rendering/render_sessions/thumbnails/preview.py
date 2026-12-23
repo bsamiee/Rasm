@@ -22,7 +22,7 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.datablocks.evaluation.updates import updated
 from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.conditions import Present, Setting
+from rasm.datablocks.rna.conditions import Condition, Present, Setting
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import rooted
 from rasm.datablocks.rna.writes import written
@@ -76,7 +76,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     preview: PreviewScene = PreviewScene()
     signal: Signal = msgspec.field(default_factory=Signal)
     key: ClassVar[Key] = NODE_PREVIEWS.key
-    condition: ClassVar[Setting] = NODE_EDITOR
+    condition: ClassVar[Condition] = NODE_EDITOR
 
     # --- [COMMANDS]
 

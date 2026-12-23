@@ -105,22 +105,12 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
                 from fills in IO.lift(writes.Traverse(channel => RenderChannel.Blank(channel, rect).Map(pixels => (channel.Id, pixels)))
                     .As().Map(static rows => toHashMap(rows)))
                 from ran in Accelerated(pipeline)
-                    ? Gpu(frame, read, write, custom, fills)
+                    ? Gpu(pipeline, state, standards, frame, read, write, custom, fills)
                     : Cpu(frame, read, write, custom, fills)
                 from outputs in ran ? writes.MapM(channel => Filled(channel, fills[channel.Id])) : IO.pure(Seq<PostEffectChannel>())
                 from accepted in progress.Accepted
                 from committed in when(ran, IO.lift(() => write.Cons(outputs).Iter(static channel => channel.Commit()))).As()
                 select unit).Ensuring(IO.lift(progress.Close)).Bracket();
-
-        [SupportedOSPlatform("macos")]
-        IO<bool> Gpu(EffectFrame frame, PostEffectChannel read, PostEffectChannel write, HashMap<Guid, Memory2D<byte>> custom, HashMap<Guid, Memory2D<byte>> fills)
-            => from gpu in IO.lift(_definition.Gpu)
-               from source in use(IO.lift(() => Pipelines.Texture(read)))
-               from target in use(IO.lift(() => Pipelines.Texture(write)))
-               from guides in Guides(pipeline, standards, static (opened, _) => use(IO.lift(() => Pipelines.Texture(opened))))
-               from buffer in Scopes.Acquired(gpu(state, frame, new(source, target, guides, custom, fills)))
-               from completed in buffer.Traverse(static held => PassEncoder.Completed(held).Uninterrupted).As()
-               select buffer.IsSome;
 
         IO<bool> Cpu(EffectFrame frame, PostEffectChannel read, PostEffectChannel write, HashMap<Guid, Memory2D<byte>> custom, HashMap<Guid, Memory2D<byte>> fills)
             => from cpu in IO.lift(_definition.Cpu.ToFin(Fault.Of(RhinoReason.Unsupported, (typeof(TSelf), pipeline.GPUAllowed))))
@@ -143,6 +133,17 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
                from sent in IO.lift(() => RenderChannel.Pixels<byte>(channel, Pipelines.Source(written), rect, pixels))
                select written;
     }
+
+    [SupportedOSPlatform("macos")]
+    private IO<bool> Gpu(PostEffectPipeline pipeline, TState state, Seq<RenderChannel.Standard> standards, EffectFrame frame,
+        PostEffectChannel read, PostEffectChannel write, HashMap<Guid, Memory2D<byte>> custom, HashMap<Guid, Memory2D<byte>> fills)
+        => from gpu in IO.lift(_definition.Gpu)
+           from source in use(IO.lift(() => Pipelines.Texture(read)))
+           from target in use(IO.lift(() => Pipelines.Texture(write)))
+           from guides in Guides(pipeline, standards, static (opened, _) => use(IO.lift(() => Pipelines.Texture(opened))))
+           from buffer in Scopes.Acquired(gpu(state, frame, new(source, target, guides, custom, fills)))
+           from completed in buffer.Traverse(static held => PassEncoder.Completed(held).Uninterrupted).As()
+           select buffer.IsSome;
 
     private static IO<HashMap<Guid, T>> Guides<TChannel, T>(PostEffectPipeline pipeline, Seq<TChannel> channels, Func<PostEffectChannel, TChannel, IO<T>> read)
         where TChannel : RenderChannel {

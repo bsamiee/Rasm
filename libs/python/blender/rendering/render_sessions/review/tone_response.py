@@ -119,7 +119,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
 
         def queued(codes: tuple[float, ...], sampling: Sampling) -> Outcome[tuple[PreviewJob, ...]]:
             request = ToneRequest(sampling=sampling, columns=columns, window=window, codes=codes)
-            return scheduled(latest, signal, sampling.scene.uid, request, partial(self.rendered, signal, identity, request), same=lambda prior, wanted: prior == wanted and wanted.sampling.cached)
+            return scheduled(latest, signal, sampling.scene.uid, request, partial(self._rendered, signal, identity, request), same=lambda prior, wanted: prior == wanted and wanted.sampling.cached)
 
         def requested(scene: bpy.types.Scene, entries: tuple[bpy.types.SceneCompositorEffect, ...], guide: tuple[DisplayView, PyOpenColorIO.Processor]) -> Outcome[tuple[PreviewJob, ...]]:
             codes = tuple(map(float, applied(guide[1].getDefaultCPUProcessor(), levels).mean(axis=1)))
@@ -139,7 +139,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
         )
 
     @staticmethod
-    def rendered(signal: Signal, identity: Identity, request: ToneRequest, token: object) -> Outcome[None]:
+    def _rendered(signal: Signal, identity: Identity, request: ToneRequest, token: object) -> Outcome[None]:
         """Samples levels off-draw through compositor entries and publishes the compiled `Chart` while wanted."""
         low, high = request.window
         centers = request.centers
@@ -162,7 +162,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
         )
 
     @staticmethod
-    def probe(request: ToneRequest, presented: PresentedChart, canvas: Canvas) -> None:
+    def _probe(request: ToneRequest, presented: PresentedChart, canvas: Canvas) -> None:
         """Highlights the closest presented sample and displays its source and encoded levels."""
         _, curve = presented.chart.layers
         plot = presented.bounds
@@ -218,7 +218,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
         def hover(shown: Option[tuple[ToneRequest, Chart]], canvas: Canvas) -> None:
             match shown, frames.get((canvas.region.as_pointer(), canvas.space.as_pointer())):
                 case Some((current, _)), (request, presented) if request.sampling.scene == current.sampling.scene and presented.extent == canvas.extent:
-                    self.probe(request, presented, canvas)
+                    self._probe(request, presented, canvas)
                 case _:
                     pass
 
@@ -255,4 +255,4 @@ def default_encoding(config: PyOpenColorIO.Config, scene: bpy.types.Scene) -> Ou
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DEFAULT_TONE_WINDOW", "ToneResponse", "compositing_log_window", "default_encoding"]
+__all__ = ["DEFAULT_TONE_WINDOW", "ResponseChart", "ToneResponse", "compositing_log_window", "default_encoding"]

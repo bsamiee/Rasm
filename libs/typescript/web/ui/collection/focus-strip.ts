@@ -22,30 +22,28 @@ const lock = (pointer: typeof Pointer.Type) => (Pointer.guards.Armed(pointer) ? 
 
 const Sources = { keyboard: Function.flow(lock, Option.some), pointer: Option.liftPredicate(Pointer.guards.Armed) };
 
-class WindowRange extends Schema.Opaque<WindowRange>()(Schema.Struct(Struct.Record(['start', 'end', 'beforeCount', 'afterCount'], Schema.Natural))) {}
+const WindowRange = Schema.Struct(Struct.Record(['start', 'end', 'beforeCount', 'afterCount'], Schema.Natural));
 
 const Modes = {
     'spatial-anchor': {
-        start: (centered: number, { active, slots, previous }: { readonly active: number; readonly slots: number; readonly previous?: WindowRange | undefined }) =>
+        start: (centered: number, { active, slots, previous }: { readonly active: number; readonly slots: number; readonly previous?: typeof WindowRange.Type | undefined }) =>
             previous !== undefined && previous.end - previous.start === slots ? Number.clamp(previous.start, { minimum: active - slots + 1, maximum: active }) : centered,
         anchor: (_center: number | undefined, middle: number) => middle,
     },
     'center-locked': { start: (centered: number) => centered, anchor: (center: number | undefined, middle: number) => center ?? middle },
 };
 
-class Layout extends Schema.Opaque<Layout>()(
-    Schema.Struct({
-        heroWidth: Schema.Finite.check(Schema.isGreaterThan(0)),
-        neighborScale: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1, exclusiveMinimum: true })),
-        heroGap: Gap,
-        outerGap: Gap,
-        coupledGap: Schema.optionalKey(Gap),
-        mode: Schema.Literals(Struct.keys(Modes)),
-        slots: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
-    }),
-) {}
+const Layout = Schema.Struct({
+    heroWidth: Schema.Finite.check(Schema.isGreaterThan(0)),
+    neighborScale: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1, exclusiveMinimum: true })),
+    heroGap: Gap,
+    outerGap: Gap,
+    coupledGap: Schema.optionalKey(Gap),
+    mode: Schema.Literals(Struct.keys(Modes)),
+    slots: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+});
 
-class State extends Schema.Opaque<State>()(Schema.Struct({ activeId: Schema.Option(Schema.String), previousIds: Schema.Array(Schema.String), window: WindowRange, pointer: Pointer })) {}
+const State = Schema.Struct({ activeId: Schema.Option(Schema.String), previousIds: Schema.Array(Schema.String), window: WindowRange, pointer: Pointer });
 
 const Action = UiSchema.TaggedEnum({
     Stepped: { delta: Schema.Int },
@@ -96,7 +94,7 @@ const activeIndex = Function.flow(
     Option.getOrElse(() => 0),
 );
 
-const window = ({ count, active, slots, mode = 'spatial-anchor', previous }: { readonly count: number; readonly active: number; readonly slots: number; readonly mode?: Layout['mode'] | undefined; readonly previous?: WindowRange | undefined }): WindowRange => {
+const window = ({ count, active, slots, mode = 'spatial-anchor', previous }: { readonly count: number; readonly active: number; readonly slots: number; readonly mode?: (typeof Layout.Type)['mode'] | undefined; readonly previous?: typeof WindowRange.Type | undefined }): typeof WindowRange.Type => {
     const total = Number.max(0, count);
     const width = Number.max(1, slots);
     const focus = Number.clamp(active, { minimum: 0, maximum: Number.max(0, total - 1) });
@@ -107,7 +105,7 @@ const window = ({ count, active, slots, mode = 'spatial-anchor', previous }: { r
 
 const empty = State.make({ activeId: Option.none(), previousIds: [], window: window({ count: 0, active: 0, slots: 1 }), pointer: Pointer.cases.Idle.make({}) });
 
-const place = (spec: Layout, { count, active, rtl = false, coupled, window: given }: { readonly count: number; readonly active: number; readonly window?: WindowRange | undefined; readonly rtl?: boolean | undefined; readonly coupled?: ((l: number, r: number) => boolean) | undefined }) => {
+const place = (spec: typeof Layout.Type, { count, active, rtl = false, coupled, window: given }: { readonly count: number; readonly active: number; readonly window?: typeof WindowRange.Type | undefined; readonly rtl?: boolean | undefined; readonly coupled?: ((l: number, r: number) => boolean) | undefined }) => {
     const settle = (value: number) => Number.round(value, 3) + 0;
     const range = given ?? window({ count, active, slots: spec.slots, mode: spec.mode });
     const indices = Array.Array.from({ length: range.end - range.start }, (_, slot) => range.start + slot);
@@ -150,7 +148,7 @@ const step = (ids: readonly string[], { activeId, delta, wrap = false }: { reado
     return Array.get(ids, wrap ? ((target % ids.length) + ids.length) % ids.length : Number.clamp(target, { minimum: 0, maximum: ids.length - 1 }));
 };
 
-const reduce = (state: State, action: typeof Action.Type, { ids, slots, mode, wrap = false }: { readonly ids: readonly string[]; readonly slots: number; readonly mode: Layout['mode']; readonly wrap?: boolean | undefined }): State => {
+const reduce = (state: typeof State.Type, action: typeof Action.Type, { ids, slots, mode, wrap = false }: { readonly ids: readonly string[]; readonly slots: number; readonly mode: (typeof Layout.Type)['mode']; readonly wrap?: boolean | undefined }): typeof State.Type => {
     const locked = lock(state.pointer);
     const apply = (activeId: Option.Option<string>, pointer: typeof Pointer.Type) => State.make({ activeId, previousIds: ids, window: window({ count: ids.length, active: activeIndex(ids, activeId), slots, mode, previous: state.window }), pointer });
     const move = (found: Option.Option<string>, pointer: Option.Option<typeof Pointer.Type> = Option.some(locked)) => Option.match(Option.all([found, pointer]), { onNone: () => state, onSome: ([id, next]) => apply(Option.some(id), next) });

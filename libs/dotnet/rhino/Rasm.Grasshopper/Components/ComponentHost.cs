@@ -263,7 +263,7 @@ internal sealed class ComponentHost {
         => Widgets.IsEmpty ? unitIO
             : from document in IO.lift(() => Conversions.Required(Owner.Document, subject: Owner.Nomen.Name))
               let widgets = toSeq(Widgets.Values).Strict()
-              from attached in Scopes.Serialized<Unit>(serialize =>
+              from attached in Scopes.Serialized(serialize =>
                   from post in MainLoop.Mailbox<Unit, Unit>(_ => serialize(
                       when(IO.lift(() => ReferenceEquals(Owner.Document, document)), Reconciled(document, widgets)).As().OnMainThread))
                   let display = document.Display
@@ -362,7 +362,7 @@ internal sealed class ComponentHost {
             ? (from document in Optional(Owner.Document)
                from first in WidgetPose.Held(start)
                from last in WidgetPose.Held(end)
-               select Applied(document, first, last, frame, total, sample)).Match<IObjectState>(Some: static pose => pose, None: () => Released(start))
+               select Applied(document, first, last, frame, total, sample)).Match(Some: static pose => pose, None: () => Released(start))
             : Optional(Owner.Document?.Animations.Running).Iter(Animations.RestoreNative).Return(Released(start));
 
     private IObjectState Released(IObjectState start) => ignore(_pose.Swap(static _ => None)).Return(start);

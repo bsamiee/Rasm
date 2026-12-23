@@ -73,6 +73,7 @@
         "@rasm/format": "workspace:*",
         "@rasm/typography": "workspace:*",
         "@rasm/vector": "workspace:*",
+        "@types/whatwg-mimetype": "catalog:",
         "@u1f992/gs-wasm": "catalog:",
         "kura-pdf-wasm": "catalog:",
         "mupdf": "catalog:",
@@ -90,7 +91,6 @@
         "@rasm/vite": "workspace:*",
         "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
-        "@types/whatwg-mimetype": "catalog:",
         "@typescript/native": "catalog:",
         "effect": "catalog:",
         "kura-pdf": "catalog:",
@@ -108,6 +108,7 @@
         "@myriaddreamin/typst-ts-node-compiler": "catalog:peers",
         "@rasm/vite": "workspace:^",
         "@rasm/web-ui": "workspace:^",
+        "@types/node": "catalog:peers",
         "effect": "catalog:peers",
         "kura-pdf": "catalog:peers",
         "lucide": "catalog:peers",
@@ -132,6 +133,9 @@
             "optional": true
         },
         "@rasm/web-ui": {
+            "optional": true
+        },
+        "@types/node": {
             "optional": true
         },
         "kura-pdf": {
@@ -175,7 +179,7 @@
                     },
                     {
                         "externalDependencies": [
-                            "typescript"
+                            "@typescript/native"
                         ]
                     }
                 ],

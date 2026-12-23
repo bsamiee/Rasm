@@ -24,7 +24,7 @@ const Ratio = Schema.Finite.check(Schema.isGreaterThan(1));
 
 const Count = (minimum: number) => Schema.Int.check(Schema.isGreaterThanOrEqualTo(minimum));
 
-class FontStack extends Schema.Opaque<FontStack>()(Schema.Struct({ families: Schema.NonEmptyArray(Schema.String), fallback: Schema.optionalKey(FontFallback) })) {}
+const FontStack = Schema.Struct({ families: Schema.NonEmptyArray(Schema.String), fallback: Schema.optionalKey(FontFallback) });
 
 class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Theme')({
     color: ColorScheme.pipe(Schema.withConstructorDefault(Effect.sync(() => ColorScheme.default))),
@@ -75,7 +75,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
 }) {
     static readonly #defaultCss = Function.memoize((self: Theme) => self.#renderCss({ selector: ':root', declarations: 'registered', layer: 'tokens' }));
     static readonly #shadowCss = Function.memoize((self: Theme) => self.#renderCss({ selector: ':host, :host > [popover]', declarations: 'inline', layer: 'tokens' }));
-    static readonly #stack = ({ families, fallback }: FontStack): readonly string[] => (fallback === undefined ? families : [Array.headNonEmpty(families), `${Array.headNonEmpty(families)} fallback`, ...Array.tailNonEmpty(families)]);
+    static readonly #stack = ({ families, fallback }: typeof FontStack.Type): readonly string[] => (fallback === undefined ? families : [Array.headNonEmpty(families), `${Array.headNonEmpty(families)} fallback`, ...Array.tailNonEmpty(families)]);
     static readonly #family = (name: string): string => (GENERIC_FAMILIES.has(name) ? name : quote(name));
 
     static get default(): Theme {

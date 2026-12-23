@@ -31,22 +31,20 @@ const Field = Schema.TaggedUnion({ Unsigned: { field: Schema.String }, Signed: {
 
 const History = Schema.TaggedUnion({ Valid: {}, Violated: { revision: Revision } });
 
-class Verification extends Schema.Opaque<Verification>()(
-    Schema.Struct({
-        history: History,
-        signatures: Schema.Array(
-            Schema.Struct({
-                field: Schema.String,
-                intact: Schema.Boolean,
-                signer: Schema.String,
-                signedAt: Schema.Option(Schema.DateTimeUtc),
-                chain: Schema.Literals(['Trusted', 'Untrusted', 'Incomplete']),
-                revision: Schema.Struct({ signed: Revision, total: Revision }),
-                later: Schema.Array(Schema.Literals(['ValidationData', 'Signature', 'Modification'])),
-            }),
-        ),
-    }),
-) {}
+const Verification = Schema.Struct({
+    history: History,
+    signatures: Schema.Array(
+        Schema.Struct({
+            field: Schema.String,
+            intact: Schema.Boolean,
+            signer: Schema.String,
+            signedAt: Schema.Option(Schema.DateTimeUtc),
+            chain: Schema.Literals(['Trusted', 'Untrusted', 'Incomplete']),
+            revision: Schema.Struct({ signed: Revision, total: Revision }),
+            later: Schema.Array(Schema.Literals(['ValidationData', 'Signature', 'Modification'])),
+        }),
+    ),
+});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

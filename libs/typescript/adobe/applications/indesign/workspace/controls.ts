@@ -92,7 +92,7 @@ const Controls = {
                             ({ isValid }) => isValid,
                             () => SearchError.of({ subject: 'panel', query: Option.some(name) }),
                         ),
-                        Effect.flatMap((panel) => Effect.flatten(Properties.write(panel, { visible: Predicate.isBoolean(to) ? to : !panel.visible } satisfies Partial<Panel>))),
+                        Effect.flatMap((panel) => (to === undefined || Predicate.isBoolean(to) ? Effect.flatten(Properties.write(panel, { visible: to ?? !panel.visible } satisfies Partial<Panel>)) : Effect.fail(ObjectModelError.invalid(`${text} takes no value, or a boolean`)()))),
                     ),
                 ),
                 Match.when([menuActions.constructorName, Match.string, Match.string], (identifiers) =>

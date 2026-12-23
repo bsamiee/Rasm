@@ -14,7 +14,7 @@ extension ImageOptics {
         try ImageGPU.match([source], target)
         let local = local ?? Double(cell)
         try RenderingError.require(
-            (1...Int(Int32.max)).contains(cell) && (2...Int32(tone_max_slices)).contains(stops.slices) && stops.slices.isMultiple(of: 2) && stops.density.isFinite && stops.density >= 0
+            (1...Int(Int32.max)).contains(cell) && (2...Int32(ToneStops.maximumSlices)).contains(stops.slices) && stops.slices.isMultiple(of: 2) && stops.density.isFinite && stops.density >= 0
                 && [local, surround].allSatisfy({ $0.isFinite && $0 >= 0 }) && [highlights, shadows, detail, pivot].allSatisfy(\.isFinite) && pivot > 0 && (0...1).contains(baseMix), .parameters)
         let (measurement, levels): ([Pass], any MTLTexture)
         switch logLuminance {
@@ -51,7 +51,7 @@ extension ImageOptics {
         let samples = try ImageGPU.surface(target)
         let placed = ImageGPU.kernel("tone_stops", into: samples, reading: [source, levels, range], buffers: [.value(stops)])
         let splat = ImageGPU.kernel(
-            "tone_splat", into: slabs, alsoWriting: [cells], reading: [samples], buffers: [.value(Tone_splat(pitch: Int32(cell), slices: stops.slices))],
+            "tone_splat", into: slabs, alsoWriting: [cells], reading: [samples], buffers: [.value(ToneSplatParameters(pitch: Int32(cell), slices: stops.slices))],
             grid: .threadgroups(grid, threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1)))
         let blurredSlabs = try Self.blurToneSlabs(slabs, descriptor: layers, grid: grid, sigma: spread(local, pitch: cell))
         let blurredCells = try ImageConvolution.smooth(spread(surround, pitch: cell), in: cells, maximumReach: max(width, height) - 1, border: .transparentBlack)
@@ -75,7 +75,7 @@ extension ImageOptics {
             let group = MTLSize(width: slabs.arrayLength, height: 1, depth: 1)
             return [(scratch, slabs), (slabs, scratch)].enumerated().map { axis, pair in
                 ImageGPU.kernel(
-                    "tone_blur", into: pair.0, reading: [pair.1], buffers: [.value(Tone_blur(taps: UInt32(weights.count), vertical: UInt32(axis))), nil, .buffer(buffer)],
+                    "tone_blur", into: pair.0, reading: [pair.1], buffers: [.value(ToneBlurParameters(taps: UInt32(weights.count), vertical: UInt32(axis))), nil, .buffer(buffer)],
                     grid: .threadgroups(grid, threadsPerThreadgroup: group))
             }
         }

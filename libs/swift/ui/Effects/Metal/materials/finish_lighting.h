@@ -3,7 +3,7 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/lighting.h"
-#include "graphics/materials/patterns.h"
+#include "graphics/effects/materials/patterns.h"
 #include "graphics/shading/brdf.h"
 #include "graphics/shading/color.h"
 #include "materials/scattering.h"

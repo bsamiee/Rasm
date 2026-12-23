@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from enum import Enum
 from itertools import chain
 from types import MappingProxyType
-from typing import override, Self
+from typing import override, Self, TypeIs
 
 import bpy
 from expression import Ok, Option, option, try_downcast
@@ -129,8 +129,12 @@ def filled(placed: tuple[str, Pairs], properties: object, /) -> Outcome[None]:
     )
 
 
+def _is_group(value: Setting, /) -> TypeIs[Mapping[str, Setting]]:
+    return isinstance(value, Mapping)
+
+
 def expanded(pairs: Iterable[tuple[str, Setting]], prefix: RnaPath = (), /) -> Iterator[tuple[RnaPath, Value]]:
-    return chain.from_iterable(expanded(value.items(), path) if isinstance(value, Mapping) else ((path, value),) for name, value in pairs for path in ((*prefix, name),))
+    return chain.from_iterable(expanded(value.items(), path) if _is_group(value) else ((path, value),) for name, value in pairs for path in ((*prefix, name),))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

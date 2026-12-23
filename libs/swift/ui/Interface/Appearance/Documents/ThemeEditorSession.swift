@@ -93,7 +93,7 @@ public import SwiftUI
         case .failure(let error) where !Task.isCancelled: observationFailure = error
         case .failure: break
         case .success(let updates):
-            await combineLatest(Observations { self.draft }, updates).forEach { document, update in
+            await combineLatest(Observations { self.draft }, updates.results()).forEach { document, update in
                 switch (Task.isCancelled, document == draft, update) {
                 case (false, _, .failure(let error)): observationFailure = error
                 case (false, true, .success(let catalog)):
@@ -150,17 +150,10 @@ private struct StoredThemeModifier: ViewModifier {
             default: break
             }
         }.task(id: identity) {
-            switch await Result(catching: { () async throws(InterfaceError) in try await store.updates() }) {
-            case .failure(let error) where !Task.isCancelled: selection = (identity, snapshot?.catalog, error)
-            case .failure: break
-            case .success(let updates):
-                await updates.forEach { update in
-                    switch (Task.isCancelled, update) {
-                    case (false, .success(let catalog)): selection = (identity, catalog, nil)
-                    case (false, .failure(let error)): selection = (identity, selection?.catalog, error)
-                    case (true, _): break
-                    }
-                }
+            let observed = await Result { () async throws(InterfaceError) in try await store.updates().forEach { catalog in selection = Task.isCancelled ? selection : (identity, catalog, nil) } }
+            switch observed {
+            case .failure(let error) where !Task.isCancelled: selection = (identity, selection.flatMap { held in held.store == identity ? held.catalog : nil }, error)
+            case .success, .failure: break
             }
         }
     }

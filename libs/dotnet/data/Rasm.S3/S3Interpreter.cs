@@ -105,8 +105,8 @@ internal sealed class S3Interpreter(IO<Instant> now, Bucket objects, S3StageBack
     protected override Fin<Execution<Seq<BlobMeta>>> ListBlobs(Page page)
         => objects.Listing(page).Map(valid => Read(objects.Listed(valid, S3StageBackend.Public)));
 
-    protected override Fin<Execution<long>> ScanBlobs(Page page, Func<BlobMeta, IO<bool>> visit)
-        => objects.Listing(page).Map(valid => Read(objects.Scan(valid, visit, S3StageBackend.Public)));
+    protected override Fin<Execution<long>> ScanBlobs(Page page, Func<BlobMeta, IO<bool>> continueAfter)
+        => objects.Listing(page).Map(valid => Read(objects.Scan(valid, continueAfter, S3StageBackend.Public)));
 
     protected override Fin<Execution<Uri>> PresignBlob(string key, PresignMethod method, NodaTime.Duration expiry)
         => Presign(key, method switch {

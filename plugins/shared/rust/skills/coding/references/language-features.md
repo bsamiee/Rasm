@@ -213,7 +213,31 @@ One row list emits the enum and each mapping, and a row missing from a mapping c
 - `$g:guard` (`macro_guard_matcher`) forwards a match guard into an arm the macro writes whole, as a macro call expands to no bare arm
 - Internal arms default in expression position alone, as a variant list cannot default through an arm
 - Macros restating a struct's fields destructure it with no `..`, so a missing field fails to compile
-- `#[macro_export]` macros reach items by `$crate::`, and crate-local macros are imported by `pub(crate) use`
+- Crate-local macros take a path through `pub(crate) use <macro>;` after their definition
+
+Exported macros build their result in the defining crate and read the package of their caller:
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Build {
+    pub package: &'static str,
+    pub version: &'static str,
+}
+
+#[macro_export]
+macro_rules! build {
+    () => {
+        $crate::build::Build { package: ::core::env!("CARGO_PKG_NAME"), version: ::core::env!("CARGO_PKG_VERSION") }
+    };
+}
+```
+
+Public module `build` declares both, and `<crate>::build!()` names the calling package, as Cargo sets each variable per crate it compiles:
+- `#[macro_export]` places a macro at the crate root whatever module declares it
+- `$crate` paths take the caller's visibility, so each item behind one is public along its whole path
+- Items and macros spelled without a root resolve at the call site, where a caller's own `env!` replaces the built-in one
+- Dependency types an exported signature names are re-exported and read as `$crate::<Type>`, as `::<dependency>::<Type>` needs a row in every caller
+- Dependency types no signature names stay behind a public function the expansion calls
 
 ## [08]-[RESTRICTIONS]
 

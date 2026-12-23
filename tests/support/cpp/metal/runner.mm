@@ -329,7 +329,7 @@ auto record_gpu_context() -> void {
                     sampling(MTLCounterSamplingPointAtBlitBoundary))}
         };
     };
-    std::ranges::for_each(test::metal::select_device().transform(described_by).value_or({}), [](const auto& row) { benchmark::AddCustomContext(row.first, row.second); });
+    std::ranges::for_each(test::metal::default_device().transform(described_by).value_or({}), [](const auto& row) { benchmark::AddCustomContext(row.first, row.second); });
 }
 
 auto open_context(const std::filesystem::path& metallib, std::function<std::chrono::steady_clock::time_point()> now_fn) -> std::expected<std::shared_ptr<Bench_context>, std::string> {

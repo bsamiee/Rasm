@@ -9,12 +9,12 @@ from typing import Literal, Protocol, TYPE_CHECKING
 
 import bpy
 from expression import Some
-from expression.collections import seq
 import numpy
 from numpy.typing import NDArray
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Registration
+from rasm.blender_host.bench.scenes import passthrough_sockets
 from rasm.blender_host.telemetry import record_pre_teardown_peak
 from rasm.compositing.effects.entries import added_entry
 from rasm.compositing.effects.inputs import entered
@@ -23,7 +23,6 @@ from rasm.compositing.effects.records import CompositorRecord, Entry, Mix
 from rasm.datablocks.ids.blocks import tracked
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.trees.editing import new_group
 from rasm.nodes.trees.links import linked_sockets
 from rasm.records.faults import accumulated
@@ -102,12 +101,7 @@ def effect_placement(installed: "Installed", identity: Identity, offered: "Scene
 
 def _alpha_probe(scope: ExitStack, scene: bpy.types.Scene, /) -> bpy.types.SceneCompositorEffect:
     tree = settled(tracked(scope, bpy.data.node_groups.remove, new_group(bpy.types.CompositorNodeTree, "Alpha Probe")))
-
-    def colored(direction: Literal["INPUT", "OUTPUT"], /) -> None:
-        socket = tree.interface.new_socket(name="Image", in_out=direction)
-        settled(Snapshot.of(type(socket), {("socket_type",): bpy.types.NodeSocketColor.__name__}).apply(socket).outcome)
-
-    seq.iter(colored)(("INPUT", "OUTPUT"))
+    passthrough_sockets(tree, "Image", bpy.types.NodeSocketColor)
     source = tree.nodes.new(bpy.types.NodeGroupInput.__name__)
     separate = tree.nodes.new(bpy.types.CompositorNodeSeparateColor.__name__)
     combine = tree.nodes.new(bpy.types.CompositorNodeCombineColor.__name__)

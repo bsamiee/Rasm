@@ -4,15 +4,16 @@ Rasad and Atelier read and drive macOS applications through Accessibility action
 
 ## [01]-[PARTS]
 
-Products sit on one set of libraries:
+Rasad and Atelier share an automation server. Each product supplies an entry point and instructions, passing its application scripts, object renders, logs and interface descriptions to `AutomationTools.layer`.
 
-| [INDEX] | [PART]  | [WHAT_IT_IS]                                                    | [FOLDER]                                |
-| :-----: | :------ | :-------------------------------------------------------------- | :-------------------------------------- |
-|  [01]   | Rasad   | MCP server driving every Mac application no other server claims | `products/macos/rasad`                  |
-|  [02]   | Atelier | Same MCP server for Adobe applications, with Adobe tools added  | `products/apps/adobe/atelier`           |
-|  [03]   | Libs    | Every piece of logic the products share                         | `libs/swift/macos`, `libs/typescript/…` |
+Atelier claims the `com.adobe.` bundle prefix through `AutomationServerClaim` in `Info.plist` and drives matching applications alone. Rasad lists them with the server that owns them (`drivenBy`), refuses to open them and drives every other application.
 
-Rasad and Atelier are one program built twice: each product supplies its entry point, name, claimed applications, and extras, and the libraries do the rest. A fix in a library reaches both products at their next install.
+Atelier adds Adobe behavior to the shared tools:
+- Scripting dictionaries come from Adobe's caches
+- `execute_script` type-checks scripts of applications with TypeScript declarations and refuses a failing body before it runs
+- `view` renders a document object through the linked UXP plug-in without a window
+- `inspect` joins UXP interface descriptions and Adobe toolbars to the Accessibility tree
+- Tools of linked plug-ins and Adobe's own MCP servers appear beside the shared tools
 
 ## [02]-[RUNTIME]
 
@@ -30,13 +31,13 @@ flowchart LR
     swift -->|Accessibility, Apple Events, window server, screen capture| apps
 ```
 
-Startup:
+Opening Rasad or Atelier starts both processes:
 1. Opening the app from Applications registers launch agent `<bundle identifier>.server` on the port its plugin `.mcp.json` URL names
 2. `launchd` holds the port and starts `Contents/Helpers/<product> Server`, the Node server built from the product's `server/main.ts`
 3. Node server starts the app executable as a child process with piped stdin
 4. Executable sees a pipe or socket on stdin and serves requests (`AutomationServer.main`) in place of registering the agent again
 
-One tool call:
+Tool calls take the same path in both products:
 1. Agent calls a tool, for example `act`, over MCP
 2. Tool code in `libs/typescript/ai/automation-tools` decides what to do
 3. Tool sends a request to the Swift server through `libs/typescript/macos/automation/client.node.ts`
@@ -44,122 +45,30 @@ One tool call:
 5. `Automation` reads or drives the application and replies
 6. Tool returns structured results omitting locators, element tags, and empty defaults, flattening plain labels and scalars, captures as image blocks
 
-Swift pushes a stream Node keeps current: installed applications, running instances, application events, interface observations, and login session. Node reads host memory, thermal, and system load pressure directly through `@rasm/darwin/host`.
+Swift pushes changes to installed applications, running instances, application events, interface observations and the login session. Node reads memory, thermal and system load pressure directly through `@rasm/darwin/host`.
 
-## [03]-[SWIFT_LIBRARIES]
+## [03]-[REQUESTS]
 
-`libs/swift/macos` holds the Swift server and its macOS calls.
+[AutomationClient](../libs/typescript/macos/automation/client.node.ts) declares every request. Each line holds a JSON message, and a request returns one result or a stream of chunks:
+- Swift encodes variants with `_tag` and failures with `$error`, and the client keeps nested causes and each attempted input route in order
+- Sessions track one running instance each, serialize window, dialog and control updates and read back once notifications settle
+- Accessibility workers batch reads and order requests by priority, and a new sheet interrupts a walk through its parent
+- Interface trees name menus by their opener and mark unshown menus `closed`. Panels, popovers and dialogs a menu opens stay open after the call
+- Interface maps remember containers other than web areas and toolbars between runs, and each handle keeps its own references into the tree
+- `inspect` groups matches under their containers, and a waiting call skips notifications that leave the tree unchanged
 
-| [INDEX] | [FOLDER]                   | [HOLDS]                                                                              |
-| :-----: | :------------------------- | :----------------------------------------------------------------------------------- |
-|  [01]   | `Automation/Actions`       | Action step decoding, route planning, execution, and read-back verification          |
-|  [02]   | `Automation/Input`         | Layout-aware keys, Unicode text, pointer and scroll events, and delivery routes      |
-|  [03]   | `Automation/Interface`     | Interface tree, locators, pointer placement, and `InterfaceSnapshot` records         |
-|  [04]   | `Automation/ScreenCapture` | Screenshots, recordings, and Vision text, barcode, and table recognition             |
-|  [05]   | `Automation/Session`       | Instance sessions, launches, quits, events, pasteboard, and foreground grants        |
-|  [06]   | `Automation/Server`        | Server entry point and request dispatch                                              |
-|  [07]   | `Applications`             | Installations, running instances, and launches                                       |
-|  [08]   | `Applications/AppleEvents` | Apple Events, scripting dictionaries, and Automation consent                         |
-|  [09]   | `Applications/Trust`       | Code signatures, requirements, Keychain items, and quarantine                        |
-|  [10]   | `DarwinExports`            | Native C exports including Vision document recognition                               |
-|  [11]   | `Hosting/Launchd`          | Launchd property lists and `SMAppService` registration of bundled agents and daemons |
-|  [12]   | `WindowServer`             | Accessibility elements and attributes, window events, and capture                    |
-|  [13]   | `Privacy`                  | System privacy grants including Accessibility, Screen Recording, and Post Event      |
-|  [14]   | `MacOSSPI`                 | Private macOS declarations used by `WindowServer`                                    |
+## [04]-[HANDLES]
 
-- `Automation/AutomationError.swift` defines each action's typed failure, and undelivered input keeps every attempted route and failure in order
-- `libs/swift/serialization/Encoding` owns `DomainError` and `ModuleError`, and `EncodedResult` wraps failures in `$error`
-- `EncodedError` can hoist an encodable cause (`SearchError` from `libs/swift/text/Search`)
-- `Encoding` supplies `@TaggedCodable` and `@TaggedEncodable`, which use `_tag` by default, and `JSONLines`, which frames newline-delimited JSON
-- `JSONRPC.Server` serves framed requests through a supplied transport and returns single values or streamed chunks
-- `Automation/Session/ApplicationSession.swift` tracks one instance's windows, dialogs, controls, status, and exit, serializing reconciling turns
-- `Automation/Session/SessionTracking.swift` exposes `quiescence()` to wait out post-action notifications and preempts parent walks when sheets open
-- `Automation/Session/SessionLifecycle.swift` observes lifetime, enables manual Accessibility once launched, and quits instances
-- `Automation/Session/SessionRegistry.swift` holds every session, watches crash and hang report folders, and builds pushed running-app state
-- `Automation/Actions/ActionStep.swift`, `ActionPlanner.swift`, and `ActionRunner.swift` decode, plan, run, and verify steps
-- `ActionExecution.swift` prepares each step and `ActionDelivery.swift` routes input. `ActionConfirmation.swift` owns quiescence and readback
-- `InputPlanning.swift` identifies the pressed window surface for drags and resizes
-- `Automation/Input/InputRoute.swift` posts authenticated events within `from` and `through` bounds, using `withActivation` for background focus
-- `Automation/Session/Standing.swift` records changes to pointer, front application, key focus, and window order during a step
-- `Automation/Session/ForegroundGrant.swift` grants foreground access when a caller requests `activate` or observes `foreground`
-- `Automation/Interface/InterfaceTree.swift` builds trees from batched Accessibility reads, naming menus by opener and marking unshown menus `closed`
-- `Automation/Session/MenuNavigation.swift` reaches menu items and leaves opened panels, popovers, and dialogs shown
-- `Automation/Session/InstanceEvent.swift` lists every event a session can send
-- `WindowServer/Session/ServerConnection.swift` streams window and responsiveness events, defines `FrontOptions`, and sends `postWindowActivation`
-- `WindowServer/Accessibility/ProcessAXWorker.swift` gates concurrent Accessibility IPC by priority and batches calls through `accessBatch`
-- `WindowServer/Accessibility/AccessibilityElement.swift` scopes reads by role in `AXElementRequest` and caches absent attributes in `AXElementFacts`
-
-## [04]-[TYPESCRIPT_LIBRARIES]
-
-TypeScript holds the protocol and the tools:
-
-| [INDEX] | [PACKAGE]                | [FOLDER]                              | [HOLDS]                                                        |
-| :-----: | :----------------------- | :------------------------------------ | :------------------------------------------------------------- |
-|  [01]   | `@rasm/macos-automation` | `libs/typescript/macos/automation`    | Swift client, protocol schemas, catalog, map, and descriptions |
-|  [02]   | `@rasm/darwin`           | `libs/typescript/macos/darwin`        | Core Foundation, launchd, log, host, keychain, processes       |
-|  [03]   | `@rasm/mcp`              | `libs/typescript/ai/mcp`              | MCP server: handles, notices, early answers, stored state      |
-|  [04]   | `@rasm/automation-tools` | `libs/typescript/ai/automation-tools` | Application tools and product hooks                            |
-
-Files in `libs/typescript/macos/automation`:
-- `client.node.ts` (`AutomationClient`) lists every request the Swift server answers and keeps pushed state
-- `errors.ts` (`AutomationError.Stated`, `Foreign`, `Thrown`, `Result`) decodes Swift `$error` envelopes, `SearchError`, and causes
-- `action.ts`, `capture.ts`, `application/{event,installation,instance}.ts`, and `interface/element.ts` declare Swift protocol schemas
-- `application/catalog.node.ts` (`ApplicationCatalog`) lists installed applications a server offers and resolves a name to one
-- `interface/description.ts` defines plug-in interface description schemas and RPC groups, merges toolbar sources, and composes the tree
-- `interface/map.node.ts` (`InterfaceMap`) remembers each application's containers other than web areas and toolbars between runs
-
-Files in `libs/typescript/ai/mcp`:
-- `server.ts` (`Server`) issues handles on first call or expiry, drains notices per handle, and answers early after `answer-within` (50s default)
-- `handle-store.node.ts` (`HandleStore`) saves handle state to `handles.sqlite`, so a server restart keeps it
-- `protocol/tool-call.ts` (`ToolCall`) registers toolkits with validation, structured results, parameter paths, progress, and content blocks
-- `protocol/peer-tools.ts` (`PeerTools`) defines the peer RPC group for forwarding tool calls to connected plug-ins
-- `resource.ts` (`Resource`) registers schema-backed static and templated resources with change tracking
-- `client/upstream.ts` (`Upstream`) forwards external MCP servers and peer plug-ins, which Atelier uses for Adobe's native servers and UXP plug-ins
-- `cli.node.ts` (`Cli`) runs servers over Streamable HTTP or stdio with Node runtime teardown and reads settings
-- `client/server-config.node.ts` (`ServerConfig`) reads `.mcp.json` server entries and resolves configured server URLs
-
-Files in `libs/typescript/ai/automation-tools`:
-- `tools.ts` (`Tools`) defines each tool (`view` exposes `object` only with `render`), and `handlers/` holds one handler file per tool
-- `target.ts` (`Target`) holds target, attached applications, and departed instance IDs, and `Watches` holds one watch per attached instance
-- `handle/notices.ts` (`Notices`) turns application events into per-handle notices holding application, instance, change, and stall time
-- `handle/interface-index.ts` (`InterfaceIndex`) holds last reads, batch-interns remembered refs, expands unread or empty menus, and resolves refs
-- `handlers/inspect.ts` groups remembered matches under container paths with interned refs, and `wait` skips unchanged wakes until a tree changes
-- `toolkit.ts` (`AutomationTools`) serves darwin, launchd, and bundle layers with tools and hooks (`script`, `render`, `logs`, `source`)
-
-## [05]-[PRODUCTS]
-
-Products hold what one product knows:
-
-| [INDEX] | [FILE]                                      | [HOLDS]                                                              |
-| :-----: | :------------------------------------------ | :------------------------------------------------------------------- |
-|  [01]   | `products/macos/rasad/Rasad.swift`          | One line calling `AutomationServer.main()`                           |
-|  [02]   | `products/macos/rasad/server/main.ts`       | Manifest, instructions, and `Cli.run(AutomationTools.serve(...))`    |
-|  [03]   | `products/apps/adobe/atelier/Atelier.swift` | Entry point reading Adobe's cached scripting dictionaries            |
-|  [04]   | `.../atelier/server/main.ts`                | Adobe hooks, plugin links, and `Cli.run(AutomationTools.serve(...))` |
-|  [05]   | `.../atelier/server/script-runner.ts`       | Script runtimes per Adobe application                                |
-|  [06]   | `.../atelier/server/app-servers.ts`         | Adobe applications' own MCP servers                                  |
-|  [07]   | `.../atelier/server/declarations.ts`        | Type declarations scripts are checked against                        |
-|  [08]   | `.../atelier/server/applications.ts`        | Adobe listing, logs, and toolbars                                    |
-|  [09]   | `server/vite.config.ts` of each product     | Server bundle build, Atelier's copying `tsc` into the app            |
-
-Claims decide which server drives an application:
-- Atelier's `Info.plist` states `AutomationServerClaim` with prefix `com.adobe.`
-- Atelier drives only claimed applications
-- Rasad lists claimed applications as `driven by atelier` and refuses to open them
-
-## [06]-[HANDLES]
-
-Handles keep each agent's state apart:
-- First call without a `handle` issues one; results emit `handle` only when issued or reissued after expiry, and later calls pass it back
+Each agent has its own handle. First calls without a `handle` issue one, and results hold it only on issue or renewal. Pass it back on later calls:
 - Handles hold target, attached applications, departed instance IDs, interface reads, interned refs, and waiting notices
-- Server restarts keep target, attached applications, departed instance IDs, and waiting notices, and drop interface reads and interned refs
+- Server restarts restore the target, attachments, departed instance IDs and notices from `handles.sqlite`, and drop interface reads and refs
 - Attached instances that exit during a server restart report their exit once it is back, and `applications open` accepts their IDs
-- Handles live while a tool call holds them and empty one idle hour after the last (`retention` setting), so a crashed session's state goes
+- Calls keep their handle alive, and state clears once idle for `retention` (one hour by default)
 - Calls passing an emptied handle restart it under the same id, and the next result names `applications open`
-- Calls past `answer-within`, or whose app prompts, hangs, or exits, answer with `early` naming the call, its result following as a `finished` notice
+- Calls return `early` past `answer-within` (50 seconds by default) or on a prompt, hang or exit, and a `finished` notice holds the result
 - Shared-handle answers drain queued notices before their result, and failed calls return one JSON block with `failure`, `handle`, and `notices`
 
-## [07]-[TARGET_AND_ATTACHMENT]
+## [05]-[TARGET_AND_ATTACHMENT]
 
 Target and attachment decide what an agent hears.
 
@@ -170,12 +79,13 @@ Target and attachment decide what an agent hears.
 - Attachments last for the handle's life, by bundle, through target changes, quits, crashes, and relaunches by any route
 - Target instances and instances a running call holds use active observation, which registers the session's supported Accessibility notifications
 - `act` and `inspect` use active observation on any instance they reach
+- Active observation sets `AXManualAccessibility` where an application accepts it, and passive observation clears it
 - Other attached instances use passive observation, which registers Accessibility notifications for window, sheet, and drawer creation
 - Passive sessions read a window when the window server reports it, which is how they see a new dialog
 - `Watches` in `target.ts` holds one watch per attached running instance, switches its mode as handles change, and releases it when unattached
 - Failed watches reach every handle attaching the instance as a notice
 
-What each kind of application reports:
+Notices reaching a handle depend on its target and attachments:
 
 | [INDEX] | [APPLICATION]        | [NOTICES]                                                                                                   |
 | :-----: | :------------------- | :---------------------------------------------------------------------------------------------------------- |
@@ -185,7 +95,7 @@ What each kind of application reports:
 
 Dialogs in an attached application other than the target name `applications open <application>` as their answer, as `act` reaches only the target. Applications no call has ever named reach no agent, so an agent working in an application launched elsewhere (a script, a test, another MCP server) names it once through `applications`.
 
-## [08]-[STEPS]
+## [06]-[STEPS]
 
 `act` sends a step to the selected application and returns the evidence it received:
 - Select an Accessibility action when available. For canvas input, pass the `image` ID returned by `view` as `space`. Use `in` to select a window
@@ -223,18 +133,17 @@ Input can stop before delivery when it would interfere with another action.
 - `windowOrder` is repaired by raising the covered windows of the front application through Accessibility, rearmost first
 - `repaired` is true where a reading after the repair shows the invariant restored
 
-## [09]-[EVENTS]
+## [07]-[EVENTS]
 
-Event stages:
+Events pass from a running instance to each interested handle:
 1. `ApplicationSession` turns Accessibility, window server, process, and report folder changes into an `InstanceEvent`
 2. Swift pushes each event, and `client.node.ts` publishes it on `changes`
 3. `handle/notices.ts` filters events per handle into notices without `sequence` or `at`, while `inspect` and `act` return each event's `change`
 4. `server.ts` queues notices on the handle and drains them to the next shared-handle call that answers
 
-## [10]-[CHANGES]
+## [08]-[CHANGES]
 
-Each kind of change has one place:
-- Behavior both products need -> `libs/`, never a product folder
+Changes go to the behavior's owner, and behavior both products share stays in `libs/`:
 - Reads, inputs, and captures -> `libs/swift/macos/Automation`
 - Tool behavior or text -> `libs/typescript/ai/automation-tools`
 - Which events become notices -> `handle/notices.ts`, and when notices reach an agent -> `libs/typescript/ai/mcp/server.ts`

@@ -162,20 +162,19 @@ public struct SurfaceCapabilities: Equatable, Hashable, Sendable {
         let depth = Float(configuration.ringDepth.rawValue)
         let defaultLatency: Float =
             switch (cadence, configuration.presentsWithTransaction) {
-            case (.demand, _), (_, true): 1
             case (.display, false): depth
+            case (.display, true), (.demand, _), (.request, _): 1
             }
         let requested = configuration.preferredFrameLatency.flatMap { value in value.isFinite && value > 0 ? value : nil } ?? defaultLatency
         return min(max(1, requested), depth)
     }
 
     public func fallbacks(for configuration: MetalSurfaceConfiguration) -> [SurfaceFallback] {
-        let requested = configuration.frameRateRange
         let screenHz = display.maximumFramesPerSecond
         return [
             supportsMetal4 ? nil : SurfaceFallback.metal4Unavailable, configuration.pixels.dynamicRange.isExtended && !display.supportsExtendedDynamicRange ? .standardDynamicRange : nil,
             configuration.pixels.drawablePixelFormat == .rgba32Float && !supports32BitFloatFiltering ? .reducedPrecisionIntermediate : nil, supportsResidencySets ? nil : .perSubmissionResidency,
-            requested.maximum > Float(screenHz) ? .clampedFrameRate(maximumHz: screenHz) : nil
+            configuration.preferredFrameRateRange.maximum > Float(screenHz) ? .clampedFrameRate(maximumHz: screenHz) : nil
         ].compactMap(\.self)
     }
 }

@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
-#include "graphics/effects/enhancement.h"
 #include "graphics/effects/finishing.h"
+#include "graphics/imaging/finish/enhancement.h"
 #include "graphics/shading/instantiation.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

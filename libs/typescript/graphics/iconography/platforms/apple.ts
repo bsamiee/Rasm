@@ -60,7 +60,7 @@ const specialized = <const Key extends string, Value extends Schema.Constraint>(
     ...Struct.Record([`${key}-specializations` as const], Schema.Struct({ appearance: Schema.optionalKey(Appearance), idiom: Schema.optionalKey(Idiom), value }).pipe(Schema.Array, Schema.optionalKey)),
 });
 const Compositing = { ...specialized('hidden', Schema.Boolean), ...specialized('opacity', Schema.Finite), ...specialized('blend-mode', Schema.Literals(['normal', 'plus-lighter', 'plus-darker', 'overlay', 'multiply', 'soft-light', 'hard-light', 'darken', 'lighten', 'screen'])), ...specialized('position', Position) };
-class Layer extends Schema.Opaque<Layer>()(Schema.Struct({ name: Schema.optionalKey(Schema.String), ...specialized('image-name', Schema.NonEmptyString), ...specialized('glass', Schema.Boolean), ...specialized('fill', Fill), ...Compositing })) {}
+const Layer = Schema.Struct({ name: Schema.optionalKey(Schema.String), ...specialized('image-name', Schema.NonEmptyString), ...specialized('glass', Schema.Boolean), ...specialized('fill', Fill), ...Compositing });
 const Group = Schema.Struct({
     name: Schema.optionalKey(Schema.String),
     layers: Schema.Array(Layer),
@@ -154,7 +154,7 @@ const toneEquivalence = Option.makeEquivalence(Equivalence.Struct({ light: Equiv
 
 const schemed = <A>(value: A | { readonly light: A; readonly dark: A }, single: (input: unknown) => input is A): Schemed<A> => (single(value) ? { light: value, dark: Option.none() } : { light: value.light, dark: Option.some(value.dark) });
 
-const fills = ({ light, dark }: Schemed<Color>): Pick<Layer, 'fill' | 'fill-specializations'> => ({ fill: { solid: light }, ...Option.match(dark, { onNone: () => ({}), onSome: (color) => ({ 'fill-specializations': [{ appearance: 'dark' as const, value: { solid: color } }] }) }) });
+const fills = ({ light, dark }: Schemed<Color>): Pick<typeof Layer.Type, 'fill' | 'fill-specializations'> => ({ fill: { solid: light }, ...Option.match(dark, { onNone: () => ({}), onSome: (color) => ({ 'fill-specializations': [{ appearance: 'dark' as const, value: { solid: color } }] }) }) });
 
 const decodeWeights = Schema.decodeEffect(Weights);
 const encodeMasterName = Schema.encodeEffect(MasterFile.Name);

@@ -13,7 +13,7 @@ private enum StatusItemGlyphMetrics {
     static let minimumColumnWidth: CGFloat = 2
     static let sparklineFillRatio: CGFloat = 0.65
     static let sparklineCornerRadius: CGFloat = 0.5
-    static let symbolInset: CGFloat = 2
+    static let artworkInset: CGFloat = 2
     static let sparklineHorizontalInset: CGFloat = 1
     static let sparklineVerticalInset: CGFloat = 2
     static let statusDotDiameter: CGFloat = 5
@@ -42,11 +42,24 @@ public struct StatusItemStackedLines: Hashable, Sendable {
 }
 
 public struct StatusItemGlyphSpec: Hashable, Sendable {
+    public enum Artwork: Hashable, Sendable {
+        case symbol(SystemSymbol)
+        case resource(ImageResource)
+        case image(NSImage)
+
+        fileprivate var resolved: NSImage? {
+            switch self {
+            case .symbol(let symbol): symbol.image ?? symbol.fallback.map(NSImage.init(resource:)) ?? NSImage(systemSymbolName: "questionmark.square.dashed", accessibilityDescription: nil)
+            case .resource(let resource): NSImage(resource: resource)
+            case .image(let image): image.copy() as? NSImage
+            }
+        }
+    }
+
     public let pointWidth: CGFloat
     public let pointHeight: CGFloat
-    public let symbol: SystemSymbol?
-    public let resource: ImageResource?
-    public let baseImage: NSImage?
+    public let artwork: Artwork?
+    public let artworkInset: CGFloat
     public let badge: StatusItemGlyphBadge?
     public let hasStatusDot: Bool
     public let stackedLines: StatusItemStackedLines?
@@ -55,15 +68,14 @@ public struct StatusItemGlyphSpec: Hashable, Sendable {
     fileprivate let usesDefaultSize: Bool
 
     public init(
-        pointSize: CGSize? = nil, symbolName: String? = nil, symbol: SystemSymbol? = nil, resource: ImageResource? = nil, baseImage: NSImage? = nil, badge: StatusItemGlyphBadge? = nil,
-        hasStatusDot: Bool = false, stackedLines: StatusItemStackedLines? = nil, sparklineValues: [Double] = [], isTemplate: Bool = true
+        artwork: Artwork? = nil, artworkInset: CGFloat? = nil, pointSize: CGSize? = nil, badge: StatusItemGlyphBadge? = nil, hasStatusDot: Bool = false, stackedLines: StatusItemStackedLines? = nil,
+        sparklineValues: [Double] = [], isTemplate: Bool = true
     ) {
         let proposedSize = pointSize ?? StatusItemGlyphMetrics.defaultPointSize
         self.pointWidth = proposedSize.width.isFinite ? max(StatusItemGlyphMetrics.minimumDimension, proposedSize.width) : StatusItemGlyphMetrics.defaultPointSize.width
         self.pointHeight = proposedSize.height.isFinite ? max(StatusItemGlyphMetrics.minimumDimension, proposedSize.height) : StatusItemGlyphMetrics.defaultPointSize.height
-        self.symbol = symbol ?? symbolName.map { SystemSymbol($0) }
-        self.resource = resource
-        self.baseImage = baseImage
+        self.artwork = artwork
+        self.artworkInset = artworkInset.flatMap { $0.isFinite ? max(0, $0) : nil } ?? StatusItemGlyphMetrics.artworkInset
         self.badge = badge
         self.hasStatusDot = hasStatusDot
         self.stackedLines = stackedLines
@@ -73,7 +85,6 @@ public struct StatusItemGlyphSpec: Hashable, Sendable {
     }
 
     public var pointSize: CGSize { CGSize(width: pointWidth, height: pointHeight) }
-    public var symbolName: String? { symbol?.name }
 }
 
 @MainActor package final class StatusItemGlyphRenderer {
@@ -86,10 +97,10 @@ public struct StatusItemGlyphSpec: Hashable, Sendable {
     public func image(for spec: StatusItemGlyphSpec, barHeight: CGFloat? = nil) -> NSImage {
         let thickness = barHeight ?? spec.pointHeight
         let size = spec.usesDefaultSize && thickness > 0 && thickness < spec.pointHeight ? CGSize(width: spec.pointWidth * (thickness / spec.pointHeight), height: thickness) : spec.pointSize
-        return switch (spec.baseImage, cache.touch(spec)) {
-        case (let artwork?, _): render(spec, at: size, baseImage: artwork)
-        case (nil, let image?) where image.size == size: image
-        case (nil, _):
+        return switch (spec.artwork, cache.touch(spec)) {
+        case (.image?, _): render(spec, at: size)
+        case (_, let image?) where image.size == size: image
+        default:
             {
                 let rendered = render(spec, at: size)
                 cache[spec] = rendered
@@ -98,14 +109,10 @@ public struct StatusItemGlyphSpec: Hashable, Sendable {
         }
     }
 
-    public func image(baseImage: NSImage, spec: StatusItemGlyphSpec, inset: CGFloat = 1) -> NSImage { render(spec, at: spec.pointSize, baseImage: baseImage, inset: inset) }
-
-    private func render(_ spec: StatusItemGlyphSpec, at size: CGSize, baseImage: NSImage? = nil, inset: CGFloat = StatusItemGlyphMetrics.symbolInset) -> NSImage {
-        let asset = spec.symbol?.fallback ?? spec.resource
-        let supplied = baseImage.flatMap { $0.copy() as? NSImage } ?? spec.symbol?.image
-        let base = supplied ?? asset.map(NSImage.init(resource:)) ?? spec.symbol.flatMap { _ in NSImage(systemSymbolName: "questionmark.square.dashed", accessibilityDescription: nil) }
+    private func render(_ spec: StatusItemGlyphSpec, at size: CGSize) -> NSImage {
+        let base = spec.artwork?.resolved
         let image = NSImage(size: size, flipped: false) { bounds in
-            Self.draw(base: base, spec: spec, inset: inset, in: bounds)
+            Self.draw(base: base, spec: spec, in: bounds)
             return true
         }
         image.isTemplate = spec.isTemplate
@@ -113,14 +120,14 @@ public struct StatusItemGlyphSpec: Hashable, Sendable {
         return image
     }
 
-    private nonisolated static func draw(base: NSImage?, spec: StatusItemGlyphSpec, inset: CGFloat, in bounds: CGRect) {
+    private nonisolated static func draw(base: NSImage?, spec: StatusItemGlyphSpec, in bounds: CGRect) {
         let context = NSGraphicsContext.current?.cgContext
         let transform = context?.userSpaceToDeviceSpaceTransform ?? .identity
         let scale = hypot(transform.a, transform.b)
         let designSize = StatusItemGlyphMetrics.defaultPointSize
         let proportion = min(bounds.width / designSize.width, bounds.height / designSize.height)
         let ink = spec.isTemplate ? NSColor.black : NSColor.labelColor
-        let resolvedInset = min(max(0, inset * proportion), min(bounds.width, bounds.height) * 0.5)
+        let resolvedInset = min(spec.artworkInset * proportion, min(bounds.width, bounds.height) * 0.5)
         let baseArea = bounds.insetBy(dx: resolvedInset, dy: resolvedInset)
         switch base {
         case let base? where !baseArea.isEmpty && base.size.isPositiveFinite:

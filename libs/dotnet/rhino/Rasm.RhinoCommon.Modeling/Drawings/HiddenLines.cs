@@ -27,7 +27,7 @@ public sealed record DrawingSubject(GeometryBase Geometry) {
 public sealed record HiddenLineShapes(params Seq<Curve> Values) : Shapes<Curve>(Values) {
     public Seq<HiddenLine> Lines { get; init; }
 
-    public Seq<(Point3d At, HiddenLineDrawingPoint.Visibility Visibility, Option<int> Subject, ComponentIndex Component, Option<int> Clip, int RawClip)> Points { get; init; }
+    public Seq<HiddenPoint> Points { get; init; }
 
     public Seq<Plane> Clips { get; init; }
 
@@ -138,10 +138,10 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
                 Some: onto => Conversions.Required(Conversions.Present(modelToDrawing.TryGetInverse(out Transform inverse), inverse), subject: modelToDrawing)
                     .Map(undo => onto * undo),
                 None: static () => Transform.Identity))
-            let points = toSeq(drawing.Points).Map(point => (
-                At: placement * point.Location,
-                Visibility: point.PointVisibility, Subject: Subject(point.SourceObject), Component: point.SourceObjectComponentIndex,
-                Clip: ClipIndex(point.ClippingPlaneIndex, clips.Count, offset), RawClip: point.ClippingPlaneIndex))
+            let points = toSeq(drawing.Points).Map(point => new HiddenPoint(placement * point.Location, point.PointVisibility,
+                Subject(point.SourceObject), point.SourceObjectComponentIndex, ClipIndex(point.ClippingPlaneIndex, clips.Count, offset)) {
+                RawClip = point.ClippingPlaneIndex,
+            })
                 .Filter(point => projection.IsNone || (point.Clip.IsNone && point.Visibility is HiddenLineDrawingPoint.Visibility.Visible or HiddenLineDrawingPoint.Visibility.Hidden)).Strict()
             let candidates = projection.IsNone ? toSeq(drawing.Segments) : toSeq(drawing.Segments).Filter(static segment =>
                 segment.SegmentVisibility is HiddenLineDrawingSegment.Visibility.Visible or HiddenLineDrawingSegment.Visibility.Hidden)
@@ -165,7 +165,7 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
             let boxes = projection.IsNone
                 ? (Visible: drawing.BoundingBox(includeHidden: false), All: drawing.BoundingBox(includeHidden: true))
                 : ProjectedBounds(curves.Zip(lines).Map(static row => (row.First.GetBoundingBox(accurate: true), row.Second.Visibility is HiddenLineDrawingSegment.Visibility.Visible))
-                    + points.Map(static point => (new BoundingBox(point.At, point.At), point.Visibility is HiddenLineDrawingPoint.Visibility.Visible)))
+                    + points.Map(static point => (new BoundingBox(point.Location, point.Location), point.Visibility is HiddenLineDrawingPoint.Visibility.Visible)))
             from ready in token.Active
             select new HiddenLineShapes(curves) {
                 Lines = lines,

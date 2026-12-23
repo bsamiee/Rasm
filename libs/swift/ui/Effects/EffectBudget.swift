@@ -22,27 +22,22 @@ public struct EffectFrameDemand: Equatable, Hashable, Sendable {
     public var isVisible: Bool
     public var windowVisibility: WindowVisibility?
     public var scenePhase: ScenePhase
-    public var cadence: EffectPass.Cadence
     public var preferredFrameRate: Int?
     public var motionPolicy: MotionPolicy
-    public var reduceTransparency: Bool
     public var reducedResourceUsage: Bool
     public var capabilities: SurfaceCapabilities?
     public var requiresInteractiveMetal: Bool
 
     public init(
-        renderActivity: RenderActivity = .active, isVisible: Bool = true, windowVisibility: WindowVisibility? = nil, scenePhase: ScenePhase = .active, cadence: EffectPass.Cadence = .display,
-        preferredFrameRate: Int? = nil, motionPolicy: MotionPolicy = .system, reduceTransparency: Bool = false, reducedResourceUsage: Bool = false, capabilities: SurfaceCapabilities? = nil,
-        requiresInteractiveMetal: Bool = false
+        renderActivity: RenderActivity = .active, isVisible: Bool = true, windowVisibility: WindowVisibility? = nil, scenePhase: ScenePhase = .active, preferredFrameRate: Int? = nil,
+        motionPolicy: MotionPolicy = .system, reducedResourceUsage: Bool = false, capabilities: SurfaceCapabilities? = nil, requiresInteractiveMetal: Bool = false
     ) {
         self.renderActivity = renderActivity
         self.isVisible = isVisible
         self.windowVisibility = windowVisibility
         self.scenePhase = scenePhase
-        self.cadence = cadence
         self.preferredFrameRate = preferredFrameRate.flatMap { hz in hz > 0 ? hz : nil }
         self.motionPolicy = motionPolicy
-        self.reduceTransparency = reduceTransparency
         self.reducedResourceUsage = reducedResourceUsage
         self.capabilities = capabilities
         self.requiresInteractiveMetal = requiresInteractiveMetal
@@ -224,7 +219,6 @@ struct EffectPolicy: DynamicProperty {
     @Environment(\.effectEnvironmentMonitor) private var injectedMonitor
     @Environment(\.windowObserver) private var windowObserver
     @Environment(\.scenePhase) var scenePhase
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @MainActor var monitor: EffectEnvironmentMonitor { injectedMonitor ?? .shared }
 
@@ -236,14 +230,11 @@ struct EffectPolicy: DynamicProperty {
 
     @MainActor var budget: EffectBudget { budget() }
 
-    @MainActor func budget(
-        isVisible: Bool = true, cadence: EffectPass.Cadence = .display, preferredFrameRate: Int? = nil, capabilities: SurfaceCapabilities? = nil, requiresInteractiveMetal: Bool = false
-    ) -> EffectBudget {
+    @MainActor func budget(isVisible: Bool = true, preferredFrameRate: Int? = nil, capabilities: SurfaceCapabilities? = nil, requiresInteractiveMetal: Bool = false) -> EffectBudget {
         EffectBudget.resolve(
             demand: EffectFrameDemand(
-                renderActivity: effectiveActivity, isVisible: isVisible, windowVisibility: windowVisibility, scenePhase: scenePhase, cadence: cadence, preferredFrameRate: preferredFrameRate,
-                motionPolicy: motion, reduceTransparency: reduceTransparency, reducedResourceUsage: reducedUsage, capabilities: capabilities, requiresInteractiveMetal: requiresInteractiveMetal),
-            power: monitor.power, configuration: budgets)
+                renderActivity: effectiveActivity, isVisible: isVisible, windowVisibility: windowVisibility, scenePhase: scenePhase, preferredFrameRate: preferredFrameRate, motionPolicy: motion,
+                reducedResourceUsage: reducedUsage, capabilities: capabilities, requiresInteractiveMetal: requiresInteractiveMetal), power: monitor.power, configuration: budgets)
     }
 }
 

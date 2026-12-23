@@ -16,7 +16,7 @@ from opentelemetry.logs import Logger
 from structlog.stdlib import NAME_TO_LEVEL
 from structlog.typing import Processor
 
-from .entries import formatter
+from rasm.telemetry.entries import formatter
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -103,3 +103,8 @@ def _level(name: str, /) -> int | None:
 
 def _levels(text: str, /) -> Iterator[tuple[str, str, int | None]]:
     return ((scope.strip(), name, _level(name)) for scope, _, name in (pair.partition("=") for pair in text.split(",") if pair.strip()))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["LogSettings"]

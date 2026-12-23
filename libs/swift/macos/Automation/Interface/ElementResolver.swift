@@ -115,7 +115,7 @@ extension AXUIElement {
     func runs(of read: AccessibilityElement) throws(AutomationError) -> (runs: [Control.Run], handles: [AXUIElement]) {
         let offered: Set<NSAccessibility.ParameterizedAttribute> = try read.subrole == .secureTextField ? [] : readParameterizedAttributes()
         let visible = read.values[.visibleCharacterRange]?.range.flatMap { range in range.length > 0 ? range.location..<(range.location + range.length) : nil }
-        let counted = read.values[.numberOfCharacters]?.integer.flatMap { count in count > 0 ? 0..<count : nil }
+        let counted = read.values[.numberOfCharacters]?.index.flatMap { count in count > 0 ? 0..<count : nil }
         let offsets = offered.contains(.attributedStringForRange) ? visible ?? counted : nil
         let indexed: NSAttributedString? = try offsets.flatMap { range throws(AutomationError) in try parameterized(.attributedStringForRange, range) }
         let source: (start: Int, styled: NSAttributedString?, indexed: Set<NSAccessibility.ParameterizedAttribute>) =

@@ -21,7 +21,6 @@
 #include <variant>
 #include <vector>
 
-#include "rhino/events/events.h"
 #include "rhino/events/watchers.hpp"
 #include "rhino/render/holds.hpp"
 #include "rhino/values/arguments.hpp"
@@ -29,6 +28,7 @@
 #include "rhino/values/callbacks.hpp"
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
+#include "rhino/values/events.h"
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
 

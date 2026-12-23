@@ -11,6 +11,7 @@
 #endif
 
 #include "../shading/fields.h"
+#include "../shading/flow.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -42,14 +43,8 @@ static_assert(sizeof(shader_color_match) == 24U && alignof(shader_color_match) =
 
 // --- [DEPTH]
 
-typedef struct shader_depth_range {
-    float discontinuity;
-    float clear;
-    float direction;
-} shader_depth_range;
-
 typedef struct shader_relight {
-    shader_depth_range depth;
+    metal_depth_range depth;
     float shadow_bias;
     float roughness;
     float prior_illumination;
@@ -66,14 +61,13 @@ typedef struct shader_relight_source {
 
 typedef struct shader_camera_blur {
     simd_float4x4 previous;
-    shader_depth_range depth;
+    metal_depth_range depth;
     float shutter;
     float reach;
     uint32_t taps;
     uint32_t tile;
 } shader_camera_blur;
 
-static_assert(sizeof(shader_depth_range) == 12U && alignof(shader_depth_range) == 4U);
 static_assert(sizeof(shader_relight) == 28U && alignof(shader_relight) == 4U);
 static_assert(sizeof(shader_relight_source) == 48U && alignof(shader_relight_source) == 16U);
 static_assert(sizeof(shader_camera_blur) == 96U && alignof(shader_camera_blur) == 16U);

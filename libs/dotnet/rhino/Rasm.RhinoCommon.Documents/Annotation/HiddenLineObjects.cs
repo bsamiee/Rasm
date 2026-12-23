@@ -20,6 +20,8 @@ public closed record ClipSource {
 }
 
 public sealed record HiddenPoint(Point3d Location, HiddenLineDrawingPoint.Visibility Visibility, Option<int> Subject, ComponentIndex Component, Option<int> Clip) {
+    public Option<int> RawClip { get; init; }
+
     public Option<LineRole> Role
         => Visibility switch {
             HiddenLineDrawingPoint.Visibility.Visible => LineRole.Outline,

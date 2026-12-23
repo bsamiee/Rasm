@@ -7,13 +7,12 @@ lazy from expression import Ok
 lazy from fontTools.misc.bezierTools import segmentSegmentIntersections
 lazy from fontTools.misc.transform import Offset, Transform
 
+from rasm.typography.faces.declaration import Code, Em, Ratio, Script
+from rasm.typography.rules import measures
 lazy from rasm.records.faults import Outcome
-
-from ..faces.declaration import Code, Em, Ratio, Script
-from . import measures
-lazy from ..faces.glyphs import Glyph, Letter, Source
-lazy from ..faces.joining import Joinings
-lazy from ..outlines import paths
+lazy from rasm.typography.faces.glyphs import Glyph, Letter, Source
+lazy from rasm.typography.faces.joining import Joinings
+lazy from rasm.typography.outlines import paths
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -75,3 +74,8 @@ class Tails(measures.Rule, frozen=True, kw_only=True):
                     return own
 
         return Ok(source.replaced(*(shortened(own) for own in source.by_role(Letter) if not own.name.form.left and joinings.get(own.name.codes[0], (None, ""))[1] in self.groups)))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Tails"]

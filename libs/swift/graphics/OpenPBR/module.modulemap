@@ -1,0 +1,3 @@
+module OpenPBR [system] {
+    textual header "opaque_bsdf.h"
+}

@@ -13,7 +13,7 @@ const ESCAPE_CSS_URL = /[\n\f\r"\\]/gv;
 
 const Nodes: Schema.Codec<IconNode> = Schema.Tuple([Schema.String, Schema.Record(Schema.String, Schema.UndefinedOr(Schema.Union([Schema.String, Schema.Finite])))]).pipe(Schema.mutable, Schema.Array, Schema.mutable);
 
-class Mask extends Schema.Opaque<Mask>()(Schema.TaggedStruct('Mask', { url: Schema.String })) {}
+const Mask = Schema.TaggedStruct('Mask', { url: Schema.String });
 
 const isSpriteSymbol = Schema.is(SpriteSymbol);
 
@@ -21,7 +21,7 @@ const isMask = Schema.is(Mask);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const renderIcon = Match.type<IconNode | SpriteSymbol | Mask>().pipe(
+const renderIcon = Match.type<IconNode | SpriteSymbol | typeof Mask.Type>().pipe(
     Match.when(isSpriteSymbol, (symbol) => (h: Html.H<never>, common: Html.Attributes) => h.svg.attrs({ ...common, viewBox: symbol.viewBox.join(' ') }).children(h.use.attr('href', symbol.href))),
     Match.when(isMask, (mask) => (h: Html.H<never>, common: Html.Attributes) => h.span.attrs({ ...common, 'data-icon-mask': '' }).style({ '--icon-mask': `url("${mask.url.replaceAll(ESCAPE_CSS_URL, (character) => `\\${character.charCodeAt(0).toString(16)} `)}")` })),
     Match.orElse(

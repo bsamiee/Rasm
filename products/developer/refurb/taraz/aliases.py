@@ -27,10 +27,10 @@ from mypy.nodes import (
 )
 from mypy.types import get_proper_type, Instance
 
-from .modules import Module
-from .rules import Rule
-from .symbols import named, special, TYPING
-from .traversal import walked
+from refurb_taraz.modules import Module
+from refurb_taraz.rules import Rule
+from refurb_taraz.symbols import named, special, TYPING
+from refurb_taraz.traversal import walked
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
 

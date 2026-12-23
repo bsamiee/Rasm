@@ -16,9 +16,9 @@ constant bool aces_inverted [[function_constant(1)]];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename... Parameters>
-inline auto stepped(const float4 color, const device uchar* const step, float3 (&applied)(float3, Parameters...)) -> float4 {
-    return float4(applied(color.rgb, parameters_of<Parameters>(step)...), color.a);
+template <auto& Applied, typename... Parameters>
+inline auto stepped(const float4 color, const device uchar* const step, float3 (&)(float3, Parameters...)) -> float4 {
+    return float4(Applied(color.rgb, parameters_of<Parameters>(step)...), color.a);
 }
 
 inline auto affine_applied(const float3 color, const Affine_parameters parameters) -> float3 { return (transform(parameters.matrix) * float4(color, 1.0F)).rgb; }
@@ -44,7 +44,7 @@ static inline auto specialized(const float3 color, const Aces_parameters paramet
 
 template <auto& Applied>
 [[stitchable]] auto color_step(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return stepped(color, step, Applied);
+    return stepped<Applied>(color, step, Applied);
 }
 
 #define INSTANTIATE_RGB(name) INSTANTIATE_STITCHABLE(#name, color_step, name##_applied)

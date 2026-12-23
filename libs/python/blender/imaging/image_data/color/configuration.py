@@ -21,7 +21,7 @@ COLOR_MANAGEMENT: Final = "colormanagement"
 
 def bundled_config() -> Outcome[Path]:
     """Finds the system configuration in an override, portable install or shared resource directory."""
-    override = (Path(root) for root in (os.environ.get("BLENDER_SYSTEM_DATAFILES"),) if root)
+    override = (Path(root) for root in (os.environ.get("BLENDER_SYSTEM_DATAFILES", ""),) if root)
     roots = (Path(root) / "datafiles" for kind in ("LOCAL", "SYSTEM") if (root := bpy.utils.resource_path(kind)))
     files = (directory / COLOR_MANAGEMENT / CONFIG_FILE for directory in chain(override, roots))
     return option.of_optional(next(filter(Path.is_file, files), None)).to_result_with(lambda: Fault.of(Reason.ABSENT, COLOR_MANAGEMENT, member=CONFIG_FILE))

@@ -12,8 +12,8 @@ from mypy.nodes import Expression, ExpressionStmt, MemberExpr, NameExpr, RefExpr
 from mypy.options import Options
 from mypy.parse import parse
 
-from .symbols import resolved
-from .traversal import fields, same
+from refurb_taraz.symbols import resolved
+from refurb_taraz.traversal import fields, same
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

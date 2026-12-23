@@ -1,9 +1,9 @@
 import { assert, describe, it, vi } from '@effect/vitest';
 import { assertDefined, assertInstanceOf, assertSome } from '@effect/vitest/utils';
-import type { Action } from '@rasm/macos-automation/action';
+import type { PointerInput } from '@rasm/macos-automation/action';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { Element } from '@rasm/macos-automation/interface/element';
+import { ElementPointer, InterfaceTree } from '@rasm/macos-automation/interface/element';
 import { SearchError } from '@rasm/search/errors';
 import { Array, Cause, Effect, Formatter, HashMap, Option, Order, Ref, Result, Schema, Stream, Struct } from 'effect';
 import { RpcTest } from 'effect/rpc';
@@ -12,8 +12,8 @@ import { TestConsole } from 'effect/testing';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeLocator = Schema.encodeSync(InterfaceDescription.LocatorPath);
-const decodeTree = Schema.decodeUnknownSync(Element.InterfaceTree);
-const encodeTree = Schema.encodeSync(Element.InterfaceTree);
+const decodeTree = Schema.decodeUnknownSync(InterfaceTree);
+const encodeTree = Schema.encodeSync(InterfaceTree);
 const stated = (failure: unknown) => {
     assertInstanceOf(failure, SearchError);
     return Struct.pick(failure, ['subject', 'reason', 'query', 'candidates']);
@@ -192,7 +192,7 @@ describe('InterfaceDescription.compose', () => {
         'places a container at the root when nothing describes its parent',
         Effect.fnUntraced(function* () {
             const described = InterfaceDescription.make({ containers: [{ locator: PANEL, parent: MENU, kind: 'panel', controls: [] }] });
-            const { model } = yield* InterfaceDescription.compose(Element.InterfaceTree.make({ sequence: 2 }), described, interning(HashMap.make([encodeLocator(PANEL), 49], [encodeLocator(MENU), 57])));
+            const { model } = yield* InterfaceDescription.compose(InterfaceTree.make({ sequence: 2 }), described, interning(HashMap.make([encodeLocator(PANEL), 49], [encodeLocator(MENU), 57])));
             assert.deepStrictEqual(encodeTree(model).elements, [{ _tag: 'container', ref: 49, locator: encodeLocator(PANEL), kind: 'panel' }]);
         }),
     );
@@ -201,7 +201,7 @@ describe('InterfaceDescription.compose', () => {
         'routes a container a control opens though nothing describes it yet',
         Effect.fnUntraced(function* () {
             const described = InterfaceDescription.make({ containers: [{ locator: TOOLBAR, kind: 'toolbar', controls: [{ locator: CHOICE, kind: 'choice', opens: MENU }] }] });
-            const { model, routes } = yield* InterfaceDescription.compose(Element.InterfaceTree.make({ sequence: 2 }), described, interning(HashMap.make([encodeLocator(TOOLBAR), 31], [encodeLocator(CHOICE), 37], [encodeLocator(MENU), 57])));
+            const { model, routes } = yield* InterfaceDescription.compose(InterfaceTree.make({ sequence: 2 }), described, interning(HashMap.make([encodeLocator(TOOLBAR), 31], [encodeLocator(CHOICE), 37], [encodeLocator(MENU), 57])));
             assert.deepStrictEqual(encodeTree(model).elements, [{ _tag: 'container', ref: 31, locator: encodeLocator(TOOLBAR), kind: 'toolbar', children: [{ _tag: 'control', ref: 37, locator: encodeLocator(CHOICE), kind: 'choice', opens: 57 }] }]);
             assertSome(HashMap.get(routes, 57), MENU);
         }),
@@ -220,8 +220,8 @@ describe('InterfaceDescription.compose', () => {
                     [20, 17],
                 ],
             } as const;
-            const nativePointer = Element.Pointer.make({ tool: 'Selection', shortcut: { key: 'v', modifiers: ['shift'] }, help: 'Choose shapes', holding: HOLDING, ...native });
-            const { model } = yield* InterfaceDescription.compose(Element.InterfaceTree.make({ sequence: 8, pointer: nativePointer }), InterfaceDescription.make({ containers: [], pointer }), () => Effect.succeed([]));
+            const nativePointer = ElementPointer.make({ tool: 'Selection', shortcut: { key: 'v', modifiers: ['shift'] }, help: 'Choose shapes', holding: HOLDING, ...native });
+            const { model } = yield* InterfaceDescription.compose(InterfaceTree.make({ sequence: 8, pointer: nativePointer }), InterfaceDescription.make({ containers: [], pointer }), () => Effect.succeed([]));
             assert.deepStrictEqual(model.pointer, { ...expected, ...native });
         }),
     );
@@ -230,7 +230,7 @@ describe('InterfaceDescription.compose', () => {
         'refuses fewer references than locators',
         Effect.fnUntraced(function* () {
             const description = InterfaceDescription.make({ containers: [{ locator: TOOLBAR, kind: 'toolbar', controls: [{ locator: CHOICE, kind: 'choice' }] }] });
-            const failed = yield* Effect.flip(InterfaceDescription.compose(Element.InterfaceTree.make({ sequence: 1 }), description, () => Effect.succeed([99])));
+            const failed = yield* Effect.flip(InterfaceDescription.compose(InterfaceTree.make({ sequence: 1 }), description, () => Effect.succeed([99])));
             assertInstanceOf(failed, Cause.NoSuchElementError);
             assert.match(failed.message, /1 references for 2 locators/v);
         }),
@@ -360,7 +360,7 @@ describe('InterfaceDescription.fromToolbar', () => {
                 [10, 20],
                 [100, 60],
             ] as const;
-            const apply = vi.fn<(input: typeof Action.PointerInput.Type) => Effect.Effect<{ readonly member: string; readonly approximated: readonly ['pressure'] }>>(() => Effect.succeed({ member: 'draw', approximated: ['pressure'] }));
+            const apply = vi.fn<(input: PointerInput) => Effect.Effect<{ readonly member: string; readonly approximated: readonly ['pressure'] }>>(() => Effect.succeed({ member: 'draw', approximated: ['pressure'] }));
             const source = InterfaceDescription.fromToolbar({ current: Effect.succeed(TOOLS[0]), select: () => Effect.void, canvas: { view: Effect.succeedSome({ frame, transform: [2, -1, 3, 4, 7, -9] }), apply } });
             assert.deepStrictEqual((yield* source.describe({})).containers[0]?.controls[1], { locator: CANVAS, kind: 'region', label: { text: 'canvas' }, frame });
             const route = yield* source.operate({

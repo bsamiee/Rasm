@@ -12,13 +12,11 @@ const Widths = Schema.TaggedUnion({
 
 class Rendition extends Schema.Class<Rendition, { readonly brand: unique symbol }>('Rendition')({ width: extent, height: extent, mime: Schema.TemplateLiteral(['image/', Schema.String]), size: Schema.ByteSize }) {
     static readonly Format = Schema.Literals(['image/jxl', 'image/avif', 'image/webp', 'image/jpeg', 'image/png']);
-    static readonly Focus = class Focus extends Schema.Opaque<Focus>()(Schema.Struct({ x: unit, y: unit }).pipe(Schema.brand('Rendition.Focus'))) {};
-    static readonly Ladder = class Ladder extends Schema.Opaque<Ladder>()(
-        Schema.Struct({
-            widths: Widths,
-            formats: Schema.NonEmptyArray(Schema.Struct({ mime: Rendition.Format, quality: Schema.optionalKey(unit) })).check(Schema.makeFilter((formats) => Array.dedupeWith(formats, Equivalence.Struct({ mime: Equivalence.String })).length === formats.length, { expected: 'one row per format' })),
-        }).pipe(Schema.brand('Rendition.Ladder')),
-    ) {};
+    static readonly Focus = Schema.Struct({ x: unit, y: unit }).pipe(Schema.brand('Rendition.Focus'));
+    static readonly Ladder = Schema.Struct({
+        widths: Widths,
+        formats: Schema.NonEmptyArray(Schema.Struct({ mime: Rendition.Format, quality: Schema.optionalKey(unit) })).check(Schema.makeFilter((formats) => Array.dedupeWith(formats, Equivalence.Struct({ mime: Equivalence.String })).length === formats.length, { expected: 'one row per format' })),
+    }).pipe(Schema.brand('Rendition.Ladder'));
     static readonly next = ({ widths }: typeof Rendition.Ladder.Type, width: number, rungs: readonly Pick<Rendition, 'width' | 'size'>[]): Option.Option<number> =>
         Widths.match(widths, {
             Layout: ({ slots, density }) => {

@@ -39,7 +39,7 @@ from rasm.render_sessions.errors import SessionReason
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Shader(bpy.types.PropertyGroup):
+class ShaderChoice(bpy.types.PropertyGroup):
     """Shader node class to list material users of."""
 
     kind: Annotated[str, bpy.props.EnumProperty(name="Shader", description="Shader node class to find", items=lambda _owner, _context: shader_rows(shader_kinds()))]
@@ -58,12 +58,12 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     )
 
     @cached_property
-    def operators(self) -> tuple[Operator[Empty] | Operator[Shader], ...]:
+    def operators(self) -> tuple[Operator[Empty] | Operator[ShaderChoice], ...]:
         """Audit operators in section order."""
         return (
             Operator.of(Empty, icon=Some("CHECKMARK"), options=frozenset())(self.audit_file),
             Operator.of(Empty, options=frozenset())(self.list_users),
-            Operator.of(Shader, invoke=Some(Popup[Shader].search()), options=frozenset(), primary=Some("kind"))(self.list_shader_users),
+            Operator.of(ShaderChoice, invoke=Some(Popup[ShaderChoice].search()), options=frozenset(), primary=Some("kind"))(self.list_shader_users),
             Operator.of(Empty, options=frozenset())(self.measure_view_layer),
             Operator.of(Empty, icon=Some("FILE_BLEND"), options=frozenset())(self.open_library),
         )
@@ -80,7 +80,7 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return active_id(call.context).map(lambda block: Done(notes=tuple(("INFO", repr(user)) for user in bpy.data.user_map(subset=(block,))[block])))
 
     @staticmethod
-    def list_shader_users(call: Call[Shader]) -> Outcome[Answer]:
+    def list_shader_users(call: Call[ShaderChoice]) -> Outcome[Answer]:
         """Reports the materials using a shader node, groups included."""
         kind = call.properties.kind
         match getattr(bpy.types, kind, None):
@@ -227,4 +227,4 @@ def shader_rows(kinds: tuple[type[bpy.types.ShaderNode], ...]) -> tuple[tuple[st
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Preflight", "preflight_ocio", "preflight_scene"]
+__all__ = ["Preflight", "ShaderChoice", "preflight_ocio", "preflight_scene"]

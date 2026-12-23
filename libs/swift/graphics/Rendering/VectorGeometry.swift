@@ -72,6 +72,7 @@ public enum VectorGeometry: Sendable {
     }
 
     private struct PreparedPath: Sendable {
+        let index: Int
         let path: VectorPath
         let geometry: PreparedGeometry
         let clips: [PreparedGeometry?]
@@ -84,8 +85,7 @@ public enum VectorGeometry: Sendable {
     ) -> VectorScene {
         let viewport = SIMD2(max(viewportWidth, 1), max(viewportHeight, 1))
         let prepared =
-            paths.count < max(configuration.parallelPathThreshold, 1)
-            ? paths.compactMap { preparePath($0, configuration: configuration) } : preparePathsConcurrently(paths, configuration: configuration)
+            paths.count < max(configuration.parallelPathThreshold, 1) ? preparePaths(paths[...], configuration: configuration) : preparePathsConcurrently(paths, configuration: configuration)
         let built = prepared.reduce(into: (primitives: [VectorPrimitive](), points: [Point16](), spans: [VectorClipSpan](), clips: [VectorClipRecord](), offsets: [Shape: UInt32]())) { scene, item in
             func intern(_ geometry: PreparedGeometry) -> UInt32 {
                 switch scene.offsets[geometry.shape] {
@@ -98,7 +98,7 @@ public enum VectorGeometry: Sendable {
                 }
             }
             let path = item.path
-            let width = vector_length_in_pixels(path.strokeWidth, path.strokeWidthUnit, viewport)
+            let width = path.strokeWidthUnit.pixelLength(of: path.strokeWidth, in: viewport)
             let offset = intern(item.geometry)
             scene.primitives.append(
                 VectorPrimitive(
@@ -112,22 +112,26 @@ public enum VectorGeometry: Sendable {
         }
         let uniforms = VectorTileUniforms(
             backgroundColor: backgroundColor, viewportWidth: viewport.x, viewportHeight: viewport.y, tileSize: max(configuration.tileSize, 1), primitiveCount: UInt32(built.primitives.count))
-        return VectorScene(uniforms: uniforms, primitives: built.primitives, points: built.points, spans: built.spans, clips: built.clips, uniqueCount: built.offsets.count, coverage: coverage)
+        return VectorScene(
+            uniforms: uniforms, primitives: built.primitives, pathIndices: prepared.map(\.index), points: built.points, spans: built.spans, clips: built.clips, uniqueCount: built.offsets.count,
+            coverage: coverage)
     }
 
     private static func preparePathsConcurrently(_ paths: [VectorPath], configuration: Configuration) -> [PreparedPath] {
         let batches = Array(paths.chunks(ofCount: 1 + (paths.count - 1) / ProcessInfo.processInfo.activeProcessorCount))
         let prepared = Mutex<[[PreparedPath]]>(Array(repeating: [], count: batches.count))
         DispatchQueue.concurrentPerform(iterations: batches.count) { index in
-            let batch = batches[index].compactMap { preparePath($0, configuration: configuration) }
+            let batch = preparePaths(batches[index], configuration: configuration)
             prepared.withLock { $0[index] = batch }
         }
         return prepared.withLock { items in items.flatMap(\.self) }
     }
 
-    private static func preparePath(_ path: VectorPath, configuration: Configuration) -> PreparedPath? {
-        prepareGeometry(path.segments, configuration: configuration).map { geometry in
-            PreparedPath(path: path, geometry: geometry, clips: path.clips.map { prepareGeometry($0.segments, configuration: configuration) })
+    private static func preparePaths(_ paths: ArraySlice<VectorPath>, configuration: Configuration) -> [PreparedPath] {
+        paths.indexed().compactMap { index, path in
+            prepareGeometry(path.segments, configuration: configuration).map { geometry in
+                PreparedPath(index: index, path: path, geometry: geometry, clips: path.clips.map { prepareGeometry($0.segments, configuration: configuration) })
+            }
         }
     }
 

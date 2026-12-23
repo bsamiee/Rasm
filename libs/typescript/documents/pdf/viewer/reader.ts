@@ -125,8 +125,8 @@ const Saved = Schema.TaggedStruct('Saved', { document: Schema.Uint8Array });
 const Emitted = Schema.Union([Pdfjs.Event, Saved]);
 const Order = Schema.Union([Pdfjs.Action, Schema.TaggedStruct('Save', {})]);
 const Secret = Schema.String.pipe(Schema.Redacted);
-class Request extends Schema.Opaque<Request>()(Schema.Struct({ seq: Schema.Int, order: Order })) {}
-class Finding extends Schema.Opaque<Finding>()(Schema.Struct({ query: Schema.String, matches: Pdfjs.MatchesCount })) {}
+const Request = Schema.Struct({ seq: Schema.Int, order: Order });
+const Finding = Schema.Struct({ query: Schema.String, matches: Pdfjs.MatchesCount });
 const State = Schema.TaggedUnion({ Opening: {}, Locked: { failure: Pdfjs.Event.cases.Failed, draft: Secret }, Unlocking: { failure: Pdfjs.Event.cases.Failed }, Showing: { pageLabels: Pdfjs.Event.cases.Ready.fields.pageLabels, snapshot: Pdfjs.Snapshot } });
 const Model = Schema.Struct({ attempt: Schema.Int, password: Schema.Option(Secret), state: State, pageText: Schema.Option(Schema.String), pan: Schema.Boolean, find: Schema.Option(Finding), request: Schema.Option(Request) });
 const Message = UiSchema.TaggedEnum({
@@ -151,7 +151,7 @@ const isTool = Schema.is(Schema.Literals(Struct.keys(tools)));
 
 const collator = Function.memoize((locale: Intl.Locale) => new Intl.Collator(locale, { usage: 'search', sensitivity: 'base' }));
 
-const ordered = (request: Option.Option<Request>, order: typeof Order.Type) => Option.some(Request.make({ seq: Option.match(request, { onNone: () => 1, onSome: ({ seq }) => seq + 1 }), order }));
+const ordered = (request: Option.Option<typeof Request.Type>, order: typeof Order.Type) => Option.some(Request.make({ seq: Option.match(request, { onNone: () => 1, onSome: ({ seq }) => seq + 1 }), order }));
 
 const order = (value: typeof Order.Type) => Message.Ordered({ order: value });
 
@@ -186,7 +186,7 @@ const Viewing = Mount.makeStream('PdfReader', { args: { source: Source, page: Sc
             const outcomes = yield* Effect.acquireRelease(Queue.unbounded<typeof Emitted.Type>(), Queue.shutdown);
             const seen = Option.match(request, { onNone: () => 0, onSome: ({ seq }) => seq });
             yield* changes.pipe(
-                Stream.filterMap(Filter.fromPredicateOption((args: { readonly request: Option.Option<Request> }) => Option.filter(args.request, ({ seq }) => seq > seen))),
+                Stream.filterMap(Filter.fromPredicateOption((args: { readonly request: Option.Option<typeof Request.Type> }) => Option.filter(args.request, ({ seq }) => seq > seen))),
                 Stream.changesWith((left, right) => left.seq === right.seq),
                 Stream.runForEach(({ order: next }) =>
                     next._tag === 'Save'

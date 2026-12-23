@@ -100,6 +100,8 @@ Transitive pinning restores every transitive package with a `PackageVersion` ite
 
 - Analyzer and generator package references, and a `ProjectReference` with `OutputItemType="Analyzer"`, take `PrivateAssets="all"`
 - Default `PrivateAssets` withholds `analyzers` assets and passes the package to every referencing project
+- Packages with types in a public signature pass their `compile` assets on, as consumers fail with `CS0012` once `PrivateAssets` holds them back
+- `ExcludeAssets="runtime"` on a package whose assemblies the host loads keeps them out of the output of the project and its consumers
 
 | [INDEX] | [ASSET_CLASS]         | [PACKAGE_FOLDER]             | [MEANING]                                                           |
 | :-----: | :-------------------- | :--------------------------- | :------------------------------------------------------------------ |
@@ -219,6 +221,7 @@ Restore resolves requested ranges through NuGet's lowest applicable version and 
 - `contentFiles/any/any/` with `PackageCopyToOutput="true"` writes `copyToOutput="true"` to the nuspec, for a data file a runtime opens by path
 - Packages holding `build/` and `buildTransitive/` files for one framework import `buildTransitive/` alone
 - Packed `.props` files set properties under a condition the consumer can override
+- Packed targets reach scripts and sources through `$(MSBuildThisFileDirectory)`, and each file they read is a `Pack="true"` item
 - `PackagePath` with the file's extension names the file, any other value names a folder that keeps each glob item's `%(RecursiveDir)`
 - `Pack="true"` on `None` includes the item, `Pack="false"` on `Content` excludes it
 - `Deterministic` gives every zip entry the `DeterministicTimestamp` time, RFC 3339 or Unix seconds
@@ -312,6 +315,8 @@ Properties that decide outputs sit unconditioned in root `Directory.Build.props`
 - `SatelliteResourceLanguages=en` keeps named satellite assemblies, `GenerateDocumentationFile=true` writes the XML file and enables `CS1591`
 - Projects a non-Windows runner builds for a `-windows` framework set `EnableWindowsTargeting` against `NETSDK1100`, others leave it unset
 - `DOTNET_ROLL_FORWARD` governs which runtime an application host selects
+- `dotnet run` and `dotnet test` evaluate the project under `--no-build`, so they need its restore state, packages, and workloads
+- Isolated `HOME` or `DOTNET_CLI_HOME` folders for `dotnet` hold the user-local workloads their projects use
 - Use `msbuild:diagnostics` for BuildCheck and binary logs on the pipeline build
 
 ```bash

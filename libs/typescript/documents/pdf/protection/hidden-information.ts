@@ -83,7 +83,7 @@ const CATEGORIES = {
 
 const Category = Schema.Literals(Struct.keys(CATEGORIES));
 
-class Report extends Schema.Opaque<Report>()(Schema.Struct({ found: Schema.ReadonlyMap(Category, Schema.Int), hiddenGroups: Schema.Int, revisions: Schema.Int })) {}
+const Report = Schema.Struct({ found: Schema.ReadonlyMap(Category, Schema.Int), hiddenGroups: Schema.Int, revisions: Schema.Int });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

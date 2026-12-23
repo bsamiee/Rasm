@@ -100,11 +100,7 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/fra
                 ),
                 Match.when(
                     (held: unknown): held is bigint => Predicate.isBigInt(held) && BigInt.asUintN(64, held) === held,
-                    (held) => {
-                        const output = new BigUint64Array(1);
-                        functions.darwin_cf_number_create_uint64(held, output);
-                        return Result.succeed({ syscall: functions.darwin_cf_number_create_uint64.name, ref: output[0] ?? 0n });
-                    },
+                    (held) => Result.succeed({ syscall: functions.darwin_cf_number_create_uint64.name, ref: functions.darwin_cf_number_create_uint64(held) }),
                 ),
                 Match.when(Match.bigint, (held) => Result.fail<PlatformError.PlatformError>(PlatformError.badArgument({ module: CoreFoundation.key, method: 'createValue', description: `${held} lies outside ${BigInt.asIntN(64, 1n << 63n)} to ${BigInt.asUintN(64, -1n)}` }))),
                 Match.when(

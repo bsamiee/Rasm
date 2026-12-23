@@ -1,6 +1,6 @@
 import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { Cli } from '@rasm/mcp/cli.node';
-import { Server } from '@rasm/mcp/server';
+import { ServerHandle } from '@rasm/mcp/server';
 import { Array, Context, Effect, Option, Path, Schema, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { Target } from '#/target';
@@ -20,7 +20,7 @@ const Diagnostics = {
         const read = yield* UndefinedOr.match(application, {
             onUndefined: () => Effect.map(path.toFileUrl(logFolder), (url) => ({ folders: [{ url, glob: '*.log' }] })),
             onDefined: Effect.fnUntraced(function* (given: string) {
-                const [row, handle, logs] = yield* Effect.all([Target.resolve(given), Server.Handle, Logs]);
+                const [row, handle, logs] = yield* Effect.all([Target.resolve(given), ServerHandle, Logs]);
                 const [rows, target, folders] = yield* Effect.all([SubscriptionRef.get(server.running), handle.get(Target), logs(row)]);
                 return { application: { url: row.url, ...Array.head(target.matching(rows)(row).matched).pipe(Option.map(Struct.pick(['instance'])), Option.getOrUndefined) }, folders };
             }),

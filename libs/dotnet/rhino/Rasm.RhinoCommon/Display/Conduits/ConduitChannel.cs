@@ -114,7 +114,7 @@ public closed record ConduitChannel {
             void Screen(DrawEventArgs args) => (FrameStage.Completes(args.Display) ? null : draw)?.Invoke(args);
             void Captured(DrawEventArgs args) => (FrameStage.Completes(args.Display) ? draw : null)?.Invoke(args);
             Action<DrawEventArgs> active = LiveOnly || capture ? draw : Screen;
-            return stage.Map<Func<Plan>>(
+            return stage.Map(
                 beforeObjects: () => this with { Pre = Pre + active },
                 beforeTransparentObjects: () => this with { Transparent = Transparent + active },
                 afterObjects: () => this with { Post = Post + active },

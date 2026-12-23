@@ -1,6 +1,6 @@
 # [COMPILER]
 
-Native Go `tsc` and `tsgo` toolchain, `tsconfig` layout, `@effect/tsgo` coupling, language features, checker cost, and decorators ban.
+Native Go `tsc` and `tsgo` toolchain, `@effect/tsgo` coupling, compiler flags and APIs, library declarations, checker cost, and decorators ban.
 
 ## [01]-[COMPILER_AND_COUPLING]
 
@@ -21,16 +21,7 @@ Coupling and configuration constraints:
 - `@rasm/nx-typescript` `supported` reads those releases from `components` of `lib/upstream.json` in `@effect/tsgo-<platform>`, keyed by registry name
 - Root `prepare` runs `effect-tsgo patch --typescript --oxlint --tsrs`
 - `tsconfig.base.json` sets `"diagnostics": false` on `@effect/language-service` so `tsc` serves LSP inlays while Oxlint owns Effect lints
-- Programs opt into ambient types through `types`, as the compiler loads none by default
 - Native `tsc` rejects removed options: `baseUrl`, `outFile`, `importsNotUsedAsValues`, `preserveValueImports`, `suppressImplicitAnyIndexErrors`
-- Emitting configs omit `exclude` when every entry is a TypeScript default and keep `outDir` (`"dist"`) inside any explicit non-empty `exclude`
-- Referenced private programs set `emitDeclarationOnly: true`. `hooks` and `portfolio` use `${configDir}/.types` to separate types from bundles
-- Private leaves and test suites outside `tests/support/**` set `noEmit: true`
-- UXP programs extend the root `tsconfig.base.json` followed by `@rasm/uxp/tsconfig.base.json`
-- Claude hooks and tests extend `libs/typescript/ai/claude-harness/tsconfig.base.json` by relative path for Rolldown and Vitest workspace resolution
-- `@rasm/uxp/tsconfig.base.json` is published and self-contained, extending nothing outside its tarball
-- Solution configs (`"files": []`, `references`) extend the base: referenced projects need its `composite` (TS6306), and its `outDir` holds build info
-- Root `tsconfig.json` extends the base for `@nx/js` solution detection
 
 ## [02]-[PARALLEL_FLAGS]
 
@@ -81,8 +72,6 @@ Content Mapper API (`schemas/contentmapper.schema.json`):
 Language features and library partitions in workspace builds:
 - Ambient import attributes type `with { type: 'json' }` and custom attributes (`ImportAttributes`) across static and dynamic imports
 - Source phase imports (`import source mod from './file.wasm'`) type `WebAssembly.Module` bindings without instantiating module exports
-- `erasableSyntaxOnly: true` forbids `enum`, runtime `namespace`, and parameter properties so Node strips types unchanged
-- `verbatimModuleSyntax: true` enforces explicit `import type` and implies `isolatedModules`
 - `lib: ["esnext"]` declares stage-3 globals target engines can lack (`Iterator.prototype.chunks`, `Promise.allKeyed`)
 
 ## [05]-[CHECKER_COST]

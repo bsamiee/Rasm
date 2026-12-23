@@ -101,12 +101,11 @@ class _Write:
 
 def host_blocked(jobs: "Iterable[rna_enums.WmJobTypeItems]" = ("RENDER", "RENDER_PREVIEW"), /) -> bool:
     """Whether Blender locks its interface or is running any of the given jobs."""
-    manager = bpy.context.window_manager
-    return bool(manager and manager.is_interface_locked) or any(map(bpy.app.is_job_running, jobs))
+    return _interface_locked() or any(map(bpy.app.is_job_running, jobs))
 
 
 class Scheduler(AbstractContextManager["Scheduler"]):
-    """Owns a main-loop queue in the GUI and bounded synchronous work in background."""
+    """Owns a main-loop queue in the GUI and bounded synchronous work in background, refused while the operation that reached it locks the interface."""
 
     __slots__ = ("_background", "_backoff", "_blocked", "_events", "_lock", "_max_seconds", "_max_steps", "_min_interval", "_on_fault", "_queue", "_scope")
 
@@ -205,7 +204,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
             match answer:
                 case Ok(Some(work)):
                     active = self._queue is queue
-                    if not active or remaining <= 0:
+                    if not active or remaining <= 0 or _interface_locked():
                         return _refused(work, HostReason.LOCKED if active else HostReason.CANCELLED, "headless work bounds or file lifetime")
                     if self._blocked():
                         pause(min(self._backoff, remaining))
@@ -256,6 +255,11 @@ class Scheduler(AbstractContextManager["Scheduler"]):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def _interface_locked() -> bool:
+    manager = bpy.context.window_manager
+    return bool(manager and manager.is_interface_locked)
+
+
 def _discarded(requests: Iterable[WorkStep], /) -> tuple[Fault, ...]:
     return tuple(
         fault
@@ -265,7 +269,11 @@ def _discarded(requests: Iterable[WorkStep], /) -> tuple[Fault, ...]:
 
 
 def _advanced(request: WorkStep, /) -> Outcome[Option[WorkStep]]:
-    return attempt(type(request).__name__, request.advanced).bind(identity).map_error(lambda faults: (*faults, *_discarded((request,))))
+    match attempt(type(request).__name__, request.advanced).bind(identity):
+        case Error(faults):
+            return Error((*faults, *_discarded((request,))))
+        case answer:
+            return answer
 
 
 def _refused(request: WorkStep, cause: HostReason, member: str, /) -> Error[Faults]:

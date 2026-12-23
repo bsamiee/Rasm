@@ -291,7 +291,7 @@ public sealed record CageDefinition {
             .Bind(address => IO.lift(() => use(address))).Bracket();
 
     public IO<Guid> Set(RhinoDoc doc, Option<Guid> replace = default, Option<ObjectAttributes> attributes = default)
-        => Cages.SetLattice(doc, WithLattice<Guid>, replace, attributes);
+        => Cages.SetLattice(doc, WithLattice, replace, attributes);
 
     public Fin<int> Index(int r, int s, int t)
         => (Conversions.Within(r, R.PointCount), Conversions.Within(s, S.PointCount), Conversions.Within(t, T.PointCount))

@@ -562,7 +562,7 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
             let vertical = axis == .vertical
             let lineLength = vertical ? source.height : source.width
             let lineCount = vertical ? source.width : source.height
-            try RenderingError.require(pixel.isFinite && pixel > 0 && 1...Int(shader_sort_line_limit) ~= lineLength && lineCount > 0, .parameters)
+            try RenderingError.require(pixel.isFinite && pixel > 0 && 1...PixelSortRecord.maximumLineLength ~= lineLength && lineCount > 0, .parameters)
             let record = Self.sortRecord(
                 low: low, high: high, spanLength: spanLength, vertical: vertical, descending: descending, jitter: jitter, seed: seed, metric: metric, scale: Float(budget.sampleScale), pixel: pixel)
             let padded = DescendingKeySort.paddedLength(for: lineLength)

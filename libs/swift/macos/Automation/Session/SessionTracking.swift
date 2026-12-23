@@ -1,17 +1,17 @@
 internal import Algorithms
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
-internal import Applications
+public import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
-internal import CoreServices.AE
 internal import Desktop
 internal import Encoding
 internal import Files
-internal import Foundation
+public import Foundation
 internal import Keyboard
 internal import OrderedCollections
+internal import Privacy
 internal import Processes
 internal import Synchronization
 internal import System
@@ -358,7 +358,7 @@ extension ApplicationSession {
                     let scrollable = held.control.scroll?.verticalScrollBar != nil || held.control.scroll?.horizontalScrollBar != nil
                     return (
                         element, held, index, shown.visibleValue(scrollable: scrollable).flatMap { value in value.elements.isEmpty ? value : nil },
-                        held.control.numberOfCharacters.flatMap { _ in shown.values[.numberOfCharacters]?.integer }
+                        held.control.numberOfCharacters.flatMap { _ in shown.values[.numberOfCharacters]?.index }
                     )
                 }
             }
@@ -636,25 +636,31 @@ extension ApplicationSession {
         return try outcome.get()
     }
 
-    nonisolated func execute(arguments: [String: AppleEventValue]) async throws(AutomationError) -> (reply: AppleEventValue, written: Result<[URL], AutomationError>, released: AutomationError?) {
+    @concurrent public nonisolated func scriptingDictionary() async throws(AutomationError) -> ScriptingDictionary {
+        try await dictionaries.dictionary(of: AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in try instance.installation })
+    }
+
+    @concurrent public nonisolated func execute(
+        _ query: ScriptingDictionary.Command.Query = .script, arguments: [String: AppleEventValue] = [:], within deadline: Duration? = nil
+    ) async throws(AutomationError) -> (reply: AppleEventValue, written: Result<[URL], AutomationError>, released: AutomationError?) {
         let pid = instance.process.pid
-        let url: URL =
-            switch instance.bundleURL {
-            case let url?: url
-            case nil: throw AutomationError(.absent)
-            }
-        let dictionary = try await dictionaries.dictionary(of: AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in try Installation(at: url) })
+        let dictionary = try await scriptingDictionary()
         let lift = { (failures: AggregateError<ApplicationError>) in
             AutomationError(failures.remaining.isEmpty ? .event(failures.first) : .attempts(failures.errors.map { error in AutomationError(.event(error)) }))
         }
-        let command = try dictionary.command(.script, taking: Set(arguments.keys)).mapError(lift).get()
-        await [false, true].async.map { asking in (asking: asking, status: await NSAppleEventDescriptor(processIdentifier: pid).consent(to: command.eventClass, command.eventID, asking: asking)) }
-            .prefix { answer in answer.asking || answer.status == OSStatus(errAEEventWouldRequireUserConsent) }.forEach { answer in
-                await emit(.consenting(granted: answer.asking ? answer.status == OSStatus(noErr) : nil))
-            }
+        let command = try dictionary.command(query, taking: Set(arguments.keys)).mapError(lift).get()
+        let status = { [instance] (prompting: Bool) async -> Result<Permission.Status, ApplicationError> in
+            await Result { () async throws(ApplicationError) in try await instance.automationStatus(eventClass: command.eventClass, eventID: command.eventID, prompting: prompting) }
+        }
+        switch await status(false) {
+        case .success(.notDetermined):
+            await emit(.consenting(granted: nil))
+            await emit(.consenting(granted: status(true) == .success(.granted)))
+        case .success(.granted), .success(.denied), .success(.restricted), .failure: ()
+        }
         let (hold, written) = try await FileEvent.written(await documentFiles) { () async throws(AutomationError) in
             try await foregroundGrant.holding(excluding: { application in application.processIdentifier == pid }) { () async throws(AggregateError<ApplicationError>) in
-                try await dictionary.send(command, arguments: arguments, target: NSAppleEventDescriptor(processIdentifier: pid))
+                try await dictionary.send(command, arguments: arguments, target: NSAppleEventDescriptor(processIdentifier: pid), within: deadline)
             }
         }
         let reply = hold.value.mapError(lift)

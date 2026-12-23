@@ -6,6 +6,7 @@ internal import Desktop
 internal import Foundation
 internal import Tagged
 internal import WindowServer
+internal import os
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -58,7 +59,7 @@ extension WindowServerSession {
     }
 
     func focusCandidate(of pid: pid_t, visibleSpaces spaces: some Collection<UInt64>, fallingBackTo records: @autoclosure () -> [WindowRecord]?) async -> Result<CGWindowID?, WindowServerError> {
-        switch await Result(catching: { () async throws(WindowServerError) in try await focusedWindow(of: pid) }) {
+        switch await Result(catching: { () async throws(WindowServerError) in try await connection.focusedWindow(of: pid) }) {
         case .success(let id): .success(id)
         case .failure(let failure) where failure.reason.is(\.cancelled): .failure(failure)
         case .failure(let failure):
@@ -77,7 +78,8 @@ extension WindowServerSession {
     }
 
     func windowObservations(_ records: [WindowRecord], in state: DesktopState, ranked: Bool = false) async -> [DesktopEvent] {
-        let identities = await identities(for: records, retaining: state.windows)
+        let (identities, failures) = await connection.identities(of: records, retaining: Dictionary(uniqueKeysWithValues: state.windows.map { id, window in (id.rawValue, window.identity) }))
+        failures.forEach { pid, failure in logger.debug("Window identity read failed for pid \(pid): \(String(describing: failure), privacy: .public)") }
         let observed = records.enumerated().compactMap { rank, record in snapshot(of: record, in: state, rank: ranked ? rank : nil, identity: identities[record.id]) }
         let seen = Set(records.map(\.id))
         let peers = identities.keys.filter { !seen.contains($0) }.sorted().compactMap { id -> WindowSnapshot? in
@@ -87,8 +89,8 @@ extension WindowServerSession {
                     window.process = identity.process ?? prior.process
                     window.tabGroupID = identity.tabGroupID
                     window.documentURL = identity.documentURL
-                    window.role = identity.role ?? prior.role
-                    window.subrole = identity.subrole ?? prior.subrole
+                    window.role = identity.role?.rawValue ?? prior.role
+                    window.subrole = identity.subrole?.rawValue ?? prior.subrole
                     window.title = identity.title ?? prior.title
                 }
                 return refreshed != prior ? refreshed : nil
@@ -111,12 +113,20 @@ extension WindowServerSession {
             return WindowSnapshot(
                 id: id, pid: record.ownerPID, bundleID: application?.bundleIdentifier ?? prior?.bundleID ?? "", appName: application?.localizedName ?? prior?.appName ?? "",
                 title: identity?.title ?? record.title ?? prior?.title ?? "", frame: record.bounds, displayID: display.id, spaceID: spaceID, nativeMembershipConfirmed: !record.spaceIDs.isEmpty,
-                role: identity?.role ?? prior?.role, subrole: identity?.subrole ?? prior?.subrole, cornerRadii: record.resolvedCornerRadii, isMinimized: record.tags.contains(.minimized),
-                isHidden: record.tags.contains(.hidden) || application?.isHidden == true, isFullscreen: record.tags.contains(.fullscreen), isSticky: record.tags.contains(.sticky),
-                opacity: record.alpha, mruRank: prior?.mruRank ?? rank ?? state.nextMRURank, stackingOrder: rank ?? prior?.stackingOrder ?? .max,
+                role: identity?.role?.rawValue ?? prior?.role, subrole: identity?.subrole?.rawValue ?? prior?.subrole, cornerRadii: record.resolvedCornerRadii,
+                isMinimized: record.tags.contains(.minimized), isHidden: record.tags.contains(.hidden) || application?.isHidden == true, isFullscreen: record.tags.contains(.fullscreen),
+                isSticky: record.tags.contains(.sticky), opacity: record.alpha, mruRank: prior?.mruRank ?? rank ?? state.nextMRURank, stackingOrder: rank ?? prior?.stackingOrder ?? .max,
                 creationRank: prior?.creationRank ?? state.nextCreationRank, tabGroupID: identity.map(\.tabGroupID) ?? prior?.tabGroupID, process: identity?.process ?? prior?.process,
                 documentURL: identity.map(\.documentURL) ?? prior?.documentURL)
         }
+    }
+}
+
+extension WindowSnapshot {
+    fileprivate var identity: WindowIdentity {
+        WindowIdentity(
+            ownerPID: pid, process: process, title: title, role: role.map(NSAccessibility.Role.init(rawValue:)), subrole: subrole.map(NSAccessibility.Subrole.init(rawValue:)), tabGroupID: tabGroupID,
+            documentURL: documentURL)
     }
 }
 

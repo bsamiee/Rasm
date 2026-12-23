@@ -47,9 +47,6 @@
         "tsrs": "catalog:peers"
     },
     "peerDependenciesMeta": {
-        "@nx/js": {
-            "optional": true
-        },
         "@nx/oxlint": {
             "optional": true
         },

@@ -3,11 +3,11 @@ import type { Component } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { MediaFigure } from '#/media/figure';
 import { Placement } from '#/model/placement';
-import type { Portfolio } from '#/model/portfolio';
+import type { PortfolioComposition } from '#/model/portfolio';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const CompositionGrid = <Msg>(h: Html.H<Msg>, { composition, active, presentation, renderMedia }: Pick<Component.Props<typeof MediaFigure>, 'active' | 'presentation' | 'renderMedia'> & { readonly composition: (typeof Portfolio.Composition)['Type'] }) => {
+const CompositionGrid = <Msg>(h: Html.H<Msg>, { composition, active, presentation, renderMedia }: Pick<Component.Props<typeof MediaFigure>, 'active' | 'presentation' | 'renderMedia'> & { readonly composition: PortfolioComposition }) => {
     const ratios = Array.map(composition.items, Placement.ratio);
     return h.div
         .class('composition')

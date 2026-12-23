@@ -7,9 +7,9 @@ from mypy.nodes import OpExpr, RefExpr, TupleExpr, TypeAlias, TypeInfo
 from mypy.patterns import ClassPattern
 from mypy.types import flatten_nested_unions, get_proper_type, Instance
 
-from .modules import Module
-from .rules import Rule
-from .traversal import descended
+from refurb_taraz.modules import Module
+from refurb_taraz.rules import Rule
+from refurb_taraz.traversal import descended
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
 

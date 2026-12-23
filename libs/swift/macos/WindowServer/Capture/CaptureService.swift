@@ -213,14 +213,14 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
     private let terminal = Mutex<Lifetime>(.running)
     private let receiver: StreamedWindowFrame.Receiver
     private let sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)?
-    private let output = AsyncStream<Result<StreamedWindowFrame, WindowServerError>>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    private let output = ResultStream<StreamedWindowFrame, WindowServerError>.makeStream(bufferingPolicy: .bufferingNewest(1))
 
     init(scope: StreamedWindowFrame.Scope, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)?) {
         receiver = StreamedWindowFrame.Receiver(scope: scope)
         self.sound = sound
     }
 
-    var frames: ResultStream<StreamedWindowFrame, WindowServerError> { ResultStream(output.stream) }
+    var frames: ResultStream<StreamedWindowFrame, WindowServerError> { output.stream }
 
     func stream(_: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
         let acceptsSamples = terminal.withLock { state in
@@ -237,7 +237,7 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
                     let frame = try receiver.frame(sample, info: info)
                     terminal.withLock { state in
                         switch state {
-                        case .running: output.continuation.yield(.success(frame))
+                        case .running: output.continuation.yield(frame)
                         case .ended: ()
                         }
                     }
@@ -257,11 +257,7 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
             case .ended(let failure): return failure
             case .running:
                 state = .ended(reason)
-                switch reason {
-                case let failure?: output.continuation.yield(.failure(failure))
-                case nil: ()
-                }
-                output.continuation.finish()
+                output.continuation.finish(throwing: reason)
                 return reason
             }
         }

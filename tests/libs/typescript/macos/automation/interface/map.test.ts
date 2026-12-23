@@ -9,15 +9,15 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { Element } from '@rasm/macos-automation/interface/element';
-import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import { ElementObservation, type ElementPointer, type ElementShortcut } from '@rasm/macos-automation/interface/element';
+import { InterfaceMap, InterfaceMapEntry } from '@rasm/macos-automation/interface/map.node';
 import { Array, DateTime, Deferred, Effect, FileSystem, Formatter, Layer, Option, Path, Predicate, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { TestConsole } from 'effect/testing';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeObservation = Schema.decodeSync(Element.Observation);
+const decodeObservation = Schema.decodeSync(ElementObservation);
 const optionFacts = ({ containers }: InterfaceDescription) => Array.flatMap(containers, ({ controls }) => Array.flatMap(controls, ({ options = [] }) => Array.map(options, (option) => Struct.omit(option, ['locator']))));
 const storedReads = Effect.flatMap(SqlClient.SqlClient, (sql) => sql`SELECT locator, body ->> '$.container.stats.last' AS last FROM containers ORDER BY locator`);
 
@@ -47,10 +47,10 @@ const RECTANGLE: typeof InterfaceDescription.LocatorPath.Type = Array.append(TOO
 const PEN: typeof InterfaceDescription.LocatorPath.Type = Array.append(TOOLBAR, ['tool', 'PEN_TOOL'] as const);
 const DOCUMENT = '[{"key":{"document":{"type":"example.synthetic.document"}},"role":"AXWindow"}]';
 const instant = (minute: number) => DateTime.formatIso(DateTime.makeUnsafe(START + minute * 60_000));
-const observation = ({ at = 0, opened = at, ...patch }: Omit<Partial<typeof Element.Observation.Encoded>, 'opened' | 'at'> & { readonly at?: number; readonly opened?: number } = {}) =>
+const observation = ({ at = 0, opened = at, ...patch }: Omit<Partial<typeof ElementObservation.Encoded>, 'opened' | 'at'> & { readonly at?: number; readonly opened?: number } = {}) =>
     decodeObservation({ container: DOCUMENT, kind: 'window', build: BUILDS[0], opened: instant(opened), at: instant(at), documents: [], conditions: [], controls: {}, layout: {}, values: {}, ...patch });
-const observedMap = (reads: readonly (typeof Element.Observation.Type)[], initial = InterfaceMap.empty) => reads.reduce((map, read) => map.observe(read, OWNER)[1], initial);
-const customPointer = (tool: string, digest: string): typeof Element.Pointer.Type => ({ tool, cursor: { _tag: 'custom', digest, hotSpot: [2, 3], size: [12, 16] } });
+const observedMap = (reads: readonly ElementObservation[], initial = InterfaceMap.empty) => reads.reduce((map, read) => map.observe(read, OWNER)[1], initial);
+const customPointer = (tool: string, digest: string): ElementPointer => ({ tool, cursor: { _tag: 'custom', digest, hotSpot: [2, 3], size: [12, 16] } });
 const storageLayer = Effect.map(Effect.all([FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()), Path.Path]), ([folder, path]) => Catalog.layer(InterfaceMap.catalog, SqliteNode.layer({ filename: path.join(folder, 'map.sqlite') })));
 
 const newDocument = [
@@ -80,7 +80,7 @@ const newDocument = [
     }),
 ] as const;
 
-const toolbarDescription = (current: string, [rectangle, pen]: readonly [{ readonly label: string; readonly shortcut?: typeof Element.Shortcut.Type; readonly help?: string }, { readonly label: string; readonly shortcut?: typeof Element.Shortcut.Type; readonly help?: string }]) =>
+const toolbarDescription = (current: string, [rectangle, pen]: readonly [{ readonly label: string; readonly shortcut?: ElementShortcut; readonly help?: string }, { readonly label: string; readonly shortcut?: ElementShortcut; readonly help?: string }]) =>
     InterfaceDescription.make({
         containers: [
             {
@@ -425,14 +425,14 @@ describe(InterfaceMap, () => {
         const at = { container: DIALOG, control: UNITS };
         const focused = observedMap(newDocument).prove({ at, from: 'accessibility', outcome: Result.succeed({ proof: 'change', route: { _tag: 'focused', number: 7 }, tried: [], popUps: [], disturbed: [] }) });
         const reread = Record.get(focused.containers, DIALOG).pipe(
-            Option.map(Schema.encodeSync(InterfaceMap.Entry)),
+            Option.map(Schema.encodeSync(InterfaceMapEntry)),
             Option.flatMap((entry) =>
                 Option.map(
                     Record.modify(entry.controls, UNITS, (control) => ({ ...control, route: { failed: [], ...control.route, passed: 'focused' as const } })),
                     (controls) => ({ ...entry, controls }),
                 ),
             ),
-            Option.map(Schema.decodeUnknownSync(InterfaceMap.Entry)),
+            Option.map(Schema.decodeUnknownSync(InterfaceMapEntry)),
             Option.map((entry) => new InterfaceMap({ application: focused.application, containers: { ...focused.containers, [DIALOG]: entry } })),
         );
         assert.deepStrictEqual({ remembered: focused.route(at), stored: Option.map(reread, (map) => map.route(at)) }, { remembered: Option.some('accessibility'), stored: Option.some(Option.none()) });

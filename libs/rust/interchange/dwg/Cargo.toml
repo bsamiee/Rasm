@@ -1,11 +1,16 @@
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 [package]
-name              = "rasm-dwg"
-version           = "0.1.0"
-edition.workspace = true
-publish           = false
-description       = "DWG and DXF reading and writing under a caller audit policy, with conversion to and from the rasm-drawing model"
+name                 = "rasm-dwg"
+version              = "0.1.0"
+edition.workspace    = true
+license.workspace    = true
+repository.workspace = true
+publish              = false
+description          = "DWG and DXF reading and writing under a caller audit policy, with conversion to and from the rasm-drawing model"
+
+[package.metadata.cargo-shear]
+ignored = ["typenum"] # uom quantities expose type-level dimension exponents in the public API
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -23,13 +28,14 @@ nonempty-collections = { workspace = true, public = true }
 thiserror            = { workspace = true }
 almost               = { workspace = true, optional = true }
 validated            = { workspace = true, optional = true }
-strict-num           = { workspace = true }
-typed_floats         = { workspace = true, public = true }
+strict-num           = { workspace = true, optional = true }
+typed_floats         = { workspace = true, public = true, optional = true }
 derive-where         = { workspace = true }
 derive_more          = { workspace = true }
 strum                = { workspace = true }
 itertools            = { workspace = true, optional = true }
 uom                  = { workspace = true, public = true }
+typenum              = { workspace = true, public = true }
 acadrust             = { workspace = true, public = true }
 color                = { workspace = true, optional = true }
 parlance             = { workspace = true, public = true, optional = true }
@@ -41,7 +47,7 @@ rasm-drawing         = { workspace = true, public = true, optional = true }
 
 [features]
 default = ["drawing"]
-drawing = ["dep:almost", "dep:stacksafe", "dep:validated", "dep:itertools", "dep:color", "dep:parlance", "dep:kurbo", "dep:linesweeper", "dep:rasm-drawing"]
+drawing = ["dep:almost", "dep:stacksafe", "dep:validated", "dep:itertools", "dep:color", "dep:parlance", "dep:kurbo", "dep:linesweeper", "dep:rasm-drawing", "dep:strict-num", "dep:typed_floats"]
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

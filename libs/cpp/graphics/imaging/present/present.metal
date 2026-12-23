@@ -9,29 +9,34 @@
 struct Present_vertex {
     float4 position [[position]];
     float4 clip_position;
-    float2 at;
-    float clip_edges [[clip_distance]][5];
+    float2 point;
 };
 
-struct Present_sample {
-    float2 at;
+struct Present_sheet {
+    metal::interpolant<float2, metal::interpolation::perspective> point;
 };
 
-struct Present_clipped_sample {
-    float4 clip_position;
-    float2 at;
+struct Present_clipped_sheet {
+    metal::interpolant<float4, metal::interpolation::perspective> clip_position;
+    metal::interpolant<float2, metal::interpolation::perspective> point;
+};
+
+struct Present_pixel {
+    float4 color [[color(0)]];
+    uint coverage [[sample_mask]];
 };
 
 struct Present_crop {
     float4 bounds;
-    float2 start;
+    float2 middle;
     float2 normal;
-    bool flipped;
 
     explicit Present_crop(constant Present_uniforms& uniforms)
-        : bounds(uniforms.clip), start(uniforms.half_plane.start), normal((float2(uniforms.half_plane.end) - start).yx * float2(1.0F, -1.0F)), flipped(uniforms.flipped != 0U) {}
+        : bounds(uniforms.clip),
+          middle(0.5F * (float2(uniforms.half_plane.start) + float2(uniforms.half_plane.end))),
+          normal((float2(uniforms.half_plane.end) - float2(uniforms.half_plane.start)).yx * float2(1.0F, -1.0F)) {}
 
-    auto distance(const float2 point) const -> float { return metal::dot(normal, point - start); }
+    auto distance(const float2 point) const -> float { return metal::dot(normal, point - middle); }
 
     auto overlaps(const float2 first, const float2 last) const -> bool {
         const float2 lo = metal::max(first, bounds.xy);
@@ -39,9 +44,11 @@ struct Present_crop {
         return metal::all(lo < hi) && distance(metal::select(lo, hi, normal >= 0.0F)) >= 0.0F;
     }
 
-    auto clip_vertex(const float4 position, const float2 point) const -> Present_vertex {
-        const float4 edges = float4(point - bounds.xy, bounds.zw - point);
-        return {position, position, float2(point.x, flipped ? 1.0F - point.y : point.y), {distance(point), edges.x, edges.y, edges.z, edges.w}};
+    auto contains(const float2 point) const -> bool {
+        const float side = distance(point);
+        const bool owns_edge = normal.x > 0.0F || (normal.x == 0.0F && normal.y >= 0.0F);
+        const bool2 inside = (point >= bounds.xy || bounds.xy <= 0.0F) && (point < bounds.zw || bounds.zw >= 1.0F);
+        return metal::all(inside) && (side > 0.0F || (side == 0.0F && owns_edge));
     }
 };
 
@@ -69,19 +76,28 @@ auto cell_depths(const metal::texture2d<float, metal::access::read> depth, const
     return float4(origin, across, down, opposite);
 }
 
-auto present_flat(constant Present_uniforms& uniforms, const float4 destination, const uint id) -> Present_vertex {
-    const float2 corner = float2((id << 1U) & 2U, id & 2U);
-    return Present_crop(uniforms).clip_vertex(float4(metal::fma(corner, destination.zw - destination.xy, destination.xy), 0.0F, 1.0F), corner);
+auto quad_slot(const uint id) -> uint {
+    const uint turn = id % 6U;
+    return turn < 3U ? turn : 6U - turn;
 }
 
-template <typename Color>
-auto clip_fragment(const float4 position, constant float4* const planes, const uint count, const Color color) -> float4 {
-    const bool clipped = fold(0U, count, 1U, false, [&](const uint index, const bool) { return metal::dot(position, planes[index]) > 0.0F; }, [](const bool held) { return !held; });
-    const auto discard = [] {
-        metal::discard_fragment();
-        return float4(0.0F);
+auto slot_corner(const uint slot) -> bool2 { return bool2((uint2(slot) >> uint2(0U, 1U)) & 1U); }
+
+auto sectioned(const float4 position, constant float4* const planes, const uint count) -> bool {
+    return fold(0U, count, 1U, false, [&](const uint index, const bool) { return metal::dot(position, planes[index]) > 0.0F; }, [](const bool cut) { return !cut; });
+}
+
+template <typename Sheet, typename Color, typename... Held>
+auto cropped(const thread Sheet& sheet, constant Present_uniforms& uniforms, const Color color, const Held... held) -> Present_pixel {
+    const Present_crop crop(uniforms);
+    const uint coverage = fold(0U, metal::get_num_samples(), 1U, 0U, [&](const uint index, const uint mask) {
+        return mask | (uint(crop.contains(sheet.point.interpolate_at_sample(index)) && (... && held(index))) << index);
+    });
+    const auto shaded = [&] {
+        const float2 point = sheet.point.interpolate_at_center();
+        return color(float2(point.x, uniforms.flipped != 0U ? 1.0F - point.y : point.y));
     };
-    return clipped ? discard() : color();
+    return {coverage != 0U ? shaded() : float4(0.0F), coverage};
 }
 
 // --- [COLOR]
@@ -174,10 +190,16 @@ void transfer_pixel(const Target output, const Source source, const uint2 positi
 
 // --- [PRESENTATION]
 
-[[vertex]] Present_vertex present_vertex(constant Present_uniforms& uniforms [[buffer(0)]], const uint id [[vertex_id]]) { return present_flat(uniforms, float4(-1.0F, 1.0F, 1.0F, -1.0F), id); }
+[[vertex]] Present_vertex present_vertex(const uint id [[vertex_id]]) {
+    const float2 corner = float2((id << 1U) & 2U, id & 2U);
+    const float4 clip(metal::fma(corner, float2(2.0F, -2.0F), float2(-1.0F, 1.0F)), 0.0F, 1.0F);
+    return {clip, clip, corner};
+}
 
-[[vertex]] Present_vertex present_placed_vertex(constant Present_uniforms& uniforms [[buffer(0)]], constant float4& destination [[buffer(1)]], const uint id [[vertex_id]]) {
-    return present_flat(uniforms, destination, id);
+[[vertex]] Present_vertex present_placed_vertex(constant float4& destination [[buffer(1)]], const uint id [[vertex_id]]) {
+    const bool2 corner = slot_corner(quad_slot(id));
+    const float4 clip(metal::select(destination.xy, destination.zw, corner), 0.0F, 1.0F);
+    return {clip, clip, float2(corner)};
 }
 
 [[vertex]] Present_vertex present_projected_vertex(
@@ -190,12 +212,11 @@ void transfer_pixel(const Target output, const Source source, const uint2 positi
     const Present_crop crop(uniforms.presentation);
     const float2 low = float2(origin) / float2(grid);
     const float2 high = float2(origin + 1U) / float2(grid);
-    const uint turn = id % 6U;
-    const uint index = turn < 3U ? turn : 6U - turn;
-    const auto corner = [&](const uint slot) { return metal::select(low, high, bool2((uint2(slot) >> uint2(0U, 1U)) & 1U)); };
+    const uint index = quad_slot(id);
+    const auto corner = [&](const uint slot) { return metal::select(low, high, slot_corner(slot)); };
     const float4 outside(0.0F, 0.0F, 2.0F, 1.0F);
     const auto projected = [&] {
-        const float4 distances = conformed ? cell_depths(depth, grid, origin, crop.flipped) : float4(uniforms.sheet_depth);
+        const float4 distances = conformed ? cell_depths(depth, grid, origin, uniforms.presentation.flipped != 0U) : float4(uniforms.sheet_depth);
         const auto connected = [&] {
             const float2 least = metal::min(distances.xy, distances.zw);
             const float2 most = metal::max(distances.xy, distances.zw);
@@ -208,51 +229,61 @@ void transfer_pixel(const Target output, const Source source, const uint2 positi
             const auto project = [&](const uint slot) { return to_clip * float4(world_point(uniforms.camera, corner(slot) * extent_of(lens), distances[slot]), 1.0F); };
             const float4 clip = project(index);
             const bool bounded = distorting(lens) || lens.kind == metal_projection_code_equidistant || lens.kind == metal_projection_code_equisolid || lens.kind == metal_projection_code_panini;
-            const uint tip = turn < 3U ? 0U : 3U;
+            const uint tip = id % 6U < 3U ? 0U : 3U;
             const bool visible = present(clip) && (!bounded || ((index == tip || present(project(tip))) && (index == 1U || present(project(1U))) && (index == 2U || present(project(2U)))));
             return visible ? clip : outside;
         };
         return (conformed ? connected() : uniforms.sheet_depth > 0.0F && metal::isfinite(uniforms.sheet_depth)) ? placed() : outside;
     };
     const bool covered = metal::all(origin < declared) && crop.overlaps(low, high);
-    return crop.clip_vertex(covered ? projected() : outside, corner(index));
+    const float4 clip = covered ? projected() : outside;
+    return {clip, clip, corner(index)};
 }
 
-[[fragment]] float4 present_fragment(const Present_sample in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant Present_uniforms& uniforms [[buffer(0)]]) {
-    return sample_image(source, in.at, uniforms);
+[[fragment]] Present_pixel present_fragment(const Present_sheet in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant Present_uniforms& uniforms [[buffer(0)]]) {
+    return cropped(in, uniforms, [&](const float2 at) { return sample_image(source, at, uniforms); });
 }
 
-[[fragment]] float4 present_projected_fragment(const Present_sample in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant Present_projected_uniforms& uniforms [[buffer(0)]]) {
-    return sample_image(source, in.at, uniforms.presentation);
+[[fragment]] Present_pixel present_projected_fragment(
+    const Present_sheet in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant Present_projected_uniforms& uniforms [[buffer(0)]]) {
+    return cropped(in, uniforms.presentation, [&](const float2 at) { return sample_image(source, at, uniforms.presentation); });
 }
 
-[[fragment]] float4 present_color_fragment(
-    const Present_sample in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant Present_uniforms& uniforms [[buffer(0)]], constant Present_color& color [[buffer(1)]]) {
-    return sample_image(source, in.at, uniforms, color);
+[[fragment]] Present_pixel present_color_fragment(
+    const Present_sheet in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant Present_uniforms& uniforms [[buffer(0)]], constant Present_color& color [[buffer(1)]]) {
+    return cropped(in, uniforms, [&](const float2 at) { return sample_image(source, at, uniforms, color); });
 }
 
-[[fragment]] float4 present_projected_color_fragment(const Present_sample in [[stage_in]],
+[[fragment]] Present_pixel present_projected_color_fragment(const Present_sheet in [[stage_in]],
     const metal::texture2d<float> source [[texture(0)]],
     constant Present_projected_uniforms& uniforms [[buffer(0)]],
     constant Present_color& color [[buffer(1)]]) {
-    return sample_image(source, in.at, uniforms.presentation, color);
+    return cropped(in, uniforms.presentation, [&](const float2 at) { return sample_image(source, at, uniforms.presentation, color); });
 }
 
-[[fragment]] float4 present_projected_clipped_fragment(const Present_clipped_sample in [[stage_in]],
+[[fragment]] Present_pixel present_projected_clipped_fragment(const Present_clipped_sheet in [[stage_in]],
     const metal::texture2d<float> source [[texture(0)]],
     constant Present_projected_uniforms& uniforms [[buffer(0)]],
     constant float4* planes [[buffer(2)]],
     constant uint& count [[buffer(3)]]) {
-    return clip_fragment(in.clip_position, planes, count, [&] { return sample_image(source, in.at, uniforms.presentation); });
+    return cropped(
+        in,
+        uniforms.presentation,
+        [&](const float2 at) { return sample_image(source, at, uniforms.presentation); },
+        [&](const uint index) { return !sectioned(in.clip_position.interpolate_at_sample(index), planes, count); });
 }
 
-[[fragment]] float4 present_projected_clipped_color_fragment(const Present_clipped_sample in [[stage_in]],
+[[fragment]] Present_pixel present_projected_clipped_color_fragment(const Present_clipped_sheet in [[stage_in]],
     const metal::texture2d<float> source [[texture(0)]],
     constant Present_projected_uniforms& uniforms [[buffer(0)]],
     constant Present_color& color [[buffer(1)]],
     constant float4* planes [[buffer(2)]],
     constant uint& count [[buffer(3)]]) {
-    return clip_fragment(in.clip_position, planes, count, [&] { return sample_image(source, in.at, uniforms.presentation, color); });
+    return cropped(
+        in,
+        uniforms.presentation,
+        [&](const float2 at) { return sample_image(source, at, uniforms.presentation, color); },
+        [&](const uint index) { return !sectioned(in.clip_position.interpolate_at_sample(index), planes, count); });
 }
 
 // --- [PIXEL_TRANSFER]

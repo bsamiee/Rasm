@@ -38,17 +38,6 @@
         <BindingHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);@(BindingHeader)" MethodClassName="MetalTypes" IncludeDirectory="$(_NativeIncludeRoot)" Using="Rasm.Metal.Pipelines" />
     </ItemGroup>
 
-    <ItemGroup Label="Packed Types">
-        <_PackedType Include="System.Numerics.Vector2" Declaration="packed_float2" />
-        <_PackedType Include="System.Numerics.Vector3" Declaration="packed_float3" />
-        <_PackedType Include="System.Numerics.Vector4" Declaration="packed_float4" />
-        <_PackedType Include="System.Numerics.Quaternion" Declaration="metal_packed_quaternion" />
-        <_PackedType Include="System.Numerics.Matrix3x2" Declaration="metal_packed_float3x2" />
-        <_PackedType Include="System.Numerics.Matrix4x4" Declaration="metal_packed_float4x4" />
-        <BindingRemap Include="@(_PackedType)" MethodClassName="MetalTypes" Condition="@(BindingHeader->AnyHaveMetadataValue('MethodClassName', 'MetalTypes'))" />
-        <BindingRemap Include="@(_PackedType)" MethodClassName="InternalMetalTypes" Condition="@(BindingHeader->AnyHaveMetadataValue('MethodClassName', 'InternalMetalTypes'))" />
-    </ItemGroup>
-
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="RefuseMetalPack" BeforeTargets="GenerateNuspec" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' != 'true'">

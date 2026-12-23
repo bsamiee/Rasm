@@ -1,12 +1,12 @@
 import { resolve } from 'node:path';
 import { Array, Console, Effect, FileSystem, Schema } from 'effect';
-import { executor } from '#/executor';
+import { executor, ExecutorStep } from '#/executor';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const runCommands = executor(
     Schema.Struct({
-        commands: executor.defaulted(Schema.Array(executor.Step.Entry), [], 'Commands and executor steps run in order or concurrently as parallel states, past a failure as keepGoing states, supporting Nx array spread merging across plugins'),
+        commands: executor.defaulted(Schema.Array(ExecutorStep.Entry), [], 'Commands and executor steps run in order or concurrently as parallel states, past a failure as keepGoing states, supporting Nx array spread merging across plugins'),
         directories: executor.defaulted(Schema.Array(Schema.String), [], 'Directories created recursively before running commands, relative to the workspace root'),
         cwd: executor.defaulted(Schema.String, '.', 'Default working directory relative to the workspace root'),
         env: executor.env.annotate({ description: 'Default environment variables applied to every command' }),
@@ -16,7 +16,7 @@ const runCommands = executor(
     }).annotate({ description: 'Runs mergeable lists of commands and executor steps with per-command cwd and env' }),
     function* ({ commands, directories, parallel, keepGoing, ...options }, context) {
         const fs = yield* FileSystem.FileSystem;
-        const perform = (entry: (typeof commands)[number]) => executor.Step.perform(entry, { ...options, root: context.root, context });
+        const perform = (entry: (typeof commands)[number]) => ExecutorStep.perform(entry, { ...options, root: context.root, context });
         yield* Effect.forEach(Array.dedupe(directories), (dir) => (options.dryRun ? Console.log(`would create: ${dir}`) : fs.makeDirectory(resolve(context.root, dir), { recursive: true })), { concurrency: 'unbounded', discard: true });
         const order = { concurrency: parallel ? 'unbounded' : 1, discard: true } as const;
         yield* keepGoing || context.launch?.channels !== undefined ? Effect.validate(commands, perform, order) : Effect.forEach(commands, perform, order);

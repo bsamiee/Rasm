@@ -130,7 +130,7 @@ public closed record CurveForm : IOperation<Plane, Shapes<Curve>> {
             Appended(joins.Zip(joins.Tail, (start, end) => Scopes.Transfer(Calls.Of(() => {
                 using LineCurve span = new(new Line(new Point3d(start, 0d, 0d), new Point3d(end, 0d, 0d)), start, end);
                 return span.ToNurbsCurve();
-            }), trace.Edited<NurbsCurve>)))).Bracket();
+            }), trace.Edited)))).Bracket();
 
     private static IO<NurbsCurve> Lowered(Func<BezierCurve> make) => use(make).Bind(static bezier => Calls.Of(bezier.ToNurbsCurve)).Bracket();
 

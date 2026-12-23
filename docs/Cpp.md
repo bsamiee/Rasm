@@ -96,7 +96,7 @@ Environment variables the flake sets:
 - `SDKROOT` names the macOS SDK of the selected Xcode, which CMake reads and LLVM tools need for sources outside a compile database
 - `CMAKE_SYSTEM_ENVIRONMENT_ID` hashes C++ tools, sysroot, and compiler launchers, adding Rhino SDK, SDK build, and deployment target on macOS
 - `CMAKE_SYSTEM_ENVIRONMENT_ACTION=REFRESH` configures a tree from scratch once that identity changes, discarding cached compilers and `_INIT` flags
-- `VCPKG_ABI_ENVIRONMENT_ID` includes CMake alongside the compiler and sysroot. Forced system tools report [version `0`](https://github.com/microsoft/vcpkg-tool/blob/2026-11-30/src/vcpkg/tools.cpp#L1088-L1142) to vcpkg
+- `VCPKG_ABI_ENVIRONMENT_ID` includes CMake alongside the compiler and sysroot, since forced system tools report version `0` to vcpkg
 - `CMAKE_<LANG>_COMPILER_LAUNCHER` routes C-family and vcpkg port compiles through sccache without changing `VCPKG_ENV_PASSTHROUGH` ABI hashes
 - Compiler launchers unset under `CI` without a remote sccache backend, and macOS universal builds (`unreal`) cache under `SCCACHE_CACHE_MULTIARCH`
 - `CLANG_NO_DEFAULT_CONFIG` keeps clang configuration files from adding search paths to every call
@@ -114,12 +114,13 @@ Family toolchains:
 - `llvm.cmake` takes the first `clang++` on `PATH` and resolves both drivers through `-print-prog-name`
 - `llvm.cmake` links libc++ and libc++experimental static and hidden, through `-load_hidden` on macOS and `--exclude-libs` on Linux
 - LLD links LLVM bitcode on macOS, and AddressSanitizer presets link through Apple `ld` so C++ exceptions unwind to their handlers
-- `llvm.cmake` selects LLD by default on Linux. `CMAKE_LINKER_TYPE` selects another installed linker. Linux targets use compiler-rt, libunwind, PIC and `-glldb`
-- The lint and fix presets pass `-p .` to clang-tidy. The compilation database identifies the compiler and its libc++ headers for each source and header
+- `llvm.cmake` selects LLD by default on Linux, and `CMAKE_LINKER_TYPE` selects another installed linker
+- Linux targets use compiler-rt, libunwind, PIC and `-glldb`
+- Lint and fix presets pass `-p .` to clang-tidy, which reads each file's compiler and libc++ headers from the compilation database
 - `llvm` on Windows compiles against Microsoft's STL, and its ports build Debug and Release
 - `xcode.cmake` includes `llvm.cmake` and links the macOS libc++ in place of a hidden copy, as Rhino passes C++ types across its SDK
 - `xcode.cmake` reads the SDK’s libc++ `__config_site` with `-imacros` for the system library’s ABI and availability annotations
-- `CMAKE_LINK_WARNING_AS_ERROR` makes driver and linker warnings fatal. On macOS the [LLD module](https://github.com/Kitware/CMake/commit/2cd3f113c97886bb52e0c7ef7c639741cb73a9fd) and Apple linker module both pass `-fatal_warnings`
+- `CMAKE_LINK_WARNING_AS_ERROR` makes driver and linker warnings fatal, and CMake passes `-fatal_warnings` to LLD and Apple `ld` on macOS
 - `TOOLCHAIN_LTO` enables Release ThinLTO outside sanitizer builds. `TOOLCHAIN_LTO_CACHE_DIR` supplies the linker cache path
 - `package.cmake` prunes LLD ThinLTO caches past 1 day or 8 GiB, and Apple `ld` by `TOOLCHAIN_LTO_CACHE_PERCENT`, during links
 - `unreal.cmake` takes the SDK and compiler settings from the engine at `UNREAL_ENGINE_ROOT`, including `-fvisibility-ms-compat` and `-fno-rtti`
@@ -136,7 +137,7 @@ Family toolchains:
 - `configuration` names the overlay roots, and root `CMakeLists.txt` reads both keys and makes every overlay file a configure input
 - Overlay port `oidn` builds Open Image Denoise's Metal device alone, dynamic and unversioned as `liboidn-metal`, through its patches
 - Overlay port `sqlite-vec` builds `vec0.dll` for Windows ARM64. The registry port supplies only a static library
-- Overlay port `benchmark` keeps [all-skipped complexity families](https://github.com/google/benchmark/pull/2365) from crashing before they report their errors
+- Overlay port `benchmark` lets [all-skipped complexity families](https://github.com/google/benchmark/pull/2365) report errors in place of crashing
 
 Members take one form, which `libs/cpp/data/handles/CMakeLists.txt` holds:
 
@@ -284,7 +285,7 @@ Executables are classified once from the link graph:
 |  [07]   | `bench`     | Member with benchmarks        | `Release` Google Benchmark executables after `build`, against the merge base     |
 |  [08]   | `install`   | Executable with install rules | `cmake --install` of it and the members it links into a prefix                   |
 |  [09]   | `pack`      | Packaged member               | `cpack --preset xcode` to `cpack/` as `TXZ`                                      |
-|  [10]   | `upgrade`   | `rasm`                        | `vcpkg x-update-baseline` preserves shared package and registry caches         |
+|  [10]   | `upgrade`   | `rasm`                        | `vcpkg x-update-baseline` preserves shared package and registry caches           |
 |  [11]   | `clean`     | `rasm`                        | Target outputs, `-c cache` adding build trees, installed ports, and vcpkg caches |
 
 - `test` skips the cache where a CTest file or link names a macOS application's frameworks, since the application is no task input
@@ -313,7 +314,8 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` and return before `project(
 - Registered cases that assert nothing fail
 - Test registration runs each Catch2 case as its own CTest process, isolating main-loop startup, and `SKIP_IS_FAILURE` fails a skipped case
 - Suites running GPU work take `GPU`, which runs them one at a time under Metal API and shader validation, where a validation error ends the case
-- Shader library compilation `(<target> DEFINITION <macro> SOURCES <files> ...)` writes `<target>.metallib` through `.config/metal.cfg`
+- Shader library compilation `(<target> DEFINITION <macro> ...)` writes `<target>.metallib` through `.config/metal.cfg`
+- `INCLUDE_TARGETS` adds member header roots and compiles their `kernels` file sets when `SOURCES` names no file
 - `<target>` depends on that library and reads its path through `<macro>`
 - Metal support builds on arm64 macOS in the `xcode` family alone, and Metal suites run there
 - Fuzz harnesses link `compiler-rt::fuzzer`, which adds the compiler's fuzzer headers through `-idirafter`, after clang-tidy's own resource headers
@@ -343,7 +345,7 @@ CMake’s File API lists binaries for dependents under `artifacts`. The separate
 - For a `NativeLibrary` with `Port`, MSBuild reads the triplet’s `lib/` under `vcpkg_installed`. Windows arm64 reads `vec0.dll` from `llvm/bin/`
 - `.config/dotnet/ClangSharp.targets` runs `digest.cmake` in script mode for the `InterfaceDigest` a C# binding compares at load
 - Bindings fail their build on a built `.digest` that differs from the headers they read
-- `Package.swift` C targets compile or import `libs/cpp/graphics` package folders through each package's `clang_module` file set
+- `Package.swift` C targets compile or import `libs/cpp/graphics` package folders through each folder's `module.modulemap`
 - Each `.uplugin` entry in `nx.packages` maps a `Source/ThirdParty/` folder to a C++ project
 - `@rasm/nx-unreal` unsets preset output directories with `-U` to keep each engine’s build in its temporary tree
 
@@ -358,7 +360,7 @@ Add a package:
 4. Run `nx configure rasm`
 
 Add a dependency:
-1. Add a feature row to `vcpkg.json`, with an overlay port under `.config/cmake/ports/<port>/` if the registry lacks a required artifact or upstream fix
+1. Add a feature row to `vcpkg.json`, with an overlay port under `.config/cmake/ports/<port>/` for an artifact or fix the registry lacks
 2. Add the feature to `VCPKG_MANIFEST_FEATURES` of each family preset whose members read it, `xcode-tsan` included for `xcode`
 3. Gate the member on the feature, find the package `CONFIG REQUIRED GLOBAL`, and list it in `package_dependencies` when public links need it
 4. Run `nx configure rasm`
@@ -379,9 +381,11 @@ Upgrade:
 1. Run `nx upgrade rasm`, which moves `builtin-baseline` and `flake.lock`, and with it Forge's CMake, LLVM, vcpkg, and Rhino C++ SDK
 2. Move a new LLVM major through the `sysroot` row of `flake.nix`
 3. Raise `cmake_minimum_required` and each toolchain's `cmake_policy(VERSION)` together when the tree reads a newer CMake feature
-4. Update `oidn` through its `version` and `SHA512`. Refresh `_StockOidnSha256` in `Rasm.Metal.Tests.csproj` for the stock macOS archive and rebase the patches
-5. Remove the `benchmark` overlay once the registry includes both the skipped-family fix and [macOS thread CPU timing](https://github.com/google/benchmark/pull/2341). Until then, update its `REF`, `SHA512` and `version-date` together
-6. Run `nx configure rasm`, which configures every tree from scratch once the toolchain identity changed
+4. Update `oidn` through its `version` and `SHA512`, and rebase its patches
+5. Refresh `_StockOidnSha256` in `Rasm.Metal.Tests.csproj` for the stock macOS archive of the new `oidn` version
+6. Update the `benchmark` overlay through its `REF`, `SHA512` and `version-date` together
+7. Remove the `benchmark` overlay once the registry holds its crash fix and [macOS thread CPU timing](https://github.com/google/benchmark/pull/2341)
+8. Run `nx configure rasm`, which configures every tree from scratch once the toolchain identity changed
 
 Add a suite or benchmark:
 1. Gate `tests/libs/cpp/<category>/<package>/CMakeLists.txt` on the member's target, or a benchmark folder on the benchmark harness target

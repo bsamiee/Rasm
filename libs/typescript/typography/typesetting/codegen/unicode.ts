@@ -18,7 +18,7 @@ const SOURCE = {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Em = Schema.Union([Schema.TemplateLiteralParser([Schema.FiniteFromString, 'em']), Schema.TemplateLiteralParser([Schema.FiniteFromString])]);
-class Row extends Schema.Opaque<Row>()(Schema.Struct({ form: Schema.String, lspace: Em, rspace: Em, properties: Schema.String })) {}
+const Row = Schema.Struct({ form: Schema.String, lspace: Em, rspace: Em, properties: Schema.String });
 const Operator = Row.mapFields(Struct.assign({ content: Schema.String }));
 const Category = Row.mapFields(Struct.assign({ category: Schema.String }));
 const Mapping = Schema.Struct({ original: Schema.String, italic: Schema.String });
@@ -45,7 +45,7 @@ const childText = Match.type<DefaultTreeAdapterTypes.ChildNode>().pipe(
     Match.orElse(() => ''),
 );
 
-const entry = ({ lspace: [lspace], rspace: [rspace], properties }: Row) => ({ lspace, rspace, ...Record.fromIterableWith(SOURCE.properties, (property) => [property, properties.split(' ').includes(property)] as const) });
+const entry = ({ lspace: [lspace], rspace: [rspace], properties }: typeof Row.Type) => ({ lspace, rspace, ...Record.fromIterableWith(SOURCE.properties, (property) => [property, properties.split(' ').includes(property)] as const) });
 
 const fetched = (url: URL) => HttpClient.get(url).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.flatMap(Struct.get('text')));
 

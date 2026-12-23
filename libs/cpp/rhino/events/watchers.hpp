@@ -23,6 +23,7 @@
 #include "rhino/events/events.h"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/callbacks.hpp"
+#include "rhino/values/events.h"
 #include "rhino/values/host.hpp"
 
 namespace rhino::events {

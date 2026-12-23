@@ -217,17 +217,17 @@ SPI_WEAK_SYMBOL(bool, sls_managed_display_is_animating, SLSManagedDisplayIsAnima
 [[gnu::nothrow]] CF_RETURNS_RETAINED CFStringRef _Nullable skylight_space_name_copy(int32_t connection, uint64_t space_id, skylight_space_backend backend);
 [[gnu::nothrow]] CGError skylight_space_exists(int32_t connection, uint64_t space_id, skylight_space_backend backend, bool* out_exists);
 [[gnu::nothrow]] bool skylight_space_add_windows(
-    int32_t connection, uint64_t space_id, const CGWindowID* __counted_by(count) CF_NOESCAPE window_ids, size_t count, uint32_t options, skylight_space_backend backend);
+    int32_t connection, uint64_t space_id, const CGWindowID* __counted_by(count) _Nullable CF_NOESCAPE window_ids, size_t count, uint32_t options, skylight_space_backend backend);
 [[gnu::nothrow]] bool skylight_spaces_remove_windows(int32_t connection,
-    const CGWindowID* __counted_by(window_count) CF_NOESCAPE window_ids,
+    const CGWindowID* __counted_by(window_count) _Nullable CF_NOESCAPE window_ids,
     size_t window_count,
-    const uint64_t* __counted_by(space_count) CF_NOESCAPE space_ids,
+    const uint64_t* __counted_by(space_count) _Nullable CF_NOESCAPE space_ids,
     size_t space_count,
     skylight_space_backend backend);
 [[gnu::nothrow]] bool skylight_display_space_set(int32_t connection, CFStringRef display_uuid, uint64_t space_id);
-[[gnu::nothrow]] bool skylight_spaces_visibility_set(int32_t connection, const uint64_t* __counted_by(count) CF_NOESCAPE space_ids, size_t count, bool visible);
+[[gnu::nothrow]] bool skylight_spaces_visibility_set(int32_t connection, const uint64_t* __counted_by(count) _Nullable CF_NOESCAPE space_ids, size_t count, bool visible);
 [[gnu::nothrow]] CFArrayRef _Nullable skylight_window_spaces_copy(
-    int32_t connection, const CGWindowID* __counted_by(count) CF_NOESCAPE window_ids, size_t count, uint32_t options, skylight_space_backend backend) CF_RETURNS_RETAINED;
+    int32_t connection, const CGWindowID* __counted_by(count) _Nullable CF_NOESCAPE window_ids, size_t count, uint32_t options, skylight_space_backend backend) CF_RETURNS_RETAINED;
 
 CF_IMPLICIT_BRIDGING_DISABLED
 CF_ASSUME_NONNULL_END

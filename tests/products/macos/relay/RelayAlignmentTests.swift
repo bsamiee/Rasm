@@ -291,9 +291,9 @@ struct RelayAlignmentTests {
     @MainActor @Test func statusItemGlyphRendersTemplateMarkAndAttentionDotOnPixelGrid() throws {
         let renderer = StatusItemGlyphRenderer()
         let mark = NSImage(resource: .mark)
-        let plain = renderer.image(for: StatusItemGlyphSpec(baseImage: mark))
-        let plainRepeat = renderer.image(for: StatusItemGlyphSpec(baseImage: mark))
-        let dotted = renderer.image(for: StatusItemGlyphSpec(baseImage: mark, hasStatusDot: true))
+        let plain = renderer.image(for: StatusItemGlyphSpec(artwork: .image(mark)))
+        let plainRepeat = renderer.image(for: StatusItemGlyphSpec(artwork: .image(mark)))
+        let dotted = renderer.image(for: StatusItemGlyphSpec(artwork: .image(mark), hasStatusDot: true))
 
         #expect(plain.isTemplate)
         #expect(dotted.isTemplate)

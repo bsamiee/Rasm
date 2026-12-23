@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { assertDefined, assertSome } from '@effect/vitest/utils';
 import { Document } from '@rasm/pdf/document';
-import { Navigation } from '@rasm/pdf/interactive/navigation';
+import { Navigation, NavigationItem } from '@rasm/pdf/interactive/navigation';
 import { Box } from '@rasm/vector/primitives/box';
 import { Effect, Schema } from 'effect';
 import { qpdf } from '#/qpdf';
@@ -24,10 +24,10 @@ describe('document navigation', () => {
         'writes an outline over the one a document holds',
         Effect.fnUntraced(function* () {
             const document = yield* Document.open(yield* samplePdf({}, {}));
-            yield* Navigation.setOutline(document, [Navigation.Item.make({ title: 'Former', open: false, children: [] })]);
+            yield* Navigation.setOutline(document, [NavigationItem.make({ title: 'Former', open: false, children: [] })]);
             const outline = [
-                Navigation.Item.make({ title: 'Cover', target: at(0, whole), open: true, children: [Navigation.Item.make({ title: 'Chapter', target: at(1, whole), open: false, children: [Navigation.Item.make({ title: 'Section', open: false, children: [] })] })] }),
-                Navigation.Item.make({ title: 'Reference', target: Navigation.Target.cases.External.make({ uri: new URL('https://example.com/spec') }), open: false, children: [] }),
+                NavigationItem.make({ title: 'Cover', target: at(0, whole), open: true, children: [NavigationItem.make({ title: 'Chapter', target: at(1, whole), open: false, children: [NavigationItem.make({ title: 'Section', open: false, children: [] })] })] }),
+                NavigationItem.make({ title: 'Reference', target: Navigation.Target.cases.External.make({ uri: new URL('https://example.com/spec') }), open: false, children: [] }),
             ];
             yield* Navigation.setOutline(document, outline);
             const bytes = yield* Document.save(document);
@@ -65,7 +65,7 @@ describe('document navigation', () => {
             const document = yield* Document.open(yield* samplePdf({}, { height: 792 }));
             const bounds = Box.make({ x: 40, y: 40, width: 100, height: 24 });
             yield* Navigation.link(document, 0, { bounds, target: at(1, view) });
-            yield* Navigation.setOutline(document, [Navigation.Item.make({ title: 'Place', target: at(1, view), open: false, children: [] })]);
+            yield* Navigation.setOutline(document, [NavigationItem.make({ title: 'Place', target: at(1, view), open: false, children: [] })]);
             const bytes = yield* Document.save(document);
             const read = yield* qpdf(bytes);
             const path = ['pages', 0, 'object', '/Annots', 0, '/A', '/D'] as const;
@@ -121,7 +121,7 @@ describe('document navigation', () => {
         Effect.fnUntraced(function* () {
             const document = yield* Document.open(yield* samplePdf({}));
             const refusals = yield* Effect.all([
-                Effect.flip(Navigation.setOutline(document, [Navigation.Item.make({ title: 'Parent', open: true, children: [Navigation.Item.make({ title: 'Beyond', target: at(1, whole), open: false, children: [] })] })])),
+                Effect.flip(Navigation.setOutline(document, [NavigationItem.make({ title: 'Parent', open: true, children: [NavigationItem.make({ title: 'Beyond', target: at(1, whole), open: false, children: [] })] })])),
                 Effect.flip(Navigation.link(document, 0, { bounds: Box.make({ x: 0, y: 0, width: 9, height: 9 }), target: at(1, whole) })),
                 Effect.flip(Navigation.setLabels(document, [{ start: 1, style: 'Decimal' }])),
                 Effect.flip(Navigation.setLabels(document, [{ start: 0, style: 'Decimal', first: 0 }])),

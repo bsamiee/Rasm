@@ -7,7 +7,6 @@ using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets.Details;
 using Rasm.RhinoCommon.Widgets.Drawing;
@@ -100,7 +99,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             return Conversions.Present(coverage.Count >= 3, (clip, coverage));
         }
 
-        internal Option<CameraAperture> Aperture(CameraPicture picture, CameraPicture.FrameKey source, Seq<UnitPoint> coverage, LengthUnit unit,
+        internal Option<CameraAperture> Aperture(CameraPicture picture, FrameKey source, Seq<UnitPoint> coverage, LengthUnit unit,
             Option<Transform> worldToClip, ReadOnlyMemory<Point4d> sections, bool plane) {
             FrameScreenPort screen = Port;
             Rectangle port = screen.Bounds;
@@ -220,8 +219,8 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             Availability.Failed => Some(words.Failed),
             Availability.Ready or Availability.Outside => None,
         }).Bind(label => OutlineIn(Camera.Unit) is { Count: >= 3 } corners
-            ? Some(new WidgetPart(new Primitive.Path(corners.Map(static point => (ScalarPoint)point)) { Closed = true },
-                new Primitive.Label(label, Point3d.Origin + corners.Fold(Vector3d.Zero, static (sum, point) => sum + (point - Point3d.Origin)) / corners.Count)) {
+            ? Some(new WidgetPart(new Path(corners.Map(static point => (ScalarPoint)point)) { Closed = true },
+                new Label(label, Point3d.Origin + corners.Fold(Vector3d.Zero, static (sum, point) => sum + (point - Point3d.Origin)) / corners.Count)) {
                 Viewport = viewport,
                 Output = Output || owner.Output,
                 Shown = owner.Shown,
@@ -232,12 +231,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
 
     internal static IO<Ref<HashMap<uint, CameraSample>>> Shown(Atom<Seq<CameraPicture>> pictures, Atom<HashMap<ReadinessKey, Availability>> ready, RhinoDoc document)
         => OperatingSystem.IsMacOS()
-            ? from scope in IO.env
-              from tolerances in Tolerances.Read(document)
-              from samples in IO.lift(static () => Ref(HashMap<uint, CameraSample>()))
-              from progressed in MainLoop.Mailbox<CameraPresentation.SlotKey, IO<Unit>>(static rows => Calls.Each(toSeq(rows.Values)).Map(unit).OnMainThread)
-              from enabled in new CameraPresentation(pictures, ready, document, samples, tolerances, scope, progressed).Enabled
-              select samples
+            ? CameraPresentation.Shown(pictures, ready, document)
             : from samples in IO.lift(static () => Ref(HashMap<uint, CameraSample>()))
               from availability in pictures.ValueIO.Bind(held => UnavailableIn(ready, held))
               from watched in HostEvent.Of(pictures).Within(_ => pictures.ValueIO.Bind(held => UnavailableIn(ready, held)).OnMainThread)

@@ -5,17 +5,17 @@ import { View } from '@rasm/automation-tools/handlers/view';
 import { Target } from '@rasm/automation-tools/target';
 import { Host } from '@rasm/darwin/host';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
-import type { Event } from '@rasm/macos-automation/application/event';
+import type { InstanceEvent } from '@rasm/macos-automation/application/event';
 import type { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { Capture } from '@rasm/macos-automation/capture';
+import { CaptureFrame } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
 import type { AutomationError } from '@rasm/macos-automation/errors';
-import { Element } from '@rasm/macos-automation/interface/element';
-import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import { Element, type InterfaceTree } from '@rasm/macos-automation/interface/element';
+import { InterfaceMap, InterfaceMapEntry } from '@rasm/macos-automation/interface/map.node';
 import { Cli } from '@rasm/mcp/cli.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { Server } from '@rasm/mcp/server';
+import { Server, ServerHandle, ServerHandleStore } from '@rasm/mcp/server';
 import { Array, Cause, Context, Deferred, Duration, Effect, type Exit, FiberDiagnostics, FileSystem, Layer, Option, Path, PubSub, Queue, Ref, Result, Schema, type Scope, Stream, SubscriptionRef } from 'effect';
 import { McpProtocol, type McpSchema, type McpServer, McpTest, Tool, Toolkit } from 'effect/ai';
 import { SecureRandom } from 'effect/crypto';
@@ -24,12 +24,12 @@ import { RpcTest, type Rpc, type RpcGroup } from 'effect/rpc';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Probe = Toolkit.make(Tool.make('probe', { description: 'Observes a synthetic application', parameters: Tool.EmptyParams, success: Schema.Struct({ complete: Schema.Boolean }), dependencies: [Server.Handle] }));
+const Probe = Toolkit.make(Tool.make('probe', { description: 'Observes a synthetic application', parameters: Tool.EmptyParams, success: Schema.Struct({ complete: Schema.Boolean }), dependencies: [ServerHandle] }));
 const Completed = Schema.Struct({ handle: Schema.optionalKey(Schema.String), complete: Schema.Literal(true) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeEntry = Schema.decodeUnknownSync(InterfaceMap.Entry);
+const decodeEntry = Schema.decodeUnknownSync(InterfaceMapEntry);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -55,7 +55,7 @@ const instance = Instance.Watched.make({
     state: Instance.State.cases.running.make({ active: true, status: { _tag: 'responding' }, windows: [window] }),
     listeningPorts: Result.succeed([]),
 });
-const frame: typeof Capture.Frame.Type = Capture.Frame.make({ png: Uint8Array.of(137, 80, 78, 71), width: 120, height: 80, frame: window.frame, windows: [window.number], backingStore: true });
+const frame: CaptureFrame = CaptureFrame.make({ png: Uint8Array.of(137, 80, 78, 71), width: 120, height: 80, frame: window.frame, windows: [window.number], backingStore: true });
 const target = { row: installation, live: instance };
 const stats = ({ first = '2026-01-01T00:00:00Z', ...stated }: { readonly first?: string; readonly verified?: string } = {}) => ({ seen: 1, missed: 0, first, last: first, revision: first, persistent: true, unexplained: [], ...stated });
 const remembered = (text: string, stated?: Parameters<typeof stats>[0]) => ({ kind: 'action', role: 'AXButton', positional: false, label: { text }, stats: stats(stated) });
@@ -67,26 +67,26 @@ const SyntheticApplication: {
     readonly frame: typeof frame;
     readonly target: typeof target;
     readonly remembered: typeof remembered;
-    readonly entry: (title: string, controls: Readonly<Record<string, unknown>>, options?: { readonly openers?: readonly { readonly container: string; readonly control: string }[]; readonly verified?: string }) => typeof InterfaceMap.Entry.Type;
+    readonly entry: (title: string, controls: Readonly<Record<string, unknown>>, options?: { readonly openers?: readonly { readonly container: string; readonly control: string }[]; readonly verified?: string }) => InterfaceMapEntry;
     readonly supervised: <E, R>(task: (settle: Effect.Effect<void>) => Effect.Effect<void, E, R>) => Effect.Effect<void, E, Exclude<R, Scope.Scope>>;
     readonly container: (ref: number, locator: string, options: { readonly title: string; readonly children: readonly Element[] } & Partial<typeof Element.cases.container.Type>) => typeof Element.cases.container.Type;
     readonly control: (ref: number, locator: string, options: { readonly text: string } & Partial<typeof Element.cases.control.Type>) => typeof Element.cases.control.Type;
     readonly open: (options?: {
         readonly map?: InterfaceMap;
-        readonly read?: (scope: typeof Element.ReadScope.Type) => Effect.Effect<typeof Element.InterfaceTree.Type, AutomationError>;
+        readonly read?: (scope: typeof Element.ReadScope.Type) => Effect.Effect<InterfaceTree, AutomationError>;
         readonly client?: { readonly [R in Exclude<RpcGroup.Rpcs<typeof AutomationClient.Rpcs>, { readonly _tag: 'launch' | 'subscribe' }> as R['_tag']]?: (payload: Rpc.Payload<R>) => Effect.Effect<Rpc.Success<R>, Rpc.Error<R>> };
         readonly catalog?: Partial<ApplicationCatalog['Service']>;
         readonly launch?: AutomationClient['Service']['launch'];
-        readonly restored?: { readonly handle: string; readonly body: typeof Server.HandleStore.Record.Type };
-        readonly install?: Layer.Layer<never, Error, AutomationClient | ApplicationCatalog | Host | Cli | Path.Path | FileSystem.FileSystem | Context.Service.Identifier<typeof View.Side> | Server | McpServer.McpServer | McpServer.McpRequest.From<'Requires', Context.Service.Identifier<typeof Server.Handle>>>;
+        readonly restored?: { readonly handle: string; readonly body: typeof ServerHandleStore.Record.Type };
+        readonly install?: Layer.Layer<never, Error, AutomationClient | ApplicationCatalog | Host | Cli | Path.Path | FileSystem.FileSystem | Context.Service.Identifier<typeof View.Side> | Server | McpServer.McpServer | McpServer.McpRequest.From<'Requires', ServerHandle>>;
     }) => Effect.Effect<
         {
             readonly run: <A, E>(
-                task: Effect.Effect<A, E, Server | Context.Service.Identifier<typeof Server.Handle> | AutomationClient | ApplicationCatalog | InterfaceMap | Host | Cli | Path.Path | Context.Service.Identifier<typeof View.Side> | SecureRandom.SecureRandom>,
+                task: Effect.Effect<A, E, Server | ServerHandle | AutomationClient | ApplicationCatalog | InterfaceMap | Host | Cli | Path.Path | Context.Service.Identifier<typeof View.Side> | SecureRandom.SecureRandom>,
             ) => Effect.Effect<{ readonly value: A; readonly result: McpSchema.CallToolResult }, E | Error | McpSchema.McpErrorBase>;
             readonly client: McpTest.Client;
             readonly running: SubscriptionRef.SubscriptionRef<readonly Instance[]>;
-            readonly events: PubSub.PubSub<typeof Event.InstanceEvent.Type>;
+            readonly events: PubSub.PubSub<InstanceEvent>;
             readonly watches: SubscriptionRef.SubscriptionRef<readonly Parameters<AutomationClient['Service']['watch']>[0][]>;
             readonly states: Server['Service']['states'];
         },
@@ -105,7 +105,7 @@ const SyntheticApplication: {
     container: (ref, locator, options) => Element.cases.container.make({ ref, locator, kind: 'window', ...options }),
     control: (ref, locator, { text, ...options }) => Element.cases.control.make({ ref, locator, label: { text }, kind: 'action', ...options }),
     open: Effect.fnUntraced(function* ({ map = InterfaceMap.empty, read = () => Effect.succeed({ sequence: 0, elements: [] }), client = {}, catalog: overrides = {}, launch = unexpected, restored, install } = {}) {
-        const [running, events, watches, stored] = yield* Effect.all([SubscriptionRef.make<readonly Instance[]>([instance]), PubSub.unbounded<typeof Event.InstanceEvent.Type>(), SubscriptionRef.make<readonly Parameters<AutomationClient['Service']['watch']>[0][]>([]), Ref.make(map)]);
+        const [running, events, watches, stored] = yield* Effect.all([SubscriptionRef.make<readonly Instance[]>([instance]), PubSub.unbounded<InstanceEvent>(), SubscriptionRef.make<readonly Parameters<AutomationClient['Service']['watch']>[0][]>([]), Ref.make(map)]);
         const handlers = AutomationClient.Rpcs.toLayer({
             installations: unexpected,
             installation: unexpected,
@@ -177,7 +177,7 @@ const SyntheticApplication: {
             Context.add(View.Side, 640),
             Context.add(Cli, { logs: '/synthetic/logs', state, cache: (owner, kind) => `${owner}/${kind}`, user: { username: 'artist', homedir: '/Users/artist' } }),
         );
-        const pending = yield* Queue.unbounded<Effect.Effect<void, never, Context.Service.Identifier<typeof Server.Handle> | Server>>();
+        const pending = yield* Queue.unbounded<Effect.Effect<void, never, ServerHandle | Server>>();
         const handler = Effect.gen(function* () {
             yield* Effect.flatten(Queue.take(pending));
             return { complete: true };
@@ -194,7 +194,7 @@ const SyntheticApplication: {
                 ? Layer.merge(registration, Notices.layer).pipe(Layer.provide(Target.layer), Layer.provide(Layer.succeedContext(services)))
                 : Layer.merge(Server.use((server) => Deferred.succeed(service, server)).pipe(Layer.effectDiscard), install).pipe(Layer.provide([Layer.succeedContext(services), layer]));
         const scheme = yield* Server.scheme('test-automation');
-        const persisted = Layer.effect(Server.HandleStore, Jwk.generateSecret('dir').pipe(Effect.map((secret) => Server.HandleStore.of({ open: () => Effect.succeed({ secret, sequence: 0, entries: restored === undefined ? [] : [restored], sync: () => Effect.void }) })))).pipe(
+        const persisted = Layer.effect(ServerHandleStore, Jwk.generateSecret('dir').pipe(Effect.map((secret) => ServerHandleStore.of({ open: () => Effect.succeed({ secret, sequence: 0, entries: restored === undefined ? [] : [restored], sync: () => Effect.void }) })))).pipe(
             Layer.provide([layerAead, layerSecureRandom]),
         );
         const connected = yield* McpTest.makeClient(
@@ -207,7 +207,7 @@ const SyntheticApplication: {
             { protocols: [McpProtocol.v2025_11_25] },
         );
         const handle = yield* Ref.make<string | undefined>(restored?.handle);
-        const run = Effect.fnUntraced(function* <A, E>(task: Effect.Effect<A, E, Server | Context.Service.Identifier<typeof Server.Handle> | AutomationClient | ApplicationCatalog | InterfaceMap | Host | Cli | Path.Path | Context.Service.Identifier<typeof View.Side> | SecureRandom.SecureRandom>) {
+        const run = Effect.fnUntraced(function* <A, E>(task: Effect.Effect<A, E, Server | ServerHandle | AutomationClient | ApplicationCatalog | InterfaceMap | Host | Cli | Path.Path | Context.Service.Identifier<typeof View.Side> | SecureRandom.SecureRandom>) {
             const done = yield* Deferred.make<Exit.Exit<A, E>>();
             const action = task.pipe(
                 Effect.provideContext(services),

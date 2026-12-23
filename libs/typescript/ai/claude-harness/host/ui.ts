@@ -75,7 +75,7 @@ interface makeUi<S = never, R = never> {
 }
 
 const Answer = Data.taggedEnum<Answers>();
-class Answered extends Schema.Opaque<Answered>()(Schema.Struct({ answers: Schema.Record(Schema.String, Schema.String), annotations: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ notes: Schema.optional(Schema.String), unanswered: Schema.optional(Schema.String) }))) })) {}
+const Answered = Schema.Struct({ answers: Schema.Record(Schema.String, Schema.String), annotations: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ notes: Schema.optional(Schema.String), unanswered: Schema.optional(Schema.String) }))) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

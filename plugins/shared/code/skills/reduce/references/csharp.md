@@ -102,7 +102,7 @@ Command outputs read by their own rules:
 - Visibility: `implied` rows hold enum members, interface members, and explicit interface implementations, positional record parameters staying out
 - Families: plural pairs are collection types beside their element or operations classes beside their type, and only reading both tells them apart
 - Constants: nested members print as `<Nested>.<Member>`, and fields typed as their own declaring type (smart enum item, union case) stay out
-- Readers: name matches include overloads and same-named members, and a count of 1 is the declaration alone
+- Readers: name matches include overloads and same-named members, and a count of 1 is the declaration alone, which a library's public API keeps
 - Generated: matches under `<obj>/generated` are generators' own reads, such as smart enum items read by `Items` alone
 
 ## [04]-[MECHANISMS]
@@ -150,9 +150,9 @@ C# states behavior on nominal types, and its compiler and source generators writ
 - Caller information: `[CallerArgumentExpression]` and `[CallerMemberName]` derive a label from call text, in place of a caption string per call
 
 [VISIBILITY]:
-- Levels: `public` for API other assemblies read, `internal` for its own, `file` for types one file reads, `private` for members and nested types
+- Levels: `public` for API outside clients use, called here or not, `internal` for the rest, `file` for types one file reads, `private` for members
 - Modifiers: read explicit access and apply C# defaults where a declaration omits the modifier
-- Sealing: CA1852 flags internal classes without subclasses. Public classes keep the extension points their contract promises
+- Sealing: classes are `sealed` at every level, and a contract clients subclass is an `abstract` base
 - Interfaces: explicit interface implementation keeps interface members off a type's public members
 
 Host rules apply where a compiler or generator refuses a form:
@@ -193,7 +193,7 @@ Rows hold under conditions below:
 - Row [06] -> Thinktecture types and types a validating factory gates keep their private constructor
 - Row [07] -> facts one consumer owns stay at its `Map`, and `enum` types a host or native API defines stay at their boundary
 - Row [09] -> overloads a host registers by reflected signature (Grasshopper 2 `ConversionServer` conversions) stay one per signature
-- Row [11] -> keep host interfaces, static abstract constraints and interfaces that hide type arguments from consumers
+- Row [11] -> keep interfaces hosts or clients implement, static abstract constraints and interfaces that hide type arguments from consumers
 - Row [12] -> types a host loads by reflection (plug-in, command, component) keep the level their loader reads
 
 ## [06]-[TOOLS]

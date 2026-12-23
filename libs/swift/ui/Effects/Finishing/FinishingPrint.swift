@@ -134,7 +134,7 @@ public struct FinishingHatching: ComputeEffect, Equatable {
         let record = ImageHatchRecord(
             ink: EffectDraw.stored(context.resolveRGBA(ink), in: context, for: destination.pixelFormat),
             paper: EffectDraw.stored(context.resolveRGBA(paper), in: context, for: destination.pixelFormat), angle: fallbackAngle.turned, seed: seed, layers: UInt32(layers.count),
-            orientation_strength: orientationStrength)
+            orientationStrength: orientationStrength)
         let draw = EffectLibrary.pass("image_hatch", textures: [destination, source, tensor], buffers: [.value(record), .array(layers.isEmpty ? [HatchLayerRecord()] : layers.map(\.record))])
         try EffectLibrary.encode(preparation + [draw], into: &graph)
     }
@@ -173,7 +173,7 @@ public struct FinishingSpotInk: ComputeEffect, Equatable {
         plates: [FinishingInkPlate], paper: SIMD3<Float>, grain: Float = 0, seed: UInt32 = 0, grainFrequency: Float = 0.65, inkLimit: Float? = nil, regularization: Float = 0.002,
         iterations: UInt8 = 18
     ) throws(RenderingError) {
-        try RenderingError.require(2...Int(shader_ink_plate_capacity) ~= plates.count, .capacity(plates.count, limit: Int(shader_ink_plate_capacity)))
+        try RenderingError.require(2...SpotInkRecord.plateCapacity ~= plates.count, .capacity(plates.count, limit: SpotInkRecord.plateCapacity))
         let maximum = Float(plates.count)
         let limit = inkLimit ?? maximum
         try RenderingError.require(paper.isFinite && paper.min() > 0 && [grain, grainFrequency, limit, regularization].allSatisfy(\.isFinite), .parameters)
@@ -192,7 +192,7 @@ public struct FinishingSpotInk: ComputeEffect, Equatable {
     ) throws(RenderingError) {
         try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
         let record = SpotInkRecord(
-            paper: paper, grain: grain, grain_frequency: grainFrequency, ink_limit: inkLimit, regularization: regularization, seed: seed, count: UInt32(plates.count), iterations: UInt32(iterations))
+            paper: paper, grain: grain, grainFrequency: grainFrequency, inkLimit: inkLimit, regularization: regularization, seed: seed, count: UInt32(plates.count), iterations: UInt32(iterations))
         try EffectLibrary.encode([EffectLibrary.pass("spot_ink", textures: [destination, source], buffers: [.value(record), .array(plates.map(\.record))])], into: &graph)
     }
 }
@@ -217,8 +217,8 @@ public struct FinishingWatercolor: ComputeEffect {
         self.regions = regions
         self.flattenRadius = flattenRadius
         record = WatercolorRecord(
-            edge_range: SIMD2(edgeRange.lowerBound, edgeRange.upperBound), edgeDarkening: max(0, edgeDarkening), bleed: max(0, bleed), granulation: max(0, granulation), bloom: max(0, bloom),
-            scale: max(2, flattenRadius + 2 * max(0, bleed)), paperRepeat: paperRepeat, paper_angle: paperAngle.turned, seed: seed)
+            edgeRange: SIMD2(edgeRange.lowerBound, edgeRange.upperBound), edgeDarkening: max(0, edgeDarkening), bleed: max(0, bleed), granulation: max(0, granulation), bloom: max(0, bloom),
+            scale: max(2, flattenRadius + 2 * max(0, bleed)), paperRepeat: paperRepeat, paperAngle: paperAngle.turned, seed: seed)
     }
 
     public func encode(

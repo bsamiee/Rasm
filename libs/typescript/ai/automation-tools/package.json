@@ -30,7 +30,9 @@
         "@rasm/errors": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
         "@rasm/mcp": "workspace:*",
-        "@rasm/search": "workspace:*"
+        "@rasm/metrics": "workspace:*",
+        "@rasm/search": "workspace:*",
+        "@rasm/telemetry": "workspace:*"
     },
     "devDependencies": {
         "@types/node": "catalog:",

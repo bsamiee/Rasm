@@ -11,20 +11,24 @@ from types import MappingProxyType
 
 from expression.extra.result import catch
 import msgspec
+from mypy.build import default_data_dir
 from mypy.main import process_options
-from mypy.modulefinder import is_init_file
+from mypy.modulefinder import compute_search_paths, FindModuleCache, is_init_file
 from mypy.nodes import MypyFile
 from mypy.util import correct_relative_import, split_target
 
-from .edits import dotted
+from refurb_taraz.edits import dotted
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Project(msgspec.Struct, frozen=True, kw_only=True):
-    """Names files load, import, and publish, each keyed by its module or class and its own name, and the names strings spell, whose readers no tree resolves."""
+    """Names files load, import, and publish, each keyed by its module or class and its own name, and the names strings spell, whose readers no tree resolves.
 
-    modules: frozenset[str]
+    `modules` maps each name an import gives a file of the run, its installed path included, to the module mypy checks the file as.
+    """
+
+    modules: Mapping[str, str]
     loads: Mapping[tuple[str, str], int]
     annotations: Mapping[tuple[str, str], tuple[int, ...]]
     imported: frozenset[tuple[str, str]]
@@ -47,14 +51,9 @@ class _Manifest(msgspec.Struct, frozen=True, rename="kebab"):
     project: _Table = _Table()
 
     @property
-    def entries(self) -> Iterator[tuple[str, str]]:
-        """Modules and names the manifest starts as commands and entry points."""
-        return (
-            (module, name.partition(".")[0])
-            for group in (self.project.scripts, self.project.gui_scripts, *self.project.entry_points.values())
-            for target in group.values()
-            for module, _, name in (target.partition(":"),)
-        )
+    def entries(self) -> Iterator[str]:
+        """Object references the manifest starts as commands and entry points."""
+        return chain.from_iterable(group.values() for group in (self.project.scripts, self.project.gui_scripts, *self.project.entry_points.values()))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -113,8 +112,10 @@ def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str
         )
         return (read.attr for read in nodes if isinstance(read, ast.Attribute) and read not in own)
 
-    sources, _ = process_options(
-        [*map(str, roots), *options, "--exclude", r".*\.pyi", "--explicit-package-bases", "--namespace-packages", "--allow-redefinition"], stdout=StringIO(), stderr=StringIO()
+    sources, configured = process_options(
+        [*map(str, roots), *options, "--exclude", r".*\.pyi", "--explicit-package-bases", "--namespace-packages", "--allow-redefinition", "--follow-untyped-imports"],
+        stdout=StringIO(),
+        stderr=StringIO(),
     )
     paths = {source.module: source.path for source in sources if source.path is not None}
     trees = {module: ast.parse(Path(path).read_bytes()) for module, path in paths.items()}
@@ -138,7 +139,25 @@ def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str
         if isinstance(found, ast.Import | ast.ImportFrom)
         for alias in found.names
     )
-    imports = tuple((module, source, alias.name) for module, alias, source in statements if source in trees)
+    literals = tuple(part.value for parts in nodes.values() for part in parts if isinstance(part, ast.Constant) and isinstance(part.value, str))
+    references = tuple(
+        (source, name.partition(".")[0])
+        for reference in (*chain.from_iterable(_manifest(root).entries for root in roots), *literals)
+        for source, colon, name in (reference.partition(":"),)
+        if colon and all(map(str.isidentifier, source.split(".")))
+    )
+    names = {name for _, alias, source in statements for name in ((source, f"{source}.{alias.name}") if source else (alias.name,))} | {source for source, _ in references}
+    finder = FindModuleCache(compute_search_paths(sources, configured, default_data_dir()), None, configured)
+    files = {Path(path).resolve().with_suffix(""): module for module, path in paths.items()}
+    modules = {module: module for module in trees} | {
+        name: files[file]
+        for name in names - trees.keys()
+        for found in (finder.find_module(name.removeprefix("__main__").removeprefix("."), fast_path=True),)
+        if isinstance(found, str)
+        for file in (Path(found).resolve().with_suffix(""),)
+        if file in files
+    }
+    imports = tuple((module, modules[source], alias.name, modules.get(f"{source}.{alias.name}", "")) for module, alias, source in statements if source in modules)
     bindings = _grouped(
         (
             (module, alias.asname or (alias.name if source else alias.name.partition(".")[0])),
@@ -146,19 +165,18 @@ def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str
         )
         for module, alias, source in statements
     )
-    literals = tuple(part.value for parts in nodes.values() for part in parts if isinstance(part, ast.Constant) and isinstance(part.value, str))
     qualified = frozenset(
-        (source, tail.partition(".")[0])
+        (modules[source], tail.partition(".")[0])
         for module, parts in nodes.items()
         for head, _, suffix in (dotted(read, context=ast.Load).partition(".") for read in parts if isinstance(read, ast.Attribute))
         for target in bindings.get((module, head), ())
-        for reached in (split_target(trees, f"{target}.{suffix}"),)
+        for reached in (split_target(modules, f"{target}.{suffix}"),)
         if reached is not None
         for source, tail in (reached,)
-        if source != module
+        if modules[source] != module
     )
     return Project(
-        modules=frozenset(trees),
+        modules=MappingProxyType(modules),
         loads=MappingProxyType(Counter((module, read.id) for module, parts in nodes.items() for read in parts if isinstance(read, ast.Name) and isinstance(read.ctx, ast.Load))),
         annotations=MappingProxyType(
             _grouped(
@@ -169,17 +187,11 @@ def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str
                 for use in chain.from_iterable(map(_loads, statement.body))
             )
         ),
-        imported=qualified | frozenset((source, name) for module, source, name in imports if module != source),
+        imported=qualified | frozenset((source, name) for module, source, name, _ in imports if module != source),
         public=frozenset((
-            *chain.from_iterable(_manifest(root).entries for root in roots),
+            *((modules[source], name) for source, name in references if source in modules),
             *((module, name) for module, names in exports.items() if not any(part.startswith("_") for part in module.split(".")) for name in names),
-            *((source, name) for literal in literals for source, colon, name in (literal.partition(":"),) if colon and source in trees),
-            *(
-                key
-                for module, source, name in imports
-                if is_init_file(paths[module])
-                for key in ((source, name), *((f"{source}.{name}", exported) for exported in exports.get(f"{source}.{name}", ())))
-            ),
+            *(key for module, source, name, submodule in imports if is_init_file(paths[module]) for key in ((source, name), *((submodule, exported) for exported in exports.get(submodule, ())))),
         )),
         members=MappingProxyType({name: frozenset(readers) for name, readers in _grouped((name, module) for module, parts in nodes.items() for name in members(parts)).items()}),
         spelled=frozenset(literal.rpartition(".")[2] for literal in literals),

@@ -28,13 +28,13 @@ private struct Extract: Decodable {
 }
 
 extension Installation {
-    package struct AppIntent: Encodable, Hashable, Sendable {
-        package struct Parameter: Codable, Hashable, Sendable {
-            package let name: String
-            package let isOptional: Bool
+    public struct AppIntent: Encodable, Hashable, Sendable {
+        public struct Parameter: Codable, Hashable, Sendable {
+            public let name: String
+            public let isOptional: Bool
         }
 
-        package enum Mode: String, CaseIterable, Encodable, Sendable {
+        public enum Mode: String, CaseIterable, Encodable, Sendable {
             case background
             case immediate
             case deferred
@@ -50,11 +50,11 @@ extension Installation {
             }
         }
 
-        package let identifier: String
-        package let title: String?
-        package let openAppWhenRun: Bool
-        package let supportedModes: [Mode]
-        package let parameters: [Parameter]
+        public let identifier: String
+        public let title: String?
+        public let openAppWhenRun: Bool
+        public let supportedModes: [Mode]
+        public let parameters: [Parameter]
     }
 }
 

@@ -288,7 +288,7 @@ public sealed record Rail {
            select (value, parameter);
 
     private Fin<double> Nearest(ScalarScope scope, Curve curve, Interval range, Point3d point, Option<double> near) {
-        return Conversions.Present(point).ToFin(Fault.Of(RhinoReason.Invalid, point)).Bind(valid => near.Match<Fin<double>>(
+        return Conversions.Present(point).ToFin(Fault.Of(RhinoReason.Invalid, point)).Bind(valid => near.Match(
             Some: value => Parameter(scope, curve, range, value).Bind<double>(seed => curve.LocalClosestPoint(valid, seed, out double found)
                 ? Across(valid, found) : Fault.Of(RhinoReason.Declined, (point, seed))),
             None: () => curve.ClosestPoint(valid, out double found) ? found : Fault.Of(RhinoReason.Declined, point)));
@@ -319,7 +319,7 @@ public sealed record Rail {
                                 select double.Clamp(partial / length, 0d, 1d),
                    _ => domain.NormalizedParameterAt(parameter),
                }
-               from wound in near.Filter(_ => curve.IsClosed).Match<Fin<double>>(
+               from wound in near.Filter(_ => curve.IsClosed).Match(
                    Some: value => Share(scope, range, value).Map(reference => share + double.Round(reference - share, MidpointRounding.AwayFromZero)),
                    None: () => share)
                from value in Mappings.Rev().Fold(Conversions.Present(Scaling.Unwarped(range.ParameterAt(wound))),

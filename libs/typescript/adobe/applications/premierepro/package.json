@@ -26,6 +26,13 @@
         "effect": "catalog:"
     },
     "peerDependencies": {
-        "@adobe/premierepro": "catalog:peers"
+        "@adobe-uxp-types/uxp": "catalog:peers",
+        "@adobe/premierepro": "catalog:peers",
+        "effect": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@adobe-uxp-types/uxp": {
+            "optional": true
+        }
     }
 }

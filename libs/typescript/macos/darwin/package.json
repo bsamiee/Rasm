@@ -6,9 +6,7 @@
         "dist/**/*.js",
         "dist/**/*.d.ts",
         "*.dylib",
-        "include/darwin_exports.h",
-        "include/module.modulemap",
-        "include/ABI.md"
+        "include"
     ],
     "os": [
         "darwin"
@@ -51,6 +49,7 @@
         "@rasm/metrics": "workspace:^",
         "@rasm/pdf": "workspace:^",
         "@rasm/telemetry": "workspace:^",
+        "@types/node": "catalog:peers",
         "effect": "catalog:peers"
     },
     "peerDependenciesMeta": {
@@ -61,6 +60,9 @@
             "optional": true
         },
         "@rasm/telemetry": {
+            "optional": true
+        },
+        "@types/node": {
             "optional": true
         }
     },
@@ -158,7 +160,7 @@
                     "{workspaceRoot}/.artifacts/darwin/compile_commands.json"
                 ],
                 "metadata": {
-                    "description": "Compiles sdk.cpp against the macOS SDK and the release DarwinExports dynamic library, writes the layouts, constants, names, node:ffi signatures, and image install names it prints to sdk.ts, writes the clangd compilation database, and copies the library beside it"
+                    "description": "Compiles sdk.cpp against the macOS SDK and the release DarwinExports dynamic library, writes the layouts, constants, names, node:ffi signatures, and image install names it prints to sdk.ts, writes the clangd compilation database, and copies the library and its C headers beside it"
                 }
             }
         }

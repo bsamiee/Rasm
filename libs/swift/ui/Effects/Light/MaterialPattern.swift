@@ -136,7 +136,7 @@ extension MaterialEffect {
         public let warpOnTop: [Bool]
 
         public init?(columns: Int, rows: Int, warpOnTop: [Bool]) {
-            let capacity = Int(shader_weave_words) * UInt32.bitWidth
+            let capacity = FabricRecord.weaveWordCount * UInt32.bitWidth
             switch (columns, rows) {
             case (1...capacity, 1...capacity) where warpOnTop.count <= capacity && warpOnTop.count == columns * rows: self.init(warpOnTop, columns: columns, rows: rows)
             default: return nil

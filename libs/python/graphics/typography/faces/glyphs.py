@@ -20,10 +20,10 @@ lazy from fontTools.pens.pointPen import AbstractPointPen, PointToSegmentPen, Se
 lazy from fontTools.pens.recordingPen import RecordingPointPen
 lazy from fontTools.unicodedata import script
 
-from .declaration import Faces
-from .joining import Joining, Joinings
-from .layout import Lookups
-from .names import Form, GlyphName
+from rasm.typography.faces.declaration import Faces
+from rasm.typography.faces.joining import Joining, Joinings
+from rasm.typography.faces.layout import Lookups
+from rasm.typography.faces.names import Form, GlyphName
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -118,7 +118,7 @@ class Control(_Role, frozen=True, kw_only=True):
     category: ClassVar[str] = "unassigned"
 
 
-type _Roles = Letter | Mark | Ligature | Digit | Sign | Ornament | Space | Control
+type Roles = Letter | Mark | Ligature | Digit | Sign | Ornament | Space | Control
 
 # --- [SOURCES]
 
@@ -127,7 +127,7 @@ class Glyph(msgspec.Struct, frozen=True, kw_only=True):
     """Glyph with its actual cmap code points, role, advance, quadratic contours, components, and anchors."""
 
     name: GlyphName
-    role: _Roles
+    role: Roles
     advance: float
     codes: frozenset[int] = frozenset()
     contours: tuple[tuple[Point, ...], ...] = ()
@@ -231,7 +231,7 @@ class Source(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the glyph of a key."""
         return option.of_optional(self.named.get(key))
 
-    def by_role(self, kind: type[_Roles], /) -> tuple[Glyph, ...]:
+    def by_role(self, kind: type[Roles], /) -> tuple[Glyph, ...]:
         """Returns the glyphs of one role case in glyph order."""
         return tuple(glyph for glyph in self.glyphs if isinstance(glyph.role, kind))
 
@@ -278,7 +278,7 @@ def traced(drawing: Callable[[AbstractPen], object], /) -> tuple[tuple[Point, ..
     return recorded(recording)
 
 
-def role(joinings: Joinings, name: GlyphName, /, *, components: tuple[str, ...] = ()) -> _Roles:
+def role(joinings: Joinings, name: GlyphName, /, *, components: tuple[str, ...] = ()) -> Roles:
     """Returns the role a glyph name states through its component count, form, and the Unicode data of its first code point."""
     head = next(iter(name.codes), 0)
     match len(name.codes), name.form, unicodedata.category(chr(head)), joinings.get(head):
@@ -298,3 +298,30 @@ def role(joinings: Joinings, name: GlyphName, /, *, components: tuple[str, ...] 
             return Letter(joining=joining)
         case _:
             return Sign()
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = [
+    "Anchor",
+    "Component",
+    "Control",
+    "Digit",
+    "Glyph",
+    "Info",
+    "Letter",
+    "Ligature",
+    "Mark",
+    "Ornament",
+    "Point",
+    "Roles",
+    "Side",
+    "Sign",
+    "Source",
+    "Space",
+    "VerticalMetrics",
+    "draw_points",
+    "recorded",
+    "role",
+    "traced",
+]

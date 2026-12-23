@@ -21,7 +21,7 @@ VERTEX: Final = Descriptor.of(bpy.types.MeshVertex, ("co",), bpy.types.FloatProp
 
 def bound_corners(items: Iterable[bpy.types.Object], depsgraph: bpy.types.Depsgraph, /, *, include_instances: bool = True) -> NDArray[numpy.float64]:
     """Copies evaluated world-space bounds of objects and, by default, instances they generate."""
-    sources = dict.fromkeys(source for item in items if isinstance(source := item.original or item, bpy.types.Object))
+    sources = dict.fromkeys(item.original or item for item in items)
 
     def has_points(item: bpy.types.Object, /) -> bool:
         match item.data:

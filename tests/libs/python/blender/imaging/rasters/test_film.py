@@ -27,7 +27,7 @@ def test_film_characteristic_is_c1_continuous_across_toe_and_shoulder_and_monoto
     assert numpy.all(diffs >= -1e-6)
     assert float(luma[-1] - luma[0]) > 0.8
     doubled = settled(replace(film, pre_exposure=film.pre_exposure + 1.0).developed(ramp))
-    numpy.testing.assert_allclose(doubled[:-40], out[40:], atol=numpy.finfo(numpy.float32).eps)
+    numpy.testing.assert_allclose(doubled[:-40], out[40:], atol=float(numpy.finfo(numpy.float32).eps))
 
     step = float(stops[1] - stops[0])
     slope = diffs / step

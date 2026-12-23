@@ -19,7 +19,7 @@ extern "C" {
 typedef struct rhino_override {
     rhino_uuid object_id;
     rhino_uuid viewport;
-    rhino_uuid material;
+    rhino_uuid mode;
 } rhino_override;
 
 typedef struct rhino_display_mode_entry {

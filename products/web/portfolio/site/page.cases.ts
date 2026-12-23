@@ -3,7 +3,7 @@ import { AtomRegistry } from 'effect/reactivity';
 import { Case } from 'effect/ui/testing';
 import { Api } from '#/model/api';
 import { Asset } from '#/model/asset';
-import { Portfolio } from '#/model/portfolio';
+import { Portfolio, PortfolioComposition } from '#/model/portfolio';
 import { Site } from '#/site/page';
 import { SiteState } from '#/site/state';
 
@@ -12,7 +12,7 @@ import { SiteState } from '#/site/state';
 const missing = Schema.decodeUnknownSync(Asset.cases.image)(Api.locate(Asset.Stored.cases.image.make({ id: Asset.Id.make('5e0d6c1b-2a3f-4b8e-9c7d-6f5a4b3c2d1e'), name: 'missing-cover.png', size: 1000, mime: 'image/png', width: 1200, height: 900 })));
 const library = Portfolio.Entry.fields.id.make('7f1c2a4e-3b5d-4c6e-8f90-1a2b3c4d5e6f');
 const joints = Portfolio.Entry.fields.id.make('0a9b8c7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d');
-const sheets = [Portfolio.Composition.fields.id.make('3c1f0e52-8a47-4d19-b6c3-2e5d7a9f1b04'), Portfolio.Composition.fields.id.make('9d2e4b61-5f38-4c07-a1d4-6b8c0e2f3a15')] as const;
+const sheets = [PortfolioComposition.fields.id.make('3c1f0e52-8a47-4d19-b6c3-2e5d7a9f1b04'), PortfolioComposition.fields.id.make('9d2e4b61-5f38-4c07-a1d4-6b8c0e2f3a15')] as const;
 const drawing = Asset.Stored.cases.image.make({ id: Asset.Id.make('6f1c2a4e-3b5d-4c6e-8f90-1a2b3c4d5e6f'), name: 'harbour-section.png', size: 2048, mime: 'image/png', width: 1600, height: 1000 });
 const set = Asset.Stored.cases.pdf.make({
     id: Asset.Id.make('a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d'),

@@ -32,13 +32,13 @@ const fields = { title: Schema.optionalKey(Schema.String), target: Schema.option
 
 type Encoded = Schema.Struct.Encoded<typeof fields> & { readonly children: readonly Encoded[] };
 
-class Item extends Schema.Opaque<Item>()(Schema.Struct({ ...fields, children: Schema.Array(Schema.suspend((): Schema.Codec<Item, Encoded> => Item)) })) {}
+class NavigationItem extends Schema.Opaque<NavigationItem>()(Schema.Struct({ ...fields, children: Schema.Array(Schema.suspend((): Schema.Codec<NavigationItem, Encoded> => NavigationItem)) })) {}
 
-class Range extends Schema.Opaque<Range>()(Schema.Struct({ start: Schema.Natural, style: Schema.Literals(Struct.keys(STYLES)).pipe(Schema.optionalKey), prefix: Schema.optionalKey(Schema.String), first: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).pipe(Schema.optionalKey) })) {}
+const Range = Schema.Struct({ start: Schema.Natural, style: Schema.Literals(Struct.keys(STYLES)).pipe(Schema.optionalKey), prefix: Schema.optionalKey(Schema.String), first: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).pipe(Schema.optionalKey) });
 
 const Ranges = Schema.Array(Range).check(Schema.makeFilter((ranges) => new Set(ranges.map(({ start }) => start)).size === ranges.length || 'page label ranges starting on distinct pages'));
 
-class Link extends Schema.Opaque<Link>()(Schema.Struct({ bounds: Box, target: Schema.Option(Target) })) {}
+const Link = Schema.Struct({ bounds: Box, target: Schema.Option(Target) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -94,9 +94,9 @@ const destination = (document: PDFDocument, link: string): Option.Option<typeof 
 
 const pages = Target.match({ External: (): readonly number[] => [], Internal: ({ page }) => [page] });
 
-const read = (document: PDFDocument, outline: NonNullable<ReturnType<PDFDocument['loadOutline']>>): readonly Item[] =>
+const read = (document: PDFDocument, outline: NonNullable<ReturnType<PDFDocument['loadOutline']>>): readonly NavigationItem[] =>
     outline.map(({ title, uri: link, open, down }) =>
-        Item.make({
+        NavigationItem.make({
             ...UndefinedOr.map(title, (text) => ({ title: text })),
             ...Option.fromUndefinedOr(link).pipe(
                 Option.flatMap((text) => destination(document, text)),
@@ -108,9 +108,9 @@ const read = (document: PDFDocument, outline: NonNullable<ReturnType<PDFDocument
         }),
     );
 
-const targets = (items: readonly Item[]): readonly (typeof Target.Type)[] => items.flatMap(({ target, children }) => [...Option.toArray(Option.fromUndefinedOr(target)), ...targets(children)]);
+const targets = (items: readonly NavigationItem[]): readonly (typeof Target.Type)[] => items.flatMap(({ target, children }) => [...Option.toArray(Option.fromUndefinedOr(target)), ...targets(children)]);
 
-const place = (document: PDFDocument, iterator: OutlineIterator, items: readonly Item[]): void => {
+const place = (document: PDFDocument, iterator: OutlineIterator, items: readonly NavigationItem[]): void => {
     items.forEach(({ title, target, open, children }) => {
         const entry = { title, uri: UndefinedOr.map(target, (destined) => uri(document, destined)), open };
         iterator.insert(entry);
@@ -131,7 +131,7 @@ const fitBounds = (document: PDFDocument, holder: PDFObject, target: typeof Targ
         });
 };
 
-const settle = (document: PDFDocument, owner: PDFObject, items: readonly Item[]): void => {
+const settle = (document: PDFDocument, owner: PDFObject, items: readonly NavigationItem[]): void => {
     Array.zip(
         Array.unfold(owner.get('First'), (entry) => Option.map(PdfObject.present(entry), (held) => [held, held.get('Next')] as const)),
         items,
@@ -144,13 +144,12 @@ const settle = (document: PDFDocument, owner: PDFObject, items: readonly Item[])
 const Navigation = {
     View,
     Target,
-    Item,
     Range,
     Link,
     outline: Effect.fn('Navigation.outline')(function* (document: PDFDocument) {
         return yield* Effect.try({ try: () => read(document, document.loadOutline() ?? []), catch: PdfError.from(ENGINE, 'outline') });
     }),
-    setOutline: Effect.fn('Navigation.setOutline')(function* (document: PDFDocument, items: readonly Item[]) {
+    setOutline: Effect.fn('Navigation.setOutline')(function* (document: PDFDocument, items: readonly NavigationItem[]) {
         yield* Document.ensurePages(document, targets(items).flatMap(pages));
         const iterator = yield* Document.acquire(() => document.outlineIterator(), 'outline');
         yield* Effect.try({
@@ -192,7 +191,7 @@ const Navigation = {
             catch: PdfError.from(ENGINE, 'page labels'),
         });
     }),
-    setLabels: Effect.fn('Navigation.setLabels')(function* (document: PDFDocument, ranges: readonly Range[]) {
+    setLabels: Effect.fn('Navigation.setLabels')(function* (document: PDFDocument, ranges: readonly (typeof Range.Type)[]) {
         const decoded = yield* decodeRanges(ranges);
         yield* Document.ensurePages(
             document,
@@ -229,4 +228,4 @@ const Navigation = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Navigation };
+export { Navigation, NavigationItem };

@@ -21,15 +21,14 @@ lazy from ufo2ft.featureWriters.markFeatureWriter import LIGA_SEPARATOR, MARK_PR
 lazy from ufo2ft.filters.propagateAnchors import anchors_traversing_components, get_xy_rotation, rename_anchor_for_scale
 lazy from ufoLib2.objects import Component
 
+from rasm.typography.faces.declaration import Band, Code, Em, Ratio, Script
+from rasm.typography.rules import measures
 lazy from rasm.records.faults import Outcome
-
-from ..faces.declaration import Band, Code, Em, Ratio, Script
-from . import measures
-lazy from ..faces.glyphs import Anchor, Glyph, Letter, Ligature, Mark, Point, Side, Source
-lazy from ..faces.layout import Adjustment, Chain, Contextual, Lifts, Ligatures, Single
-lazy from ..outlines import measure, paths
-lazy from ..shaping.corpus import Corpus
-lazy from ..shaping.runs import Binary
+lazy from rasm.typography.faces.glyphs import Anchor, Glyph, Letter, Ligature, Mark, Point, Side, Source
+lazy from rasm.typography.faces.layout import Adjustment, Chain, Contextual, Lifts, Ligatures, Single
+lazy from rasm.typography.outlines import measure, paths
+lazy from rasm.typography.shaping.corpus import Corpus
+lazy from rasm.typography.shaping.runs import Binary
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -333,3 +332,8 @@ def _classes(rows: Iterable[tuple[str, Hashable]], variants: Mapping[str, tuple[
     signatures = {name: frozenset(rest for _, rest in group) for name, group in groupby(sorted(rows, key=lambda row: row[0]), key=lambda row: row[0])}
     shared = {signature: tuple(*variants.get(name, (name,)) for name, rests in signatures.items() if rests == signature) for signature in set(signatures.values())}
     return {name: shared[signature] for name, signature in signatures.items()}
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Anchors"]

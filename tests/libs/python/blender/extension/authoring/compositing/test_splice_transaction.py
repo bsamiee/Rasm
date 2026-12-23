@@ -12,6 +12,8 @@ from rasm.nodes.expressions.placement import group_input
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.trees.editing import new_group
+from rasm.nodes.trees.links import linked_sockets
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.testing.outcomes import refused, settled
 
@@ -20,11 +22,11 @@ from rasm.testing.outcomes import refused, settled
 
 def test_splice_restores_consumer_links_and_releases_unpublished_group(identity: Identity, monkeypatch: pytest.MonkeyPatch) -> None:
     """Restore original native links when placement fails after rewiring."""
-    tree = bpy.data.node_groups.new("Composite", bpy.types.CompositorNodeTree.__name__)
+    tree = settled(new_group(bpy.types.CompositorNodeTree, "Composite"))
     source = tree.nodes.new(bpy.types.CompositorNodeRGB.__name__)
     first, second = (tree.nodes.new(bpy.types.CompositorNodeViewer.__name__) for _ in range(2))
     tree.links.new(source.outputs[0], first.inputs[0])
-    tree.links.new(source.outputs[0], second.inputs[0]).is_muted = True
+    settled(linked_sockets(tree, source.outputs[0], second.inputs[0])).is_muted = True
     tree.nodes.active = first
     source.select, first.select, second.select = False, True, False
     inlet = Socket(key="inlet", kind=bpy.types.NodeSocketColor)

@@ -237,9 +237,7 @@ nonisolated extension FileEvent {
     static func changes<Value: Equatable & Sendable>(
         of files: [URL], latency: Duration = .zero, to read: @escaping @Sendable () async throws(AccountError) -> Value
     ) -> any AsyncSequence<Void, any Error> & Sendable {
-        events(of: files, selfEvents: .ignore, latency: latency).compactMap { @concurrent batch in
-            _ = try batch.get()
-            return await Result { () async throws(AccountError) in try await read() }[case: \.success]
-        }.removeDuplicates().map { _ in () }
+        events(of: files, selfEvents: .ignore, latency: latency).compactMap { @concurrent _ in await Result { () async throws(AccountError) in try await read() }[case: \.success] }.removeDuplicates()
+            .map { _ in () }.mapError { failure in failure as any Error }
     }
 }

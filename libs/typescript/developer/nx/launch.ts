@@ -1,5 +1,5 @@
-import { userInfo } from 'node:os';
-import { join } from 'node:path';
+import { homedir, userInfo } from 'node:os';
+import { dirname, join } from 'node:path';
 import process, { platform } from 'node:process';
 import { type ExecutorContext, hashArray, type ProjectGraphProjectNode } from '@nx/devkit';
 import { Array, Cause, Console, Effect, FileSystem, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
@@ -9,7 +9,7 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const CHANNELS = { containers: /^(?:docker|testcontainers)_/iv, display: /^(?:dbus_session_bus_address|display|wayland_display|xauthority)$/iv, gpu: /^(?:metal|mtl)_/iv };
-const HOST_CHANNELS: Record.ReadonlyRecord<string, readonly (typeof Channel.Type)[]> = { appkit: ['display'], blender: ['gpu'], metal: ['gpu', 'display'], rhino: ['profile', 'display'], wpf: ['display'] };
+const HOST_CHANNELS: Record.ReadonlyRecord<string, readonly (typeof Channel.Type)[]> = { appkit: ['display'], blender: ['gpu'], metal: ['gpu', 'display'], rhino: ['profile', 'display'], vision: ['gpu'], wpf: ['display'] };
 const PRIVATE =
     /^(?:appdata$|bash_env$|browser$|cffixed_user_home$|chrome_(?:config_home|user_data_dir)|dbus_|dotnet_cli_home$|env$|firefox_profile|git_(?:askpass|ssh)|gnupghome$|gpg|home$|homedrive$|homepath$|host_(?:application_support|user_home)$|launchd_|localappdata$|moz_profile|npm_config_userconfig$|onepassword_|op_|pythonuserbase$|securitysessionid$|ssh_|temp$|tmp$|tmpdir$|userprofile$|vscode_|xdg_|zdotdir$|__cf_user_text_encoding)/iv;
 // Keep the shared seed in the nonnegative signed 32-bit range supported by every runner
@@ -19,7 +19,8 @@ const SEED_BITS = 31;
 
 const Channel = Schema.Literals(['containers', 'display', 'gpu', 'profile']);
 const Sampling = Schema.Struct({ environment: Schema.optionalKey(Schema.NonEmptyString), flags: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) });
-const Policy = Schema.Struct({ suite: Schema.optionalKey(Schema.NonEmptyString), sampling: Schema.optionalKey(Sampling), fresh: Schema.optionalKey(Schema.Literal(true)) });
+const Toolchain = Schema.Struct({ variable: Schema.NonEmptyString, links: Schema.NonEmptyArray(Schema.NonEmptyString), copies: Schema.NonEmptyArray(Schema.NonEmptyString) });
+const Policy = Schema.Struct({ suite: Schema.optionalKey(Schema.NonEmptyString), sampling: Schema.optionalKey(Sampling), toolchain: Schema.optionalKey(Toolchain), fresh: Schema.optionalKey(Schema.Literal(true)) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -36,11 +37,23 @@ const taskSeed = Effect.fnUntraced(function* (id: string, context: ExecutorConte
     return yield* UndefinedOr.match(task.hash, { onDefined: (hash) => Effect.map(decodeHash(hashArray([hash])), (value) => Number(BigInt.asUintN(SEED_BITS, value))), onUndefined: () => freshSeed(id) });
 });
 
-const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.Type)[], seeded: Record.ReadonlyRecord<string, string>) {
+const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.Type)[], seeded: Record.ReadonlyRecord<string, string>, toolchain: typeof Toolchain.Type | undefined) {
     const [fs, inherited] = yield* Effect.all([FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner]);
     const tmp = yield* fs.makeTempDirectoryScoped();
     const home = join(tmp, 'home');
     yield* Effect.forEach(platform === 'darwin' ? ['Library/Application Support', 'Documents', 'Downloads'] : ['.'], (folder) => fs.makeDirectory(join(home, folder), { recursive: true }), { discard: true });
+    yield* UndefinedOr.match(toolchain, {
+        onUndefined: () => Effect.void,
+        onDefined: ({ variable, links, copies }) => {
+            const source = process.env[variable] ?? homedir();
+            const place = (patterns: typeof links, write: typeof fs.symlink) =>
+                Effect.flatMap(
+                    fs.glob(patterns, { root: source }),
+                    Effect.forEach((at) => fs.makeDirectory(dirname(join(home, at)), { recursive: true }).pipe(Effect.andThen(write(join(source, at), join(home, at)))), { discard: true }),
+                );
+            return Effect.andThen(place(links, fs.symlink), place(copies, fs.copyFile));
+        },
+    });
     const excluded = Record.collect(CHANNELS, (channel, pattern) => (channels.includes(channel) ? [] : [pattern])).flat();
     const allowed = (name: string) => !PRIVATE.test(name) && !excluded.some((pattern) => pattern.test(name));
     const owner = platform === 'darwin' && channels.includes('profile') ? userInfo().homedir : undefined;
@@ -59,6 +72,7 @@ const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.
 const Launch = {
     Channel,
     Sampling,
+    Toolchain,
     prepare: Effect.fnUntraced(function* (context: ExecutorContext, project: ProjectGraphProjectNode, target: string, id: string, override: unknown) {
         const declared = project.data.targets?.[target];
         const raw: unknown = declared?.metadata?.['launch'];
@@ -75,11 +89,11 @@ const Launch = {
                   const extra = yield* Effect.forEach(sources, (source) => (Predicate.hasProperty(source, 'channels') ? decodeChannels(source.channels) : Effect.succeed([])));
                   const channels = Array.dedupe([...extra.flat(), ...(Predicate.isString(host) ? Option.getOrElse(Record.get(HOST_CHANNELS, host), () => []) : [])]);
                   return yield* UndefinedOr.match(policy.sampling, {
-                      onUndefined: () => Effect.map(spawner(channels, {}), (made) => ({ spawner: made, seed: undefined, flags: [], channels })),
+                      onUndefined: () => Effect.map(spawner(channels, {}, policy.toolchain), (made) => ({ spawner: made, seed: undefined, flags: [], channels })),
                       onDefined: Effect.fnUntraced(function* ({ flags = [], environment }) {
                           const seed = yield* policy.fresh === true ? freshSeed(id) : UndefinedOr.match(override, { onUndefined: () => taskSeed(id, context), onDefined: decodeSeed });
                           const seeded = UndefinedOr.match(environment, { onUndefined: Record.empty<string, string>, onDefined: (name) => ({ [name]: String(seed) }) });
-                          return { spawner: yield* spawner(channels, seeded), seed, flags: flags.map((flag) => `${flag}=${seed}`), channels };
+                          return { spawner: yield* spawner(channels, seeded, policy.toolchain), seed, flags: flags.map((flag) => `${flag}=${seed}`), channels };
                       }),
                   });
               });

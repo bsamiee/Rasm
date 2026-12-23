@@ -50,7 +50,7 @@ public closed record Motion {
         public bool FollowsTangent { get; init; }
 
         internal Fin<Plane> Station(ScalarScope scope, Option<Point3d> touched)
-            => Rail.OnCurve<Plane>(scope, curve => {
+            => Rail.OnCurve(scope, curve => {
                 Point3d anchor = (touched || Origin.Map(at => at.Value(scope))).IfNone(Plane.Origin);
                 return from parameter in curve.ClosestPoint(anchor, out double at) ? Fin.Succ(at) : Fault.Of(RhinoReason.Declined, anchor)
                        let tangent = curve.TangentAt(parameter)

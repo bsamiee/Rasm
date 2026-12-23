@@ -93,7 +93,7 @@ static inline auto strongest(const metal::array<float3, 9> window, constant meta
 - Derive static tap indices with `metal::integer_sequence` when the stencil follows one pattern
 - Define the fold over a half-open range with positive stride and an initial accumulator. Keep its traversal at constant stack depth
 - Put termination on the state before the next step. A covered pixel can stop sampling early when the step has no collective operations
-- A tail-position lambda can still consume GPU stack per element. Inlining and compiler optimization alone give no bound across pipeline specializations and instrumentation modes
+- Tail-position lambdas can consume GPU stack per element, since inlining gives no bound across specializations and instrumentation modes
 - Use `simd_sum` for lane contributions and `simd_prefix_exclusive_sum` for ranks. Inactive lanes contribute no value
 - Let a group subtotal feed the next scope. Fill padding with the reduction identity and keep barriers in uniform group flow
 - Pick a stable winner with the score extremum, a tie-breaking lane reduction, and one shuffle of the winning record

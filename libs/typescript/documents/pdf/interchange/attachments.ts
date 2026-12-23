@@ -13,24 +13,20 @@ const VIEWS = { Details: 'D', Tile: 'T', Hidden: 'H' } as const;
 
 const Relationship = Schema.Literals(['Source', 'Data', 'Alternative', 'Supplement', 'EncryptedPayload', 'FormData', 'Schema', 'Unspecified']);
 
-class Attachment extends Schema.Opaque<Attachment>()(
-    Schema.Struct({ name: Schema.String, media: Schema.Option(Schema.instanceOf(MIMEType)), size: Schema.ByteSize, created: Schema.Option(Schema.DateTimeUtc), modified: Schema.Option(Schema.DateTimeUtc), description: Schema.Option(Schema.String), relationship: Schema.Option(Relationship) }),
-) {}
+const Attachment = Schema.Struct({ name: Schema.String, media: Schema.Option(Schema.instanceOf(MIMEType)), size: Schema.ByteSize, created: Schema.Option(Schema.DateTimeUtc), modified: Schema.Option(Schema.DateTimeUtc), description: Schema.Option(Schema.String), relationship: Schema.Option(Relationship) });
 
-class Source extends Schema.Opaque<Source>()(
-    Schema.Struct({
-        name: Schema.String,
-        media: Schema.instanceOf(MIMEType),
-        bytes: Schema.Uint8Array,
-        created: Schema.optionalKey(Schema.DateTimeUtc),
-        modified: Schema.optionalKey(Schema.DateTimeUtc),
-        description: Schema.optionalKey(Schema.String),
-        relationship: Schema.optionalKey(Relationship),
-        checksum: Schema.optionalKey(Schema.Boolean),
-    }),
-) {}
+const Source = Schema.Struct({
+    name: Schema.String,
+    media: Schema.instanceOf(MIMEType),
+    bytes: Schema.Uint8Array,
+    created: Schema.optionalKey(Schema.DateTimeUtc),
+    modified: Schema.optionalKey(Schema.DateTimeUtc),
+    description: Schema.optionalKey(Schema.String),
+    relationship: Schema.optionalKey(Relationship),
+    checksum: Schema.optionalKey(Schema.Boolean),
+});
 
-class Collection extends Schema.Opaque<Collection>()(Schema.Struct({ view: Schema.Literals(Struct.keys(VIEWS)), initial: Schema.optionalKey(Schema.String) })) {}
+const Collection = Schema.Struct({ view: Schema.Literals(Struct.keys(VIEWS)), initial: Schema.optionalKey(Schema.String) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -94,7 +90,7 @@ const Attachments = {
             catch: PdfError.from(ENGINE, 'attachments'),
         });
     }),
-    add: Effect.fn('Attachments.add')(function* (document: PDFDocument, { name, media, bytes, created, modified, description, relationship, checksum }: Source) {
+    add: Effect.fn('Attachments.add')(function* (document: PDFDocument, { name, media, bytes, created, modified, description, relationship, checksum }: typeof Source.Type) {
         yield* Effect.try({
             try: () => {
                 Option.toArray(Record.get(document.getEmbeddedFiles(), name)).forEach((replaced) => withdraw(document, replaced, name));
@@ -149,7 +145,7 @@ const Attachments = {
             catch: PdfError.from(ENGINE, 'portfolio collection'),
         });
     }),
-    setCollection: Effect.fn('Attachments.setCollection')(function* (document: PDFDocument, collection: Option.Option<Collection>) {
+    setCollection: Effect.fn('Attachments.setCollection')(function* (document: PDFDocument, collection: Option.Option<typeof Collection.Type>) {
         yield* Effect.forEach(
             collection.pipe(
                 Option.flatMap(({ initial }) => Option.fromUndefinedOr(initial)),

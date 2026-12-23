@@ -74,14 +74,12 @@ it.effect.each([
 it.effect(
     'reads the current browser layout and uses the US layout when the browser reports no keys',
     Effect.fnUntraced(function* () {
-        const keyboard = {
-            getLayoutMap: vi
-                .fn<() => Promise<Map<string, string>>>()
-                .mockResolvedValue(new Map())
-                .mockResolvedValueOnce(new Map([['KeyQ', 'a']]))
-                .mockRejectedValueOnce(new Error('Keyboard layout unavailable')),
-        };
-        const { character } = yield* KeyboardSession.layout(keyboard);
+        const readLayout = vi
+            .fn<() => Promise<Map<string, string>>>()
+            .mockResolvedValue(new Map())
+            .mockResolvedValueOnce(new Map([['KeyQ', 'a']]))
+            .mockRejectedValueOnce(new Error('Keyboard layout unavailable'));
+        const { character } = yield* KeyboardSession.layout(readLayout);
 
         assert.deepStrictEqual(yield* Effect.all([character('KeyQ'), character('KeyQ'), character('KeyQ')]), [Option.some('a'), Option.some('q'), Option.some('q')]);
     }),

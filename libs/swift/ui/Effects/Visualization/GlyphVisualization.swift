@@ -256,9 +256,9 @@ public enum GlyphFieldStyle: Sendable {
                     crop: crop, geometry: SIMD4(0, extent(radius), extent(wallRadius), max(0, power)), optics: SIMD4(offset.x, offset.y, extent(halo), RasterVisualization.unit(flicker)),
                     light: SIMD4(RasterVisualization.unit(share), falloff.isFinite ? max(0, falloff) : 0, RasterVisualization.unit(bounce), phase), face: core, outline: gas, glow: bloom, shadow: wall,
                     neon: .init(
-                        core_gain: max(0, response.coreGain), gas_gain: max(0, response.gasGain), bloom_gain: max(0, response.bloomGain),
-                        bloom_at_break: RasterVisualization.unit(response.bloomAtBreak), gas_falloff: max(0, response.gasFalloff), gas_opacity: RasterVisualization.unit(response.gasOpacity),
-                        luminous_opacity: max(0, response.luminousOpacity), halo_shoulder: RasterVisualization.unit(response.haloShoulder)), ink: .init())
+                        coreGain: max(0, response.coreGain), gasGain: max(0, response.gasGain), bloomGain: max(0, response.bloomGain), bloomAtBreak: RasterVisualization.unit(response.bloomAtBreak),
+                        gasFalloff: max(0, response.gasFalloff), gasOpacity: RasterVisualization.unit(response.gasOpacity), luminousOpacity: max(0, response.luminousOpacity),
+                        haloShoulder: RasterVisualization.unit(response.haloShoulder)), ink: .init())
             )
         case .ink(let tint, let spread, let stroke, let scale, let stretch, let density, let paper, let seed, let response):
             return (
@@ -267,8 +267,8 @@ public enum GlyphFieldStyle: Sendable {
                     crop: crop, geometry: SIMD4(0, extent(spread), max(0.125, scale), max(0, stroke)), optics: SIMD4(stretch.x, stretch.y, 0, 0),
                     light: SIMD4(RasterVisualization.unit(density), RasterVisualization.unit(paper), 0, 0), face: tint, outline: .zero, glow: .zero, shadow: .zero, neon: .init(),
                     ink: .init(
-                        settled_deposit: RasterVisualization.unit(response.settledDeposit), paper_grain: max(0, response.paperGrain), center_depletion: max(0, response.centerDepletion),
-                        bleed_share: max(0, response.bleedShare)))
+                        settledDeposit: RasterVisualization.unit(response.settledDeposit), paperGrain: max(0, response.paperGrain), centerDepletion: max(0, response.centerDepletion),
+                        bleedShare: max(0, response.bleedShare)))
             )
         }
     }

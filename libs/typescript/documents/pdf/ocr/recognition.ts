@@ -11,11 +11,11 @@ const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
 const Extent = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 
-class Word extends Schema.Opaque<Word>()(Schema.Struct({ text: Schema.NonEmptyString, quad: Quad, confidence: Unit })) {}
+const Word = Schema.Struct({ text: Schema.NonEmptyString, quad: Quad, confidence: Unit });
 
-class Line extends Schema.Opaque<Line>()(Schema.Struct({ words: Schema.NonEmptyArray(Word), confidence: Unit })) {}
+const Line = Schema.Struct({ words: Schema.NonEmptyArray(Word), confidence: Unit });
 
-class Cell extends Schema.Opaque<Cell>()(Schema.Struct({ row: Schema.Natural, column: Schema.Natural, rowSpan: Extent, columnSpan: Extent, header: Schema.Boolean, bounds: Box, lines: Schema.Array(Line) })) {}
+const Cell = Schema.Struct({ row: Schema.Natural, column: Schema.Natural, rowSpan: Extent, columnSpan: Extent, header: Schema.Boolean, bounds: Box, lines: Schema.Array(Line) });
 
 const Block = Schema.TaggedUnion({
     Heading: { level: Schema.Literals([1, 2, 3, 4, 5, 6]), lines: Schema.Array(Line) },
@@ -53,17 +53,17 @@ class Recognition extends Schema.Class<Recognition, { readonly brand: unique sym
             .map((lines) => `${lines.map((line) => `${line.words.map(Struct.get('text')).join(' ')}\n`).join('')}\n`)
             .join('');
     }
-    lines(): readonly Line[] {
+    lines(): readonly (typeof Line.Type)[] {
         return this.blocks.flatMap(passages).flat();
     }
-    words(): readonly Word[] {
+    words(): readonly (typeof Word.Type)[] {
         return this.lines().flatMap(Struct.get('words'));
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const passages = Block.matchOrElse({ List: ({ items }): readonly (readonly Line[])[] => items, Table: ({ cells }) => cells.map(Struct.get('lines')) }, ({ lines }) => [lines]);
+const passages = Block.matchOrElse({ List: ({ items }): readonly (readonly (typeof Line.Type)[])[] => items, Table: ({ cells }) => cells.map(Struct.get('lines')) }, ({ lines }) => [lines]);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

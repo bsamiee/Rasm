@@ -87,14 +87,14 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
     """Owned prefix captures delivered to one pending consumer per scene, forgotten at file load."""
 
     @cached_property
-    def pending(self) -> Resource[PendingReads]:
+    def _pending(self) -> Resource[PendingReads]:
         """Pending reads and their scoped delivery queue."""
-        return Resource(made=self.held, renewed=Some(lambda held: (dict[Handle[bpy.types.Scene], PendingRead](), held[1])))
+        return Resource(made=self._held, renewed=Some(lambda held: (dict[Handle[bpy.types.Scene], PendingRead](), held[1])))
 
     @contextmanager
-    def held(self, identity: Identity) -> Generator[PendingReads]:
+    def _held(self, identity: Identity) -> Generator[PendingReads]:
         """Keeps captured files deliverable while the declaration is acquired."""
-        with identity.scheduler.deferred(partial(self.delivered, identity)) as deferred:
+        with identity.scheduler.deferred(partial(self._delivered, identity)) as deferred:
             yield dict[Handle[bpy.types.Scene], PendingRead](), deferred
 
     def entering(
@@ -110,7 +110,7 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
         """Captures the entry input and delivers working-space pixels or the original encoded samples."""
 
         def queued(encoding: Option[PyOpenColorIO.Processor], file: ImageFile) -> None:
-            held, deferred = self.pending[identity]
+            held, deferred = self._pending[identity]
             handle = Handle.of(scene)
             pending = held[handle] = PendingRead(name=entry.name, encoding=encoding, region=region, consume=consume)
             deferred(handle, pending, file)
@@ -129,9 +129,9 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
             grouped(entry).bind(lambda tree: (keyed_nodes := OwnedNodes.of(tree, identity.manifest.id)).socket(INPUTS, COLOR_INPUT.key, output=True).map(lambda source: (keyed_nodes, source))),
         )
 
-    def delivered(self, identity: Identity, handle: Handle[bpy.types.Scene], pending: PendingRead, file: ImageFile) -> Outcome[Option[str]]:
+    def _delivered(self, identity: Identity, handle: Handle[bpy.types.Scene], pending: PendingRead, file: ImageFile) -> Outcome[Option[str]]:
         """Consumes captured pixels while the capture is the scene's pending read."""
-        held, _ = self.pending[identity]
+        held, _ = self._pending[identity]
 
         def consumed(current: PendingRead) -> Outcome[Option[str]]:
             del held[handle]
@@ -187,7 +187,7 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
 
     def acquisitions(self, _identity: Identity) -> Acquisitions:
         """Acquires pending deliveries and native prefix isolation resources."""
-        return self.pending, INTERMEDIATES, EXECUTING
+        return self._pending, INTERMEDIATES, EXECUTING
 
 
 class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -332,4 +332,4 @@ READ: Final = ViewerRead()
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["READ", "ViewTarget", "ViewerRead", "Viewers", "viewer_image"]
+__all__ = ["READ", "Measure", "ViewTarget", "ViewerRead", "Viewers", "viewer_image"]

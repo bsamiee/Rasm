@@ -1,7 +1,7 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { Server } from '@rasm/mcp/server';
+import { Server, ServerHandle } from '@rasm/mcp/server';
 import { Context, Deferred, Duration, Effect, Fiber, FiberDiagnostics, FileSystem, Layer, Option, Queue, Schema, Stream, Struct } from 'effect';
 import { McpProtocol, McpSchema, Tool, Toolkit } from 'effect/ai';
 import { TestClock } from 'effect/testing';
@@ -16,11 +16,11 @@ const Count = Context.Reference<number>('test/mcp/count', { defaultValue: () => 
 const Label = Context.Reference<string>('test/mcp/label', { defaultValue: () => 'none' });
 const Jobs = Toolkit.make(
     Tool.make('work', { success: Schema.String }),
-    Tool.make('set_count', { parameters: Schema.Struct({ count: Schema.Int }), success: Schema.Int, dependencies: [Server.Handle] }),
-    Tool.make('get_count', { success: Schema.Int, dependencies: [Server.Handle] }),
+    Tool.make('set_count', { parameters: Schema.Struct({ count: Schema.Int }), success: Schema.Int, dependencies: [ServerHandle] }),
+    Tool.make('get_count', { success: Schema.Int, dependencies: [ServerHandle] }),
     Tool.make('ask_input', { success: Schema.String, failure: Schema.ErrorInstance(), dependencies: [McpSchema.McpRequestContext] }),
 );
-const Labels = Toolkit.make(Tool.make('set_label', { parameters: Schema.Struct({ value: Schema.String }), success: Schema.String, dependencies: [Server.Handle] }));
+const Labels = Toolkit.make(Tool.make('set_label', { parameters: Schema.Struct({ value: Schema.String }), success: Schema.String, dependencies: [ServerHandle] }));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -35,8 +35,8 @@ const jobs = Effect.fnUntraced(function* () {
                     yield* Deferred.succeed(started, undefined);
                     return yield* Deferred.await(done);
                 }),
-                set_count: ({ count }) => Server.Handle.use(({ set }) => set(Count, count)).pipe(Effect.as(count)),
-                get_count: () => Server.Handle.use(({ get }) => get(Count)),
+                set_count: ({ count }) => ServerHandle.use(({ set }) => set(Count, count)).pipe(Effect.as(count)),
+                get_count: () => ServerHandle.use(({ get }) => get(Count)),
                 ask_input: () => Effect.flatMap(McpSchema.McpRequestContext, ({ requestState }) => (requestState === undefined ? ToolCall.use(({ input }) => input(McpSchema.InputRequired.make({ requestState: 'draft approved' }))) : Effect.succeed(requestState))),
             }),
         ),
@@ -123,7 +123,7 @@ describe('persistent handles', () => {
         'starts a handle from its default when the stored value no longer fits the schema under the same key',
         Effect.fnUntraced(function* () {
             const state = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
-            const writer = Layer.effectDiscard(ToolCall.register(Labels)).pipe(Layer.provide(Labels.toLayer({ set_label: ({ value }) => Server.Handle.use(({ set }) => set(Label, value)).pipe(Effect.as(value)) })), Layer.merge(Layer.effectDiscard(Server.use(({ persist }) => persist('count', Label, Schema.String)))));
+            const writer = Layer.effectDiscard(ToolCall.register(Labels)).pipe(Layer.provide(Labels.toLayer({ set_label: ({ value }) => ServerHandle.use(({ set }) => set(Label, value)).pipe(Effect.as(value)) })), Layer.merge(Layer.effectDiscard(Server.use(({ persist }) => persist('count', Label, Schema.String)))));
             const handle = yield* Effect.scoped(
                 Effect.gen(function* () {
                     const { client } = yield* SampleServer.connect(writer, { state });

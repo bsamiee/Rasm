@@ -162,7 +162,7 @@ public struct MaterialLighting: Equatable, Sendable {
             scale: scale.isFinite && scale > 0 ? scale : 0.000001, opacity: min(max(opacity, 0), 1), roughness: min(max(roughness, 0), 1), metalness: min(max(metalness ?? layers.metalness, 0), 1),
             anisotropy: min(max(anisotropy, -1), 1), clearCoat: min(max(clearCoat ?? layers.coat, 0), 1), coatRoughness: min(max(coatRoughness, 0), 1), sheen: min(max(sheen, 0), 1),
             diffuseRoughness: min(max(diffuseRoughness, 0), 1), coatIOR: max(coatRefractiveIndex, 1), coatDarkening: min(max(coatDarkening, 0), 1), seed: seed, time: Float(context.time),
-            dielectric_f0: Float(reflectance * reflectance), relief_strength: reliefStrength.isFinite ? max(reliefStrength, 0) : 1,
-            projected_scale: projectedScale.isFinite && projectedScale > 0 ? projectedScale : 1, projection: projection)
+            dielectricF0: Float(reflectance * reflectance), reliefStrength: reliefStrength.isFinite ? max(reliefStrength, 0) : 1,
+            projectedScale: projectedScale.isFinite && projectedScale > 0 ? projectedScale : 1, projection: projection)
     }
 }

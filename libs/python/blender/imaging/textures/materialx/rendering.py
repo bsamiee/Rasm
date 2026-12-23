@@ -8,16 +8,15 @@ from itertools import starmap
 from math import prod
 from pathlib import Path
 import sys
-from typing import override
+from typing import override, Protocol, runtime_checkable
 
 from expression import Error, Ok
 from expression.collections import seq
-from MaterialX import PyMaterialXCore
-from MaterialX.PyMaterialXCore import createValidName, Document, ExceptionFoundCycle, FILENAME_TYPE_STRING, LinearUnitConverter, Matrix44, Output, TypedValue_float, UnitConverterRegistry, Vector2
+from MaterialX.PyMaterialXCore import createValidName, Document, FILENAME_TYPE_STRING, LinearUnitConverter, Matrix44, Output, TypedValue_float, UnitConverterRegistry, Vector2
 from MaterialX.PyMaterialXFormat import ExceptionFileMissing, ExceptionParseError, FilePath
 from MaterialX.PyMaterialXGenMsl import MslShaderGenerator
 from MaterialX.PyMaterialXGenShader import DefaultColorManagementSystem, GenContext, HW_PUBLIC_UNIFORMS, PIXEL_STAGE, UnitSystem
-from MaterialX.PyMaterialXRender import BaseType, ExceptionRenderError, Image, ImageLoader
+from MaterialX.PyMaterialXRender import BaseType, Image, ImageHandler, ImageLoader, ShaderRenderer
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
@@ -30,9 +29,6 @@ from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.textures.materialx.documents import materialx_document, materialx_library, materialx_search
 from rasm.textures.materialx.preparation import bind_texture_node, expand_graph, linearize_literals, reachable_nodes, read_texture
-
-if sys.platform == "darwin":
-    from MaterialX.PyMaterialXRenderMsl import MslRenderer
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -58,6 +54,15 @@ class _Textures(ImageLoader):
         name = f"{len(self.images)}.{self.EXR_EXTENSION}"
         self.images[name] = image
         return name
+
+
+@runtime_checkable
+class _TextureSpace(Protocol):
+    """Texture-space drawing a native backend adds to `ShaderRenderer`."""
+
+    def createImageHandler(self, loader: ImageLoader, /) -> ImageHandler: ...
+    def renderTextureSpace(self, start: Vector2, end: Vector2, /) -> None: ...
+    def captureImage(self, image: Image, /) -> Image: ...
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -89,8 +94,11 @@ def baked(
     Returns:
         Published EXR path or a fault from graph, texture, or output processing.
     """
-    if sys.platform != "darwin":
-        return Error(Fault.of(Reason.OUTSIDE, sys.platform, member="Metal"))
+    match sys.platform:
+        case "darwin":
+            pass
+        case platform:
+            return Error(Fault.of(Reason.OUTSIDE, platform, member="Metal"))
 
     def copied(held: Document) -> Document:
         document = held.copy()
@@ -163,20 +171,7 @@ def baked(
                     )
                 )
             )
-    except (
-        ExceptionFileMissing,
-        ExceptionFoundCycle,
-        ExceptionParseError,
-        ExceptionRenderError,
-        ImportError,
-        MemoryError,
-        OSError,
-        PyMaterialXCore.Exception,
-        PyOpenColorIO.Exception,
-        RuntimeError,
-        TypeError,
-        ValueError,
-    ) as error:
+    except (ExceptionFileMissing, ExceptionParseError, ImportError, LookupError, MemoryError, OSError, PyOpenColorIO.Exception, RuntimeError, TypeError, ValueError) as error:
         return Error(Fault.of(Reason.FAILED, document, error.with_traceback(None)))
 
 
@@ -195,7 +190,9 @@ def _capture(
     origin: tuple[float, float],
     extent: tuple[float, float],
 ) -> Outcome[Path]:
-    renderer = MslRenderer.create(*size, BaseType.FLOAT)
+    renderer: object = import_module("MaterialX.PyMaterialXRenderMsl").MslRenderer.create(*size, BaseType.FLOAT)
+    if not (isinstance(renderer, ShaderRenderer) and isinstance(renderer, _TextureSpace)):
+        return Error(Fault.of(Reason.UNMET, type(renderer), member="texture-space rendering"))
     renderer.initialize()
     camera = renderer.getCamera()
     seq.iter(lambda apply: apply(Matrix44.IDENTITY))((camera.setWorldMatrix, camera.setViewMatrix, camera.setProjectionMatrix))
@@ -229,7 +226,7 @@ def _capture(
                 renderer.renderTextureSpace(start, end)
                 values = _pixels(renderer.captureImage(image))[..., :channels]
                 return processor().map(lambda cpu: applied(cpu, values, straight=True)) if item in color else Ok(values.copy(order="C"))
-        except (ExceptionRenderError, MemoryError, PyMaterialXCore.Exception, RuntimeError, TypeError, ValueError) as error:
+        except (LookupError, MemoryError, RuntimeError, TypeError, ValueError) as error:
             return Error(Fault.of(Reason.FAILED, path, error.with_traceback(None)))
 
     try:

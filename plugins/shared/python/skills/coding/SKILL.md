@@ -430,7 +430,7 @@ class Lease(msgspec.Struct, frozen=True):
 
 ## [06]-[MODULES]
 
-Each public module owns its declarations. Imports point to those modules and use absolute paths across package boundaries:
+Each public module owns its declarations and lists the public ones in `__all__`. Imports name the defining module by its full installed path:
 
 ```python
 from expression.extra.result import catch
@@ -442,15 +442,21 @@ lazy from signals import Trace
 @catch(exception=ValueError)
 def level(trace: Trace, share: float, /) -> float:
     return float(numpy.quantile(trace.volts, share))
+
+
+__all__ = ["level"]
 ```
 
 `expression` loads with the module for the decorator `level` reads, `numpy` at the first call, and `Trace` at the first read of the function's annotations:
 - Sources take one statement, `import <module>` read through attributes or `from <module> import <names>`
 - Imports bind each name as its source declares it
 - Names another import or definition holds read through their module (`msgspec.Struct`)
-- Package initializers mark packages. Expose a name there when the package root owns its public contract
+- `__all__` lists each operation other distributions use and each type of its signature their code constructs, matches, implements, or receives
+- Names `__all__` omits stay open to siblings of the distribution, and `_` keeps a name to its own file
+- Modules siblings alone import declare `__all__ = ()`
 - Private modules and internal subpackages take `_`, and siblings import each name from its declaration
-- Keep a name file-local with `_` when its consumers are all in that file
+- Package initializers hold their docstring, beside hooks a host calls and setup its modules need before they load
+- Modules a host loads under a name it assigns (an extension) import each other relatively
 - Names a host or codec derives from (command key, wire tag) stay public or state the derived value
 - Annotations stay unquoted, runtime readers call `annotationlib.get_annotations`
 - Program modules hold boundary code alone in import-safe top-level code, `to_process` and `to_interpreter` workers re-import them
@@ -477,14 +483,16 @@ def level(trace: Trace, share: float, /) -> float:
 
 Modules a value names at runtime load through the standard library member owning their case:
 
-| [INDEX] | [CASE]                 | [MEMBER]                                                                 |
-| :-----: | :--------------------- | :----------------------------------------------------------------------- |
-|  [01]   | Module name            | `importlib.import_module(name)`, `package=` for a relative name          |
-|  [02]   | `<module>:<attribute>` | `pkgutil.resolve_name`                                                   |
-|  [03]   | Installed plugin       | `importlib.metadata.entry_points(group=<group>)`, then `EntryPoint.load` |
-|  [04]   | Package data file      | `importlib.resources.files(<module>).joinpath(<part>, ...)`              |
-|  [05]   | Platform module        | `importlib.import_module(f"<package>._{sys.platform}")`                  |
+| [INDEX] | [CASE]                 | [MEMBER]                                                                    |
+| :-----: | :--------------------- | :-------------------------------------------------------------------------- |
+|  [01]   | Module name            | `importlib.import_module(name)`, `package=` for a relative name             |
+|  [02]   | `<module>:<attribute>` | `pkgutil.resolve_name`                                                      |
+|  [03]   | Installed plugin       | `importlib.metadata.entry_points(group=<group>)`, then `EntryPoint.load`    |
+|  [04]   | Package data file      | `importlib.resources.files(<module>).joinpath(<part>, ...)`                 |
+|  [05]   | Platform module        | `importlib.import_module(f"._{sys.platform}", __name__.rpartition(".")[0])` |
 
+- Optional integrations enter as a function argument, as a packer relocating packages rewrites import statements and misses module names in strings
+- Strings a framework resolves derive from `__name__` (`f"{__name__.rpartition('.')[0]}.<module>:<attribute>"`), which follows a relocated package
 - `importlib.util.find_spec("<package>.<module>")` runs the package's `__init__.py`, a top-level name alone probes without import
 - `importlib.util.LazyLoader` defers a module a runtime value names, `lazy` covers every name the source spells
 - `importlib.reload` re-executes into the same module object, and names a `from` import bound keep their old objects

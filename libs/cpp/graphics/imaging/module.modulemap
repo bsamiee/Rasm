@@ -24,12 +24,17 @@ module ImagingLayout {
     // --- [FINISHING]
 
     header "finish/dither.h"
+    header "finish/drafting.h"
+    header "finish/enhancement.h"
     header "finish/film.h"
     header "finish/glitch.h"
     header "finish/grain.h"
     header "finish/jpeg.h"
     header "finish/matching.h"
+    header "finish/reprojection.h"
+    header "finish/restoration.h"
     header "finish/television.h"
+    header "finish/visibility.h"
 
     // --- [OPTICS]
 

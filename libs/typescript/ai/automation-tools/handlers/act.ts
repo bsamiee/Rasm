@@ -1,5 +1,5 @@
-import { Action } from '@rasm/macos-automation/action';
-import { Event } from '@rasm/macos-automation/application/event';
+import { Action, type ActionOutcome, PointerInput, StepOutcome } from '@rasm/macos-automation/action';
+import { InstanceEvent } from '@rasm/macos-automation/application/event';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import type { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
@@ -9,7 +9,7 @@ import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { InterfaceQuery } from '@rasm/macos-automation/interface/query';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { Server } from '@rasm/mcp/server';
+import { ServerHandle } from '@rasm/mcp/server';
 import { Array, Chunk, Data, Effect, Equal, Filter, Function, HashSet, Match, Option, Predicate, Ref, Result, Schema, Stream, Struct, Tuple, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { AutomationToolsError } from '#/errors';
@@ -27,9 +27,8 @@ const Contact = Data.taggedEnum<Contact>();
 
 const isPointerOperation = Schema.is(InterfaceDescription.Operation.cases.pointer);
 const isScopedReference = Schema.is(InterfaceQuery.Reference);
-const isSample = Schema.is(Action.PointerInput.fields.pointer);
-const isValue = Schema.is(Element.Value);
-const isOpening = Event.InstanceEvent.fields.change.isAnyOf(['opened', 'prompting']);
+const isSample = Schema.is(PointerInput.fields.pointer);
+const isOpening = InstanceEvent.fields.change.isAnyOf(['opened', 'prompting']);
 const mayHaveRun = AutomationError.refuses('UnansweredMayHaveRun');
 
 const targetRef = Action.Step.match({ key: ({ at }) => Option.liftPredicate(at, Predicate.isNumber), pointer: ({ pointer }) => Option.liftPredicate(pointer, Predicate.isNumber), press: ({ at }) => Option.liftPredicate(at, Predicate.isNumber), hold: () => Option.none<number>() });
@@ -43,17 +42,17 @@ const edgeContact = Action.Step.matchOrElse(
 const Edges = { down: HashSet.add, up: HashSet.remove };
 const Unbatchable = { key: Schema.is(Element.KeyName.pick(['return', 'enter', 'escape'])), modifier: Schema.is(Element.Modifier.pick(['command', 'control'])), text: /[\n\r]/v };
 const isBatchable = Action.Step.match({ hold: Function.constTrue, press: Function.constFalse, pointer: ({ button, by }) => button === 'none' && by === undefined, key: ({ key, text = '', modifiers }) => !Unbatchable.key(key) && !Unbatchable.text.test(text) && !modifiers.some(Unbatchable.modifier) });
-const unanswered = ({ proof, tried }: typeof Action.StepOutcome.Type) => proof === 'unanswered' || (proof === 'posted' && Option.exists(Array.last(tried), ({ failure }) => mayHaveRun(failure)));
-const ended = ({ outcomes }: Pick<typeof Action.Outcome.Type, 'outcomes'>) => outcomes.some((outcome) => Result.match(outcome, { onFailure: Function.constTrue, onSuccess: (step) => step.proof === 'exit' || step.proof === 'skipped' || unanswered(step) }));
+const unanswered = ({ proof, tried }: StepOutcome) => proof === 'unanswered' || (proof === 'posted' && Option.exists(Array.last(tried), ({ failure }) => mayHaveRun(failure)));
+const ended = ({ outcomes }: Pick<ActionOutcome, 'outcomes'>) => outcomes.some((outcome) => Result.match(outcome, { onFailure: Function.constTrue, onSuccess: (step) => step.proof === 'exit' || step.proof === 'skipped' || unanswered(step) }));
 const responding = Instance.State.matchOrElse({ running: ({ status }) => Instance.State.Status.guards.responding(status) }, Function.constFalse);
 const locate = ({ element, containers }: Parameters<typeof InterfaceIndex.open>[1]) => (element._tag === 'control' ? Option.some({ container: Array.lastNonEmpty<{ readonly locator: string }>(containers).locator, control: element.locator }) : Option.none());
 const read = (target: Effect.Success<typeof Target.current>) => Effect.flatMap(InterfaceIndex.lastOf(target.live.instance), Option.match({ onNone: () => InterfaceIndex.read(target), onSome: Effect.succeed }));
 
 const Act = {
-    run: Effect.fnUntraced(function* ({ steps, record = false, ...policy }: Tool.Parameters<typeof Tools.act>) {
+    run: Effect.fnUntraced(function* ({ steps, into, record = into !== undefined, ...policy }: Tool.Parameters<typeof Tools.act>) {
         const target = yield* Target.current;
         const { live } = target;
-        const [server, maps, { awaitRunning }, seen, side, linked] = yield* Effect.all([AutomationClient, InterfaceMap.Store, ToolCall, Ref.make(Chunk.empty<typeof Event.InstanceEvent.Type>()), View.Side, InterfaceIndex.Source]);
+        const [server, maps, { awaitRunning }, seen, side, linked] = yield* Effect.all([AutomationClient, InterfaceMap.Store, ToolCall, Ref.make(Chunk.empty<InstanceEvent>()), View.Side, InterfaceIndex.Source]);
         const sourceClient = yield* Effect.cached(linked(target.row));
         yield* server.changes.pipe(
             Stream.filter(({ instance }) => instance === live.instance),
@@ -134,7 +133,7 @@ const Act = {
                                                               { ...pressed, at: ref, ...Option.match(passed, { onNone: () => ({}), onSome: (from) => ({ from }) }) },
                                                               {
                                                                   proving: Option.map(learned, (found) => ({ at: found, from: Option.getOrElse(passed, () => 'accessibility' as const) })),
-                                                                  operation: implicit ? Option.map(InterfaceIndex.route(held, ref), (locator) => ({ _tag: pressed._tag, locator, ...(isValue(pressed.to) && { to: pressed.to }) })) : Option.none(),
+                                                                  operation: implicit && pressed.range === undefined ? Option.map(InterfaceIndex.route(held, ref), (locator) => ({ locator, ...Struct.pick(pressed, ['_tag', 'to']) })) : Option.none(),
                                                               },
                                                           ),
                                                       ];
@@ -175,23 +174,31 @@ const Act = {
                     const sent = yield* Stream.fromIterable(groups).pipe(
                         Stream.mapEffect(
                             Effect.fnUntraced(function* (group) {
-                                const { operation, step } = Array.headNonEmpty(group);
-                                const drawn: Option.Option<(typeof Action.Outcome.Type)['outcomes'][number]> = yield* Option.match(operation, {
+                                const { index, operation, step } = Array.headNonEmpty(group);
+                                const drawn: Option.Option<ActionOutcome['outcomes'][number]> = yield* Option.match(operation, {
                                     onNone: () => Effect.succeedNone,
                                     onSome: (payload) =>
                                         sourceClient.pipe(
                                             Effect.flatMap(Option.match({ onNone: () => (payload._tag === 'pointer' ? Effect.succeedNone : AutomationToolsError.of({ _tag: 'Unsupported', capability: 'linkedSource' }, target.row.name)), onSome: (from) => Effect.asSome(from.operate(payload)) })),
-                                            Effect.match({ onSuccess: Option.map((route) => Result.succeed(Action.StepOutcome.make({ proof: 'accepted', ...(Action.Route.guards.source(route) && { route }) }))), onFailure: (error) => AutomationError.normalize(error).pipe(Result.fail, Option.some) }),
+                                            Effect.match({ onSuccess: Option.map((route) => Result.succeed(StepOutcome.make({ proof: 'accepted', ...(Action.Route.guards.source(route) && { route }) }))), onFailure: (error) => AutomationError.normalize(error).pipe(Result.fail, Option.some) }),
                                         ),
                                 });
                                 const pointed = step._tag === 'pointer' ? Option.filter(Option.fromUndefinedOr(step.windows), Array.isReadonlyArrayNonEmpty) : Option.none();
                                 const captureWindows = Option.orElse(pointed, () => Option.map(View.front(state), (number) => [number] as const));
                                 const source = recording ? Option.firstSomeOf([Option.map(captureWindows, (numbers): Capture['source'] => ({ _tag: 'windows', numbers })), Option.map(targetRef(step), (ref): Capture['source'] => ({ _tag: 'element', ref }))]) : Option.none();
+                                const movie = UndefinedOr.map(into, (url) => View.movieAt(url, index));
                                 const delivered = yield* Option.isNone(drawn)
-                                    ? Effect.asSome(server.act({ instance: live.instance, steps: Array.map(group, Struct.get('step')), ...policy, ...Option.match(source, { onNone: () => ({}), onSome: (from) => ({ record: { source: from, longestSide: Option.some(side), keyFrameLimit: Tools.frames } }) }) }))
+                                    ? Effect.asSome(
+                                          server.act({
+                                              instance: live.instance,
+                                              steps: Array.map(group, Struct.get('step')),
+                                              ...policy,
+                                              ...Option.match(source, { onNone: () => ({}), onSome: (from) => ({ record: { source: from, longestSide: Option.some(side), keyFrameLimit: Tools.frames, ...(movie !== undefined && { movie }) } }) }),
+                                          }),
+                                      )
                                     : Effect.succeedNone;
                                 const outcomes = Option.match(delivered, { onNone: () => Option.toArray(drawn), onSome: Struct.get('outcomes') });
-                                return { entries: group, outcomes, acted: delivered, recording: Option.all({ source, frames: delivered.pipe(Option.flatMapNullishOr(Struct.get('frames'))), state: Option.map(delivered, Struct.get('state')), before: Option.some(state) }) };
+                                return { entries: group, outcomes, acted: delivered, recording: Option.all({ source, frames: delivered.pipe(Option.flatMapNullishOr(Struct.get('frames'))), state: Option.map(delivered, Struct.get('state')), before: Option.some(state), movies: Option.some(Array.fromNullishOr(movie)) }) };
                             }),
                         ),
                         Stream.takeUntil(ended),
@@ -213,14 +220,14 @@ const Act = {
         const acted = Array.filterMap(runs, (run) => Result.fromOption(run.acted, Function.constVoid));
         const state = Option.match(Array.last(acted), { onNone: () => live.state, onSome: Struct.get('state') });
         const observed = Chunk.toReadonlyArray(yield* Ref.get(seen)).toSorted((left, right) => left.sequence - right.sequence);
-        const lifecycle = new Map(observed.flatMap(({ sequence, change }) => (Event.InstanceEvent.fields.change.isAnyOf(['opened', 'closed', 'prompting'])(change) ? [[change.container, { sequence, change }] as const] : [])));
+        const lifecycle = new Map(observed.flatMap(({ sequence, change }) => (InstanceEvent.fields.change.isAnyOf(['opened', 'closed', 'prompting'])(change) ? [[change.container, { sequence, change }] as const] : [])));
         const closed = lifecycle
             .values()
-            .flatMap(({ sequence, change }) => (Event.InstanceEvent.fields.change.guards.closed(change) ? [{ sequence, ref: change.container, facts: Array.fromNullishOr(change.front).map((front) => `front: ${front}`) }] : []))
+            .flatMap(({ sequence, change }) => (InstanceEvent.fields.change.guards.closed(change) ? [{ sequence, ref: change.container, facts: Array.fromNullishOr(change.front).map((front) => `front: ${front}`) }] : []))
             .toArray();
         const closedRefs = new Set(closed.map(Struct.get('ref')));
         yield* Array.isReadonlyArrayNonEmpty(closed)
-            ? Server.Handle.use((handle) =>
+            ? ServerHandle.use((handle) =>
                   handle.update(
                       InterfaceIndex.Last,
                       Option.map((held) => (held.instance === live.instance ? closed.reduce(InterfaceIndex.close, held) : held)),
@@ -276,6 +283,7 @@ const Act = {
             ...Array.match(written, { onEmpty: () => ({}), onNonEmpty: (urls) => ({ written: Result.map(Result.all(urls), Array.flatten) }) }),
             released: acted.flatMap(Struct.get('released')),
             ...Array.match(recordings, { onEmpty: () => ({}), onNonEmpty: (taken) => ({ frames: Result.map(Result.all(taken), Array.flatten) }) }),
+            movies: recorded.flatMap(({ frames, movies }) => Result.match(frames, { onFailure: Array.empty<URL>, onSuccess: Function.constant(movies) })),
             events: observed.map(Struct.get('change')),
             ...(yield* Target.condition(
                 [live.instance],

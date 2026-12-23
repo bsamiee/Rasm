@@ -63,3 +63,5 @@ public import System
         }
     }
 }
+
+extension JSONRPCError { static func combined(_ primary: Self, _ cleanup: Self) -> Self { Self(.aggregate(AggregateError(first: primary, remaining: [cleanup]))) } }

@@ -60,24 +60,37 @@ Tags:
       SwiftName: MTVector
     - Name: mt_touch
       SwiftName: MTTouch
+      Fields:
+          - Name: path_index
+            SwiftName: pathIndex
+          - Name: finger_id
+            SwiftName: fingerID
+          - Name: hand_id
+            SwiftName: handID
+          - Name: z_total
+            SwiftName: zTotal
+          - Name: major_axis
+            SwiftName: majorAxis
+          - Name: minor_axis
+            SwiftName: minorAxis
+          - Name: secondary_angle
+            SwiftName: secondaryAngle
+          - Name: z_density
+            SwiftName: zDensity
 
     # --- [TCC]
 
     - Name: tcc_access_preflight_result
       SwiftName: TCCAccessPreflightResult
-      EnumKind: CFEnum
     - Name: tcc_service_identifier
       SwiftName: TCCServiceIdentifier
-      EnumKind: CFEnum
 
     # --- [WINDOW_SERVER]
 
     - Name: sls_application_responsiveness
       SwiftName: SLSApplicationResponsiveness
-      EnumKind: CFOptions
     - Name: skylight_space_backend
       SwiftName: SkyLightSpaceBackend
-      EnumKind: CFClosedEnum
     - Name: skylight_unmanaged_space
       SwiftName: SkyLightUnmanagedSpace
       Fields:
@@ -95,14 +108,6 @@ Enumerators:
 
     # --- [TCC]
 
-    - Name: tcc_access_preflight_granted
-      SwiftName: granted
-    - Name: tcc_access_preflight_denied
-      SwiftName: denied
-    - Name: tcc_access_preflight_unknown
-      SwiftName: unknown
-    - Name: tcc_service_identifier_accessibility
-      SwiftName: accessibility
     - Name: tcc_service_identifier_screen_capture
       SwiftName: screenCapture
     - Name: tcc_service_identifier_post_event
@@ -111,12 +116,6 @@ Enumerators:
       SwiftName: listenEvent
     - Name: tcc_service_identifier_apple_events
       SwiftName: appleEvents
-    - Name: tcc_service_identifier_camera
-      SwiftName: camera
-    - Name: tcc_service_identifier_microphone
-      SwiftName: microphone
-    - Name: tcc_service_identifier_pasteboard
-      SwiftName: pasteboard
     - Name: tcc_service_identifier_developer_tool
       SwiftName: developerTool
     - Name: tcc_service_identifier_system_policy_all_files
@@ -131,17 +130,6 @@ Enumerators:
       SwiftName: systemPolicyNetworkVolumes
     - Name: tcc_service_identifier_system_policy_removable_volumes
       SwiftName: systemPolicyRemovableVolumes
-
-    # --- [WINDOW_SERVER]
-
-    - Name: sls_application_responsiveness_unresponsive
-      SwiftName: unresponsive
-    - Name: skylight_space_backend_native
-      SwiftName: native
-    - Name: skylight_space_backend_fallback
-      SwiftName: fallback
-    - Name: skylight_space_backend_preferred
-      SwiftName: preferred
 
 # --- [FUNCTIONS] ------------------------------------------------------------------------
 

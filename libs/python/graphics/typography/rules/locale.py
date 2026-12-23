@@ -15,16 +15,15 @@ lazy import msgspec
 lazy import numpy
 lazy from scipy.special import cosdg, sindg
 
+from rasm.typography.faces.coverage import Coverage
+from rasm.typography.faces.declaration import Arrangement, Code, Derived, Foot, Script
+from rasm.typography.rules import measures
 lazy from rasm.records.faults import Outcome
-
-from ..faces.coverage import Coverage
-from ..faces.declaration import Arrangement, Code, Derived, Foot, Script
-from . import measures
-lazy from ..faces.glyphs import Component, Glyph, Mark, Point, Side, Source
-lazy from ..faces.joining import Joining, Joinings
-lazy from ..faces.layout import Ligatures, Lookups, Single
-lazy from ..faces.names import Form, GlyphName
-lazy from ..outlines import measure, paths
+lazy from rasm.typography.faces.glyphs import Component, Glyph, Mark, Point, Side, Source
+lazy from rasm.typography.faces.joining import Joining, Joinings
+lazy from rasm.typography.faces.layout import Ligatures, Lookups, Single
+lazy from rasm.typography.faces.names import Form, GlyphName
+lazy from rasm.typography.outlines import measure, paths
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -217,3 +216,8 @@ def _arranged(arrangement: Arrangement, gap: float, drawing: tuple[tuple[Point, 
         case Arrangement.ROW:
             placed = paths.transformed(part, Offset(frame.xmax + gap - piece.xmin, 0.0))
     return paths.union(drawing, placed)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Locale"]

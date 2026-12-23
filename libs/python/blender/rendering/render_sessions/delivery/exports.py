@@ -263,4 +263,4 @@ def selected_compression(properties: Still) -> Outcome[Option[Compression]]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Export", "Layering", "selected_compression"]
+__all__ = ["CameraView", "Export", "Layering", "Sheet", "Still", "selected_compression"]

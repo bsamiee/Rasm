@@ -64,7 +64,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(RhinoInterface)render/**/*.h;$(RhinoInterface)viewport/**/*.h;$(RhinoInterface)interactive/**/*.h;$(RhinoInterface)session/display.h"
+        <BindingHeader Include="$(RhinoInterface)render/**/*.h;$(RhinoInterface)viewport/**/*.h;$(RhinoInterface)interactive/**/*.h;$(RhinoInterface)session/display.h;$(RhinoInterface)session/interface.h"
             MethodClassName="HostNative" Using="Rasm.RhinoCommon.Documents" />
         <BindingRemap Include="DimensionStyle.AngleDisplayFormat" Declaration="rhino_angle_format" Namespace="Rhino.DocObjects" />
         <BindingRemap Include="DimensionStyle.ArrowType" Declaration="rhino_arrow_type" Namespace="Rhino.DocObjects" />

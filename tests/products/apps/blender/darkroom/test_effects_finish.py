@@ -19,6 +19,7 @@ from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.records import Stage
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.rna.edits import assigned
 from rasm.datablocks.rna.values import Value
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
@@ -269,8 +270,7 @@ def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writ
     camera_scene.render.image_settings.media_type = "IMAGE"
     camera_scene.render.image_settings.file_format = "PNG"
     camera_scene.render.image_settings.color_depth = "8"
-    camera_scene.view_settings.view_transform = "Standard"
-    camera_scene.view_settings.look = "None"
+    settled(assigned(camera_scene, {("view_settings", "view_transform"): "Standard", ("view_settings", "look"): "None"}))
 
     dither_entry = place_effect(camera_scene, dither_mod.dither, values={"method": "Blue Noise"})
     assert camera_scene.render.dither_intensity == 0.0

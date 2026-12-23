@@ -4,6 +4,7 @@ from collections.abc import Buffer, Iterable
 import hashlib
 from itertools import chain
 from pathlib import Path
+from typing import Literal
 
 import bpy
 from expression.collections import seq
@@ -25,6 +26,15 @@ def _connect(tree: bpy.types.NodeTree, source: bpy.types.Node, outgoing: str | i
     tree.links.new(source.outputs[outgoing], target.inputs[incoming])
 
 
+def passthrough_sockets(tree: bpy.types.NodeTree, name: str, kind: type[bpy.types.NodeSocket], /) -> None:
+    """Declares one interface input and one output of the same name and socket class."""
+
+    def declared(direction: Literal["INPUT", "OUTPUT"], /) -> None:
+        settled(written(tree.interface.new_socket(name, in_out=direction), ("socket_type",), rna_definition(kind).identifier))
+
+    seq.iter(declared)(("INPUT", "OUTPUT"))
+
+
 def emission_plane(scene: bpy.types.Scene, /, *, size: float, name: str) -> tuple[bpy.types.Object, bpy.types.NodeSocketColor]:
     """Links a square emitter and returns its animatable color socket."""
     half = size / 2.0
@@ -36,8 +46,8 @@ def emission_plane(scene: bpy.types.Scene, /, *, size: float, name: str) -> tupl
     output = settled(created(tree, bpy.types.ShaderNodeOutputMaterial))
     emitter = settled(created(tree, bpy.types.ShaderNodeEmission))
     _connect(tree, emitter, 0, output, "Surface")
+    assert emitter.inputs is not None
     color = emitter.inputs["Color"]
-    assert isinstance(color, bpy.types.NodeSocketColor)
     mesh.materials.append(material)
     plane = bpy.data.objects.new(name, mesh)
     scene.collection.objects.link(plane)
@@ -114,10 +124,7 @@ def _id_reference(block: bpy.types.ID, /) -> tuple[str, tuple[str, ...]]:
 def attach_exr_compositor_sink(scene: bpy.types.Scene, /, *, directory: Path | None = None, file_name: str = "result_####", exposure: float = 0.0) -> bpy.types.CompositorNodeOutputFile:
     """Adds a compositor effect with a scene-linear RGBA EXR output."""
     tree = settled(new_group(bpy.types.CompositorNodeTree, "EXR capture"))
-    color = rna_definition(bpy.types.NodeSocketColor).identifier
-    for direction in ("INPUT", "OUTPUT"):
-        socket = tree.interface.new_socket(name="Image", in_out=direction)
-        settled(written(socket, ("socket_type",), color))
+    passthrough_sockets(tree, "Image", bpy.types.NodeSocketColor)
     source = settled(created(tree, bpy.types.NodeGroupInput))
     end = settled(created(tree, bpy.types.NodeGroupOutput))
     sink = settled(created(tree, bpy.types.CompositorNodeOutputFile))
@@ -134,6 +141,7 @@ def attach_exr_compositor_sink(scene: bpy.types.Scene, /, *, directory: Path | N
 
     def exposed() -> bpy.types.Node:
         node = settled(created(tree, bpy.types.CompositorNodeExposure))
+        assert node.inputs is not None
         settled(valued(node.inputs, {"Exposure": exposure}, {}))
         _connect(tree, source, "Image", node, "Image")
         return node
@@ -149,4 +157,4 @@ def attach_exr_compositor_sink(scene: bpy.types.Scene, /, *, directory: Path | N
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["attach_exr_compositor_sink", "build_hdr_plate_image", "digest_node_tree", "emission_plane"]
+__all__ = ["attach_exr_compositor_sink", "build_hdr_plate_image", "digest_node_tree", "emission_plane", "passthrough_sockets"]

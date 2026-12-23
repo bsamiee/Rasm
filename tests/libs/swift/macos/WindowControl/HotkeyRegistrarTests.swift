@@ -153,7 +153,7 @@ private func bindings(_ links: BindingLink<KeyChord>...) -> BindingStore<KeyChor
             captured,
             [SymbolicHotKeyJournalEntry(hotKeyID: 79, wasEnabled: true), SymbolicHotKeyJournalEntry(hotKeyID: 80, wasEnabled: true), SymbolicHotKeyJournalEntry(hotKeyID: 81, wasEnabled: false)])
 
-        try registrar.restoreSymbolicHotKeys()
+        registrar.restoreSymbolicHotKeys()
         expectNoDifference(double.enabledSymbolic, Set([79, 80]))
         expectNoDifference(try JSONDecoder().decode([SymbolicHotKeyJournalEntry].self, from: Data(contentsOf: journalURL)), [])
 
@@ -161,13 +161,14 @@ private func bindings(_ links: BindingLink<KeyChord>...) -> BindingStore<KeyChor
         double.failingSymbolic = [80]
         try journalData.write(to: journalURL)
         let relaunched = HotkeyRegistrar(broadcast: events, client: double.makeClient(), journal: journal)
-        let recoveredIDs = try relaunched.restoreSymbolicHotKeys()
-        expectNoDifference(recoveredIDs, [79, 81])
+        let recovered = relaunched.restoreSymbolicHotKeys()
+        expectNoDifference(recovered.restored, [79, 81])
+        expectNoDifference(recovered.failures, [WindowControlError(.cancelled)])
         expectNoDifference(double.enabledSymbolic, Set([79]))
         expectNoDifference(try JSONDecoder().decode([SymbolicHotKeyJournalEntry].self, from: Data(contentsOf: journalURL)), [SymbolicHotKeyJournalEntry(hotKeyID: 80, wasEnabled: true)])
 
         double.failingSymbolic = []
-        expectNoDifference(try relaunched.restoreSymbolicHotKeys(), [80])
+        expectNoDifference(relaunched.restoreSymbolicHotKeys().restored, [80])
         expectNoDifference(double.enabledSymbolic, Set([79, 80]))
         expectNoDifference(try JSONDecoder().decode([SymbolicHotKeyJournalEntry].self, from: Data(contentsOf: journalURL)), [])
     }

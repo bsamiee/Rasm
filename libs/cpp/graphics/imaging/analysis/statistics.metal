@@ -172,29 +172,31 @@ INSTANTIATE_KERNEL("chromaticity", measured_texels, Chromaticity_parameters);
         const float y = metal::dot(color.rgb, float3(parameters.luminance));
         return present(metal::saturate(y), color.a > 0.0F && present(color) && metal::isfinite(y));
     };
-    const bool2 endpoints(parameters.low == 0.0F, parameters.high == 1.0F);
-    const float2 identity(INFINITY, -INFINITY);
-    const auto combine = [](const float2 left, const float2 right) { return float2(metal::fmin(left.x, right.x), metal::fmax(left.y, right.y)); };
-    const auto simd = [](const float2 value) { return float2(metal::simd_min(value.x), metal::simd_max(value.y)); };
-    const auto observed = [&](const auto record) {
-        return fold(index, pixels, stride, identity, [&](const uint offset, const float2 held) {
+    const auto observed = [&](const auto initial, const auto include) {
+        return fold(index, pixels, stride, initial, [&](const uint offset, const auto held) {
             const float y = luminance(offset);
-            return metal::isfinite(y) ? (record(y), metal::any(endpoints) ? combine(held, float2(y)) : held) : held;
+            return metal::isfinite(y) ? include(held, y) : held;
         });
     };
-    const float2 bounds = metal::all(endpoints) ? observed([](const float) {}) : cumulative_histogram(counts, cumulative, index, stride, wave, [&](const auto vote) {
-        return observed([&](const float y) { return vote(uint(metal::powr(y, 1.0F / display_gamma) * float(bins - 1U) + 0.5F), 1U); });
-    });
-    const float2 edges = metal::any(endpoints) ? group_reduced(bounds, identity, extrema, merged, wave, waves, simd, combine) : identity;
-    const auto quantile = [&](const float share) {
-        const uint bin = histogram_rank(bins, share, [&](const uint at) { return cumulative[at]; });
-        return metal::powr(float(bin) / float(bins - 1U), display_gamma);
+    const auto extremes = [&] {
+        const float2 identity(INFINITY, -INFINITY);
+        const auto combine = [](const float2 left, const float2 right) { return float2(metal::fmin(left.x, right.x), metal::fmax(left.y, right.y)); };
+        const auto simd = [](const float2 value) { return float2(metal::simd_min(value.x), metal::simd_max(value.y)); };
+        const float2 bounds = observed(identity, [&](const float2 held, const float y) { return combine(held, float2(y)); });
+        return group_reduced(bounds, identity, extrema, merged, wave, waves, simd, combine);
     };
-    each(index, 1U, 1U, [&](const uint) {
-        const bool available = metal::all(endpoints) ? present(edges) : cumulative[bins - 1U] > 0U;
-        const float2 tones(endpoints.x ? edges.x : quantile(parameters.low), endpoints.y ? edges.y : quantile(parameters.high));
-        output.write(available ? float4(tones, 0.0F, 1.0F) : float4(0.0F), tile);
-    });
+    const auto ranked = [&] {
+        cumulative_histogram(counts, cumulative, index, stride, wave, [&](const auto vote) {
+            return observed(0U, [&](const uint, const float y) { return vote(uint(metal::powr(y, 1.0F / display_gamma) * float(bins - 1U) + 0.5F), 1U); });
+        });
+        const auto quantile = [&](const float share) {
+            const uint bin = histogram_rank(bins, share, [&](const uint at) { return cumulative[at]; });
+            return metal::powr(float(bin) / float(bins - 1U), display_gamma);
+        };
+        return index == 0U && cumulative[bins - 1U] > 0U ? float2(quantile(parameters.low), quantile(parameters.high)) : float2(NAN);
+    };
+    const float2 tones = parameters.low == 0.0F && parameters.high == 1.0F ? extremes() : ranked();
+    each(index, 1U, 1U, [&](const uint) { output.write(present(tones) ? float4(tones, 0.0F, 1.0F) : float4(0.0F), tile); });
 }
 
 [[kernel]] void texture_digest(const metal::texture2d<float, metal::access::read> source [[texture(0)]],

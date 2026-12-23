@@ -199,7 +199,9 @@ actor CodexClient: ProviderClient {
                     default: throw AccountError(.signInPageInvalid(started.authUrl))
                     }
                 do { _ = try await NSWorkspace.shared.open(page, configuration: .init()) } catch { throw AccountError(.signInPageUnopened(page)) }
-                let completion = await completions.first { received in received[case: \.success].map { completed in completed.loginId == started.loginId } ?? true }
+                let completion = try await AccountError.catching {
+                    try await completions.first { received in received[case: \.success].map { completed in completed.loginId == started.loginId } ?? true }
+                }
                 switch try completion?.get() {
                 case nil: throw AccountError(.cancelled)
                 case let completed? where !completed.success: throw AccountError(.signInRefused(reason: completed.error))

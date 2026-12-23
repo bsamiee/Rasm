@@ -172,7 +172,7 @@ internal sealed unsafe class WidgetPeer<TState>(
     internal static IO<WidgetPeer<TState>> Mount(WidgetSource<TState>.State source, RhinoDoc document, (Widget Widget, WidgetState<TState> State) first,
         IO<(Widget Widget, WidgetState<TState> State)> define, Atom<Seq<CameraPicture>> pictures, Atom<HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>> readiness,
         IO<Unit> retire, Store<TState> store, Action<Widget, WidgetState<TState>> adopted)
-        => Scopes.Serialized<WidgetPeer<TState>>(serialize =>
+        => Scopes.Serialized(serialize =>
             from scope in IO.env
             let peer = new WidgetPeer<TState>(source, document, define, pictures, readiness, retire, serialize, scope, store, adopted)
             from shown in peer.Add(first)
@@ -181,6 +181,8 @@ internal sealed unsafe class WidgetPeer<TState>(
             from watched in peer.Watched
             from themed in RhinoTheme.Changed.Within(_ => peer._environment.SwapIO(static _ => None).Map(unit))
             select (peer, peer.Closed));
+
+    internal static (ShownWidget Shown, IO<Unit> Refreshed) Mounted(WidgetPeer<TState> peer) => (peer.Widget, peer.Refreshed);
 
     private IO<Unit> Closed
         => (IO.lift(() => {

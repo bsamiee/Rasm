@@ -19,8 +19,8 @@
 #include <utility>
 #include <vector>
 
-#include "../image.hpp"
 #include "catch2/tolerance.hpp"
+#include "metal/image.hpp"
 
 extern "C" {
 #include "graphics/imaging/color/luts.h"

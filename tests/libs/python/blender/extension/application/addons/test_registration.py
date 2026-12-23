@@ -122,12 +122,12 @@ def test_late_refusal_rolls_back_attachment_and_preserves_property_group_name(ad
 
     assert pointer not in bpy.types.Scene.bl_rna.properties
     assert refusal not in dir(operators)
-    assert not ProbeSettings.is_registered
+    assert "bl_rna" not in vars(ProbeSettings)
     assert ProbeSettings.__name__ == "ProbeSettings"
 
     with Registration(addon.__name__, (RefusingGroup,)).opened() as group_outcome:
         refused(group_outcome, HostReason.UNREGISTERED, subject="RefusingGroup")
-    assert not RefusingGroup.is_registered
+    assert "bl_rna" not in vars(RefusingGroup)
     assert RefusingGroup.__name__ == "RefusingGroup"
 
     with Registration(addon.__name__, (attachment,)).opened() as enabled:

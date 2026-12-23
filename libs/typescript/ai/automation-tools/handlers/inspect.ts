@@ -1,10 +1,16 @@
-import type { Event } from '@rasm/macos-automation/application/event';
+import type { Host } from '@rasm/darwin/host';
+import type { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
+import type { InstanceEvent } from '@rasm/macos-automation/application/event';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
-import { AutomationError } from '@rasm/macos-automation/errors';
-import { Element } from '@rasm/macos-automation/interface/element';
-import { Array, Effect, Function, Match, Option, Predicate, Queue, Record, Ref, Result, Schema, Stream, Struct, SubscriptionRef, UndefinedOr } from 'effect';
+import { AutomationError, type ForeignError } from '@rasm/macos-automation/errors';
+import { Element, ElementPointer, InterfaceTree } from '@rasm/macos-automation/interface/element';
+import type { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import type { ServerHandle } from '@rasm/mcp/server';
+import type { SearchError } from '@rasm/search/errors';
+import { Array, Effect, Function, Match, Option, Predicate, Queue, Record, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
+import type { RpcClientError } from 'effect/rpc';
 import { AutomationToolsError } from '#/errors';
 import { InterfaceIndex } from '#/handle/interface-index';
 import { View } from '#/handlers/view';
@@ -13,7 +19,7 @@ import { Tools } from '#/tools';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const sameTree = Schema.toEquivalence(Element.InterfaceTree.mapFields(Struct.omit(['sequence'])));
+const sameTree = Schema.toEquivalence(InterfaceTree.mapFields(Struct.omit(['sequence'])));
 const sameState = Schema.toEquivalence(Instance.State);
 
 const descend = (read: InterfaceIndex, ref: typeof Element.Ref.Type): ReturnType<typeof InterfaceIndex.list> => Option.toArray(InterfaceIndex.get(read, ref)).flatMap((node) => [node, ...node.element.children.flatMap((child) => descend(read, child.ref))]);
@@ -48,7 +54,7 @@ const inspectTree = Effect.fnUntraced(function* ({ in: within, from = 0, wait, f
     const { instance } = live;
     const searched = find !== undefined || kind !== undefined || unopened;
     const before = yield* InterfaceIndex.lastOf(live.instance);
-    const quiet = Option.none<typeof Event.InstanceEvent.Type>();
+    const quiet = Option.none<InstanceEvent>();
     const current = (event: typeof quiet) => Effect.map(InterfaceIndex.read(target), (read) => ({ read, event }));
     const attempt = (event: typeof quiet) =>
         current(event).pipe(
@@ -58,7 +64,7 @@ const inspectTree = Effect.fnUntraced(function* ({ in: within, from = 0, wait, f
     const settle = UndefinedOr.match(wait, {
         onUndefined: () => current(quiet),
         onDefined: Effect.fnUntraced(function* (bound) {
-            const wakes = yield* Queue.unbounded<Option.Option<typeof Event.InstanceEvent.Type>>();
+            const wakes = yield* Queue.unbounded<Option.Option<InstanceEvent>>();
             yield* Stream.merge(
                 server.changes.pipe(
                     Stream.filter(({ instance: observed, change }) => observed === instance && change._tag !== 'started'),
@@ -172,7 +178,7 @@ const inspectTree = Effect.fnUntraced(function* ({ in: within, from = 0, wait, f
     });
     const { cursor, tool } = read.tree.pointer ?? {};
     const cursorTools = Option.fromUndefinedOr(cursor).pipe(
-        Option.filter(Element.Pointer.fields.cursor.schema.guards.custom),
+        Option.filter(ElementPointer.fields.cursor.schema.guards.custom),
         Option.flatMap(({ digest }) => read.map.cursor(digest)),
         Option.map((tools) => Record.keys(tools).filter((named) => named !== tool)),
         Option.getOrElse(Array.empty<string>),
@@ -190,15 +196,14 @@ const inspectTree = Effect.fnUntraced(function* ({ in: within, from = 0, wait, f
 });
 
 const Inspect = {
-    clipboard: Effect.fnUntraced(function* () {
+    clipboard: Effect.fnUntraced(function* (): Effect.fn.Return<Tool.Success<typeof Tools.clipboard>, AutomationError | AutomationToolsError | ForeignError | RpcClientError.RpcClientError | SearchError, ApplicationCatalog | AutomationClient | Host | ServerHandle | Scope.Scope> {
         const [server, { live }] = yield* Effect.all([AutomationClient, Target.current]);
         const pasteboard = yield* server.pasteboard({ content: true });
         const ref = yield* Effect.flatMap(server.intern({ instance: live.instance, locators: [pasteboard.locator] }), (refs) => Effect.fromOption(Array.head(refs), () => AutomationToolsError.of({ _tag: 'NotInterned' }, Tools.clipboard.name)));
-        return { clipboard: { ...pasteboard, ref }, ...(yield* Target.condition([live.instance])) } satisfies Tool.Success<typeof Tools.clipboard>;
+        return { clipboard: { ...pasteboard, ref }, ...(yield* Target.condition([live.instance])) };
     }, Effect.scoped),
-    run: Effect.fnUntraced(function* (given: Tool.Parameters<typeof Tools.inspect>) {
-        const result: Tool.Success<typeof Tools.inspect> = yield* given.at === undefined ? inspectTree(given) : inspectPoint({ ...given, at: given.at });
-        return result;
+    run: Effect.fnUntraced(function* (given: Tool.Parameters<typeof Tools.inspect>): Effect.fn.Return<Tool.Success<typeof Tools.inspect>, Error, ApplicationCatalog | AutomationClient | Host | InterfaceMap | ServerHandle | Scope.Scope> {
+        return yield* given.at === undefined ? inspectTree(given) : inspectPoint({ ...given, at: given.at });
     }, Effect.scoped),
 } as const;
 

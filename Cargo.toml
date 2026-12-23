@@ -28,7 +28,8 @@ repository = "https://github.com/bsamiee/Rasm"
 
 [workspace.dependencies]
 # Rows marked "Defines <facade> types" supply the crates that define re-exported types.
-# Members exposing those types set `public = true` on the defining dependencies
+# Members exposing those types set `public = true` on the defining dependencies.
+# Git rows with a `version` build from their commit here and from that release in published crates
 
 # --- [ARCHIVES]
 
@@ -281,7 +282,7 @@ sysinfo                             = { version = "0.40.5", default-features = f
 tracing                             = "0.1.45"
 tracing-core                        = "0.1.37"                                                                                                                               # Defines tracing types
 tracing-log                         = "0.2.0"
-tracing-opentelemetry               = { git = "https://github.com/tokio-rs/tracing-opentelemetry", rev = "e395bcddaa379b2414c453a228501eacef23f0a3" }                        # Commit recording u64, i128, and u128 fields as integers, ahead of any release
+tracing-opentelemetry               = { version = "0.34.0", git = "https://github.com/tokio-rs/tracing-opentelemetry", rev = "e395bcddaa379b2414c453a228501eacef23f0a3" }    # Commit recording u64, i128, and u128 fields as integers, ahead of any release
 tracing-subscriber                  = { version = "0.3.24", features = ["env-filter"] }
 
 # --- [PDF]
@@ -343,13 +344,13 @@ rustfft      = "6.4.1"
 # --- [SOLVERS]
 
 basin      = "4.2.0"
-clarabel   = { version = "0.11.1", features = ["blas-src", "lapack-src", "sdp"] }                                                                                       # Conic optimization supplies its native BLAS and LAPACK provider
+clarabel   = { version = "0.11.1", features = ["blas-src", "lapack-src", "sdp"] }                                                                                                                   # Conic optimization supplies its native BLAS and LAPACK provider
 diffsol    = "0.20.3"
-diffsol-la = "0.3.1"                                                                                                                                                    # Defines diffsol types
-fmi        = { git = "https://github.com/jondo2010/rust-fmi", rev = "4bbde9eace170ab5a29d95a7d0c1e4c64697e1a4", default-features = false, features = ["fmi2", "fmi3"] } # Commit linking the catalog's zip ahead of any release; default `ls-bus` adds the FMI 3 bus layer and bytes, and fmi-sys runs bindgen on libclang whatever the features
-fmi-schema = { git = "https://github.com/jondo2010/rust-fmi", rev = "4bbde9eace170ab5a29d95a7d0c1e4c64697e1a4" }                                                        # Defines fmi types, at fmi's commit
-good_lp    = { version = "1.16.0", default-features = false, features = ["highs"] }                                                                                     # HiGHS builds with CMake and bindgen on libclang, so `rasm-optimization` gates it behind its default `linear` feature; default `coin_cbc` links CBC
-nlopt      = "0.8.1"                                                                                                                                                    # NLopt links static, its Luksan algorithms under LGPL
+diffsol-la = "0.3.1"                                                                                                                                                                                # Defines diffsol types
+fmi        = { version = ">=0.8.0, <0.10", git = "https://github.com/jondo2010/rust-fmi", rev = "4bbde9eace170ab5a29d95a7d0c1e4c64697e1a4", default-features = false, features = ["fmi2", "fmi3"] } # Commit linking the catalog's zip ahead of any release; default `ls-bus` adds the FMI 3 bus layer and bytes, and fmi-sys runs bindgen on libclang whatever the features
+fmi-schema = { version = "0.8.0", git = "https://github.com/jondo2010/rust-fmi", rev = "4bbde9eace170ab5a29d95a7d0c1e4c64697e1a4" }                                                                 # Defines fmi types, at fmi's commit
+good_lp    = { version = "1.16.0", default-features = false, features = ["highs"] }                                                                                                                 # HiGHS builds with CMake and bindgen on libclang, so `rasm-optimization` gates it behind its default `linear` feature; default `coin_cbc` links CBC
+nlopt      = "0.8.1"                                                                                                                                                                                # NLopt links static, its Luksan algorithms under LGPL
 
 # --- [STATISTICS]
 
@@ -467,7 +468,7 @@ ironcalc         = "0.9.1"                                                      
 ironcalc_base    = "0.9.1"                                                                                                   # Defines ironcalc types
 msoffice-crypto  = { version = "0.1.1", features = ["legacy-binary"] }
 rust_xlsxwriter  = "0.107.0"                                                                                                 # `jiff` dates go unchecked against the year range Excel holds
-umya-spreadsheet = { git = "https://github.com/MathNya/umya-spreadsheet", rev = "08ef4df65c9a05a4fa6a996bf5613f626e341a9e" }
+umya-spreadsheet = { git = "https://github.com/MathNya/umya-spreadsheet", rev = "08ef4df65c9a05a4fa6a996bf5613f626e341a9e" } # Commit whose `read_sheet` returns a `Result`, ahead of the 4.0.0 release publishing waits on
 
 # --- [XML]
 

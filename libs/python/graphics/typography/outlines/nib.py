@@ -8,8 +8,8 @@ lazy import numpy
 lazy import pathops
 lazy from scipy.special import cosdg, sindg
 
-lazy from ..faces.glyphs import Point, traced
-lazy from . import paths
+lazy from rasm.typography.faces.glyphs import Point, traced
+lazy from rasm.typography.outlines import paths
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -55,3 +55,8 @@ def monoline(skeleton: tuple[tuple[Point, ...], ...], width: float, /, *, closed
     path.stroke(width, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 1.0)
     path.convertConicsToQuads()
     return paths.union(traced(path.draw))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["extruded", "monoline", "swept"]

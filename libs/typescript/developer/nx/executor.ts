@@ -21,11 +21,11 @@ type TaskContext = ExecutorContext & { readonly launch?: Effect.Success<ReturnTy
 const Run = Schema.Struct({ dryRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false), Effect.orDie))), __unparsed__: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) });
 type RunState = typeof Run.Type;
 
-class Command extends Schema.Opaque<Command>()(
+class ExecutorCommand extends Schema.Opaque<ExecutorCommand>()(
     Schema.Struct({ command: Schema.NonEmptyArray(Schema.String), cwd: Schema.optionalKey(Schema.String), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)), forwardAllArgs: Schema.optionalKey(Schema.Boolean), when: Schema.String.pipe(Schema.NonEmptyArray, Schema.optionalKey) }),
 ) {
-    static readonly Entry = Schema.Union([Schema.NonEmptyArray(Schema.String), Command]).pipe(Schema.decodeTo(Command, SchemaTransformation.transform({ decode: (entry) => (Predicate.hasProperty(entry, 'command') ? entry : { command: entry }), encode: Function.identity })));
-    static readonly run = Effect.fnUntraced(function* (stated: Command, options: { readonly root: string; readonly cwd: string; readonly env?: Record.ReadonlyRecord<string, string> | undefined; readonly dryRun: boolean; readonly __unparsed__: readonly string[] }) {
+    static readonly Entry = Schema.Union([Schema.NonEmptyArray(Schema.String), ExecutorCommand]).pipe(Schema.decodeTo(ExecutorCommand, SchemaTransformation.transform({ decode: (entry) => (Predicate.hasProperty(entry, 'command') ? entry : { command: entry }), encode: Function.identity })));
+    static readonly run = Effect.fnUntraced(function* (stated: ExecutorCommand, options: { readonly root: string; readonly cwd: string; readonly env?: Record.ReadonlyRecord<string, string> | undefined; readonly dryRun: boolean; readonly __unparsed__: readonly string[] }) {
         const argv = (stated.forwardAllArgs ?? true) ? Array.appendAll(stated.command, options.__unparsed__) : stated.command;
         const cwd = resolve(options.root, stated.cwd ?? options.cwd);
         const spawned = { cwd, env: npmRunPathEnv({ cwd, env: { ...process.env, ...options.env, ...stated.env } }) };
@@ -49,8 +49,8 @@ class Command extends Schema.Opaque<Command>()(
 
 const Options = Schema.Record(Schema.String, Schema.Unknown);
 
-class Step extends Schema.Opaque<Step>()(Schema.Struct({ executor: Schema.NonEmptyString, options: Options.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))), forwardAllArgs: Schema.optionalKey(Schema.Boolean), seedFlags: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) })) {
-    static readonly run = Effect.fnUntraced(function* (stated: Step, { context, dryRun, __unparsed__ }: { readonly context: TaskContext; readonly dryRun: boolean; readonly __unparsed__: readonly string[] }) {
+class ExecutorStep extends Schema.Opaque<ExecutorStep>()(Schema.Struct({ executor: Schema.NonEmptyString, options: Options.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))), forwardAllArgs: Schema.optionalKey(Schema.Boolean), seedFlags: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) })) {
+    static readonly run = Effect.fnUntraced(function* (stated: ExecutorStep, { context, dryRun, __unparsed__ }: { readonly context: TaskContext; readonly dryRun: boolean; readonly __unparsed__: readonly string[] }) {
         const [provider, name] = parseExecutor(stated.executor);
         const { implementationFactory, schema } = getExecutorInformation(provider, name, context.root, context.projectsConfigurations.projects);
         const combined = yield* decodeStepOptions(combineOptionsForExecutor(dryRun ? { dryRun: true } : {}, undefined, { options: stated.options }, schema, context.projectName ?? null, relative(context.root, context.cwd), context.isVerbose));
@@ -66,19 +66,19 @@ class Step extends Schema.Opaque<Step>()(Schema.Struct({ executor: Schema.NonEmp
         }).pipe(Stream.unwrap, Stream.runCollect);
         return outcomes.every(({ success }) => success) ? undefined : yield* failed();
     });
-    static readonly Entry = Schema.Union([Command.Entry, Step]);
-    static readonly perform = Effect.fnUntraced(function* (entry: Command | Step, options: Parameters<typeof Command.run>[1] & Parameters<typeof Step.run>[1]) {
-        return yield* isStep(entry) ? Step.run(entry, options) : Effect.asVoid(Command.run(entry, options));
+    static readonly Entry = Schema.Union([ExecutorCommand.Entry, ExecutorStep]);
+    static readonly perform = Effect.fnUntraced(function* (entry: ExecutorCommand | ExecutorStep, options: Parameters<typeof ExecutorCommand.run>[1] & Parameters<typeof ExecutorStep.run>[1]) {
+        return yield* isStep(entry) ? ExecutorStep.run(entry, options) : Effect.asVoid(ExecutorCommand.run(entry, options));
     });
 }
 
-class Folder extends Schema.Opaque<Folder>()(Schema.Struct({ variable: Schema.String, directory: Schema.optionalKey(Schema.String), home: Schema.optionalKey(Schema.String) })) {
+class ExecutorFolder extends Schema.Opaque<ExecutorFolder>()(Schema.Struct({ variable: Schema.String, directory: Schema.optionalKey(Schema.String), home: Schema.optionalKey(Schema.String) })) {
     static readonly remove = Effect.fnUntraced(function* (paths: readonly string[], { root, dryRun }: { readonly root: string; readonly dryRun: boolean }) {
         const fs = yield* FileSystem.FileSystem;
         const [, unremoved] = yield* Effect.partition(paths, (at) => (dryRun ? Console.log(`would remove: ${at}`) : Effect.andThen(fs.remove(resolve(root, at), { recursive: true, force: true }), Console.log(`removed: ${at}`))), { concurrency: 'unbounded' });
         return unremoved;
     });
-    static readonly empty = Effect.fnUntraced(function* (folders: readonly Folder[], { root, project, projectGraph, dryRun }: Pick<ExecutorContext, 'root' | 'projectGraph'> & { readonly project: ProjectGraphProjectNode; readonly dryRun: boolean }) {
+    static readonly empty = Effect.fnUntraced(function* (folders: readonly ExecutorFolder[], { root, project, projectGraph, dryRun }: Pick<ExecutorContext, 'root' | 'projectGraph'> & { readonly project: ProjectGraphProjectNode; readonly dryRun: boolean }) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const named = yield* Effect.forEach(folders, ({ variable, directory = '.', home }) =>
             Config.option(Config.NonEmptyString(variable)).pipe(Config.map(Option.match({ onSome: (base) => path.resolveWithin(base, directory), onNone: () => Option.flatMap(Option.fromUndefinedOr(home), (rel) => path.resolveWithin(homedir(), rel)) }))),
@@ -111,7 +111,7 @@ class Folder extends Schema.Opaque<Folder>()(Schema.Struct({ variable: Schema.St
             },
             { concurrency: 'unbounded' },
         );
-        return [...unread, ...(yield* Folder.remove(listed.flat(), { root, dryRun }))];
+        return [...unread, ...(yield* ExecutorFolder.remove(listed.flat(), { root, dryRun }))];
     });
 }
 
@@ -120,7 +120,7 @@ class Folder extends Schema.Opaque<Folder>()(Schema.Struct({ variable: Schema.St
 const decodeStepOptions = Schema.decodeUnknownEffect(Options);
 const decodeRun = Schema.decodeUnknownEffect(Run);
 
-const isStep = Schema.is(Step);
+const isStep = Schema.is(ExecutorStep);
 
 const isBooleanAst = (ast: SchemaAST.AST): boolean =>
     SchemaAST.isBoolean(ast) ||
@@ -239,9 +239,6 @@ const executor = Object.assign(
                 { options },
             );
         },
-        Command,
-        Step,
-        Folder,
         defaulted,
         dryRun: Schema.Boolean.annotate({ description: 'Default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
         cwd: defaulted(Schema.String, '.', 'Working directory relative to the workspace root'),
@@ -252,4 +249,4 @@ const executor = Object.assign(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { executor };
+export { executor, ExecutorCommand, ExecutorFolder, ExecutorStep };

@@ -2,7 +2,7 @@
 
 #include "effect.h"
 #include "graphics/effects/finishing.h"
-#include "graphics/effects/finishing_operations.h"
+#include "graphics/imaging/finish/restoration.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -13,6 +13,8 @@ constexpr metal::sampler finishing_uv(metal::coord::normalized, metal::address::
 enum class Relief_map : uint { none, height, normal };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace finishing {
 
 template <bool Luminance = false>
 struct Gain_applied {
@@ -88,6 +90,8 @@ struct Line_engraving {
     }
 };
 
+}
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 template <bool Luminance>
@@ -102,12 +106,12 @@ template <bool Luminance>
 INSTANTIATE_KERNEL("encode_gain_rgb", encode_gain, false);
 INSTANTIATE_KERNEL("encode_gain_luminance", encode_gain, true);
 
-INSTANTIATE_IMAGE_EFFECT("gain_map_rgb", half4, Gain_applied<>);
-INSTANTIATE_IMAGE_EFFECT("gain_map_luminance", half4, Gain_applied<true>);
-INSTANTIATE_IMAGE_EFFECT("light_leak", half4, Light_leak);
-INSTANTIATE_IMAGE_EFFECT("deband", SwiftUI::Layer, Deband);
-INSTANTIATE_IMAGE_EFFECT("edge_antialias", SwiftUI::Layer, Edge_antialias<>);
-INSTANTIATE_IMAGE_EFFECT("protected_edge_antialias", SwiftUI::Layer, Edge_antialias<true>);
-INSTANTIATE_IMAGE_EFFECT("line_engraving", half4, Line_engraving<Relief_map::none>);
-INSTANTIATE_IMAGE_EFFECT("height_line_engraving", half4, Line_engraving<Relief_map::height>);
-INSTANTIATE_IMAGE_EFFECT("normal_line_engraving", half4, Line_engraving<Relief_map::normal>);
+INSTANTIATE_IMAGE_EFFECT("gain_map_rgb", half4, finishing::Gain_applied<>);
+INSTANTIATE_IMAGE_EFFECT("gain_map_luminance", half4, finishing::Gain_applied<true>);
+INSTANTIATE_IMAGE_EFFECT("light_leak", half4, finishing::Light_leak);
+INSTANTIATE_IMAGE_EFFECT("deband", SwiftUI::Layer, finishing::Deband);
+INSTANTIATE_IMAGE_EFFECT("edge_antialias", SwiftUI::Layer, finishing::Edge_antialias<>);
+INSTANTIATE_IMAGE_EFFECT("protected_edge_antialias", SwiftUI::Layer, finishing::Edge_antialias<true>);
+INSTANTIATE_IMAGE_EFFECT("line_engraving", half4, finishing::Line_engraving<Relief_map::none>);
+INSTANTIATE_IMAGE_EFFECT("height_line_engraving", half4, finishing::Line_engraving<Relief_map::height>);
+INSTANTIATE_IMAGE_EFFECT("normal_line_engraving", half4, finishing::Line_engraving<Relief_map::normal>);

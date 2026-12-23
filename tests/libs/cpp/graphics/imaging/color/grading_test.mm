@@ -8,8 +8,8 @@
 #include <array>
 #include <limits>
 
-#include "../image.hpp"
 #include "catch2/tolerance.hpp"
+#include "metal/image.hpp"
 
 extern "C" {
 #include "graphics/imaging/color/grading.h"

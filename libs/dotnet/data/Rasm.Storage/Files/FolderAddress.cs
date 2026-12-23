@@ -6,7 +6,6 @@ namespace Rasm.Storage.Files;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-/// <summary>Local filesystem store scoped to an owned root folder.</summary>
 public sealed record FolderAddress(FolderPath Root, Durability Durability = Durability.ContentAndDirectory) : StoreAddress {
     internal const string Meta = ".meta";
     internal const string Manifest = ".manifest";
@@ -18,9 +17,8 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
         = CodecKind.Items.Index().ToFrozenDictionary(static row => $"{FileExtension.Mark}{row.Item.Key}",
             static row => (Kind: row.Item, Order: row.Index), StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Stream blobs in filesystem enumeration order without global sorting and return the number visited. Returning false stops scanning.</summary>
-    public static Operation<long> ScanUnordered(Option<string> prefix, Func<BlobMeta, IO<bool>> visit, Option<int> limit = default)
-        => Operation.For<FolderInterpreter, long>(Replay.Once, (store, _) => store.ScanBlobsUnordered(prefix, visit, limit));
+    public static Operation<long> ScanUnordered(Option<string> prefix, Func<BlobMeta, IO<bool>> continueAfter, Option<int> limit = default)
+        => Operation.For<FolderInterpreter, long>(Replay.Once, (store, _) => store.ScanBlobsUnordered(prefix, continueAfter, limit));
 
     protected internal override IO<StoreInterpreter> Connect(IO<Instant> now)
         => FilePublication.OffUi(FilePublication.Answered(Root, IO.lift(() => Directory.CreateDirectory(Root))))

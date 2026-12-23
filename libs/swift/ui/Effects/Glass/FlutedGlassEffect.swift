@@ -56,12 +56,12 @@ public struct FlutedGlassEffect: DrawnEffect {
             lighting: reflection.record, across: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), contrast: SIMD2(textContrast.lowerBound, textContrast.upperBound),
             reflectance: pointwiseMax(reflectance, .zero), profile: profile, pitch: Float(max(pitch, context.pixelLength)), depth: Float(max(depth, 0)) * scale, diffusion: Float(max(blur, 0)) * scale,
             phase: Float(phase.truncatingRemainder(dividingBy: 1)), rim: min(max(highlight, 0), 1), index: max(refractiveIndex, 1), legibility: min(max(preservesText, 0), 1),
-            opacity: min(max(strength, 0), 1), cross_blur: max(0, crossBlur), valley: min(max(valleyTransmittance, 0), 1), shoulder: min(max(flatShoulder, 0), 1))
+            opacity: min(max(strength, 0), 1), crossBlur: max(0, crossBlur), valley: min(max(valleyTransmittance, 0), 1), shoulder: min(max(flatShoulder, 0), 1))
         let across = pointwiseMax(record.across, -record.across)
         let along = SIMD2(across.y, across.x)
         let inverseIndex = 1 / record.index
         let bend = record.depth * max(0, 1 - inverseIndex * inverseIndex).squareRoot()
-        let cross = record.diffusion * record.cross_blur
+        let cross = record.diffusion * record.crossBlur
         let reach = pointwiseMax(across * Float(context.pixelLength), along * record.diffusion + across * bend)
         let spread = pointwiseMax(reach, across * (bend + cross))
         return EffectDraw(GlassFunction.fluted, record, payload: reflection.lights, reach: CGSize(width: CGFloat(spread.x), height: CGFloat(spread.y)))

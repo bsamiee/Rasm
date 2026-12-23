@@ -5,7 +5,7 @@ import { ALL_FORMATS, AudioSampleSink, BlobSource, CanvasSink, Input, type Input
 import { rgbaToThumbHash } from 'thumbhash';
 import { MediaAsset } from '#/asset';
 import { MediaError } from '#/errors';
-import { Encoder } from '#/ingest/encoder';
+import { Encoder, EncoderSurface } from '#/ingest/encoder';
 import { Placeholder } from '#/placeholder';
 import { Rendition } from '#/rendition';
 
@@ -32,7 +32,7 @@ const classifyTransfer = Match.type<VideoTransferCharacteristics | null | undefi
 const ranged = ({ transfer }: VideoColorSpaceInit) => classifyTransfer(transfer);
 
 const pictured = Effect.fnUntraced(function* (source: ImageBitmap, { ladder, concurrency, subject, original }: { readonly ladder: typeof Rendition.Ladder.Type; readonly concurrency: Types.Concurrency; readonly subject: string; readonly original: Option.Option<{ readonly mime: string; readonly size: number }> }) {
-    const primary = yield* Encoder.Surface.make({ subject });
+    const primary = yield* EncoderSurface.make({ subject });
     const image = yield* Encoder.sample(source, { max: 100, surface: primary, subject });
     const raster = yield* Raster.fromImageData(image).pipe(
         Result.mapError((cause) => MediaError.of({ _tag: 'Unsupported' }, cause.subject, cause)),
@@ -50,7 +50,7 @@ const pictured = Effect.fnUntraced(function* (source: ImageBitmap, { ladder, con
     const ladders = yield* Effect.forEach(
         ladder.formats,
         Effect.fnUntraced(function* (format, index) {
-            const surface = index === 0 ? primary : yield* Encoder.Surface.make({ subject });
+            const surface = index === 0 ? primary : yield* EncoderSurface.make({ subject });
             return yield* Stream.runCollect(
                 Stream.unfold(
                     original.pipe(

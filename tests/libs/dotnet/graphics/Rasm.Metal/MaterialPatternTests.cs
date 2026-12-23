@@ -1,7 +1,9 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using CommunityToolkit.HighPerformance;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Pipelines;
 using Rasm.Testing;
@@ -29,9 +31,9 @@ public sealed class MaterialPatternTests(TestHost host) {
         Vector4 weft = new(0.125f, 0.5f, 0.75f, 1f);
         MaterialPattern pattern = MaterialPattern.Fabric(new shader_fabric {
             finish = new() { scale = 1f / TexelsPerCell, opacity = 1f, roughness = 0.25f },
-            warp = warp,
-            weft = weft,
-            threads = Vector2.One,
+            warp = warp.AsVector128(),
+            weft = weft.AsVector128(),
+            threads = Vector64<float>.One,
             thread_height = 0.125f,
         }, weave.AsSpan().AsSpan2D(7, 5)).ThrowIfFail();
         CancellationToken token = TestContext.Current.CancellationToken;

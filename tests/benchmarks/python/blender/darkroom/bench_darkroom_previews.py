@@ -8,6 +8,7 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.plugin import Installed
 from rasm.blender_host.sampling import preview_sampler
 from rasm.datablocks.ids.references import Handle
+from rasm.datablocks.rna.edits import assigned
 from rasm.editors.resources.previews import PreviewKey
 from rasm.testing.bench import BenchmarkFixture, digest_bytes
 from rasm.testing.outcomes import settled
@@ -26,10 +27,9 @@ def test_cached_look_browser_opened(benchmark: BenchmarkFixture, installed: Inst
     size = bpy.app.render_preview_size
     request = partial(tiles.icon, identity, camera_scene)
     pending = partial(tiles.jobs, identity, bpy.context)
-    camera_scene.render.engine = "CYCLES"
+    settled(assigned(camera_scene, {("render", "engine"): "CYCLES", ("cycles", "preview_samples"): 4}))
     camera_scene.render.threads_mode = "FIXED"
     camera_scene.render.threads = 1
-    camera_scene.cycles.preview_samples = 4
 
     try:
         with preview_sampler(identity, camera_scene, preview=tiles.preview):

@@ -72,3 +72,8 @@ class GlyphName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             else "_".join(agl.UV2AGL[code] if code < 0x0600 and code in agl.UV2AGL else f"uni{code:04X}" if code <= 0xFFFF else f"u{code:05X}" for code in self.stem)
         )
         return ".".join((stem, *((self.form.value,) if self.form is not Form.ISOL else ()), *self.suffixes))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Form", "GlyphName"]

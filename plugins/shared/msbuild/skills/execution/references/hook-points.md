@@ -34,11 +34,13 @@ Every row names an SDK target a custom target attaches to with `BeforeTargets` o
 |  [14]   | `AfterTargets="CopyFilesToOutputDirectory"`   | After every copy into `$(OutDir)`            | `$(TargetPath)`, `@(FileWrites)` recorded |
 |  [15]   | `BeforeTargets="IncrementalClean"`            | Before `PostBuildEvent`                      | `@(FileWrites)` complete                  |
 |  [16]   | `AfterTargets="Build"`                        | After `AfterBuild`                           | `$(TargetPath)`, `@(InnerOutput)` outer   |
-|  [17]   | `BeforeTargets="CoreClean"`                   | `Clean` and `Rebuild`, before deletion       | `@(FileWrites)` of prior build            |
+|  [17]   | `BeforeTargets="ComputeRunArguments"`         | `dotnet run`, Testing Platform `dotnet test` | `$(RunCommand)`, `$(RunArguments)`        |
+|  [18]   | `BeforeTargets="CoreClean"`                   | `Clean` and `Rebuild`, before deletion       | `@(FileWrites)` of prior build            |
 
 - `GetTargetPath`, `GetTargetFrameworks`, `GetNativeManifest`, and `GetCopyToOutputDirectoryItems` are the `ProjectReference` protocol targets
 - Protocol targets run without `Build` when a referencing project calls them
 - Design-time builds run `ResolveAssemblyReferences`, `CoreCompile`, and the protocol targets with `DesignTimeBuild=true`
+- Workload SDK targets on `ComputeRunArguments` override a project's `RunCommand` and `RunArguments`, so a project sets their input properties
 
 ## [03]-[PUBLISH]
 
