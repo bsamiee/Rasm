@@ -5,7 +5,7 @@ import { OsCounters } from '@rasm/metrics/os-counters';
 import { Array, ByteSize, Effect, Layer, Record, Result } from 'effect';
 import { Ffi } from '#/ffi';
 import { Processes } from '#/processes';
-import { sdk } from '#/sdk';
+import { sdk } from '#/sdk/bindings';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

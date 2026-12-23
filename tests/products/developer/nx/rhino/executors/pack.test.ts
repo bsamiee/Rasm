@@ -23,7 +23,7 @@ const it = Workspace.it.extend('pack', ({ workspace }) => {
 describe('pack executor', () => {
     it('builds the archive from the publish folder without its old archives, and replaces only the earlier archives of the same package', async ({ workspace, pack }) => {
         workspace
-            .commands({ yak: `printf '%s\n' "$@" > '${workspace.root}/yak.log'\nfind . -type f | sort > ../listing\nmv ../listing arches-0.1.0-rh9_0-mac.yak` })
+            .commands({ yak: `printf '%s\n' "$@" > '${workspace.root}/yak.log'\nfind . -type f | LC_ALL=C sort > ../listing\nmv ../listing arches-0.1.0-rh9_0-mac.yak` })
             .write({
                 'out/publish/manifest.yml': arches,
                 'out/publish/Arches.rhp': 'plug-in',
@@ -44,7 +44,7 @@ describe('pack executor', () => {
     it('finds the publish folder by the manifest the build outputs, where no source is set', async ({ workspace }) => {
         const graph = await workspace
             .install(import.meta.resolve('@rasm/nx-rhino/package.json'))
-            .commands({ yak: 'find . -type f | sort > ../listing\nmv ../listing marker-1.2.3-any-any.yak' })
+            .commands({ yak: 'find . -type f | LC_ALL=C sort > ../listing\nmv ../listing marker-1.2.3-any-any.yak' })
             .write({ 'rhino/Marker.csproj': rhinoPlugIn(), 'rhino/project.json': Formatter.formatJson({ name: 'Marker', targets: { build: { executor: 'nx:noop', outputs: ['{workspaceRoot}/out/publish'] } } }), 'out/publish/manifest.yml': manifest('Marker', '1.2.3'), 'out/publish/Marker.rhp': 'plug-in' })
             .graph(plugin, { outputPath: 'out/package' });
 
