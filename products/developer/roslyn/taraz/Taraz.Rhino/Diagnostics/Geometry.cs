@@ -28,4 +28,11 @@ internal static partial class Descriptors {
         "`VectorAngle` unitizes copies of both vectors, returns `RhinoMath.UnsetValue` if either fails and clamps the dot product before taking its arc " +
         "cosine. A bare arc cosine has a different contract.",
         [Fixable]);
+
+    public static readonly DiagnosticDescriptor CurveDirection = Create(
+        "TRH0304", GeometryCategory,
+        "Compare curve directions with `Curve.DoDirectionsMatch`",
+        "Use `{1}` to compare curve directions where `{0}` compares endpoint distances",
+        "A closed curve starts and ends at one point, so its matched and crossed endpoint distances are equal and their comparison ignores direction. " +
+        "`DoDirectionsMatch` also compares closed curves.");
 }

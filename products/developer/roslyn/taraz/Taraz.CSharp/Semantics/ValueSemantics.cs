@@ -6,7 +6,10 @@ namespace Taraz.CSharp.Semantics;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal static class ValueSemantics {
+internal sealed class ValueSemantics(CompilationStart host) {
+    private readonly INamedTypeSymbol? _taskOfResult = host.Type(typeof(Task<>));
+    private readonly INamedTypeSymbol? _valueTaskOfResult = host.Type("T:System.Threading.Tasks.ValueTask`1");
+
     internal static bool IsTotal(IOperation expression)
         => expression.ConstantValue.HasValue || expression switch {
             ILocalReferenceOperation { Local.RefKind: RefKind.None } or IParameterReferenceOperation { Parameter.RefKind: RefKind.None }
@@ -25,6 +28,15 @@ internal static class ValueSemantics {
                 Type: { TypeKind: not TypeKind.Dynamic, SpecialType: not (SpecialType.System_Decimal or SpecialType.System_String) },
             } or IParenthesizedOperation or ICoalesceOperation { ValueConversion.IsIdentity: true } or ITupleOperation or IConditionalOperation or IIsTypeOperation or IIsNullOperation
                 => expression.ChildOperations.All(IsTotal),
+            _ => false,
+        };
+
+    internal bool IsPlainData(ITypeSymbol? type)
+        => type switch {
+            IArrayTypeSymbol { ElementType: var element } => IsPlainData(element),
+            ITypeSymbol { TypeKind: TypeKind.Enum } or { SpecialType: >= SpecialType.System_Boolean and <= SpecialType.System_String } => true,
+            INamedTypeSymbol { TypeArguments: [var value] } generic => IsPlainData(value)
+                && (generic.OriginalDefinition.SpecialType is SpecialType.System_Nullable_T || IsSame(generic, _taskOfResult) || IsSame(generic, _valueTaskOfResult)),
             _ => false,
         };
 }

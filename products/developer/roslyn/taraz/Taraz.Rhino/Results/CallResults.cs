@@ -31,16 +31,34 @@ public sealed class UntestedResultRule() : UntestedResultAnalyzer(Descriptors.Un
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CallResultRule() : CompilationStartAnalyzer(
-    Descriptors.DroppedTreeEdit, Descriptors.UnitScalingResult, Descriptors.LoadedPlugInId) {
+    Descriptors.UncheckedCapture, Descriptors.DroppedTreeEdit, Descriptors.UnitScalingResult, Descriptors.LoadedPlugInId, Descriptors.ActiveCountBound) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         GrasshopperSymbols grasshopper = host.Table(static start => new GrasshopperSymbols(start));
+        ImmutableArray<ISymbol> ignores = host.Members("O:LanguageExt.Prelude.ignore");
         ImmutableArray<ISymbol> successes = host.Members("F:Rhino.PlugIns.LoadPlugInResult.Success", "F:Rhino.PlugIns.LoadPlugInResult.SuccessAlreadyLoaded");
         INamedTypeSymbol? guid = host.Type(typeof(Guid));
         ImmutableArray<ISymbol> emptyIds = host.Members($"F:{typeof(Guid).FullName}.{nameof(Guid.Empty)}");
         ImmutableArray<ISymbol> equalities = host.Members(
             "M:System.Object.Equals(System.Object,System.Object)", "M:System.Object.Equals(System.Object)", "M:System.IEquatable`1.Equals(`0)");
 
+        ImmutableArray<ISymbol> counts = [
+            .. host.Table(static start => new RhinoCommonSymbols(start)).TableTypes.SelectMany(static table => table.GetMembers("ActiveCount")).OfType<IPropertySymbol>(),
+        ];
+        INamedTypeSymbol? enumerable = host.Type(typeof(Enumerable));
+        ImmutableArray<ISymbol> ranges = host.Members($"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Range)}");
+
         return [
+            new AnalyzerAction.MemberReference(host.Members("M:Eto.Forms.Control.CaptureMouse"), (operation, _)
+                => operation is IInvocationOperation capture
+                    && (IsResultDiscarded(capture) || (ExplicitParent(capture) is IArgumentOperation { Parent: IInvocationOperation wrapper } && IsOneOf(wrapper.TargetMethod, ignores)))
+                    && FirstAncestor<IExpressionStatementOperation>(capture) is { Parent: IBlockOperation block } statement
+                    && block.Operations.IndexOf(statement) is > 0 and var index
+                    && block.Operations.Skip(index + 1).All(static next => next.IsImplicit)
+                    && block.Operations[index - 1] is IExpressionStatementOperation {
+                        Operation: ISimpleAssignmentOperation { Target: IFieldReferenceOperation state, Value: var value },
+                    } && value.DescendantsAndSelf().Any(static part => part is IParameterReferenceOperation)
+                    ? [Diagnostic.Create(Descriptors.UncheckedCapture, NameLocation(capture), capture.TargetMethod.Name, state.Field.Name)]
+                    : []),
             new AnalyzerAction.MemberReference(grasshopper.TreeEdits, (operation, analysis)
                 => operation is IInvocationOperation edit && IsResultDiscarded(edit) && !edit.Arguments.Any(argument => argument.Parameter?.RefKind is RefKind.Out
                     && argument.Value is not (IDiscardOperation or IDeclarationExpressionOperation { Expression: IDiscardOperation })
@@ -66,6 +84,17 @@ public sealed class CallResultRule() : CompilationStartAnalyzer(
                           && !flow.Guarded(read, (condition, outcome) => Compares(condition, output, IsEmptyId, !outcome, flow))
                       select Diagnostic.Create(Descriptors.LoadedPlugInId, read.Syntax.GetLocation(), read.Syntax)
                     : []),
+            new AnalyzerAction.MemberReference(counts, (count, analysis)
+                => count is IPropertyReferenceOperation { Instance: { } table, Property: var property }
+                    && host.Flow(count, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    ? (from bound in flow.Copies(count)
+                       from iteration in Iterations(bound)
+                       from read in iteration.Body.DescendantsAndSelf().OfType<IPropertyReferenceOperation>()
+                       where read is { Property.IsIndexer: true, Arguments: [{ Value: var position }], Instance: { } indexed }
+                           && IsSame(Variable(SkipConversions(position)), iteration.Index)
+                           && flow.SameOrigin(indexed, table, candidate => InAssemblyOf(candidate, property.ContainingType))
+                       select Diagnostic.Create(Descriptors.ActiveCountBound, count.Syntax.GetLocation(), DisplayName(property), read.Syntax)).Take(1)
+                    : []),
         ];
 
         // --- [PLUG_INS]
@@ -82,6 +111,34 @@ public sealed class CallResultRule() : CompilationStartAnalyzer(
                 ? comparesEqual == equal && ((isExpected(left) && IsSource(right)) || (isExpected(right) && IsSource(left)))
                 : SkipConversions(condition) is IConstantPatternOperation constant && equal && MatchedValue(constant) is { } tested && IsSource(tested) && isExpected(constant.Value);
         }
+
+        // --- [TABLES]
+
+        static IOperation? Condition(ILoopOperation loop)
+            => loop switch {
+                IForLoopOperation { Condition: var condition } => condition,
+                IWhileLoopOperation { Condition: var condition } => condition,
+                _ => null,
+            };
+
+        IEnumerable<(ISymbol? Index, IOperation Body)> Iterations(IOperation bound)
+            => ExplicitParent(bound) switch {
+                IBinaryOperation { OperatorMethod: null, LeftOperand: var left, RightOperand: var right } test
+                    when (SkipConversions(right) == bound ? (test.OperatorKind, Index: left) : (ReversedComparison(test.OperatorKind), Index: right))
+                        is (BinaryOperatorKind.LessThan, var index)
+                    => from loop in Iterate(test.Parent, static child => child.Parent).OfType<ILoopOperation>()
+                           .Where(loop => Condition(loop)?.DescendantsAndSelf().Contains(test) is true).Take(1)
+                       select (Variable(SkipConversions(index)), loop.Body),
+                IArgumentOperation { Parameter.Ordinal: 1, Parent: IInvocationOperation range } when IsOneOf(range.TargetMethod, ranges) => ExplicitParent(range) switch {
+                    IForEachLoopOperation { LoopControlVariable: IVariableDeclaratorOperation { Symbol: var index }, Body: var body } => [(index, body)],
+                    IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation query } when IsSame(query.TargetMethod.ContainingType, enumerable)
+                        => from projection in query.Arguments.Select(static argument => Lambda(argument.Value)).OfType<IAnonymousFunctionOperation>()
+                           from index in projection.Symbol.Parameters.Take(1)
+                           select ((ISymbol?)index, (IOperation)projection.Body),
+                    _ => [],
+                },
+                _ => [],
+            };
     }
 
     private static bool IsFactor(IOperation read)

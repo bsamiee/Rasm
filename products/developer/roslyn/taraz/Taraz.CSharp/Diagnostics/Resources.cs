@@ -45,6 +45,12 @@ internal static partial class Descriptors {
         "`{1}` leaves its handler on `{0}`, unsubscribe that delegate before the instance ends",
         "A static event retains its subscriber. Detaching a different delegate, or subscribing again after the removal, leaves the instance alive.");
 
+    public static readonly DiagnosticDescriptor FinalizerDispose = Create(
+        "TNET0407", ResourcesCategory,
+        "Finalizer disposes a managed member, test the `disposing` parameter first",
+        "`{0}` releases `{1}` on the finalizer thread when `{2}` is false, test `{2}` first",
+        "A finalizer calls Dispose(bool) with false from its own thread, after any member with a finalizer can already have finished. Members derived from CriticalFinalizerObject finish later.");
+
     public static readonly DiagnosticDescriptor StoredCollectionView = Create(
         "TNET0408", ResourcesCategory,
         "Value derived from changing state stored, derive it at each use",

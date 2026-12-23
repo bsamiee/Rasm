@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 using Taraz.CSharp.LanguageExt;
@@ -72,6 +73,13 @@ internal sealed class ComparerContracts(CompilationStart host) {
     internal IParameterSymbol? Omitted(IOperation operation)
         => (operation is ICollectionExpressionOperation collection ? collection.ConstructMethod : TargetSymbol(operation)) is IMethodSymbol method
         && Comparer(method) is { } comparer && Supplied(operation) is null ? comparer : null;
+
+    internal static bool SelectsKey(IArgumentOperation argument, IParameterSymbol comparer)
+        => comparer.OriginalDefinition is { Type: INamedTypeSymbol { TypeArguments: [var key] }, ContainingSymbol: IMethodSymbol contract }
+        && argument.Parameter is { Ordinal: var ordinal, ContainingSymbol: IMethodSymbol called }
+        && contract.Parameters[contract.Parameters.Length > called.Parameters.Length && ordinal >= comparer.Ordinal ? ordinal + 1 : ordinal].Type
+            is INamedTypeSymbol { DelegateInvokeMethod.ReturnType: var result }
+        && SymbolEqualityComparer.Default.Equals(result, key);
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -178,4 +186,55 @@ public sealed class ValueEqualityRule() : CompilationStartAnalyzer(Descriptors.V
     }
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [new AnalyzerAction.CompilationEnd(() => new ComparedTypes(host))];
+}
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class DroppedComparerRule() : CompilationStartAnalyzer(Descriptors.DroppedComparer) {
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        ComparerContracts comparers = host.Table(static start => new ComparerContracts(start));
+        ImmutableArray<ISymbol> pairKeys = host.Members("P:System.Collections.Generic.KeyValuePair`2.Key");
+        INamedTypeSymbol? symbolType = host.Type("T:Microsoft.CodeAnalysis.ISymbol");
+        static IOperation? Source(IOperation operation)
+            => operation switch {
+                IObjectCreationOperation creation => creation.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0)?.Value,
+                IInvocationOperation call => Receiver(call),
+                ICollectionExpressionOperation collection when collection.Elements.OfType<ISpreadOperation>().ToImmutableArray() is [var spread] => spread.Operand,
+                _ => null,
+            };
+        static bool HoldsComparer(ITypeSymbol? collection, INamedTypeSymbol contract)
+            => BaseTypesAndSelf(collection).SelectMany(static type => type.GetMembers()).OfType<IPropertySymbol>()
+                .Any(property => property is { IsStatic: false, IsIndexer: false, GetMethod: not null } && SymbolEqualityComparer.Default.Equals(property.Type, contract));
+        bool HasComparerRule(ITypeSymbol key, IOperation operation)
+            => operation is not ICollectionExpressionOperation
+            && (key.SpecialType is SpecialType.System_String || IsSame(key, symbolType) || key.AllInterfaces.Any(face => IsSame(face, symbolType)));
+        bool KeepsKey(IArgumentOperation selector)
+            => Lambda(selector.Value) is { Symbol.Parameters: [var entry], Body: var body } && SingleOperation(body) is { } result
+            && IsSame(Variable(SkipConversions(result is IPropertyReferenceOperation { Property: var property, Instance: { } pair } && IsOneOf(property, pairKeys) ? pair : result)), entry);
+        bool KeepsElements(IInvocationOperation call)
+            => !IsInSource(call.TargetMethod) && comparers.Comparer(call.TargetMethod) is null
+            && call.TargetMethod.OriginalDefinition is { ReturnType: var result } definition
+            && (call.Instance is null ? definition.Parameters.FirstOrDefault()?.Type : definition.ContainingType) is { } input
+            && (SymbolEqualityComparer.Default.Equals(result, input)
+                || (result is INamedTypeSymbol { TypeArguments: [ITypeParameterSymbol output] }
+                    && input is INamedTypeSymbol { TypeArguments: [ITypeParameterSymbol element] } && SymbolEqualityComparer.Default.Equals(output, element)));
+        IOperation? ComparedInitializer(IMemberReferenceOperation read, CancellationToken cancellation)
+            => read.Member is IFieldSymbol { IsReadOnly: true } or IPropertySymbol { SetMethod: null }
+            && read.Member.ContainingType.Constructors.Where(constructor => constructor.IsStatic == read.Member.IsStatic)
+                .SelectMany(static constructor => constructor.DeclaringSyntaxReferences).All(declaration => declaration.GetSyntax(cancellation) is TypeDeclarationSyntax)
+            && host.InitialValue(read.Member, cancellation) is { } value && comparers.Supplied(value) is not null ? value : null;
+        return [
+            new AnalyzerAction.Operation([OperationKind.ObjectCreation, OperationKind.Invocation, OperationKind.CollectionExpression], (operation, analysis) =>
+                comparers.Omitted(operation) is { Type: INamedTypeSymbol { TypeArguments: [var key] } contract } comparer
+                && !HasComparerRule(key, operation) && HoldsComparer(operation.Type, contract) && Source(operation) is { } source
+                && ComparerContracts.Arguments(operation).Where(argument => ComparerContracts.SelectsKey(argument, comparer)).All(KeepsKey)
+                && host.Flow(source, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(source, origin => origin switch {
+                        IInvocationOperation call when Receiver(call) is { } receiver && KeepsElements(call) => receiver,
+                        IMemberReferenceOperation read => ComparedInitializer(read, analysis.CancellationToken),
+                        _ => null,
+                    }).Where(origin => HoldsComparer(origin.Type, contract)).Select(comparers.Supplied).OfType<IArgumentOperation>()
+                    .FirstOrDefault(argument => SymbolEqualityComparer.Default.Equals(argument.Parameter?.Type, contract) && !comparers.IsDefault(argument.Value)) is { } dropped
+                    ? [Diagnostic.Create(Descriptors.DroppedComparer, NameLocation(operation), DisplayName(comparer.ContainingSymbol), source.Syntax, dropped.Value.Syntax)]
+                    : []),
+        ];
+    }
 }

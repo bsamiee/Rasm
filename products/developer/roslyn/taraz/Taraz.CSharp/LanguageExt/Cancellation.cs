@@ -10,7 +10,7 @@ namespace Taraz.CSharp.LanguageExt;
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class CancellationRule() : CompilationStartAnalyzer(Descriptors.EarlyRun, Descriptors.RecoveredCancellation) {
+public sealed class CancellationRule() : CompilationStartAnalyzer(Descriptors.EarlyRun, Descriptors.CancelledRun, Descriptors.RecoveredCancellation) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
         if (package.Prelude is null) return [];
@@ -42,12 +42,68 @@ public sealed class CancellationRule() : CompilationStartAnalyzer(Descriptors.Ea
                     : null
                 : null;
 
+        // --- [CANCELLATION]
+
+        ImmutableArray<ISymbol> assertions = host.Members("O:Xunit.Assert.True");
         ISymbol? cancelled = host.Members("F:LanguageExt.Common.Errors.Cancelled").FirstOrDefault();
+        ImmutableArray<ISymbol> runs = host.Members("O:LanguageExt.IOExtensions.RunSafe", "O:LanguageExt.IOExtensions.RunSafeAsync");
+        ImmutableArray<IMethodSymbol> tried = GetMethods(package.IO, "Try");
+        ImmutableArray<ISymbol> finRuns = host.Members("P:LanguageExt.FinT`2.runFin", "O:LanguageExt.FinTExtensions.Run");
+        ImmutableArray<IMethodSymbol> cancel = GetMethods(source, nameof(CancellationTokenSource.Cancel), "CancelAsync", nameof(CancellationTokenSource.CancelAfter));
+        ImmutableArray<IMethodSymbol> link = GetMethods(source, nameof(CancellationTokenSource.CreateLinkedTokenSource));
+        ImmutableArray<IMethodSymbol> delayed = GetMethods(source, nameof(CancellationTokenSource.CancelAfter));
+        ISymbol? infinite = host.Members("F:System.Threading.Timeout.InfiniteTimeSpan").FirstOrDefault();
+        bool DisablesTimer(IInvocationOperation call)
+            => IsOneOf(call.TargetMethod, delayed) && call.Arguments is [{ Value: var delay }]
+                && (delay.ConstantValue.Value is Timeout.Infinite || IsSame(TargetSymbol(SkipConversions(delay)), infinite));
+        bool Asserted(IOperation value) => ExplicitParent(value) is IArgumentOperation { Parent: IInvocationOperation assertion } && IsOneOf(assertion.TargetMethod, assertions);
+        bool Signalled(IOperation read) => ExplicitParent(read) switch {
+            IInvocationOperation call => IsOneOf(call.TargetMethod, cancel) && !DisablesTimer(call),
+            IMethodReferenceOperation reference => IsOneOf(reference.Method, cancel),
+            IPropertyReferenceOperation { Property.Name: nameof(CancellationTokenSource.IsCancellationRequested) } check => Asserted(check),
+            IArgumentOperation { Parent: IInvocationOperation selection } when FirstAncestor<IInvocationOperation>(selection) is { } apply
+                && Receiver(apply) == selection => apply.Arguments.Any(argument => Lambda(argument.Value) is { Symbol.Parameters: [var item] } callback
+                    && SingleOperation(callback.Body) is IInvocationOperation { Instance: { } target } action
+                    && IsOneOf(action.TargetMethod, cancel) && !DisablesTimer(action) && IsSame(Variable(target), item)),
+            _ => false,
+        };
+        IOperation? TokenSource(IOperation value, DataFlow flow)
+            => flow.ReachingDefinitions(value) is [IPropertyReferenceOperation {
+                Property: { Name: nameof(CancellationTokenSource.Token), ContainingType: var owner }, Instance: { } instance,
+            }] && IsSame(owner, source) ? SkipConversions(instance) : null;
+        bool CancelsToken(IOperation value, DataFlow flow)
+            => TokenSource(value, flow) is { } first && TraverseBreadthFirst([first], current =>
+                    flow.ReachingDefinitions(current) is [IInvocationOperation factory] && IsOneOf(factory.TargetMethod, link)
+                        ? DeclaredOperations.ExpandedArguments(factory).Select(argument => TokenSource(argument, flow)).OfType<IOperation>()
+                        : [])
+                .Any(read => Variable(read) is { } variable && References(read, variable).Any(use => Signalled(use) && flow.SameOrigin(read, use, static _ => false)));
+        IOperation? Result(IOperation origin) => origin switch {
+            IAwaitOperation awaited => awaited.Operation,
+            IInvocationOperation call when IsSame(call.Type, package.Error) && Receiver(call) is { } result && InheritsFrom(result.Type, package.Fin) => result,
+            IPropertyReferenceOperation { Instance: { } result } reference when IsSame(reference.Type, package.Error) && InheritsFrom(result.Type, package.Fin) => result,
+            _ => null,
+        };
+        bool RunsObservedResult(IInvocationOperation run, DataFlow flow)
+            => IsOneOf(run.TargetMethod, runs)
+            || (IsOneOf(run.TargetMethod, package.Runs) && Receiver(run) is { } effect
+                && flow.ReachingDefinitions(effect, package.NarrowedOperand) is [var inner] && IsOneOf(TargetSymbol(inner), finRuns)
+                && (inner is IInvocationOperation unwrapped ? Receiver(unwrapped) : CallGraph.Instance(inner)) is { } wrapped
+                && flow.ReachingDefinitions(wrapped, package.NarrowedOperand) is [IInvocationOperation lifted]
+                && IsOneOf(lifted.TargetMethod, tried));
         return [
             new AnalyzerAction.MemberReference(package.Runs, (operation, analysis) =>
                 operation is IInvocationOperation run && EnclosingStep(run) is { } step
                 && host.Flow(run, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow && !Environments(run, flow).Any(origin => SuppliesEnvironment(origin, flow))
                     ? [Diagnostic.Create(Descriptors.EarlyRun, run.Syntax.GetLocation(), run.Syntax, DisplayName(step.TargetMethod))]
+                    : []),
+            new AnalyzerAction.MemberReference(assertions.IsEmpty || cancelled is null ? [] : host.Members("O:LanguageExt.Common.Error.Is"), (operation, analysis) =>
+                operation is IInvocationOperation { Instance: { } error, Arguments: [{ Value: var expected }] } test && Asserted(test)
+                && IsSame(TargetSymbol(SkipConversions(expected)), cancelled)
+                && host.Flow(test, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && flow.ReachingDefinitions(error, Result) is [IInvocationOperation run] && RunsObservedResult(run, flow)
+                && Environments(run, flow) is [IInvocationOperation factory] && IsOneOf(factory.TargetMethod, package.EnvIOFactories)
+                && factory.Arguments.Any(input => IsSame(input.Parameter?.Type, tokenType) && CancelsToken(input.Value, flow))
+                    ? [Diagnostic.Create(Descriptors.CancelledRun, NameLocation(run), run.Syntax)]
                     : []),
             .. cancelled is null || package.Expected is null ? [] : Recoveries(host, package, cancelled),
         ];

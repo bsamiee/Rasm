@@ -23,6 +23,7 @@ internal enum MemberRole {
     SuspendingDisposal,
     PairedCallbacks,
     UiDispatch,
+    ParallelLoop,
     ReceiverEdit,
     ScopedLifetime,
     ProcessLifetime,

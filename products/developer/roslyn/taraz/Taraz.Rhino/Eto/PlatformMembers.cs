@@ -9,7 +9,7 @@ namespace Taraz.Rhino.Eto;
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class PlatformMemberRule() : CompilationStartAnalyzer(Descriptors.PlatformTwin) {
+public sealed class PlatformMemberRule() : CompilationStartAnalyzer(Descriptors.PlatformTwin, Descriptors.CachedInstance) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         INamedTypeSymbol? font = host.Type("T:Eto.Drawing.Font");
         ImmutableArray<ISymbol> mac = host.Table(static start => new RhinoCommonSymbols(start)).MacTests;
@@ -25,6 +25,14 @@ public sealed class PlatformMemberRule() : CompilationStartAnalyzer(Descriptors.
         ImmutableArray<ISymbol> fonts = host.Members("T:Grasshopper2.Eto.Drawing.StandardFonts", "T:Grasshopper2.Eto.Drawing.OsFonts");
         ImmutableArray<ISymbol> logical = host.Members("M:Grasshopper2.Eto.Drawing.TextRendering.WithResolutionIndependentText(Eto.Drawing.Font)");
         ImmutableArray<ISymbol> copies = host.Members("M:Grasshopper2.Eto.Drawing.TextRendering.WithStyleOf(Eto.Drawing.Font,Eto.Drawing.Font)");
+        ImmutableHashSet<ISymbol> shared = [
+            with(DeclarationComparer.s_shared), .. host.Members(MemberRole.SharedInstance),
+            .. host.Members("T:Eto.Drawing.SystemFonts", "T:Eto.Drawing.Fonts"),
+            .. GetMethods(host.Type("T:Grasshopper2.Eto.Drawing.StandardFonts"), "Sans", "Mono").Where(static method => method.Parameters.Length is 2),
+        ];
+
+        bool IsCached(ISymbol? member)
+            => member is { ContainingType: { } owner } && IsSame(MemberType(member), font) && (shared.Contains(owner) || shared.Contains(member));
 
         bool UsesLogicalPixels(IOperation receiver, DataFlow flow)
             => flow.ReachingDefinitions(receiver, step => step is IInvocationOperation call && IsOneOf(call.TargetMethod, copies) ? Argument(call, 1) : null)
@@ -41,6 +49,14 @@ public sealed class PlatformMemberRule() : CompilationStartAnalyzer(Descriptors.
             => Diagnostic.Create(Descriptors.PlatformTwin, site.Syntax.GetLocation(), site.Syntax, DisplayName(replacement), reason);
 
         return [
+            new AnalyzerAction.MemberReference([.. logical, .. copies, .. host.Members("P:Eto.Widget.Style")], (operation, analysis)
+                => (operation switch {
+                    IInvocationOperation call when call.Arguments.All(static argument => !IsNullConstant(argument.Value)) => Receiver(call),
+                    IPropertyReferenceOperation { Instance: { } owner } when IsWrite(operation) && InheritsFrom(owner.Type, font) => owner,
+                    _ => null,
+                }) is { } receiver && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(receiver)
+                    .Select(TargetSymbol).FirstOrDefault(IsCached) is { } cached
+                    ? [Diagnostic.Create(Descriptors.CachedInstance, receiver.Syntax.GetLocation(), receiver.Syntax, DisplayName(cached))] : []),
             new AnalyzerAction.MemberReference(host.Members("P:Eto.Drawing.Font.LineHeight"), (operation, analysis)
                 => heights is [var replacement] && operation is IPropertyReferenceOperation { Instance: { } receiver }
                     && UsesLogicalPixels(receiver, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken))

@@ -126,6 +126,13 @@ internal static class DeclaredOperations {
             _ => null,
         };
 
+    internal static IEnumerable<IOperation> ExpandedArguments(IInvocationOperation call)
+        => call.Arguments.SelectMany(static argument => SkipConversions(argument.Value) switch {
+            IArrayCreationOperation { Initializer.ElementValues: var elements } => elements,
+            ICollectionExpressionOperation { Elements: var elements } => elements,
+            var branch => [branch],
+        }).Select(SkipConversions);
+
     internal static IArgumentOperation? DelegateArgument(IOperation function)
         => ExplicitParent(function) is IDelegateCreationOperation creation && ExplicitParent(creation) is IArgumentOperation argument ? argument : null;
 

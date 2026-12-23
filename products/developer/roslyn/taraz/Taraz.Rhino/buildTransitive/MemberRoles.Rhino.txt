@@ -51,6 +51,8 @@ M:Rhino.Render.PostEffects.PostEffectChannel.CPU;SharedInstance
 M:Grasshopper2.Eto.Drawing.StandardFonts.Sans(Grasshopper2.Eto.Drawing.FontSize,Eto.Drawing.FontStyle);SharedInstance
 M:Grasshopper2.Eto.Drawing.StandardFonts.Mono(Grasshopper2.Eto.Drawing.FontSize,Eto.Drawing.FontStyle);SharedInstance
 P:Grasshopper2.Extensions.BrushExtensionMethods.ChequerTexture;SharedInstance
+O:Grasshopper2.Parallel.ParallelBudget.For;ParallelLoop
+O:Rhino.Geometry.Mesh.CreateFromIsosurface;ParallelLoop
 O:Rhino.Display.ColorLCH.MakePositive;ReceiverEdit
 O:Rhino.Geometry.Arc.Reverse;ReceiverEdit
 O:Rhino.Geometry.Arc.Rotate;ReceiverEdit

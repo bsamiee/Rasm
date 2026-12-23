@@ -13,7 +13,7 @@ namespace Taraz.CSharp.State;
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.CapturedWrite) {
+public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.CapturedWrite, Descriptors.ParallelWrite) {
     private readonly record struct Access(ISymbol Variable, ISymbol Member, Location? Write = null);
 
     private sealed class Callbacks(CompilationStart host, LanguageExtSymbols package) : ScopeAnalyzer<Access, CompilationAnalysisContext> {
@@ -31,12 +31,34 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
 
         private readonly ImmutableArray<IMethodSymbol> _identityTests = GetMethods(host.Type(typeof(object)), nameof(ReferenceEquals));
 
+        private readonly INamedTypeSymbol? _parallelOptions = host.Type(typeof(ParallelOptions));
+
+        private readonly ImmutableArray<ISymbol> _degrees = host.Members($"P:{typeof(ParallelOptions).FullName}.{nameof(ParallelOptions.MaxDegreeOfParallelism)}");
+
+        private readonly ImmutableArray<ISymbol> _locks = [
+            .. new[] { typeof(Monitor), typeof(Mutex), typeof(Semaphore), typeof(SemaphoreSlim), typeof(SpinLock), typeof(ReaderWriterLock), typeof(ReaderWriterLockSlim) }
+                .Select(host.Type).OfType<ISymbol>(),
+            .. host.Members("T:System.Threading.Lock"),
+        ];
+
+        private readonly INamedTypeSymbol? _random = host.Type("T:System.Random");
+
         private readonly ImmutableArray<ISymbol> _tasks = host.Members($"T:{typeof(Task).FullName}", "T:System.Threading.Tasks.ValueTask");
+
+        private readonly INamedTypeSymbol? _threadStatic = host.Type(typeof(ThreadStaticAttribute));
 
         private readonly ImmutableArray<ISymbol> _combinators = host.Members(
             $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Select)}", $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.SelectMany)}",
             $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Where)}", $"O:{typeof(List<>).FullName}.{nameof(List<>.ForEach)}",
             $"O:{typeof(Array).FullName}.{nameof(Array.ForEach)}");
+
+        internal ImmutableArray<ISymbol> ParallelLoops { get; } = [
+            .. host.Members(
+                $"O:{typeof(Parallel).FullName}.{nameof(Parallel.For)}", $"O:{typeof(Parallel).FullName}.{nameof(Parallel.ForEach)}", $"O:{typeof(Parallel).FullName}.ForEachAsync"),
+            .. host.Members(MemberRole.ParallelLoop),
+            .. (host.Type(typeof(ParallelEnumerable))?.GetMembers() ?? []).OfType<IMethodSymbol>()
+                .Where(static method => Mutations.TakesDelegate(method) && method.Name is not nameof(ParallelEnumerable.Aggregate)),
+        ];
 
         private bool IsCombinator(IMethodSymbol method)
             => IsOneOf(method, _combinators)
@@ -100,6 +122,62 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
                     ? [Diagnostic.Create(Descriptors.CapturedWrite, call.Syntax.GetLocation(), variable.Name)]
                     : Enumerable.Empty<Diagnostic>());
         }
+
+        internal IEnumerable<Diagnostic> ParallelWrites(IOperation operation, OperationAnalysisContext analysis)
+            => operation is IInvocationOperation call
+                && !call.Arguments.Any(argument => IsSame(argument.Parameter?.Type, _parallelOptions)
+                    && IsSingleDegree(call, argument.Value, host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken)))
+                    ? FirstWrites(
+                        from callback in Bodies(call, analysis)
+                        where !callback.Descendants().OfType<IInvocationOperation>()
+                            .Any(step => IsOneOf(step.TargetMethod.ContainingType, _locks) || IsOneOf(step.Instance?.Type, _locks))
+                        from write in callback.Descendants()
+                        where !Iterate(write.Parent, static ancestor => ancestor.Parent).TakeWhile(ancestor => ancestor != callback)
+                            .Any(ancestor => ancestor is ILockOperation || IsOneOf(TargetSymbol(ancestor), ParallelLoops))
+                        from variable in new[] { UnsynchronizedWrite(write, analysis) }.OfType<ISymbol>()
+                        where FindAttribute(variable, _threadStatic) is null && !IsDeclaredIn(variable, callback)
+                        select (write, variable))
+                        .Select(row => Diagnostic.Create(Descriptors.ParallelWrite, row.Write.Syntax.GetLocation(), row.Variable.Name, call.TargetMethod.Name))
+                    : [];
+
+        // --- [PARALLEL]
+
+        private bool IsSingleDegree(IInvocationOperation call, IOperation options, DataFlow flow) {
+            bool SetsDegree(ISimpleAssignmentOperation write)
+                => write.Target is IPropertyReferenceOperation { Property: var degree } && IsOneOf(degree, _degrees);
+            return flow.ReachingDefinitions(options) is { IsEmpty: false } origins && origins.All(origin => origin is IObjectCreationOperation creation
+                && flow.Before(call, step => step is ISimpleAssignmentOperation write && SetsDegree(write) && flow.Sets(write, creation)) is (var writes, var fromEntry)
+                && writes.All(static write => write is ISimpleAssignmentOperation { Value.ConstantValue.Value: 1 })
+                && (fromEntry ? creation.Initializer?.Initializers.OfType<ISimpleAssignmentOperation>().LastOrDefault(SetsDegree) is { Value.ConstantValue.Value: 1 }
+                    : !writes.IsEmpty));
+        }
+
+        private ISymbol? UnsynchronizedWrite(IOperation operation, OperationAnalysisContext analysis)
+            => operation switch {
+                IIncrementOrDecrementOperation { Target: var target } => SharedVariable(target),
+                ICompoundAssignmentOperation { Target: var target } => SharedVariable(target),
+                ISimpleAssignmentOperation { Target: var target, Value: var value }
+                    when SharedVariable(target) is { } variable && value.DescendantsAndSelf().Any(read => IsSame(SharedVariable(read), variable)) => variable,
+                IInvocationOperation { TargetMethod: var method } call when _mutations.IsMutator(method) && Receiver(call) is { } receiver
+                    && _mutations.IsUnsynchronized(receiver) => SharedVariable(receiver),
+                IInvocationOperation { Instance: { } generator } when IsSame(SkipConversions(generator).Type, _random)
+                    && ((SkipConversions(generator) is IFieldReferenceOperation { Field: { IsReadOnly: true } field }
+                            && host.InitialValue(field, analysis.CancellationToken) is IObjectCreationOperation)
+                        || (host.Flow(generator, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(generator) is { IsEmpty: false } origins
+                            && origins.All(static origin => origin is IObjectCreationOperation))) => SharedVariable(generator),
+                IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } receiver }
+                    when IsWrite(operation) && _mutations.IsUnsynchronized(receiver, keyed: true) => SharedVariable(receiver),
+                _ => null,
+            };
+
+        private static ISymbol? SharedVariable(IOperation target)
+            => SkipConversions(target) switch {
+                IFieldReferenceOperation { Instance: null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }, Field: var field } => field,
+                IPropertyReferenceOperation {
+                    Instance: null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }, Property: { IsIndexer: false } property,
+                } => property,
+                var value => Variable(value),
+            };
 
         // --- [CALLBACKS]
 
@@ -229,6 +307,7 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
         return [
             new AnalyzerAction.CompilationEnd(() => callbacks),
             new AnalyzerAction.Operation([OperationKind.TranslatedQuery], callbacks.RangeVariableWrites),
+            new AnalyzerAction.MemberReference(callbacks.ParallelLoops, callbacks.ParallelWrites),
         ];
     }
 

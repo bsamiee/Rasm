@@ -71,10 +71,23 @@ internal static partial class Descriptors {
         "An unsigned conversion or subtraction wraps a value below the range into a large one in an unchecked context alone. " +
             "A checked context throws before the comparison runs.");
 
+    public static readonly DiagnosticDescriptor LateRangeTest = Create(
+        "TNET0610", NumericsCategory,
+        "Integer conversion throws before the range test that follows it, test the source value first",
+        "`{0}` throws for a `{2}` outside the integer range before `{1}` tests it, test `{2}` before converting it",
+        "A checked conversion from floating point and every conversion from `decimal` throw for a value the integer type cannot hold, NaN included. " +
+            "A range test on the result never sees that value.");
+
     public static readonly DiagnosticDescriptor EnumRange = Create(
         "TNET0611", NumericsCategory,
         "Enum converted to an integer type narrower than its values, read its underlying type",
         "`{0}` throws for a `{1}` holding `{2}`, choose the conversion from the enum's underlying type",
         "`Convert` reads an enum through its underlying type, which can be `ulong`, and throws for a value its target cannot hold. " +
             "An enum declared in view is judged by its members.");
+
+    public static readonly DiagnosticDescriptor EpsilonDivisor = Create(
+        "TNET0612", NumericsCategory,
+        "Divisor kept above zero by a value so small that the quotient is infinite, handle zero as its own case",
+        "Dividing `{1}` by `{0}` gives infinity when the divisor is at its limit, handle a divisor near zero as its own case",
+        "`Epsilon` is the smallest positive value of its type, and dividing an ordinary constant by it overflows to infinity.");
 }

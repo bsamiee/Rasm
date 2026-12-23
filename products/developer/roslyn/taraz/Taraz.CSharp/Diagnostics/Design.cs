@@ -95,6 +95,19 @@ internal static partial class Descriptors {
         "A forwarding member in another file can expose a matching Try operation. Use it when the wrapper returns the output on success and throws on failure.",
         [WellKnownDiagnosticTags.CompilationEnd]);
 
+    public static readonly DiagnosticDescriptor DeclaredSignature = Create(
+        "TNET0113", DesignCategory,
+        "Delegate call prepared from its target method's parameters, read them from the delegate type",
+        "`{0}` reads the parameters of the method `{1}` targets, and a call takes those of its delegate type, read them from `Invoke` of that type",
+        "A delegate closed over its first argument takes one parameter fewer than its target method, and a contravariant target declares wider parameter types.");
+
+    public static readonly DiagnosticDescriptor UnassignedMemberRead = Create(
+        "TNET0114", DesignCategory,
+        "Constructor uses its own member before assigning what that member reads",
+        "`{0}` reads `{1}`, which this constructor has not assigned yet, assign `{1}` first",
+        "A property or method of the object under construction sees null in each reference member the constructor has not reached. " +
+            "Nullable analysis checks the constructor alone and skips the body of the member it uses.");
+
     public static readonly DiagnosticDescriptor RecursiveToString = Create(
         "TNET0115", DesignCategory,
         "Generated `ToString` follows a recursive record property",

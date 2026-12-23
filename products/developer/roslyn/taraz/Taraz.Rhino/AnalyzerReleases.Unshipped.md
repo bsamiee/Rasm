@@ -14,6 +14,7 @@ TRH0109 | Host | Error | BlockedRelease
 TRH0110 | Host | Error | HeadlessEvent
 TRH0111 | Host | Error | ConstructedPlugIn
 TRH0112 | Host | Error | UnusableRegistration
+TRH0113 | Host | Error | TypeBeforeResolver
 TRH0201 | Documents | Error | OpenHostState
 TRH0202 | Documents | Error | ForeignTableIndex
 TRH0203 | Documents | Error | DefinitionInUse
@@ -22,16 +23,23 @@ TRH0205 | Documents | Error | UncheckedKeyRead
 TRH0206 | Documents | Error | UncommittedChange
 TRH0207 | Documents | Error | UnrecordedEdit
 TRH0208 | Documents | Error | StaleComponentIndex
+TRH0209 | Documents | Error | SingleUseInstance
+TRH0210 | Documents | Error | ActiveCountBound
 TRH0301 | Geometry | Error | LocationBeforeTwoPoint
 TRH0302 | Geometry | Error | UnsetSentinel
 TRH0303 | Geometry | Error | VectorAngle
+TRH0304 | Geometry | Error | CurveDirection
 TRH0401 | Interop | Error | UntestedResult
 TRH0402 | Interop | Error | IgnoredArgument
 TRH0403 | Interop | Error | PrivatePointer
 TRH0404 | Interop | Error | VariantCast
+TRH0405 | Interop | Error | UnpassedOptions
 TRH0406 | Interop | Error | AbsentHostRead
+TRH0501 | Eto | Error | CachedInstance
 TRH0502 | Eto | Error | BackgroundControl
 TRH0503 | Eto | Error | PlatformTwin
+TRH0504 | Eto | Error | ModifiedKey
+TRH0505 | Eto | Error | UncheckedCapture
 TRH0601 | Grasshopper | Error | UiThreadRead
 TRH0602 | Grasshopper | Error | UiThreadSolve
 TRH0603 | Grasshopper | Error | DroppedTreeEdit
@@ -43,3 +51,5 @@ TRH0608 | Grasshopper | Error | UnitScalingResult
 TRH0609 | Grasshopper | Error | RejectedDeclaration
 TRH0610 | Grasshopper | Error | SolveWrite
 TRH0611 | Grasshopper | Error | UncancelledSolve
+TRH0612 | Grasshopper | Error | CollapsedTree
+TRH0613 | Grasshopper | Error | MismatchedItem
