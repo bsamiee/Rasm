@@ -27,16 +27,23 @@ const Operation = {
         metrics: M,
         {
             attributes = {},
+            counted = [],
             limits,
             onSuccess = Record.empty,
             onFailure,
-        }: { readonly attributes?: Metric.Metric.AttributeSet; readonly limits?: Record.ReadonlyRecord<string, number>; readonly onSuccess?: (value: unknown) => Metric.Metric.AttributeSet; readonly onFailure?: (error: unknown, cause: Cause.Cause<unknown>) => Metric.Metric.AttributeSet | undefined } = {},
+        }: {
+            readonly attributes?: Metric.Metric.AttributeSet;
+            readonly counted?: readonly string[];
+            readonly limits?: Record.ReadonlyRecord<string, number>;
+            readonly onSuccess?: (value: unknown) => Metric.Metric.AttributeSet;
+            readonly onFailure?: (error: unknown, cause: Cause.Cause<unknown>) => Metric.Metric.AttributeSet | undefined;
+        } = {},
     ) => {
         const bounded = limits === undefined ? undefined : Function.memoize((_: Metric.MetricRegistry) => Record.map(limits, Series.limit));
         const outcome = Exit.match({ onSuccess, onFailure: (cause) => onFailure?.(Cause.squash(cause), cause) ?? { [ATTR_ERROR_TYPE]: errorType(cause) } });
         const increment = metrics.count === undefined ? Effect.void : Metric.update(metrics.count, 1);
         const record = (elapsed: Duration.Input | undefined, labels: Metric.Metric.AttributeSet = {}, exit?: Exit.Exit<unknown, unknown>) =>
-            Effect.updateContext(elapsed === undefined ? increment : Effect.andThen(increment, Metric.update(metrics.duration, Duration.fromInputUnsafe(elapsed))), (context: Context.Context<never>) => {
+            Effect.updateContext(elapsed === undefined ? increment : Effect.andThen(increment, Effect.updateService(Metric.update(metrics.duration, Duration.fromInputUnsafe(elapsed)), Metric.CurrentMetricAttributes, Struct.omit(counted))), (context: Context.Context<never>) => {
                 const fields = { ...Context.get(context, Metric.CurrentMetricAttributes), ...attributes, ...labels, ...(exit && outcome(exit)) };
                 return Context.add(context, Metric.CurrentMetricAttributes, bounded === undefined ? fields : Struct.evolve(fields, context.pipe(Context.get(Metric.MetricRegistry), bounded)));
             });
