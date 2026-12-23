@@ -70,18 +70,18 @@ Placement rules:
 
 Sources of each tool and variable:
 
-| [INDEX] | [SOURCE]                         | [SUPPLIES]                                                                                                          |
-| :-----: | :------------------------------- | :------------------------------------------------------------------------------------------------------------------ |
-|  [01]   | Forge `pkgs.local.dotnet-sdk`    | Daily SDK of newest major with release SDKs of earlier majors under one `DOTNET_ROOT`                               |
-|  [02]   | Environment `dotnet`             | SDK, `yak`, Forge's patched ClangSharp, `resvg`, `svg_to_ico`                                                       |
-|  [03]   | Environment `dotnet-diagnostics` | Crash dumps under `.artifacts/dotnet`, `dotnet-dump`, `dotnet-counters`, `dotnet-stack`, `dotnet-trace`, `ilspycmd` |
-|  [04]   | Forge `dotnet` row               | `DOTNET_ROOT`, `DOTNET_NOLOGO`, and MSBuild node reuse on Darwin                                                    |
-|  [05]   | Environment `cpp-llvm`           | `clang++` binding targets probe                                                                                     |
-|  [06]   | Environment `base`               | `CACHE_DIR`, `ARTIFACTS_DIR`                                                                                        |
-|  [07]   | Forge Home Manager               | `DOTNET_CLI_HOME`, NuGet HTTP, plugin, and scratch caches                                                           |
-|  [08]   | Forge system environment         | `DOTNET_ROOT` and `install_location` naming one SDK to editors and apps outside a shell                             |
-|  [09]   | Environment `dotnet` folders     | `NUGET_LOCAL_SOURCE` package feed and `RhinoMacAssemblies` from Rhino for Mac                                       |
-|  [10]   | Environment `fonts`              | `FONTCONFIG_FILE`, which Skia text reads on Linux                                                                   |
+| [INDEX] | [SOURCE]                         | [SUPPLIES]                                                                              |
+| :-----: | :------------------------------- | :-------------------------------------------------------------------------------------- |
+|  [01]   | Forge `pkgs.local.dotnet-sdk`    | Daily SDK of newest major with release SDKs of earlier majors under one `DOTNET_ROOT`   |
+|  [02]   | Environment `dotnet`             | SDK, `yak`, Forge's patched ClangSharp, `resvg`, `svg_to_ico`                           |
+|  [03]   | Environment `dotnet-diagnostics` | Crash dumps under `.artifacts/dotnet`, `dotnet-{dump,counters,stack,trace}`, `ilspycmd` |
+|  [04]   | Forge `dotnet` row               | `DOTNET_ROOT`, `DOTNET_NOLOGO`, and MSBuild node reuse on Darwin                        |
+|  [05]   | Environment `cpp-llvm`           | `clang++` binding targets probe                                                         |
+|  [06]   | Environment `base`               | `CACHE_DIR`, `ARTIFACTS_DIR`                                                            |
+|  [07]   | Forge Home Manager               | `DOTNET_CLI_HOME`, NuGet HTTP, plugin, and scratch caches                               |
+|  [08]   | Forge system environment         | `DOTNET_ROOT` and `install_location` naming one SDK to editors and apps outside a shell |
+|  [09]   | Environment `dotnet` folders     | `NUGET_LOCAL_SOURCE` package feed and `RhinoMacAssemblies` from Rhino for Mac           |
+|  [10]   | Environment `fonts`              | `FONTCONFIG_FILE`, which Skia text reads on Linux                                       |
 
 Shells and workloads:
 - Forge reads `legacyPackages.<system>.windows-toolchain` for the guest’s .NET SDKs, ClangSharp, CMake, Node, pnpm, resvg, svg_to_ico and uv
@@ -249,6 +249,8 @@ Settings in force that depart from SDK defaults, root props meaning `Directory.B
 Facts the files cannot show:
 - `.globalconfig` keeps that exact name, which gives it global level 100 over package configs (`Rasm.RhinoCommon.globalconfig`)
 - Debug and Release .NET load one optimized native library with its dSYM, and `xcode-asan` is the only other native preset
+- `BC0203` stays a suggestion, as it reads one build alone and reports properties `pack` and Nx read
+- `BC0103` stays a suggestion, as keys hold every environment variable evaluation reads
 - `tests/benchmarks/dotnet` sets `DebugType` `portable` in place of embedded PDBs
 - Nx commands set `DOTNET_CLI_USE_MSBUILD_SERVER=0`, as a server keeps the first copy of each task assembly it loads and a rebuilt one never runs
 - Suites set it too, as MSBuild locks its server per home but opens one pipe per SDK, so a suite's server takes the pipe of the account's
@@ -291,7 +293,8 @@ Inference rules:
 - Builds that copy references or native libraries, and packs, hash the sources of the projects below them
 - Bindings hash the headers they read, so an edit in a native source leaves library builds cached
 - Libraries the SDK calls RID-agnostic leave the platform out of `build` and `check` keys, so Linux and macOS share them
-- Projects with a native dependency, a platform limit or an OS test in their own file keep it. Set `IsRidAgnostic` to `false` for any other library that differs by OS
+- Projects with a native dependency, a platform limit or an OS test in their own file keep it
+- Set `IsRidAgnostic` to `false` for any other library with output that differs by OS
 - Analyzer, generator and plug-in references hash their whole output, and `buildTransitive/` files hash in each consumer
 - Environment variables evaluation reads across the reference closure join task hashes
 - Nx runs one uncached restore for each selected solution configuration. A project outside every solution's graph restores with `--no-dependencies`
@@ -344,7 +347,7 @@ Project kinds under `tests/` derive from names in `tests/Directory.Build.props`:
 - `test` and `test-host` seed xUnit from the task hash, `explore` prints a fresh seed uncached, and `--seed=<n>` on `test` replays it
 - Each run stages reports privately, then the SDK's per-module results replace `.artifacts/dotnet/test/<project path>/<configuration>`
 - `tests/support/dotnet/Rasm.Testing` owns test scope and assertions, and `Rasm.Benchmarking` owns benchmark execution and profiles
-- `Rasm.Testing.Containers` owns image pins and the server fixtures several suites read, and its cases hand out connection strings, buckets, and clients
+- `Rasm.Testing.Containers` owns image pins and shared server fixtures, and its cases hand out connection strings, buckets, and clients
 - Suites referencing a plug-in set `ReferenceOutputAssembly="false"`, `Private="false"`, and `OutputItemType="RhinoPlugIn"`
 - `ResolvePlugInBody="true"` on a plug-in `ProjectReference` references the plug-in's body assembly in place of its `.rhp`
 
