@@ -119,15 +119,14 @@ MagicDNS and Split DNS (`100.100.100.100` and `fd7a:115c:a1e0::53`):
 
 ## [04]-[FLEET_ACCESS]
 
-Host configuration generates client settings and host keys for OpenSSH, including Win32-OpenSSH. Use the short name from the host row. A direct alias selects the public address for installation and recovery.
+Host configuration lists each peer by its MagicDNS name and pins its OpenSSH host key. Use `sudo` on a server or connect as `root@<name>`. If the tailnet is down, connect as `root@<public-ip>`.
 
-| [INDEX] | [DESTINATION]   | [COMMAND]                                                  | [ROUTE]                                                |
-| :-----: | :-------------- | :--------------------------------------------------------- | :----------------------------------------------------- |
-|  [01]   | Mac or server   | `ssh <name>`                                               | Login user over MagicDNS                               |
-|  [02]   | Windows         | `ssh -T windows 'Get-Location \| ConvertTo-Json -Depth 3'` | PowerShell over the guest's own tailnet address        |
-|  [03]   | Container       | `docker -H ssh://<name> exec -i <container> <command>`     | Engine on the named agent host                         |
-|  [04]   | Files           | `rclone ls <name>:`                                        | SFTP from a Mac or server to a peer, including Windows |
-|  [05]   | Server recovery | `ssh <name>-direct`                                        | Public OpenSSH as root                                 |
+| [INDEX] | [DESTINATION] | [COMMAND]                                                  | [ROUTE]                        |
+| :-----: | :-----------: | :--------------------------------------------------------: | :----------------------------: |
+| [01]    | Mac or server | `ssh <name>`                                               | Login user over MagicDNS       |
+| [02]    | Windows       | `ssh -T windows 'Get-Location \| ConvertTo-Json -Depth 3'` | PowerShell over MagicDNS       |
+| [03]    | Container     | `docker -H ssh://<name> exec -i <container> <command>`     | Engine on the named agent host |
+| [04]    | Files         | `rclone ls <name>:`                                        | SFTP to the named peer         |
 
 - Windows commands need a running VM, a remote PowerShell expression quoted on the calling shell, and JSON for structured results
 - Remote PowerShell keeps the native command's exit code
@@ -141,7 +140,7 @@ Host configuration generates client settings and host keys for OpenSSH, includin
 
 ### [04.1]-[AGENT_TOOLS]
 
-Select a peer by host name in a Codex thread. Host configuration writes `~/.codex/environments.toml` for the CLI and the Windows guest. The calling host owns the model login. The peer runs `codex exec-server --listen stdio` over SSH for files and commands. Running a separate Codex conversation on the peer still needs that host's own login.
+Select a linked environment in T3 Code to run a thread on a peer. T3 owns environment registration and pairing.
 
 For Windows GUI work, sign in to the desktop once. The vendor's `cua-driver-serve` task runs there. SSH uses Session 0, so a [Windows MCP client](https://github.com/trycua/cua/blob/main/libs/cua-driver/rust/Skills/cua-driver/WINDOWS.md) must select the running daemon's named pipe. Use the following command as the MCP transport.
 
@@ -153,7 +152,7 @@ Inspect the interactive daemon with `ssh -T windows 'Get-Process cua-driver | Se
 
 ### [04.2]-[PHONE_AND_HTTPS]
 
-iPhones connect as personal devices. A phone SSH app keeps its own key. Put its public half in the owner's `sshClients.iphone` in the host configuration's user module and apply the hosts and guest. The phone accepts no inbound SSH. Use `tailscale file cp <file> <name>:` for Taildrop between personal devices. Tagged servers use SFTP or rsync.
+iPhones connect as personal devices. A phone SSH app keeps its own key. Record its public key under `iphone` in the host identity inventory and apply the hosts and guest. The phone accepts no inbound SSH. Use `tailscale file cp <file> <name>:` for Taildrop between personal devices. Tagged servers use SFTP or rsync.
 
 T3 owns its private HTTPS listener on each agent host. Use Connect to interact from a linked thread or `ssh <name> t3 pair --tailscale` to pair a client on the tailnet. Inspect the URL with `tailscale serve status`. The Mac Standalone client needs a TCP backend. Leave the T3 port in place when serving another app.
 

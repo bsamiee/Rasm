@@ -84,7 +84,7 @@ jobs:
             - &setup-release
               name: Set up Nix
               timeout-minutes: *net-timeout
-              uses: &nix-env bsamiee/Parametric_Forge/.github/actions/nix-env@f308172162783b50cb888421d9e469e5d40f5ca7 # main
+              uses: &nix-env bsamiee/Parametric_Forge/.github/actions/nix-env@22ff3808165370efb7e859cab0612d474c10969e # main
               with:
                   dev-shell: ci-release
             - name: Install workspace dependencies
