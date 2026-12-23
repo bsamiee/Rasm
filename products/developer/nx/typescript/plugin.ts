@@ -376,7 +376,7 @@ const plugin = Plugin({
         const emitsOf = (roots: readonly string[]) => Record.collect(Array.groupBy(roots, emitTarget), (target, projects) => ({ projects: projects.map(NxWorkspace.projectAt), target }));
         const compilation = (root: string, { inputs, upstream }: { readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly upstream: readonly string[] }) => {
             const linked = Array.difference(Array.dedupe((members.get(root)?.links ?? []).map(Struct.get('target'))), upstream);
-            const generators = ['codegen', 'typegen'].map(targetName).flatMap((target) =>
+            const generators = [targetName('codegen'), targetName('typegen')].flatMap((target) =>
                 Array.match(
                     linked.filter((at) => target in context.readDeclaredTargets(at)),
                     { onEmpty: () => [target], onNonEmpty: (projects) => [target, { projects: projects.map(NxWorkspace.projectAt), target }] },
