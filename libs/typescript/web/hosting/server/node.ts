@@ -70,7 +70,7 @@ const serve = Function.flow(
                     Layer.provideMerge(served),
                     Layer.provide(Layer.succeed(Mount, { waitUntil: (effect) => effect.pipe(Effect.scoped, Effect.ignore({ log: 'Error' }), FiberSet.run(fibers), Effect.asVoid) })),
                     Layer.provide(schedules),
-                    Layer.tap(() => fibers.pipe(FiberSet.awaitEmpty, Effect.timeoutOption(options.gracefulShutdownTimeout ?? Duration.seconds(20)), Effect.asVoid, Function.constant, Effect.addFinalizer)),
+                    Layer.tap(() => fibers.pipe(FiberSet.awaitEmpty, Effect.timeoutOption(app.gracefulShutdownTimeout), Effect.asVoid, Function.constant, Effect.addFinalizer)),
                 );
             }),
         ).pipe(
@@ -84,7 +84,7 @@ const serve = Function.flow(
                     ),
                 }),
             Layer.tap(() => Effect.addFinalizer(() => draining)),
-            Layer.provide(layerConfig(createServer, Listen.pipe(Config.map(({ HOST, PORT }) => ({ host: HOST, port: PORT, gracefulShutdownTimeout: options.gracefulShutdownTimeout }))))),
+            Layer.provide(layerConfig(createServer, Listen.pipe(Config.map(({ HOST, PORT }) => ({ host: HOST, port: PORT, gracefulShutdownTimeout: app.gracefulShutdownTimeout }))))),
             Layer.provide(NodeTelemetry.layerFromConfig({ resource: { serviceName: app.name }, target: 'stderr' }).pipe(Layer.provide(ConfigProvider.layer(NodeTelemetry.configProvider(app.name))))),
             Layer.launch,
         ),
