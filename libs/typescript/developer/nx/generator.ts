@@ -11,8 +11,8 @@ const Maker = Schema.declare((held): held is (sources: Record.ReadonlyRecord<str
 const Source = Schema.Union([
     Schema.Struct({ package: Schema.NonEmptyString, system: Schema.optionalKey(Schema.NonEmptyString) }),
     Schema.Struct({ file: Schema.NonEmptyString }),
-    Schema.Struct({ project: Schema.NonEmptyString }),
     Schema.Struct({ project: Schema.NonEmptyString, target: Schema.NonEmptyString, output: Schema.optionalKey(Schema.NonEmptyString) }),
+    Schema.Struct({ project: Schema.NonEmptyString }),
 ]);
 const Producer = Schema.Union([Schema.Struct({ source: Source, commands: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) }), Schema.Struct({ sources: Schema.Record(Schema.String, Source).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))), make: Maker })]);
 const Module = Schema.Struct({ module: Schema.NonEmptyString, options: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.optionalKey) });
