@@ -1,4 +1,3 @@
-import { hash } from 'node:crypto';
 import { BUILD_OUTPUT_ROOT, type BuildOutputWorker, DEFAULT_WORKER_DIRECTORY_NAME, readBuildOutput } from '@cloudflare/build-output-utils';
 import {
     D1Database,
@@ -23,7 +22,7 @@ import {
     ZeroTrustAccessPolicy,
 } from '@pulumi/cloudflare';
 import { type CustomResourceOptions, type Input, invokeOutputOptionsFromResourceOptions, jsonStringify, mergeOptions, output, secret, type StateMigration } from '@pulumi/pulumi';
-import { Array, Config, Duration, Effect, Equal, FileSystem, flow, Function, Hash, identity, Match, Number, Option, Order, Path, pipe, Predicate, Record, Redacted, Result, Schema, SchemaGetter, String, Struct, UndefinedOr } from 'effect';
+import { Array, Config, Duration, Effect, Equal, FileSystem, flow, Hash, identity, Match, Number, Option, Order, Path, pipe, Predicate, Record, Redacted, Result, Schema, SchemaGetter, String, Struct, UndefinedOr } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { App } from '#/app';
 import { Identity } from '#/auth/identity';
@@ -93,7 +92,6 @@ const decodePostgresUrl = Schema.decodeEffect(
 );
 
 const decodeSecret = Schema.decodeUnknownPromise(Schema.NonEmptyString);
-const isHostingError = Schema.is(HostingError);
 
 const indexNamedUnique = <B extends { readonly name?: string | undefined }>(kind: string, entries: readonly B[], setting?: (entry: B) => unknown) =>
     Effect.reduce(entries, Record.empty<string, B>, (indexed, entry) =>
@@ -107,20 +105,6 @@ const indexNamedUnique = <B extends { readonly name?: string | undefined }>(kind
         ),
     );
 
-const stage = Effect.fnUntraced(function* <E, R>(stamp: string, entries: readonly (readonly [name: string, source: string])[], required: readonly string[], write: Effect.Effect<unknown, E, R>) {
-    const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
-    const digest = yield* Effect.forEach(
-        Array.sortWith(entries, ([name]) => name, Order.String),
-        ([name, source]) => fs.readFile(source).pipe(Effect.map((bytes) => `${name}\0${hash('sha256', bytes, 'hex')}`)),
-        { concurrency: 'unbounded' },
-    ).pipe(Effect.map((fingerprints) => hash('sha256', fingerprints.join('\0'), 'hex')));
-    const fresh = yield* fs.readFileString(stamp).pipe(
-        Effect.flatMap((held) => (held === digest ? Effect.forEach(required, (target) => fs.exists(target), { concurrency: 'unbounded' }).pipe(Effect.map((present) => present.every(Function.identity))) : Effect.succeed(false))),
-        Effect.orElseSucceed(Function.constFalse),
-    );
-    yield* fresh ? Effect.void : write.pipe(Effect.andThen(fs.makeDirectory(path.dirname(stamp), { recursive: true })), Effect.andThen(fs.writeFileString(stamp, digest)));
-});
-
 const stageWorkerVersion = Effect.fnUntraced(function* ({ config, bundleDir, assetsDir }: Pick<BuildOutputWorker, 'config' | 'bundleDir' | 'assetsDir'>, { root, accountId, workerName }: { readonly root: string; readonly accountId: string; readonly workerName: string }) {
     const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
@@ -129,32 +113,13 @@ const stageWorkerVersion = Effect.fnUntraced(function* ({ config, bundleDir, ass
     const modulePath = (name: string) => path.join(modulesDir, name);
     const writeModule = (destination: string, write: ReturnType<FileSystem.FileSystem['writeFile']>) => fs.makeDirectory(path.dirname(destination), { recursive: true }).pipe(Effect.andThen(write));
     const unavailableModules = HostingError.from({ _tag: 'Unavailable' }, modulesDir);
-    const assets =
-        assetsDir === undefined
-            ? undefined
-            : yield* Effect.gen(function* () {
-                  const entries = yield* fs.readDirectory(assetsDir, { recursive: true });
-                  const eligible = entries.filter((entry) => String.toLowerCase(path.extname(entry)) !== '.map' && path.basename(entry) !== App.workerAssets.headers);
-                  const files = yield* Effect.filter(eligible, (entry) => fs.stat(path.join(assetsDir, entry)).pipe(Effect.map(({ type }) => type === 'File')), { concurrency: 'unbounded' });
-                  yield* stage(
-                      path.join(root, '.assets.sha256'),
-                      files.map((name) => [name, path.join(assetsDir, name)] as const),
-                      [assetsDestination],
-                      stageAssetTree(assetsDir, assetsDestination),
-                  );
-                  return { directory: assetsDestination, config: config.assets };
-              }).pipe(Effect.mapError((cause) => (isHostingError(cause) ? cause : HostingError.from({ _tag: 'Unavailable' }, assetsDestination)(cause))));
+    const assets = assetsDir === undefined ? undefined : { directory: yield* stageAssetTree(assetsDir, assetsDestination), config: config.assets };
     const headers = yield* Effect.filter(Array.fromNullishOr(UndefinedOr.map(assetsDir, (directory) => path.join(directory, App.workerAssets.headers))), (file) => fs.exists(file));
     const files = [
         ...(UndefinedOr.map(bundleDir, (directory) => Record.collect(config.manifest?.modules ?? {}, (name, { type }) => ({ name, contentType: MODULE_CONTENT_TYPES[type], source: path.join(directory, name), contentFile: modulePath(name) }))) ?? []),
         ...headers.map((source) => ({ name: App.workerAssets.headers, contentType: MODULE_CONTENT_TYPES.text, source, contentFile: modulePath(App.workerAssets.headers) })),
     ];
-    yield* stage(
-        path.join(root, '.modules.sha256'),
-        files.map(({ name, source }) => [name, source] as const),
-        files.map(Struct.get('contentFile')),
-        fs.remove(modulesDir, { recursive: true, force: true }).pipe(Effect.andThen(Effect.forEach(files, ({ source, contentFile }) => writeModule(contentFile, fs.copyFile(source, contentFile)), { concurrency: 'unbounded', discard: true }))),
-    ).pipe(Effect.mapError(unavailableModules));
+    yield* fs.remove(modulesDir, { recursive: true, force: true }).pipe(Effect.andThen(Effect.forEach(files, ({ source, contentFile }) => writeModule(contentFile, fs.copyFile(source, contentFile)), { concurrency: 'unbounded', discard: true })), Effect.mapError(unavailableModules));
     const migrate = Effect.fnUntraced(function* ([prior, ...descendants]: readonly Record.ReadonlyRecord<string, unknown>[]) {
         const version = yield* decodePriorVersion(prior).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, `${workerName}.state`)));
         const moduleNames = (version.inputs.modules ?? []).flatMap(({ name, contentFile }) => (contentFile === undefined ? [] : [name]));
