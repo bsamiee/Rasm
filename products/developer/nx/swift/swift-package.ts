@@ -77,7 +77,7 @@ const toolchain = Effect.fnUntraced(function* (workspaceRoot: string) {
     const swift = yield* Effect.tryPromise({ try: () => which('swift', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate swift') }).pipe(Effect.flatMap(Effect.fromNullishOr), Effect.option);
     const developer = yield* Effect.fromOption(swift).pipe(Effect.andThen(Effect.firstSuccessOf([Effect.fromOption(selection.DEVELOPER_DIR), fs.readLink('/var/db/xcode_select_link'), Effect.map(runSanitized(['xcode-select', '--print-path']), ({ stdout }) => stdout.trim())])), Effect.tap(fs.access), Effect.option);
     const located = Option.match(Option.all([developer, swift]), { onNone: Array.empty<string>, onSome: ([dev, bin]) => [join(dev, '..', 'version.plist'), bin] });
-    const selected = yield* Effect.liftPredicate(located, Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError('Swift toolchain')).pipe(
+    const selected = yield* Effect.fromOption(Option.liftPredicate(located, Array.isReadonlyArrayNonEmpty)).pipe(
         Effect.flatMap((files) =>
             NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-toolchain', schema: Selected }).read(
                 Record.map(selection, Option.getOrNull),
