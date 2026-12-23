@@ -264,7 +264,7 @@ In workspaces using `RhinoHost.props` and `RhinoHost.targets`, run suites locall
 - Give each inserted library, including the background library, a `NativeLibrary` item with `Inserted="true"`. Its native project builds it
 - Set `OutputItemType="RhinoPlugIn"` on the plug-in reference. `ResolveRhinoPlugIn` passes the built path as the `RhinoPlugIn` runtime option
 - Set `RhinoInProcess=false` for installed-app drivers. They share app discovery and profile seeding and start desktop Rhino themselves
-- Set `RhinoRuntimeAssetsOnly=true` before the props import of metadata suites. Unix builds copy .NET Framework assemblies from the SDK package
+- Set `RhinoRuntimeAssetsOnly=true` before importing the props for metadata suites. They read Rhino assemblies from the Mac app or SDK packages
 
 ## [03]-[TEST_DESIGN]
 

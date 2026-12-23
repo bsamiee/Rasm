@@ -8,6 +8,7 @@ import { Array, Boolean, Config, DateTime, Duration, Effect, FileSystem, Match, 
 import { Xml } from 'effect/encoding';
 import which from 'which';
 import { NxError } from '#/errors';
+import { Runtime } from '#/runtime';
 import { NxWorkspace } from '#/workspace';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -110,7 +111,7 @@ const launch = Effect.fnUntraced(function* (workspaceRoot: string, { dotnet, edi
                 { discard: true },
             );
         });
-        yield* NxWorkspace.hold(`${directory}.lock`).pipe(Effect.andThen(Effect.when(publish, absent)), Effect.scoped, Effect.when(absent));
+        yield* Runtime.hold(`${directory}.lock`).pipe(Effect.andThen(Effect.when(publish, absent)), Effect.scoped, Effect.when(absent));
         const used = yield* DateTime.now.pipe(Effect.map(DateTime.toDateUtc));
         yield* fs.utimes(directory, used, used).pipe(Effect.ignore);
         return binary;

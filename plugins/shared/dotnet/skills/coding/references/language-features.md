@@ -115,7 +115,7 @@ internal sealed class Profile {
 
 - Normalizations that cannot fail (trim, case, rounding) sit in `init`, and a rule that rejects input belongs in its type's `From` factory
 - Cached getters (`field ??= …`) sit in a class, a record compares its cache and `with` copies a stale one
-- Use `Lazy<T>` when initializing the same value twice would publish two owners or repeat an effect
+- Use `Lazy<T>` when initializing the same value twice would publish a second owner or repeat an effect
 - Value objects mark a cached member `[IgnoreMember]`
 - Positional record parameters passed through a property initializer (`= Name`) skip its accessor's normalization
 
@@ -186,7 +186,8 @@ Use `closed` for cases with a shared base. Use `union` for alternatives among ex
 - Match cases explicitly in switch expressions. Give guarded cases an unguarded arm when the guard can fail
 - Handle the empty value of a generated union where default initialization can reach its consumer. Exhaustiveness alone permits that empty value
 - For value cases on allocation-sensitive paths, use typed `TryGetValue` and `HasValue` on an unboxed layout. Reading `Value` can still box
-- Use framework compiler types or Meziantou.Polyfill on a target lacking them. Match generated APIs against that project's reference assemblies
+- Use framework compiler types or Meziantou.Polyfill on a target lacking them. PolySharp emits in random order, so equal sources change the assembly
+- Match generated APIs against that project's reference assemblies
 
 ## [09]-[UNION_SERIALIZATION]
 

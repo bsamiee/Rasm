@@ -2,7 +2,7 @@ import { createRequire, findPackageJSON } from 'node:module';
 import { basename, delimiter, dirname, isAbsolute, join, posix, relative, win32 } from 'node:path';
 import process from 'node:process';
 import { escapeGlob, normalizePath } from '@nx/devkit';
-import { FileLock, getDaemonClientEnvGeneration, hashObject, type PackageJsonDependencySection, PluginCache } from '@nx/devkit/internal';
+import { getDaemonClientEnvGeneration, hashObject, type PackageJsonDependencySection, PluginCache } from '@nx/devkit/internal';
 import detectIndent from 'detect-indent';
 import { detectNewlineGraceful } from 'detect-newline';
 import { Array, Effect, FileSystem, Function, flow, Option, Record, Result, Schema, type SchemaAST, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
@@ -43,7 +43,7 @@ const MACHINE_VARIABLES: ReadonlySet<string> = new Set([
     'GITHUB_RUN_ATTEMPT',
     'RUNNER_TEMP',
 ]);
-const PLATFORMS: Record.ReadonlyRecord<string, 'darwin' | 'linux' | 'win32'> = { darwin: 'darwin', macos: 'darwin', maccatalyst: 'darwin', ios: 'darwin', tvos: 'darwin', linux: 'linux', windows: 'win32' };
+const PLATFORMS = { darwin: /(?<!\p{L})(?:apple|darwin|ios|mac(?:catalyst|osx?)?|osx|tvos)(?!\p{L})/iv, linux: /(?<!\p{L})(?:many|musl)?linux/iv, win32: /(?<!\p{L})win(?:dows)?(?!\p{L})/iv } as const;
 const STORE_PATH = /^\/nix\/store\/[0-9a-df-np-sv-z]{32}-[^\/]+(?:\/|$)/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -63,6 +63,13 @@ const findManifest = (specifier: string, base?: string | URL) =>
         Option.filter((f) => basename(f) === 'package.json'),
         Option.getOrUndefined,
     );
+const spelled =
+    <Name extends string>(spellings: Record.ReadonlyRecord<Name, RegExp>) =>
+    (text: string): Option.Option<Name> =>
+        Option.map(
+            Record.findFirst(spellings, (spelling) => spelling.test(text)),
+            ([name]) => name,
+        );
 const isContained = (rel: string): boolean => win32.parse(rel).root === '' && isContainedRelativePath(rel);
 const normalizeRoot = (root: string): string => posix.normalize(normalizePath(root)).replace(/\/$/v, '') || '.';
 const ancestors = (at: string): readonly string[] => Array.unfold(isAbsolute(at) ? at : normalizeRoot(at), (p) => Option.liftPredicate((isAbsolute(p) ? dirname : posix.dirname)(p), (parent) => parent !== p).pipe(Option.map((parent) => [parent, parent] as const)));
@@ -100,25 +107,14 @@ const NxWorkspace = {
     projectAt: (root: string): string => `directory:${escapeGlob(root)}`,
     slug: (name: string): string => name.replace(/^@/v, '').replaceAll('/', '-'),
     Root: Schema.NonEmptyString.pipe(Schema.decodeTo(Schema.NonEmptyString, SchemaTransformation.transform({ decode: normalizeRoot, encode: Function.identity }))),
-    Platform: Schema.Literals(['darwin', 'linux', 'win32'] as const satisfies readonly NodeJS.Platform[]),
-    platform: (system: string) => Record.get(PLATFORMS, system.toLowerCase()),
+    Platform: Schema.Literals(Struct.keys(PLATFORMS) satisfies readonly NodeJS.Platform[]),
+    platform: spelled(PLATFORMS),
+    architecture: spelled({ arm64: /a(?:arch|rm)64/iv, x64: /(?:amd|x|x86[\-_])64/iv }),
     read: (at: string) =>
         FileSystem.FileSystem.use((fs) => fs.readFileString(at)).pipe(
             Effect.asSome,
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Option.none<string>())),
         ),
-    // Nx's lock of a file, held until the scope closes
-    hold: Effect.fnUntraced(function* (path: string) {
-        yield* FileSystem.FileSystem.use((fs) => fs.makeDirectory(dirname(path), { recursive: true }));
-        const lock = new FileLock(path);
-        yield* Effect.uninterruptibleMask((restore) =>
-            Effect.sync(() => lock.tryLock()).pipe(
-                Effect.tap((held) => (held ? Effect.void : restore(Effect.promise(() => lock.wait())))),
-                Effect.repeat({ until: (held) => held }),
-                Effect.andThen(Effect.addFinalizer(() => Effect.sync(() => lock.unlock()))),
-            ),
-        );
-    }),
     list: (at: string) => FileSystem.FileSystem.use((fs) => fs.readDirectory(at)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>()))),
     decodeFile: <S extends Schema.Top>(schema: S, file: string, { root = '', ...decoding }: Parameters<typeof decode<S, string>>[2] & { readonly root?: string } = {}) => FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, file))).pipe(Effect.flatMap(decode<S, string>(schema, file, decoding))),
     decodeOptionalFile: <S extends Schema.Top>(schema: S, file: string, { root = '', ...decoding }: Parameters<typeof decode<S, string>>[2] & { readonly root?: string } = {}) => NxWorkspace.read(join(root, file)).pipe(Effect.flatMap(flow(Option.map(decode<S, string>(schema, file, decoding)), Effect.transposeOption))),

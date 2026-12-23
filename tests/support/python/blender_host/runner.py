@@ -18,7 +18,7 @@ import site
 import subprocess
 import sys
 import sysconfig
-from tempfile import mkdtemp, TemporaryDirectory
+from tempfile import TemporaryDirectory
 from threading import current_thread, main_thread, Thread
 from time import perf_counter_ns
 from types import FrameType, MappingProxyType
@@ -173,7 +173,6 @@ def _run_process(arguments: Sequence[str], cwd: Path, environment: Mapping[str, 
     try:
         status = _wait_process(command, timeout)
     except BaseException as failure:
-        failure.add_note(f"Blender process log: {log}")
         try:
             if os.name == "posix" and not isinstance(failure, ChildProcessError):
                 _stop_group(command)
@@ -265,7 +264,7 @@ def _echo_log(log: Path, /) -> None:
 
 
 def collect_profile_faults(profile: Path, artifacts: Path) -> tuple[str, ...]:
-    """Replaces collected profile logs and crash reports, returning crash paths and numbered error and fatal records."""
+    """Replaces collected profile logs and crash reports, returning crash reports and numbered error and fatal records."""
     profile = profile.resolve()
     artifacts = artifacts.resolve()
     evidence = artifacts / "profile-logs"
@@ -295,7 +294,7 @@ def collect_profile_faults(profile: Path, artifacts: Path) -> tuple[str, ...]:
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, destination)
             if source.name.endswith(".crash.txt"):
-                return (str(destination),)
+                return (f"{destination}:\n{destination.read_text(encoding='utf-8', errors='replace')}",)
             with destination.open(encoding="utf-8", errors="replace") as copied:
                 return tuple(
                     f"{destination}:{number}: {line.rstrip()}"
@@ -378,7 +377,7 @@ def run_blender_pytest(
         profile = Path(temporary).resolve()
         isolated = _profile_environment(profile)
         environment = {**isolated, **_BENCH_PINNED_ENV} if mode.measured else isolated
-        artifact_dir = artifacts.resolve() if artifacts is not None else Path(mkdtemp(prefix="rasm-blender-evidence-"))
+        artifact_dir = artifacts.resolve() if artifacts is not None else profile / "artifacts"
         artifact_dir.mkdir(parents=True, exist_ok=True)
         try:
             verdict_path = artifact_dir / "session-exit.json"
@@ -416,7 +415,6 @@ def run_blender_pytest(
             process_status = _run_process(command, Path.cwd(), environment, artifact_dir / "blender.log", timeout=deadline, echo=echo)
             verdict, verdict_fault = _read_verdict(verdict_path)
         except BaseException as failure:
-            failure.add_note(f"Blender test artifacts: {artifact_dir}")
             try:
                 seq.iter(failure.add_note)(collect_profile_faults(profile, artifact_dir))
             except OSError as evidence_failure:
@@ -425,10 +423,7 @@ def run_blender_pytest(
 
         profile_faults = collect_profile_faults(profile, artifact_dir)
         exit_code = process_status or (verdict.exit_code if verdict is not None else 1) or int(bool(profile_faults))
-        remove_artifacts = artifacts is None and exit_code == 0
-        if remove_artifacts:
-            shutil.rmtree(artifact_dir)
-        return SessionResult(exit_code=exit_code, artifacts=None if remove_artifacts else artifact_dir, verdict=verdict, profile_faults=profile_faults, verdict_fault=verdict_fault)
+        return SessionResult(exit_code=exit_code, artifacts=artifacts, verdict=verdict, profile_faults=profile_faults, verdict_fault=verdict_fault)
 
 
 def _read_verdict(path: Path, /) -> tuple[SessionVerdict | None, str | None]:
@@ -448,7 +443,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="rasm-blender-pytest", description="Run native pytest suites inside one isolated Blender session.", allow_abbrev=False)
     parser.add_argument("--archive", type=Path, default=None, help="Packed Blender extension .zip archive installed once for the session.")
     parser.add_argument("--test-dependencies", action="store_true", help="Expose the test environment before enabling a probe extension.")
-    parser.add_argument("--artifacts", type=Path, default=None, help="Directory for session logs, verdict JSON, and failure evidence.")
+    parser.add_argument("--artifacts", type=Path, default=None, help="Directory keeping session logs, verdict JSON, and failure evidence, which otherwise end with the session.")
     parser.add_argument("--mode", type=RunMode, choices=tuple(RunMode), default=RunMode.HEADLESS, help="Host execution mode (default: headless).")
     parser.add_argument("--gpu-backend", type=GpuBackend, choices=tuple(GpuBackend), default=None, help="GPU backend override passed to Blender.")
     parser.add_argument("--blender-bin", default=None, help="Blender executable path or name (default: BLENDER_BIN or blender on PATH).")
@@ -463,7 +458,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         result = run_blender_pytest(pytest_args, **vars(parsed))
     sys.stderr.writelines((
         *((f"{result.verdict_fault}\n",) if result.verdict_fault is not None else ()),
-        *((f"Blender test artifacts: {result.artifacts}\n",) if result.exit_code else ()),
         *(("Blender profile faults detected:\n", *(f"{fault}\n" for fault in result.profile_faults)) if result.profile_faults else ()),
     ))
     return 128 - result.exit_code if result.exit_code < 0 else result.exit_code

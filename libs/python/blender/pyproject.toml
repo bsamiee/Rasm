@@ -36,7 +36,7 @@ bench = [{ include-group = "test" }, "rasm-testing[bench]"]
 # --- [BEHAVIOR]
 
 default-groups   = ["dev", "test"]
-preview-features = ["detect-module-conflicts", "lock-without-metadata", "lockfile-format-check", "lockfile-normalization", "minimum-libc-version", "pylock", "venv-safe-clear", "workspace-list", "workspace-metadata"]
+preview-features = ["detect-module-conflicts", "lock-without-metadata", "lockfile-format-check", "lockfile-normalization", "minimum-libc-version", "venv-safe-clear", "workspace-list", "workspace-metadata"]
 
 # --- [RESOLUTION]
 
@@ -63,19 +63,19 @@ constraint-dependencies = [
     "typing_extensions==4.14.1",
     "urllib3==2.4.0",
     "zstandard==0.25.0",
-]                                                                                                               # Versions Blender bundles, which uv holds wherever a member requests the package
+]                                                                                                                                                # Versions Blender bundles, which uv holds wherever a member requests the package
 environments            = [
     "sys_platform == 'darwin' and platform_machine == 'arm64' and platform_python_implementation == 'CPython'",
     "sys_platform == 'linux' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython'",
     "sys_platform == 'win32' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython'",
-]                                                                                                               # The platforms the Blender extensions bundling these members ship for
-minimum-libc-version    = { glibc = "2.28" }                                                                    # Linux wheels in `required-environments` load on glibc 2.28, the `x86_64-manylinux_2_28` tag the extension build selects
+]                                                                                                                                                # The platforms the Blender extensions bundling these members ship for
+minimum-libc-version    = { glibc = "2.28" }                                                                                                     # Linux wheels in `required-environments` load on glibc 2.28, the `x86_64-manylinux_2_28` tag the extension build selects
 prerelease              = "allow"
 required-environments   = [
-    "sys_platform == 'darwin' and platform_machine == 'arm64' and platform_python_implementation == 'CPython'",
+    "sys_platform == 'darwin' and platform_machine == 'arm64' and platform_release == '22.0.0' and platform_python_implementation == 'CPython'",
     "sys_platform == 'linux' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython'",
     "sys_platform == 'win32' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython'",
-]                                                                                                               # Each needs a wheel or source distribution of every package, else `uv lock` fails, and `@rasm/nx-blender` packs one archive per entry the lock records
+]                                                                                                                                                # Each needs a wheel or source distribution of every package, else `uv lock` fails, and `@rasm/nx-blender` packs one archive per entry the lock records. Darwin 22 is macOS 13, the oldest Blender runs on
 
 [tool.uv.workspace]
 members = [

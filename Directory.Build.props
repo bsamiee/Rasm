@@ -50,8 +50,6 @@
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
         <ImplicitUsings>enable</ImplicitUsings>
         <LangVersion>preview</LangVersion>
-        <MeziantouPolyfill_ExcludedPolyfills>T:System.Runtime.CompilerServices.DefaultInterpolatedStringHandler</MeziantouPolyfill_ExcludedPolyfills>
-        <MeziantouPolyfill_IncludedPolyfills>T:System.Runtime.CompilerServices.|T:System.Diagnostics.CodeAnalysis.|T:System.Index|T:System.Range</MeziantouPolyfill_IncludedPolyfills> <!-- Types the compiler binds to -->
         <Nullable>enable</Nullable>
         <WarningLevel>9999</WarningLevel>
     </PropertyGroup>

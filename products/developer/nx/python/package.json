@@ -10,11 +10,15 @@
     ],
     "type": "module",
     "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "exports": {
         ".": "./plugin.ts",
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",
         "./version-actions": "./version-actions.ts",
+        "./workspace": "./workspace.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

@@ -4,6 +4,9 @@
     "description": "Nx plugin test harness: scratch workspaces, graph and executor runs, Win32 path mocks, and error matchers",
     "type": "module",
     "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "exports": {
         "./match-error": "./match-error.ts",
         "./win32-path": "./win32-path.ts",
@@ -12,6 +15,7 @@
     },
     "dependencies": {
         "@rasm/nx": "workspace:*",
+        "@rasm/process": "workspace:*",
         "@typescript/native": "catalog:"
     },
     "devDependencies": {
