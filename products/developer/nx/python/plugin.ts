@@ -445,7 +445,7 @@ const plugin = Plugin({
                             };
                         });
                     const hosted = context.options.hostedManifests.some((m) => files.has(posix.join(member.root, m))) || [...reach([member.id])].some((id) => id !== member.id && hosts.has(id));
-                    const pytest = { cwd: root, locked: true, folders: hosted ? [] : leaves, inputGlobs: ['*'], excludeGlobs: ['*.md'], configs: [...Record.keys(PYTEST), 'conftest.py'], variables: ['PYTEST_ADDOPTS', 'PYTEST_PLUGINS', 'PYTEST_DISABLE_PLUGIN_AUTOLOAD'] };
+                    const pytest = { cwd: root, locked: true, folders: hosted ? [] : leaves, inputGlobs: ['*'], excludeGlobs: ['*.md'], configs: [...Record.keys(PYTEST), 'conftest.py'], variables: ['FONTCONFIG_FILE', 'PYTEST_ADDOPTS', 'PYTEST_PLUGINS', 'PYTEST_DISABLE_PLUGIN_AUTOLOAD'] };
                     const tyFolders = owner ? [root, ...outermostRoots(projects.map(Struct.get('root')).filter((at) => !NxWorkspace.isContained(posix.relative(root, at))))] : [];
                     const steps = Array.getSomes([
                         ...Array.match(platforms, { onEmpty: () => [Array.empty<string>()], onNonEmpty: Array.map((platform) => ['--python-platform', platform]) }).map((targeted) =>
