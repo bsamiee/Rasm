@@ -244,8 +244,7 @@ Inference rules:
 - Build tool plugins count as dependencies of the targets using them, and `targetInputs` in `nx.json` states files and tool versions a plugin reads
 - Paths in script phases, build rules, and their file lists count as inputs of the app
 - Archived apps are release projects that take `attach`, and apps with a Sparkle feed take `nx-release-publish`
-- `metadata.codesign`, `metadata.notarize`, and `metadata.retain` on `archive` and `pack` state what a release needs of its host
-- Hosts outside `metadata.platforms` infer the release targets of each app alone, read from project files without Xcode or Swift
+- Hosts without Xcode infer no Apple project, as `swift package dump-package` alone names the modules an app reaches
 - `xcode-project.ts` reads project files, schemes, test plans, xcconfig layers, `SUFeedURL`, and `MARKETING_VERSION` for the plugin
 - Sync generator `package-schemes` writes scheme build entries, default plan `testTargets`, and workspace `FileRef` rows from manifests
 - Targets of `Rasm-Package` name that generator, so a Mac updates its files ahead of each target reading them

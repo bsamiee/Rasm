@@ -479,6 +479,7 @@ const plugin = Plugin({
                                                 ...extraGlobs,
                                                 ...(posix.matchesGlob(context.options.knipConfig ?? '', SCRIPTS) ? [posix.join('{workspaceRoot}', STYLESHEETS)] : []),
                                                 ...Array.dedupe([...Array.fromNullishOr(context.options.knipConfig), ...catalogFiles, getLockFileName(manager)]).map((at) => NxWorkspace.fileset(at)),
+                                                { fileset: '{workspaceRoot}/nx.json', includeIgnored: true },
                                                 { dependentTasksOutputFiles: GENERATED_SOURCES },
                                                 { externalDependencies: ['knip'] },
                                             ],

@@ -1,7 +1,7 @@
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
 import { expect, vi } from 'vitest';
-import { test } from '#/configured-tree';
+import { test } from '#/tree';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -12,8 +12,8 @@ vi.mock(import('node:path'), async (actual) => {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-test('states roots, inputs, outputs, and working folders as workspace-relative posix paths, and keeps the static edge a list file states', async ({ configured }) => {
-    const graph = await configured(
+test('states roots, inputs, outputs, and working folders as workspace-relative posix paths, and keeps the static edge a list file states', async ({ graphed }) => {
+    const graph = await graphed(
         {
             'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\nadd_subdirectory(libs/core)\nadd_subdirectory(libs/tool)\n',
             'libs/core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(core STATIC core.cpp)\ntarget_include_directories(core PUBLIC ../../include)\n',

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import cpp from '@rasm/nx-cpp';
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
@@ -7,7 +7,7 @@ import { runInstall } from '@rasm/nx-cpp/executors/install/executor';
 import { Array, Formatter, Record } from 'effect';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect, vi } from 'vitest';
-import { test } from '#/configured-tree';
+import { test } from '#/tree';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -27,8 +27,8 @@ describe('build', () => {
     test.for([
         { configuration: undefined, folder: 'nested/build/default/' },
         { configuration: 'release', folder: 'nested/build/release/' },
-    ])('states the executable cmake links as its one output under configuration $configuration, and writes nothing outside $folder', async ({ configuration, folder }, { workspace, configured }) => {
-        const graph = await configured(TREE, { folder: 'nested', presets: { default: {}, release: { CMAKE_BUILD_TYPE: 'Release' } } });
+    ])('states the executable cmake links as its one output under configuration $configuration, and writes nothing outside $folder', async ({ configuration, folder }, { workspace, graphed }) => {
+        const graph = await graphed(TREE, { folder: 'nested', presets: { default: {}, release: { CMAKE_BUILD_TYPE: 'Release' } } });
         const before = workspace.files('.cache');
         const task = { graph, project: 'tool', target: 'build', configuration };
 
@@ -41,27 +41,31 @@ describe('build', () => {
         expect([...workspace.files('.cache').difference(before)].filter((file) => !file.startsWith(folder))).toStrictEqual([]);
     });
 
-    test('builds a project under the presets that add it, the first holding its tests by default', async ({ configured }) => {
-        const { nodes } = await configured(
+    test('builds a project under every preset, answering with the reason where one leaves it out', async ({ workspace, graphed }) => {
+        const gated = 'if(NOT EXTRAS)\n    return()\nendif()\n';
+        const graph = await graphed(
             {
-                'CMakeLists.txt': `${ROOT}add_subdirectory(core)\nif(EXTRAS)\n    add_subdirectory(extras)\nendif()\n`,
-                'core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_executable(core main.cpp)\nif(TESTED)\n    add_test(NAME core COMMAND core)\nendif()\n',
-                'core/main.cpp': MAIN,
+                'CMakeLists.txt': `${ROOT}add_subdirectory(gated)\nif(EXTRAS)\n    add_subdirectory(extras)\nendif()\n`,
+                'gated/CMakeLists.txt': `${gated}project(gated LANGUAGES CXX)\nadd_executable(gated main.cpp)\n`,
+                'gated/main.cpp': MAIN,
                 'extras/CMakeLists.txt': 'project(extras LANGUAGES CXX)\nadd_executable(extras main.cpp)\n',
                 'extras/main.cpp': MAIN,
             },
-            { presets: { plain: {}, tested: { TESTED: true }, extended: { EXTRAS: true } } },
+            { presets: { plain: {}, extended: { EXTRAS: true } } },
         );
+        const built = (project: string, configuration?: string) => workspace.execute(runCmake, { graph, project, target: 'build', configuration }).then(({ success, result }) => [success, result.terminalOutput]);
 
-        const built = Record.map(nodes, ({ data }) => data.targets?.['build']);
-
-        expect(Record.map(built, (target) => [target?.defaultConfiguration, Record.keys(target?.configurations ?? {}).toSorted()])).toStrictEqual({ kit: [undefined, []], core: ['tested', ['extended', 'plain', 'tested']], extras: ['extended', ['extended']] });
+        expect(graph.nodes['extras']?.data.targets?.['build']?.defaultConfiguration).toBe('plain');
+        await expect(built('gated')).resolves.toStrictEqual([true, `gated: configure preset plain leaves it out, as gated/CMakeLists.txt returns at\n${gated.trimEnd()}`]);
+        await expect(built('extras')).resolves.toStrictEqual([true, 'extras: configure preset plain leaves it out, as no add_subdirectory() call reaches extras/CMakeLists.txt']);
+        await expect(built('extras', 'extended')).resolves.toStrictEqual([true, '']);
+        expect(existsSync(join(workspace.root, 'build/extended/extras/extras'))).toBe(true);
     });
 });
 
 describe('install', () => {
-    test('installs the executable of a project under the prefix its configure preset states, and infers no install for a project without install rules', async ({ workspace, configured }) => {
-        const graph = await configured(TREE, { presets: { default: { CMAKE_INSTALL_PREFIX: '${sourceDir}/stage' } } });
+    test('installs the executable of a project under the prefix its configure preset states, and infers no install for a project without install rules', async ({ workspace, graphed }) => {
+        const graph = await graphed(TREE, { presets: { default: { CMAKE_INSTALL_PREFIX: '${sourceDir}/stage' } } });
         await workspace.execute(runCmake, { graph, project: 'tool', target: 'build' });
 
         const { success } = await workspace.execute(runInstall, { graph, project: 'tool', target: 'install' });
@@ -72,9 +76,9 @@ describe('install', () => {
 });
 
 describe('test', () => {
-    test('runs the tests of one project after its own build, unmoved by a failing sibling', async ({ workspace, configured }) => {
+    test('runs the tests of one project after its own build, unmoved by a failing sibling', async ({ workspace, graphed }) => {
         const tested = (name: string) => `project(${name} LANGUAGES CXX)\nadd_executable(${name} main.cpp)\nadd_test(NAME ${name} COMMAND ${name})\n`;
-        const graph = await configured({
+        const graph = await graphed({
             'CMakeLists.txt': `${ROOT}add_subdirectory(passing)\nadd_subdirectory(failing)\nadd_subdirectory(untested)\n`,
             'passing/CMakeLists.txt': tested('passing'),
             'passing/main.cpp': MAIN,
@@ -102,8 +106,8 @@ describe('test', () => {
         { link: 'a linker argument a hostLinks pattern matches', options: { hostLinks: { host_marker: 'rhino' } }, linked: 'target_link_options(app PRIVATE "-L${CMAKE_CURRENT_SOURCE_DIR}/host_marker")\n', host: 'rhino', inferred: ['test-host'] },
         { link: 'an imported target of a hostPackages package', options: { hostPackages: { rhino_sdk: 'rhino' } }, linked: 'add_library(rhino_sdk::Core INTERFACE IMPORTED)\ntarget_link_libraries(app PRIVATE rhino_sdk::Core)\n', host: 'rhino', inferred: ['test-host'] },
         { link: 'nothing of a host', options: {}, linked: '', host: undefined, inferred: ['test'] },
-    ])('infers $inferred for an executable that links $link', async ({ options, linked, host, inferred }, { configured }) => {
-        const { nodes } = await configured({ 'CMakeLists.txt': `${ROOT}add_subdirectory(app)\n`, 'app/CMakeLists.txt': `project(app LANGUAGES CXX)\nadd_executable(app main.cpp)\nadd_test(NAME app COMMAND app)\n${linked}`, 'app/main.cpp': MAIN }, { options });
+    ])('infers $inferred for an executable that links $link', async ({ options, linked, host, inferred }, { graphed }) => {
+        const { nodes } = await graphed({ 'CMakeLists.txt': `${ROOT}add_subdirectory(app)\n`, 'app/CMakeLists.txt': `project(app LANGUAGES CXX)\nadd_executable(app main.cpp)\nadd_test(NAME app COMMAND app)\n${linked}`, 'app/main.cpp': MAIN }, { options });
 
         const { metadata, targets = {} } = nodes['app']?.data ?? {};
 
@@ -112,9 +116,9 @@ describe('test', () => {
 });
 
 describe('bench', () => {
-    test('measures the Release presets of a project whose executable links Google Benchmark, through an interface library too', async ({ configured }) => {
+    test('measures the Release presets of a project whose executable links Google Benchmark, through an interface library too', async ({ graphed }) => {
         const presets = { debug: { CMAKE_BUILD_TYPE: 'Debug' }, symbols: { CMAKE_BUILD_TYPE: 'RelWithDebInfo' }, release: { CMAKE_BUILD_TYPE: 'Release' }, portable: { CMAKE_BUILD_TYPE: 'Release' } };
-        const { nodes } = await configured(
+        const { nodes } = await graphed(
             {
                 'CMakeLists.txt': `${ROOT}add_library(benchmark::benchmark INTERFACE IMPORTED)\nadd_subdirectory(kernels)\nadd_subdirectory(plain)\n`,
                 'kernels/CMakeLists.txt': 'project(kernels LANGUAGES CXX)\nadd_library(support INTERFACE)\ntarget_link_libraries(support INTERFACE benchmark::benchmark)\nadd_executable(kernels main.cpp)\ntarget_link_libraries(kernels PRIVATE support)\n',
@@ -136,8 +140,8 @@ describe('clang-tidy', () => {
         { launcher: 'clang-tidy', presets: { default: { CMAKE_CXX_CLANG_TIDY: 'clang-tidy' } }, inferred: ['check'] },
         { launcher: 'clang-tidy with a folder of exported fixes', presets: { default: { CMAKE_CXX_CLANG_TIDY: 'clang-tidy', CMAKE_CXX_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/default/fixes' } }, inferred: ['fix'] },
         { launcher: 'no clang-tidy', presets: { default: {} }, inferred: ['build'] },
-    ])('infers $inferred from a preset that launches $launcher', async ({ presets, inferred }, { configured }) => {
-        const { nodes } = await configured(TREE, { presets });
+    ])('infers $inferred from a preset that launches $launcher', async ({ presets, inferred }, { graphed }) => {
+        const { nodes } = await graphed(TREE, { presets });
 
         expect(['build', 'check', 'fix'].filter((target) => target in (nodes['core']?.data.targets ?? {}))).toStrictEqual(inferred);
     });
@@ -164,8 +168,8 @@ describe('pack', () => {
         },
         { case: 'belongs to a configure preset no workflow runs', stated: { packagePresets: [archive], workflowPresets: [] }, options: {} },
         { case: 'packs under an output path', stated: { packagePresets: [archive] }, options: { outputPath: 'dist/{projectName}' }, output: 'dist/tool/cpack' },
-    ])('archives and releases a versioned project whose package preset $case', async ({ stated, options, output = 'build/default/tool/packages' }, { workspace, configured }) => {
-        const graph = await configured(packaged, { stated, options });
+    ])('archives and releases a versioned project whose package preset $case', async ({ stated, options, output = 'build/default/tool/packages' }, { workspace, graphed }) => {
+        const graph = await graphed(packaged, { stated, options });
         const task = { graph, project: 'tool', target: 'pack' };
 
         const { success } = await workspace.execute(runCmake, task);
@@ -178,8 +182,8 @@ describe('pack', () => {
         expect(graph.nodes['core']?.data.targets).not.toHaveProperty('pack');
     });
 
-    test('keeps packing a project whose project() call drops its VERSION, and stops releasing it', async ({ workspace, configured }) => {
-        await configured(packaged, { stated: { packagePresets: [archive] } });
+    test('keeps packing a project whose project() call drops its VERSION, and stops releasing it', async ({ workspace, graphed }) => {
+        await graphed(packaged, { stated: { packagePresets: [archive] } });
 
         const { nodes } = await workspace.write({ 'tool/CMakeLists.txt': packaged['tool/CMakeLists.txt'].replace(' VERSION 0.1.0', '') }).graph(cpp);
 

@@ -156,8 +156,7 @@ function(test_consumer package)
         COMMAND_ERROR_IS_FATAL ANY
     )
     string(REGEX REPLACE "^[^-]+-" "" name "${package}")
-    string(MAKE_C_IDENTIFIER "${name}_INTERFACE_DIGEST" macro)
-    string(TOUPPER "${macro}" macro)
+    string(MAKE_C_IDENTIFIER "${name}_interface_digest" constant)
 
     # --- [COMPILATION]
 
@@ -177,9 +176,7 @@ function(test_consumer package)
     string(
         CONCAT digest_assertion
         "#include \"public_api.h\"\n#include <${digest_header}>\n"
-        "#ifndef ${macro}\n#error ${package} must export ${macro}\n#else\n"
-        "static_assert(${macro} == 0x${digest}ULL, \"${package} interface digest differs from producer headers\");\n"
-        "#endif\n"
+        "static_assert(${constant} == 0x${digest}ULL, \"${package} interface digest differs from producer headers\");\n"
     )
     set(sources "")
     foreach(extension IN ITEMS c cpp)

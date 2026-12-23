@@ -1,13 +1,16 @@
+import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { posix, resolve } from 'node:path';
+import { isAbsolute, posix, relative, resolve } from 'node:path';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+import { getCallSites } from 'node:util';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Effect, Function, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const REPORTS: Record.ReadonlyRecord<string, string> = { html: 'playwright-report', blob: 'blob-report', perfetto: 'test-results' };
-const IGNORED_ENV =
-    /^(?:BABEL_|BASELINE_BROWSER_MAPPING_|BROWSERSLIST|DEBUG(?:$|_)|FORCE_COLOR$|HOME$|HOSTNAME$|JEST_WORKER_ID$|LOGNAME$|NODE_DEBUG$|NO_COLOR$|OLDPWD$|PATH$|PLAYWRIGHT_FORCE_ASYNC_LOADER$|PWD$|PWDEBUG|PW_DISABLE_TS_ESM$|PW_TEST_SOURCE_TRANSFORM|SHELL$|SSH_AUTH_SOCK$|TEMP$|TMP$|TMPDIR$|USER$|USERNAME$|USERPROFILE$|XDG_)/v;
+const OWN = new Set([import.meta.url, import.meta.resolve('@rasm/nx/evaluate')].map((at) => fileURLToPath(at)));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,6 +23,10 @@ const Project = Schema.Struct({
 const decodeLoader = Schema.decodeUnknownEffect(
     Schema.Struct({
         config: Schema.Struct({ defaultReporter: Schema.String }),
+        cc: Schema.Struct({
+            serializeCompilationCache: Schema.declare((input: unknown): input is () => { readonly memoryCache: readonly (readonly [file: string, entry: object])[] } => Predicate.isFunction(input)),
+            addToCompilationCache: Schema.declare((input: unknown): input is (payload: { readonly sourceMaps: readonly []; readonly fileDependencies: readonly []; readonly memoryCache: readonly (readonly [file: string, entry: object])[] }) => void => Predicate.isFunction(input)),
+        }),
         configLoader: Schema.Struct({ loadConfigFromFile: Schema.declare((input: unknown): input is (file: string) => Promise<unknown> => Predicate.isFunction(input)) }),
         resolveReporterOutputPath: Schema.declare((input: unknown): input is (defaultValue: string, configDir: string, configValue: string | undefined) => string => Predicate.isFunction(input)),
         projectUtils: Schema.Struct({
@@ -41,19 +48,23 @@ const decodeReporter = Schema.decodeUnknownOption(Schema.Struct(Struct.Record(['
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const handle = Effect.fnUntraced(function* ({ entry, outputPath, variables = {} }: { readonly entry: string; readonly outputPath?: string; readonly variables?: Record.ReadonlyRecord<string, string> }) {
+const handle = Effect.fnUntraced(function* ({ entry, workspaceRoot, outputPath, variables = {} }: { readonly entry: string; readonly workspaceRoot: string; readonly outputPath?: string; readonly variables?: Record.ReadonlyRecord<string, string> }) {
     const pwEntry = yield* Effect.try({ try: () => createRequire(entry).resolve('@playwright/test'), catch: (cause) => new Cause.UnknownError(cause, 'resolves no @playwright/test package') });
     const pwRequire: (specifier: string) => unknown = createRequire(pwEntry);
     const modules = yield* Effect.try({ try: (): readonly unknown[] => ['playwright/lib/common', 'playwright/lib/util', 'playwright/lib/runner'].map((specifier) => pwRequire(specifier)), catch: (cause) => new Cause.UnknownError(cause, 'could not load Playwright internal modules') });
     const {
         config: { defaultReporter },
+        cc: { addToCompilationCache, serializeCompilationCache },
         configLoader,
         resolveReporterOutputPath,
         projectUtils,
     } = yield* decodeLoader(Object.assign({}, ...modules));
+    addToCompilationCache({ sourceMaps: [], fileDependencies: [], memoryCache: serializeCompilationCache().memoryCache.map(([file]) => [file, {}]) });
+    const root = realpathSync(workspaceRoot);
     const environment = new Set<string>();
     const track = (key: string | symbol) => {
-        Array.fromNullishOr(Predicate.isString(key) && !IGNORED_ENV.test(key) ? key : undefined).forEach((name) => {
+        const readers = getCallSites(200).map(({ scriptName }) => (scriptName.startsWith('file:') ? fileURLToPath(scriptName) : scriptName));
+        Array.fromNullishOr(Predicate.isString(key) && readers.some((at) => isAbsolute(at) && !OWN.has(at) && NxWorkspace.isWorkspacePath(relative(root, at))) ? key : undefined).forEach((name) => {
             environment.add(name);
         });
         return key;

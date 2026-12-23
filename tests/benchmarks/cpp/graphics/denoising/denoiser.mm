@@ -349,7 +349,7 @@ auto session_of(id<MTLDevice> _Nonnull device) -> std::expected<Session, std::st
         const id<MTLCommandQueue> queue = [device newCommandQueue];
         const auto open = [&] {
             Session session{.queue = [[DNOCapturingQueue alloc] initWithQueue:static_cast<id<MTLCommandQueue> _Nonnull>(queue)]};
-            const auto created = call<metal_denoiser_create>("metal_denoiser_create failed", DENOISING_INTERFACE_DIGEST, (__bridge void*)session.queue, std::out_ptr(session.denoiser));
+            const auto created = call<metal_denoiser_create>("metal_denoiser_create failed", denoising_interface_digest, (__bridge void*)session.queue, std::out_ptr(session.denoiser));
             return created.transform([&] { return std::move(session); });
         };
         return queue != nil ? open() : std::unexpected{std::string{"Cannot create a Metal command queue for OIDN"}};
