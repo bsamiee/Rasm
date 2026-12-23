@@ -16,11 +16,11 @@ extern "C" {
 #define BENCH_NULLABLE
 #endif
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 enum { bench_stack_depth = 4, bench_site_capacity = 8192 + 1 };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct bench_reading {
     double alloc_count;
@@ -45,11 +45,9 @@ typedef struct bench_site_extent {
     bool recording;
 } bench_site_extent;
 
-// --- [RECORDING] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] void bench_contended() BENCH_NOEXCEPT;
-
-// --- [READING] -------------------------------------------------------------------------
 
 [[gnu::nothrow]] bool bench_ledger_hooked() BENCH_NOEXCEPT;
 [[gnu::nothrow]] void bench_ledger_clear() BENCH_NOEXCEPT;

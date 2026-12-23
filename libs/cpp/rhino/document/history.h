@@ -29,12 +29,6 @@ typedef enum rhino_history_value_kind : uint32_t {
     rhino_history_value_kind_obj_refs
 } rhino_history_value_kind;
 
-typedef enum rhino_history_action : uint32_t { rhino_history_action_command, rhino_history_action_drag } rhino_history_action;
-
-typedef enum rhino_broken_count : uint32_t { rhino_broken_count_kept, rhino_broken_count_zeroed } rhino_broken_count;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 typedef struct rhino_curve_proxy {
     rhino_object_component curve;
     uint32_t reserved0;
@@ -76,7 +70,13 @@ typedef struct rhino_history_record_info {
     uint32_t reserved;
 } rhino_history_record_info;
 
+typedef enum rhino_broken_count : uint32_t { rhino_broken_count_kept, rhino_broken_count_zeroed } rhino_broken_count;
+
+typedef enum rhino_history_action : uint32_t { rhino_history_action_command, rhino_history_action_drag } rhino_history_action;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [RECORDS]
 
 [[gnu::nothrow]] rhino_status rhino_history_record_find(uint32_t document, rhino_uuid record, int32_t* table_index);
 
@@ -95,6 +95,8 @@ typedef struct rhino_history_record_info {
 [[gnu::nothrow]] rhino_status rhino_history_record_info_read(uint32_t document, rhino_uuid record, rhino_history_record_info* info, rhino_rows antecedents, rhino_rows descendants);
 
 [[gnu::nothrow]] rhino_status rhino_history_record_purge(uint32_t document, rhino_uuid record);
+
+// --- [REPLAY]
 
 [[gnu::nothrow]] rhino_status rhino_history_breaks_count(rhino_broken_count disposition, int32_t* count);
 

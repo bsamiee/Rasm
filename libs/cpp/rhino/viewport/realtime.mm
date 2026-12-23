@@ -37,7 +37,7 @@
 
 namespace rhino::viewport {
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Realtime_engine final : public RhRdk::Realtime::DisplayMode, public std::enable_shared_from_this<Realtime_engine> {
     struct Run {
@@ -480,8 +480,6 @@ auto set_mode_state(Displays& displays, rhino_handle mode, std::uint32_t instanc
         values::terminated_text(stated.status),
         displays.modes.find(mode));
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" rhino_status rhino_realtime_camera_read(const void* view, const void* _Nullable viewport, rhino_realtime_camera* camera) noexcept {
     return values::boundary(

@@ -1,6 +1,25 @@
 #pragma once
 
 #include "primitives.h"
+#ifdef __METAL_VERSION__
+#include "color.h"
+#include "geometry.h"
+#include "hash.h"
+#include "sampling.h"
+#endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
+namespace shading {
+
+constexpr metal::sampler flow_linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
+constexpr metal::sampler flow_nearest(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::nearest);
+
+}
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
@@ -29,20 +48,16 @@ static_assert(__builtin_offsetof(metal_flow_parameters, shutter) == 0U && __buil
 }
 #endif
 
-#ifdef __METAL_VERSION__
-#include "color.h"
-#include "geometry.h"
-#include "hash.h"
-#include "sampling.h"
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
+#ifdef __METAL_VERSION__
 namespace shading {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr metal::sampler flow_linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
-constexpr metal::sampler flow_nearest(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::nearest);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
+template <typename Depth>
+static inline auto flow_distance(const Depth depth, const float2 at) -> float {
+    const float distance = depth(at);
+    return depth.metric() && !depth.covers(distance) ? INFINITY : distance;
+}
 
 // --- [HISTORY]
 
@@ -102,12 +117,6 @@ static inline auto flow_camera_maximum(const metal::texture2d<float, metal::acce
         const float4 candidate = metal::all(at < extent) ? float4(velocity.read(at).xyz, float(step)) : float4(0.0F);
         return candidate.z > 0.0F && metal::length_squared(candidate.xy) > metal::length_squared(held.xy) ? candidate : held;
     });
-}
-
-template <typename Depth>
-static inline auto flow_distance(const Depth depth, const float2 at) -> float {
-    const float distance = depth(at);
-    return depth.metric() && !depth.covers(distance) ? INFINITY : distance;
 }
 
 template <typename Depth>

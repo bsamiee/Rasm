@@ -8,7 +8,7 @@
 #include "../../shading/optics.h"
 #endif
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Pull_illumination_parameters {
     metal_table_texture color;
@@ -33,10 +33,9 @@ static_assert(sizeof(Pull_coverage_parameters) == 32U && alignof(Pull_coverage_p
 static_assert(__builtin_offsetof(Pull_illumination_parameters, lens) == 8U && __builtin_offsetof(Pull_illumination_parameters, alpha) == 96U);
 static_assert(__builtin_offsetof(Pull_coverage_parameters, program) == 8U && __builtin_offsetof(Pull_coverage_parameters, alpha) == 16U);
 
-#ifdef __METAL_VERSION__
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#ifdef __METAL_VERSION__
 static inline auto vignette_natural(const float3 direction, const float reach) -> float {
     const float forward = metal::max(direction.z, 0.0F);
     return reach > 0.0F && present(direction) ? 1.0F - relative_illumination(forward * forward, reach * metal::length_squared(direction.xy)) : 0.0F;

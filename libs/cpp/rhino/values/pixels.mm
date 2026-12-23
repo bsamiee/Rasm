@@ -24,13 +24,13 @@ namespace rhino::values {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr int rgba_depth = sizeof(Pixel_8888) * CHAR_BIT;
 constexpr int rgb_depth = rgba_depth - std::numeric_limits<Pixel_8>::digits;
 constexpr auto swap_red_blue = std::to_array<Pixel_8>({2, 1, 0, 3});
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Dib_storage {
     vImage_Buffer bytes;
@@ -75,9 +75,9 @@ auto storage_of(const BITMAPINFO& info, std::size_t stride, std::optional<BYTE&>
             const auto width = static_cast<std::size_t>(header.biWidth);
             const auto row_bytes = (width * depth + CHAR_BIT - 1U) / CHAR_BIT;
             const auto limit = header.biSizeImage == 0U ? std::numeric_limits<DWORD>::max() : header.biSizeImage;
-            return require(row_bytes <= stride && stride <= limit / height, Rhino_error::out_of_range)
-                .and_then([&] { return present(bits, Rhino_error::missing); })
-                .transform([&](BYTE& first) { return Dib_storage{.bytes = {.data = &first, .height = height, .width = width, .rowBytes = stride}, .bottom_up = header.biHeight > 0}; });
+            return require(row_bytes <= stride && stride <= limit / height, Rhino_error::out_of_range).and_then([&] { return present(bits, Rhino_error::missing); }).transform([&](BYTE& first) {
+                return Dib_storage{.bytes = {.data = &first, .height = height, .width = width, .rowBytes = stride}, .bottom_up = header.biHeight > 0};
+            });
         });
 }
 
@@ -113,8 +113,6 @@ auto convert(const vImage_Buffer& from, const vImage_Buffer& to, int depth, CRhi
 auto plane_of(const Pixel_buffer& image, std::size_t width) -> vImage_Buffer { return {.data = image.bytes.data(), .height = image.bounds.rows, .width = width, .rowBytes = image.bounds.stride}; }
 
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto copy_pixels(const rhino_pixels& from, const rhino_pixels& into) -> std::expected<void, Rhino_error> {
     const bool coverage = into.pixel_size == sizeof(Pixel_8) && from.pixel_size == sizeof(Pixel_8888);
@@ -164,9 +162,7 @@ auto copy_pixels(const rhino_pixels& from, const rhino_pixels& into) -> std::exp
             const auto output = plane_of(snapshot, stride);
             return require(vImageCopyBuffer(&input, &output, sizeof(std::byte), kvImageDoNotTile) == kvImageNoError, Rhino_error::failed).and_then([&] { return transfer(snapshot, target); });
         };
-        return source.bytes.empty() || unchanged                 ? std::expected<void, Rhino_error>{}
-               : in_place || disjoint(source.bytes, target.bytes) ? transfer(source, target)
-                                                                  : stage();
+        return source.bytes.empty() || unchanged ? std::expected<void, Rhino_error>{} : in_place || disjoint(source.bytes, target.bytes) ? transfer(source, target) : stage();
     };
     return all(require(from.region.width == into.region.width && from.region.height == into.region.height, Rhino_error::mismatched),
         require(
@@ -185,15 +181,13 @@ auto write_dib_pixels(CRhinoDib& dib, const std::function<std::expected<void, Rh
             const auto stride = dib.ScanWidth();
             auto deliver = [&](CRhinoDib::Pixel& pixel) {
                 if (!result) {
-                    result.emplace(unpooled_catch(outcome_of, [&] {
-                        return storage_of(pixel.bmi, stride, borrowed(pixel.dib_bits)).and_then([&](const Dib_storage& storage) { return write(storage.pixels(native)); });
-                    }));
+                    result.emplace(unpooled_catch(
+                        outcome_of, [&] { return storage_of(pixel.bmi, stride, borrowed(pixel.dib_bits)).and_then([&](const Dib_storage& storage) { return write(storage.pixels(native)); }); }));
                 }
                 return false;
             };
-            static_cast<void>(dib.ProcessPixels([](CRhinoDib::Pixel& pixel, void* _Nonnull context) static {
-                return std::invoke(*static_cast<const decltype(deliver)* _Nonnull>(context), pixel);
-            }, &deliver));
+            static_cast<void>(
+                dib.ProcessPixels([](CRhinoDib::Pixel& pixel, void* _Nonnull context) static { return std::invoke(*static_cast<const decltype(deliver)* _Nonnull>(context), pixel); }, &deliver));
             return result.value_or(std::unexpected{Rhino_error::missing});
         });
 }

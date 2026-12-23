@@ -15,7 +15,7 @@
 
 namespace test::metal {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Pipeline_metrics {
     double threadgroup_limit_ratio{};
@@ -26,8 +26,6 @@ struct Pipeline_metrics {
     NSUInteger allocated_bytes{};
     std::uint64_t archive_bytes{};
 };
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Pipeline_inspector {
 public:

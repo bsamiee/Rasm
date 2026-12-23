@@ -2,25 +2,6 @@
 
 #include "bench/ledger.h"
 
-#ifdef __linux__
-#ifdef __cplusplus
-extern "C" {
-#define BENCH_TRACE_NOEXCEPT noexcept
-#else
-#define BENCH_TRACE_NOEXCEPT
-#endif
-
-[[gnu::nothrow]] void bench_register_interposer(const void* _Nonnull marker) BENCH_TRACE_NOEXCEPT;
-[[gnu::nothrow]] uint64_t bench_trace_interval() BENCH_TRACE_NOEXCEPT;
-[[gnu::nothrow]] void bench_moved(uint64_t interval, void* _Nullable taken, size_t released) BENCH_TRACE_NOEXCEPT;
-[[gnu::nothrow]] void bench_trace_contended(uint64_t interval) BENCH_TRACE_NOEXCEPT;
-
-#undef BENCH_TRACE_NOEXCEPT
-#ifdef __cplusplus
-}
-#endif
-#endif
-
 #ifdef __cplusplus
 #ifdef __APPLE__
 #include <malloc/malloc.h>
@@ -39,17 +20,9 @@ extern "C" {
 #include <limits>
 #endif
 
-#ifdef __APPLE__
-extern "C" {
-[[gnu::nothrow]] auto system_realloc(void* _Nullable block, std::size_t size) noexcept -> void* _Nullable __asm__("_realloc");
-[[gnu::nothrow]] auto system_reallocarray(void* _Nullable block, std::size_t count, std::size_t width) noexcept -> void* _Nullable __asm__("_reallocarray$DARWIN_EXTSN");
-[[gnu::nothrow]] auto system_reallocarrayf(void* _Nullable block, std::size_t count, std::size_t width) noexcept -> void* _Nullable __asm__("_reallocarrayf$DARWIN_EXTSN");
-}
-#endif
-
 namespace bench {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Image {
     std::uintptr_t begin;
@@ -66,8 +39,6 @@ struct Objc_traffic {
     static std::atomic<std::uint64_t> msg_send __asm__("_bench_objc_msg_send");
 };
 #endif
-
-// --- [RECORDING] -----------------------------------------------------------------------
 
 #ifdef __APPLE__
 struct Trace_configuration;
@@ -172,4 +143,31 @@ constexpr auto traced_events() noexcept -> bench_reading {
 #endif
 
 }
+
+#ifdef __APPLE__
+extern "C" {
+[[gnu::nothrow]] auto system_realloc(void* _Nullable block, std::size_t size) noexcept -> void* _Nullable __asm__("_realloc");
+[[gnu::nothrow]] auto system_reallocarray(void* _Nullable block, std::size_t count, std::size_t width) noexcept -> void* _Nullable __asm__("_reallocarray$DARWIN_EXTSN");
+[[gnu::nothrow]] auto system_reallocarrayf(void* _Nullable block, std::size_t count, std::size_t width) noexcept -> void* _Nullable __asm__("_reallocarrayf$DARWIN_EXTSN");
+}
+#endif
+#endif
+
+#ifdef __linux__
+#ifdef __cplusplus
+extern "C" {
+#define BENCH_TRACE_NOEXCEPT noexcept
+#else
+#define BENCH_TRACE_NOEXCEPT
+#endif
+
+[[gnu::nothrow]] void bench_register_interposer(const void* _Nonnull marker) BENCH_TRACE_NOEXCEPT;
+[[gnu::nothrow]] uint64_t bench_trace_interval() BENCH_TRACE_NOEXCEPT;
+[[gnu::nothrow]] void bench_moved(uint64_t interval, void* _Nullable taken, size_t released) BENCH_TRACE_NOEXCEPT;
+[[gnu::nothrow]] void bench_trace_contended(uint64_t interval) BENCH_TRACE_NOEXCEPT;
+
+#undef BENCH_TRACE_NOEXCEPT
+#ifdef __cplusplus
+}
+#endif
 #endif

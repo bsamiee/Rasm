@@ -23,7 +23,7 @@ namespace rhino::interactive::scene {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr test::Top_view top{.port = {200, 200}, .pixels_per_unit = 10.0, .eye = 20.0, .depth = {1.0, 40.0}};
 constexpr double pickbox_radius = 12.0;

@@ -14,7 +14,7 @@
 #include "graphics/materials/stone.h"
 #include "graphics/materials/timber.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 #define INSTANTIATE_PATTERNS(form) \
     form("paper", Paper); \

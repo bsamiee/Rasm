@@ -20,6 +20,8 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [EVENTS]
+
 auto asking(std::uintptr_t caller) noexcept -> std::array<const void*, bench_stack_depth> {
     std::array<void*, 20> frames{};
     const auto depth = CaptureStackBackTrace(0U, static_cast<DWORD>(frames.size()), frames.data(), nullptr);
@@ -40,6 +42,8 @@ auto traced(void* taken, void* released, std::align_val_t alignment, std::uintpt
         recording.moved(size_of(taken, alignment), size_of(released, alignment), taken == nullptr ? std::array<const void*, bench_stack_depth>{} : asking(caller));
     });
 }
+
+// --- [ALLOCATION]
 
 auto new_block(std::size_t size, std::uintptr_t caller, std::align_val_t alignment = {}) -> void* {
     const auto request = std::ranges::max(size, std::size_t{1U});
@@ -62,31 +66,6 @@ auto delete_block(void* block, std::align_val_t alignment = {}) noexcept -> void
 }
 
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto bench::trace_hooked() noexcept -> bool { return GetEnvironmentVariableA(BENCH_COUNTING_VARIABLE, nullptr, 0U) != 0U; }
-
-auto bench::start_trace() noexcept -> void {}
-
-auto bench::stop_trace() noexcept -> void {}
-
-auto bench::traced_events() noexcept -> bench_reading {
-    constexpr auto unread = std::numeric_limits<double>::quiet_NaN();
-    return {
-        .alloc_count = 0.0,
-        .alloc_bytes = 0.0,
-        .live_bytes = 0.0,
-        .peak_bytes = 0.0,
-        .lock_contention = unread,
-        .objc_retain = unread,
-        .objc_release = unread,
-        .objc_autorelease = unread,
-        .objc_msg_send = unread
-    };
-}
-
-// --- [OPERATORS] -----------------------------------------------------------------------
 
 auto operator new(std::size_t size) -> void* { return new_block(size, std::bit_cast<std::uintptr_t>(__builtin_return_address(0))); }
 
@@ -111,3 +90,26 @@ auto operator delete(void* block, std::size_t, std::align_val_t alignment) noexc
 auto operator delete[](void* block, std::align_val_t alignment) noexcept -> void { delete_block(block, alignment); }
 
 auto operator delete[](void* block, std::size_t, std::align_val_t alignment) noexcept -> void { delete_block(block, alignment); }
+
+// --- [TRACING]
+
+auto bench::trace_hooked() noexcept -> bool { return GetEnvironmentVariableA(BENCH_COUNTING_VARIABLE, nullptr, 0U) != 0U; }
+
+auto bench::start_trace() noexcept -> void {}
+
+auto bench::stop_trace() noexcept -> void {}
+
+auto bench::traced_events() noexcept -> bench_reading {
+    constexpr auto unread = std::numeric_limits<double>::quiet_NaN();
+    return {
+        .alloc_count = 0.0,
+        .alloc_bytes = 0.0,
+        .live_bytes = 0.0,
+        .peak_bytes = 0.0,
+        .lock_contention = unread,
+        .objc_retain = unread,
+        .objc_release = unread,
+        .objc_autorelease = unread,
+        .objc_msg_send = unread
+    };
+}

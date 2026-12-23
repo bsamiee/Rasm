@@ -14,18 +14,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((flag_enum)) shader_layer_effect_flags : uint32_t {
-    shader_layer_effect_flags_none = 0U,
-    shader_layer_effect_flags_drop_shadow = 1U << 0U,
-    shader_layer_effect_flags_inner_shadow = 1U << 1U,
-    shader_layer_effect_flags_outer_glow = 1U << 2U,
-    shader_layer_effect_flags_inner_glow = 1U << 3U,
-    shader_layer_effect_flags_stroke = 1U << 4U,
-    shader_layer_effect_flags_bevel = 1U << 5U,
-    shader_layer_effect_flags_satin = 1U << 6U
-} shader_layer_effect_flags;
-
-typedef enum shader_stroke_position : uint32_t { shader_stroke_position_inside = 0U, shader_stroke_position_center = 1U, shader_stroke_position_outside = 2U } shader_stroke_position;
+// --- [FINISHES]
 
 typedef enum shader_foil_pattern : uint32_t {
     shader_foil_pattern_rainbow,
@@ -36,10 +25,6 @@ typedef enum shader_foil_pattern : uint32_t {
     shader_foil_pattern_galaxy,
     shader_foil_pattern_sunburst
 } shader_foil_pattern;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-// --- [FINISHES]
 
 typedef struct shader_foil {
     shader_scatter stars;
@@ -92,6 +77,12 @@ typedef struct shader_glare {
     float radius;
     float intensity;
 } shader_glare;
+
+static_assert(sizeof(shader_foil) == 336U && alignof(shader_foil) == 16U);
+static_assert(sizeof(shader_glitter) == 320U && alignof(shader_glitter) == 16U);
+static_assert(sizeof(shader_coat) == 64U && alignof(shader_coat) == 16U);
+static_assert(sizeof(shader_sweep) == 24U && alignof(shader_sweep) == 8U);
+static_assert(sizeof(shader_glare) == 16U && alignof(shader_glare) == 8U);
 
 // --- [LIGHTING]
 
@@ -168,33 +159,6 @@ typedef struct shader_rim_light {
     float intensity;
 } shader_rim_light;
 
-typedef struct shader_layer_styles {
-    simd_float2 drop_shadow_offset;
-    simd_float2 inner_shadow_offset;
-    simd_float2 facing;
-    float drop_shadow_radius;
-    float inner_shadow_radius;
-    float outer_glow_radius;
-    float inner_glow_radius;
-    float stroke_width;
-    float bevel_depth;
-    shader_stroke_position stroke_position;
-    shader_layer_effect_flags flags;
-    float drop_shadow_falloff;
-    float inner_shadow_falloff;
-    float outer_glow_falloff;
-    float inner_glow_falloff;
-    float bevel_falloff;
-    float taps;
-} shader_layer_styles;
-
-typedef struct shader_edt {
-    uint32_t width;
-    uint32_t height;
-    float alpha_threshold;
-    uint32_t invert_mask;
-} shader_edt;
-
 typedef struct shader_backlit_tile {
     simd_float2 facing;
     float radius;
@@ -235,21 +199,59 @@ typedef struct shader_light_join {
     float occlusion;
 } shader_light_join;
 
-static_assert(sizeof(shader_foil) == 336U && alignof(shader_foil) == 16U);
-static_assert(sizeof(shader_glitter) == 320U && alignof(shader_glitter) == 16U);
-static_assert(sizeof(shader_coat) == 64U && alignof(shader_coat) == 16U);
-static_assert(sizeof(shader_sweep) == 24U && alignof(shader_sweep) == 8U);
-static_assert(sizeof(shader_glare) == 16U && alignof(shader_glare) == 8U);
 static_assert(sizeof(shader_light_source) == 64U && alignof(shader_light_source) == 16U);
 static_assert(sizeof(shader_bloom) == 96U && alignof(shader_bloom) == 16U);
 static_assert(sizeof(shader_halation) == 96U && alignof(shader_halation) == 16U);
 static_assert(sizeof(shader_lens_flare) == 208U && alignof(shader_lens_flare) == 8U);
 static_assert(sizeof(shader_god_rays) == 96U && alignof(shader_god_rays) == 16U);
 static_assert(sizeof(shader_rim_light) == 16U && alignof(shader_rim_light) == 8U);
-static_assert(sizeof(shader_layer_styles) == 80U && alignof(shader_layer_styles) == 8U);
-static_assert(sizeof(shader_edt) == 16U && alignof(shader_edt) == 4U);
 static_assert(sizeof(shader_backlit_tile) == 32U && alignof(shader_backlit_tile) == 8U);
 static_assert(sizeof(shader_ambient_wash) == 24U && alignof(shader_ambient_wash) == 8U);
 static_assert(sizeof(shader_radiance) == 24U && alignof(shader_radiance) == 4U);
 static_assert(sizeof(shader_indirect_light) == 16U && alignof(shader_indirect_light) == 4U);
 static_assert(sizeof(shader_light_join) == 20U && alignof(shader_light_join) == 4U);
+
+// --- [LAYER_STYLES]
+
+typedef enum __attribute__((flag_enum)) shader_layer_effect_flags : uint32_t {
+    shader_layer_effect_flags_none = 0U,
+    shader_layer_effect_flags_drop_shadow = 1U << 0U,
+    shader_layer_effect_flags_inner_shadow = 1U << 1U,
+    shader_layer_effect_flags_outer_glow = 1U << 2U,
+    shader_layer_effect_flags_inner_glow = 1U << 3U,
+    shader_layer_effect_flags_stroke = 1U << 4U,
+    shader_layer_effect_flags_bevel = 1U << 5U,
+    shader_layer_effect_flags_satin = 1U << 6U
+} shader_layer_effect_flags;
+
+typedef enum shader_stroke_position : uint32_t { shader_stroke_position_inside = 0U, shader_stroke_position_center = 1U, shader_stroke_position_outside = 2U } shader_stroke_position;
+
+typedef struct shader_layer_styles {
+    simd_float2 drop_shadow_offset;
+    simd_float2 inner_shadow_offset;
+    simd_float2 facing;
+    float drop_shadow_radius;
+    float inner_shadow_radius;
+    float outer_glow_radius;
+    float inner_glow_radius;
+    float stroke_width;
+    float bevel_depth;
+    shader_stroke_position stroke_position;
+    shader_layer_effect_flags flags;
+    float drop_shadow_falloff;
+    float inner_shadow_falloff;
+    float outer_glow_falloff;
+    float inner_glow_falloff;
+    float bevel_falloff;
+    float taps;
+} shader_layer_styles;
+
+typedef struct shader_edt {
+    uint32_t width;
+    uint32_t height;
+    float alpha_threshold;
+    uint32_t invert_mask;
+} shader_edt;
+
+static_assert(sizeof(shader_layer_styles) == 80U && alignof(shader_layer_styles) == 8U);
+static_assert(sizeof(shader_edt) == 16U && alignof(shader_edt) == 4U);

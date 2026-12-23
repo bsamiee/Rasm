@@ -18,7 +18,7 @@ extern "C" {
 namespace imaging {
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr float unbounded = std::numeric_limits<float>::infinity();
 constexpr Hue_weight_parameters window{

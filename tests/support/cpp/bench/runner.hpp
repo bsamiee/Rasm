@@ -35,8 +35,6 @@ concept Workload = std::invocable<Run&> && std::default_initializable<std::invok
 template <typename Submit>
 concept Gpu_submission = std::invocable<Submit&> && std::same_as<std::invoke_result_t<Submit&>, std::expected<double, std::string>>;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class Cache_evictor final {
 public:
     Cache_evictor();

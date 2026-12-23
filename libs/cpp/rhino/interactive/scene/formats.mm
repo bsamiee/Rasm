@@ -28,7 +28,7 @@ namespace rhino::interactive::scene {
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Stated {
     std::reference_wrapper<const Rows> rows;
@@ -36,6 +36,12 @@ struct Stated {
     std::optional<const ON_3dmUnitsAndTolerances&> units;
     std::reference_wrapper<const ON_DimStyle> dimensions;
     int digits;
+};
+
+struct Kind {
+    rhino_format_kind kind;
+    auto (*writer)(const Stated& stated) -> std::function<std::optional<ON_wString>(double)>;
+    auto (*read)(const Stated& stated, const ON_wString& text, const ON_ParseSettings& settings) -> std::expected<double, Parse_error>;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -77,7 +83,7 @@ auto length_display_of(const ON_3dmUnitsAndTolerances& units, int dimension) -> 
     __builtin_verbose_trap("scene", "display mode outside OBSOLETE_DistanceDisplayMode");
 }
 
-// --- [DIGITS]
+// --- [WRITING]
 
 template <double Base>
 auto positional(int places) -> double {
@@ -96,8 +102,6 @@ auto digits_of(double value, int deepest, double (&place)(int)) -> int {
     const auto coarse = [&rounded, tolerance, exact = rounded(limit)](int places) { return std::fabs(rounded(places) - exact) > tolerance; };
     return static_cast<int>(std::ranges::distance(std::views::indices(limit) | std::views::take_while(coarse)));
 }
-
-// --- [WRITING]
 
 auto has_nonzero_digit(const ON_wString& text) -> bool {
     return std::ranges::any_of(std::wstring_view{text}, [](wchar_t character) static { return character >= L'1' && character <= L'9'; });
@@ -213,10 +217,9 @@ auto normalize_fractions(const ON_wString& expression, const ON_ParseSettings& s
     const auto mixed = [&](std::size_t separator) {
         const std::wstring_view prefix = input.substr(0U, separator);
         const auto leading = std::ranges::find_last_if(prefix, std::not_fn(digit));
-        const bool integer = !prefix.empty() && digit(prefix.back())
-                             && (leading.empty()
-                                 || (!settings.IsDecimalPoint(static_cast<ON__UINT32>(leading.front()))
-                                     && !settings.IsRationalNumberFractionBar(static_cast<ON__UINT32>(leading.front()))));
+        const bool integer =
+            !prefix.empty() && digit(prefix.back())
+            && (leading.empty() || (!settings.IsDecimalPoint(static_cast<ON__UINT32>(leading.front())) && !settings.IsRationalNumberFractionBar(static_cast<ON__UINT32>(leading.front()))));
         const std::wstring_view fraction = input.substr(separator + 1U);
         const auto bar = std::ranges::find_if_not(fraction, digit);
         const bool barred = bar != fraction.begin() && bar != fraction.end() && settings.IsRationalNumberFractionBar(static_cast<ON__UINT32>(*bar));
@@ -225,9 +228,7 @@ auto normalize_fractions(const ON_wString& expression, const ON_ParseSettings& s
         const bool rational = barred && after != denominator.begin() && (after == denominator.end() || !settings.IsDecimalPoint(static_cast<ON__UINT32>(*after)));
         return settings.IsInteriorWhiteSpace(static_cast<ON__UINT32>(input[separator])) && integer && rational;
     };
-    const std::wstring normalized = std::views::indices(input.size())
-                                    | std::views::transform([&](std::size_t index) { return mixed(index) ? L'-' : input[index]; })
-                                    | std::ranges::to<std::wstring>();
+    const std::wstring normalized = std::views::indices(input.size()) | std::views::transform([&](std::size_t index) { return mixed(index) ? L'-' : input[index]; }) | std::ranges::to<std::wstring>();
     return ON_wString{normalized.data(), static_cast<int>(normalized.size())};
 }
 
@@ -281,10 +282,9 @@ auto length_value(const Stated& stated, const ON_wString& text, const ON_ParseSe
     const ON_wString tail = dimension > 1 || units.IsCustomUnitSystem() ? power_of(dimension, units) : ON_wString{};
     const ON_wString stripped = tail.IsNotEmpty() ? without(text, tail) : text;
     const bool named = stripped.Length() < text.Length();
-    return dimension > 1 || !units.IsSet() || named ? number_value(stripped, settings)
-                                                    : parse_with(text, [&](const wchar_t* characters, int, ON_ParseSettings* results, double* value) {
-                                                          return ON_ParseLengthExpression(characters, -1, settings, units, value, results, nullptr);
-                                                      });
+    return dimension > 1 || !units.IsSet() || named ? number_value(stripped, settings) : parse_with(text, [&](const wchar_t* characters, int, ON_ParseSettings* results, double* value) {
+        return ON_ParseLengthExpression(characters, -1, settings, units, value, results, nullptr);
+    });
 }
 
 auto angle_value(const Stated&, const ON_wString& text, const ON_ParseSettings& settings) -> std::expected<double, Parse_error> {
@@ -303,13 +303,7 @@ auto item_value(const Stated& stated, const ON_wString& text, const ON_ParseSett
     return found == items.end() ? std::unexpected{Parse_error::invalid} : std::expected<double, Parse_error>{static_cast<double>(found - items.begin())};
 }
 
-// --- [KINDS]
-
-struct Kind {
-    rhino_format_kind kind;
-    auto (*writer)(const Stated& stated) -> std::function<std::optional<ON_wString>(double)>;
-    auto (*read)(const Stated& stated, const ON_wString& text, const ON_ParseSettings& settings) -> std::expected<double, Parse_error>;
-};
+// --- [FORMATS]
 
 constexpr std::array kinds{
     Kind{.kind = rhino_format_kind_length, .writer = &length_writer, .read = &length_value},
@@ -326,65 +320,11 @@ auto writer_of(const Stated& stated) {
                double value) { return (ON_IsValid(value) ? write(value) : std::nullopt).transform([&suffix](const ON_wString& written) { return written + suffix; }).value_or(unset); };
 }
 
-// --- [DISPLACEMENTS]
-
-auto dragged_motions(const Reader& reader) -> std::span<const rhino_motion> {
-    const Rows& rows = reader.rows();
-    const auto pressed = reader.list().interaction.held().and_then([&rows, &reader](std::uint32_t held) { return rows.parts[held].group == reader.row().group ? std::optional{held} : std::nullopt; });
-    return drag_motions(rows, pressed);
 }
-
-auto displacement_of(const Reader& reader, std::optional<const CRhinoDoc&> document, ON::active_space space) -> ON_wString {
-    const List_snapshot& list = reader.list();
-    const Rows& rows = reader.rows();
-    const std::span<const rhino_motion> motions = dragged_motions(reader);
-    const auto turns = [](const rhino_motion& motion) { return motion.kind == rhino_motion_kind_rotate && moves_plane(motion) && std::has_single_bit(motion.axes); };
-    const auto written = motions | std::views::filter(std::not_fn(turns)) | std::views::transform([](const rhino_motion& motion) {
-        return indices_of(motion.components);
-    }) | std::views::join | std::ranges::to<std::flat_set<std::uint32_t>>();
-    const auto difference = [&reader, &list](std::uint32_t component) { return reader.value(component) - list.values[component].initial; };
-    const auto moved = [&reader, &list](std::uint32_t component) { return !equal(reader.value(component), list.values[component].initial); };
-    const auto listed = [&written, &moved, still = std::ranges::none_of(written, moved)](std::uint32_t component) { return moved(component) || (still && component == *written.begin()); };
-    const auto signed_text = [](double by, const ON_wString& shown) { return ON_wString{by > 0.0 && has_nonzero_digit(shown) ? L"+" : L""} + shown; };
-    const auto slid = [&](std::uint32_t component) {
-        const double by = moved(component) ? difference(component) : 0.0;
-        return signed_text(by, format(rows, rows.formats[rows.components[component].format], by, document, space));
-    };
-    const auto turned = [&](const rhino_motion& motion) -> std::optional<ON_wString> {
-        const auto plane_of = [first = motion.components.first](const Reader& source) {
-            return plane_at([&source, first](std::size_t index) { return source.value(first + static_cast<std::uint32_t>(index)); });
-        };
-        const ON_Plane start = plane_of(reader.at(Source::initial));
-        const ON_Plane current = plane_of(reader);
-        const auto from = axes_of(start);
-        const auto to = axes_of(current);
-        const auto axis = static_cast<std::size_t>(std::countr_zero(motion.axes));
-        const std::size_t across = (axis + 1U) % from.size();
-        const double angle = std::atan2(ON_CrossProduct(from[across], to[across]) * from[axis], from[across] * to[across]);
-        const double by = equal(angle, 0.0) ? 0.0 : angle;
-        const ON_DimStyle& style = dimstyle_of(document);
-        return start.IsValid() && current.IsValid() && ON_IsValid(by)
-                   ? angle_text(style, style.AngleResolution(), by).transform([&](const ON_wString& shown) { return signed_text(by, shown); })
-                   : std::nullopt;
-    };
-    const auto joined = [](ON_wString text, const ON_wString& part) {
-        text += text.IsEmpty() ? L"Δ " : L", ";
-        text += part;
-        return text;
-    };
-    return std::ranges::fold_left(motions | std::views::filter(turns) | std::views::transform(turned) | std::views::join,
-        std::ranges::fold_left(written | std::views::filter(listed) | std::views::transform(slid), ON_wString{}, joined),
-        joined);
-}
-
-}
-
-// --- [FORMATS]
 
 auto format_space(unsigned int viewport_serial) -> ON::active_space {
     const auto* const viewport = CRhinoViewport::FromRuntimeSerialNumber(viewport_serial);
-    return viewport != nullptr && (viewport->IsPageViewMainViewport() || CRhinoViewport::ActiveSpaceFromViewType(viewport->View().m_view_type) == ON::page_space) ? ON::page_space
-                                                                                                                                                                 : ON::model_space;
+    return viewport != nullptr && (viewport->IsPageViewMainViewport() || CRhinoViewport::ActiveSpaceFromViewType(viewport->View().m_view_type) == ON::page_space) ? ON::page_space : ON::model_space;
 }
 
 auto formatting_of(std::optional<const CRhinoDoc&> document, ON::active_space space) -> Formatting {
@@ -428,8 +368,6 @@ auto parse(const Rows& rows, const rhino_format& format, const ON_wString& text,
     });
 }
 
-// --- [GRADUATIONS]
-
 auto tick_writer_of(const Rows& rows, const rhino_graduation& graduation, std::optional<const CRhinoDoc&> document, ON::active_space space) -> std::function<ON_wString(const Major&)> {
     const rhino_format& stated = rows.formats[graduation.format];
     Stated settings = stated_of(rows, stated, document, space);
@@ -448,6 +386,57 @@ auto tick_writer_of(const Rows& rows, const rhino_graduation& graduation, std::o
 }
 
 // --- [READOUTS]
+
+namespace {
+
+auto dragged_motions(const Reader& reader) -> std::span<const rhino_motion> {
+    const Rows& rows = reader.rows();
+    const auto pressed = reader.list().interaction.held().and_then([&rows, &reader](std::uint32_t held) { return rows.parts[held].group == reader.row().group ? std::optional{held} : std::nullopt; });
+    return drag_motions(rows, pressed);
+}
+
+auto displacement_of(const Reader& reader, std::optional<const CRhinoDoc&> document, ON::active_space space) -> ON_wString {
+    const List_snapshot& list = reader.list();
+    const Rows& rows = reader.rows();
+    const std::span<const rhino_motion> motions = dragged_motions(reader);
+    const auto turns = [](const rhino_motion& motion) { return motion.kind == rhino_motion_kind_rotate && moves_plane(motion) && std::has_single_bit(motion.axes); };
+    const auto written = motions | std::views::filter(std::not_fn(turns)) | std::views::transform([](const rhino_motion& motion) {
+        return indices_of(motion.components);
+    }) | std::views::join | std::ranges::to<std::flat_set<std::uint32_t>>();
+    const auto difference = [&reader, &list](std::uint32_t component) { return reader.value(component) - list.values[component].initial; };
+    const auto moved = [&reader, &list](std::uint32_t component) { return !equal(reader.value(component), list.values[component].initial); };
+    const auto listed = [&written, &moved, still = std::ranges::none_of(written, moved)](std::uint32_t component) { return moved(component) || (still && component == *written.begin()); };
+    const auto signed_text = [](double by, const ON_wString& shown) { return ON_wString{by > 0.0 && has_nonzero_digit(shown) ? L"+" : L""} + shown; };
+    const auto slid = [&](std::uint32_t component) {
+        const double by = moved(component) ? difference(component) : 0.0;
+        return signed_text(by, format(rows, rows.formats[rows.components[component].format], by, document, space));
+    };
+    const auto turned = [&](const rhino_motion& motion) -> std::optional<ON_wString> {
+        const auto plane_of = [first = motion.components.first](
+                                  const Reader& source) { return plane_at([&source, first](std::size_t index) { return source.value(first + static_cast<std::uint32_t>(index)); }); };
+        const ON_Plane start = plane_of(reader.at(Source::initial));
+        const ON_Plane current = plane_of(reader);
+        const auto from = axes_of(start);
+        const auto to = axes_of(current);
+        const auto axis = static_cast<std::size_t>(std::countr_zero(motion.axes));
+        const std::size_t across = (axis + 1U) % from.size();
+        const double angle = std::atan2(ON_CrossProduct(from[across], to[across]) * from[axis], from[across] * to[across]);
+        const double by = equal(angle, 0.0) ? 0.0 : angle;
+        const ON_DimStyle& style = dimstyle_of(document);
+        return start.IsValid() && current.IsValid() && ON_IsValid(by) ? angle_text(style, style.AngleResolution(), by).transform([&](const ON_wString& shown) { return signed_text(by, shown); })
+                                                                      : std::nullopt;
+    };
+    const auto joined = [](ON_wString text, const ON_wString& part) {
+        text += text.IsEmpty() ? L"Δ " : L", ";
+        text += part;
+        return text;
+    };
+    return std::ranges::fold_left(motions | std::views::filter(turns) | std::views::transform(turned) | std::views::join,
+        std::ranges::fold_left(written | std::views::filter(listed) | std::views::transform(slid), ON_wString{}, joined),
+        joined);
+}
+
+}
 
 auto readout_digest_of(const Reader& reader, rhino_range readout) -> std::uint64_t {
     const std::span<const rhino_readout_run> runs = slice(reader.rows().readout_runs, readout);

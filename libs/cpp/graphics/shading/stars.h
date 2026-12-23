@@ -7,7 +7,7 @@
 #include "noise.h"
 #endif
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct metal_star_parameters {
     metal_scatter_parameters elements;

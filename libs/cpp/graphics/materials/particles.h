@@ -5,7 +5,7 @@
 #include "graphics/shading/geometry.h"
 #include "graphics/shading/projections.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Aggregate_particle {
     struct Interval {

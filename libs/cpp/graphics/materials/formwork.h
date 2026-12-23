@@ -6,7 +6,7 @@
 #include "graphics/materials/grains.h"
 #include "graphics/materials/profiles.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Formwork {
     shader_concrete record;

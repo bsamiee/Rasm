@@ -5,8 +5,8 @@
 
 #include <algorithm>
 #include <bit>
-#include <cstddef>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -23,9 +23,9 @@
 
 namespace rhino::events {
 
-namespace {
+// --- [VALUES] --------------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+namespace {
 
 constexpr auto phase_kinds = bit_for(rhino_event_kind_before_post_read_view_update)
                              | bit_for(rhino_event_kind_after_post_read_view_update)
@@ -36,84 +36,18 @@ constexpr auto phase_kinds = bit_for(rhino_event_kind_before_post_read_view_upda
 
 constexpr auto ballot_kind = rhino_event_kind_delete_layer_check;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+}
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+namespace {
 
 constexpr auto origin_of(bool headless_application, bool headless_document) noexcept -> rhino_headless_flags {
-    return static_cast<rhino_headless_flags>((headless_application ? rhino_headless_flags_application : rhino_headless_flags_none)
-                                            | (headless_document ? rhino_headless_flags_documents : rhino_headless_flags_none));
+    return static_cast<rhino_headless_flags>(
+        (headless_application ? rhino_headless_flags_application : rhino_headless_flags_none) | (headless_document ? rhino_headless_flags_documents : rhino_headless_flags_none));
 }
 
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-auto Document_origin::from(const CRhinoDoc& document) -> Document_origin {
-    return {.serial = document.RuntimeSerialNumber(), .headless = document.IsHeadless()};
-}
-
-auto Document_origin::from(std::optional<const CRhinoDoc&> document) -> Document_origin {
-    return document.transform([](const CRhinoDoc& live) static { return from(live); }).value_or(Document_origin{});
-}
-
-auto Document_origin::from(const CRhinoObject& object) -> Document_origin {
-    const auto live = values::borrowed(object.Document());
-    return live ? from(*live) : from(object.DocumentRuntimeSerialNumber());
-}
-
-auto Document_origin::from(std::uint32_t serial) -> Document_origin {
-    const auto resolve = [serial] { return std::optional{values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)).transform(&CRhinoDoc::IsHeadless).value_or(true)}; };
-    return serial == CRhinoDoc::NullRuntimeSerialNumber ? Document_origin{} : Document_origin{.serial = serial, .headless = values::on_main_thread() ? resolve() : std::nullopt};
-}
-
-auto Document_origin::combined_with(Document_origin other) const noexcept -> Document_origin {
-    const bool same_document = serial == other.serial;
-    const bool known_headless = headless.value_or(false) || other.headless.value_or(false);
-    const auto uncertain = same_document ? headless.or_else([&] { return other.headless; }) : std::optional{!headless || !other.headless};
-    return {.serial = same_document ? serial : CRhinoDoc::NullRuntimeSerialNumber, .headless = known_headless ? std::optional{true} : uncertain};
-}
-
-auto Event_text::from(const ON_wString& first, const ON_wString& second) -> std::optional<Event_text> {
-    values::Text_rows rows;
-    auto encoded = rows.try_units(first).and_then([&](std::span<const std::uint16_t> leading) {
-        return rows.try_units(second).transform([leading](std::span<const std::uint16_t> trailing) {
-            return Event_text{.units = std::views::concat(leading, trailing) | std::ranges::to<std::vector>(), .split = leading.size()};
-        });
-    });
-    return encoded ? std::optional{std::move(*encoded)} : std::nullopt;
-}
-
-auto Event::encode(rhino_event_kind kind) const noexcept -> rhino_event {
-    const auto build = [&](std::span<const rhino_uuid> ids, std::span<const std::uint32_t> serials, std::span<const std::uint16_t> units, std::size_t split) noexcept {
-        return rhino_event{
-            .ids = ids.data(),
-            .numbers = serials.data(),
-            .layers = nullptr,
-            .id_count = ids.size(),
-            .number_count = serials.size(),
-            .layer_count = 0UZ,
-            .split = split,
-            .text = {.units = units.data(), .count = units.size()},
-            .id = id,
-            .kind = kind,
-            .document = reported_document.value_or(document.serial),
-            .serial = serial,
-            .value = value,
-            .previous = previous,
-            .index = index,
-            .flag = flag,
-            .reserved = {}
-        };
-    };
-    return rows.visit([&build]<typename Payload>(const Payload& payload) noexcept {
-        if constexpr (std::same_as<Payload, Event_objects>) {
-            return build(payload.ids, payload.serials, {}, payload.split);
-        } else {
-            return build({}, {}, payload.units, payload.split);
-        }
-    });
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Continuous_loop {
 public:
@@ -276,6 +210,75 @@ private:
 
 [[clang::no_destroy]] constinit Watcher::Queue Watcher::Queue::instance{};
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [EVENTS]
+
+auto Document_origin::from(const CRhinoDoc& document) -> Document_origin { return {.serial = document.RuntimeSerialNumber(), .headless = document.IsHeadless()}; }
+
+auto Document_origin::from(std::optional<const CRhinoDoc&> document) -> Document_origin {
+    return document.transform([](const CRhinoDoc& live) static { return from(live); }).value_or(Document_origin{});
+}
+
+auto Document_origin::from(const CRhinoObject& object) -> Document_origin {
+    const auto live = values::borrowed(object.Document());
+    return live ? from(*live) : from(object.DocumentRuntimeSerialNumber());
+}
+
+auto Document_origin::from(std::uint32_t serial) -> Document_origin {
+    const auto resolve = [serial] { return std::optional{values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)).transform(&CRhinoDoc::IsHeadless).value_or(true)}; };
+    return serial == CRhinoDoc::NullRuntimeSerialNumber ? Document_origin{} : Document_origin{.serial = serial, .headless = values::on_main_thread() ? resolve() : std::nullopt};
+}
+
+auto Document_origin::combined_with(Document_origin other) const noexcept -> Document_origin {
+    const bool same_document = serial == other.serial;
+    const bool known_headless = headless.value_or(false) || other.headless.value_or(false);
+    const auto uncertain = same_document ? headless.or_else([&] { return other.headless; }) : std::optional{!headless || !other.headless};
+    return {.serial = same_document ? serial : CRhinoDoc::NullRuntimeSerialNumber, .headless = known_headless ? std::optional{true} : uncertain};
+}
+
+auto Event_text::from(const ON_wString& first, const ON_wString& second) -> std::optional<Event_text> {
+    values::Text_rows rows;
+    auto encoded = rows.try_units(first).and_then([&](std::span<const std::uint16_t> leading) {
+        return rows.try_units(second).transform(
+            [leading](std::span<const std::uint16_t> trailing) { return Event_text{.units = std::views::concat(leading, trailing) | std::ranges::to<std::vector>(), .split = leading.size()}; });
+    });
+    return encoded ? std::optional{std::move(*encoded)} : std::nullopt;
+}
+
+auto Event::encode(rhino_event_kind kind) const noexcept -> rhino_event {
+    const auto build = [&](std::span<const rhino_uuid> ids, std::span<const std::uint32_t> serials, std::span<const std::uint16_t> units, std::size_t split) noexcept {
+        return rhino_event{
+            .ids = ids.data(),
+            .numbers = serials.data(),
+            .layers = nullptr,
+            .id_count = ids.size(),
+            .number_count = serials.size(),
+            .layer_count = 0UZ,
+            .split = split,
+            .text = {.units = units.data(), .count = units.size()},
+            .id = id,
+            .kind = kind,
+            .document = reported_document.value_or(document.serial),
+            .serial = serial,
+            .value = value,
+            .previous = previous,
+            .index = index,
+            .flag = flag,
+            .reserved = {}
+        };
+    };
+    return rows.visit([&build]<typename Payload>(const Payload& payload) noexcept {
+        if constexpr (std::same_as<Payload, Event_objects>) {
+            return build(payload.ids, payload.serials, {}, payload.split);
+        } else {
+            return build({}, {}, payload.units, payload.split);
+        }
+    });
+}
+
+// --- [WATCHES]
+
 Watcher::Callback::Callback(const Watcher& owner) noexcept
     : owner_{owner.weak_from_this().lock()} {
     Queue::instance.enter();
@@ -374,35 +377,7 @@ Watchers::Watchers(const ON_UUID& product, std::uint32_t first_pool)
 
 Watchers::~Watchers() { close(); }
 
-Watchers::Binding::Binding(std::shared_ptr<Subscription> held) noexcept
-    : subscription{std::move(held)} {}
-
-Watchers::Binding::~Binding() noexcept {
-    const values::Protected_region region;
-    const auto retired = subscription ? subscription->withdraw() : nullptr;
-    std::ranges::for_each(sources, [](auto& source) static noexcept {
-        source->discard_inactive();
-        values::Protected_region::end(std::move(source));
-    });
-}
-
-auto Watchers::close() noexcept -> void {
-    commit_.run([this] noexcept { open_->store(false, std::memory_order_release); });
-}
-
-auto Watchers::attach(Binding& binding, const rhino_watch& watch, const ON_UUID& subject) -> std::expected<void, values::Rhino_error> {
-    const auto attach_source = [&](std::shared_ptr<Watcher> source) { return binding.sources.emplace_back(std::move(source))->ensure_attached(); };
-    const auto sources = watch_sources();
-    const bool global = ON_UuidIsNil(subject);
-    binding.sources.reserve(global ? sources.size() : 1UZ);
-    return global ? values::each(sources | std::views::filter([&watch](const Watch_source& source) { return (source.kinds & watch.kinds) != 0U; }),
-                        [&](const Watch_source& source) { return attach_source(source.start(product_)); })
-                  : render_window_watcher(subject).transform([&](std::shared_ptr<Watcher> source) { binding.sources.push_back(std::move(source)); });
-}
-
-auto Watchers::watch(const rhino_watch& watch, rhino_watch_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
-    return register_watch(watch, callbacks, std::nullopt);
-}
+auto Watchers::watch(const rhino_watch& watch, rhino_watch_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> { return register_watch(watch, callbacks, std::nullopt); }
 
 auto Watchers::watch_document(const rhino_watch& watch, std::uint32_t document, rhino_watch_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
     return values::require(document != CRhinoDoc::NullRuntimeSerialNumber, values::Rhino_error::invalid).and_then([&] { return register_watch(watch, callbacks, document); });
@@ -441,6 +416,28 @@ auto Watchers::register_watch(const rhino_watch& watch, rhino_watch_callbacks ca
         });
 }
 
+auto Watchers::attach(Binding& binding, const rhino_watch& watch, const ON_UUID& subject) -> std::expected<void, values::Rhino_error> {
+    const auto attach_source = [&](std::shared_ptr<Watcher> source) { return binding.sources.emplace_back(std::move(source))->ensure_attached(); };
+    const auto sources = watch_sources();
+    const bool global = ON_UuidIsNil(subject);
+    binding.sources.reserve(global ? sources.size() : 1UZ);
+    return global ? values::each(sources | std::views::filter([&watch](const Watch_source& source) { return (source.kinds & watch.kinds) != 0U; }),
+                        [&](const Watch_source& source) { return attach_source(source.start(product_)); })
+                  : render_window_watcher(subject).transform([&](std::shared_ptr<Watcher> source) { binding.sources.push_back(std::move(source)); });
+}
+
+Watchers::Binding::Binding(std::shared_ptr<Subscription> held) noexcept
+    : subscription{std::move(held)} {}
+
+Watchers::Binding::~Binding() noexcept {
+    const values::Protected_region region;
+    const auto retired = subscription ? subscription->withdraw() : nullptr;
+    std::ranges::for_each(sources, [](auto& source) static noexcept {
+        source->discard_inactive();
+        values::Protected_region::end(std::move(source));
+    });
+}
+
 auto Watchers::continue_main_loop() -> std::expected<rhino_handle, values::Rhino_error> {
     return values::all(values::require_main_thread(), values::require(open_->load(std::memory_order_acquire), values::Rhino_error::missing))
         .and_then(Continuous_loop::acquire)
@@ -454,6 +451,10 @@ auto Watchers::release(rhino_handle handle) noexcept -> std::expected<void, valu
     return values::all(values::require(looping || handle.pool == subscriptions_.serial(), values::Rhino_error::mismatched), values::require_main_thread()).and_then([&] {
         return looping ? loops_.remove(handle) : subscriptions_.remove(handle);
     });
+}
+
+auto Watchers::close() noexcept -> void {
+    commit_.run([this] noexcept { open_->store(false, std::memory_order_release); });
 }
 
 }

@@ -6,7 +6,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Pair_location {
     float2 uv;

@@ -26,13 +26,15 @@ namespace rhino::interactive::scene {
 
 namespace {
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Calibration {
     double length;
     double half;
     double baseline;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto calibration_of(const Lens& lens, const Look& look, double scale) -> std::optional<Calibration> {
     const double rim = look.dpi * (0.5 * look.width + look.halo_width);
@@ -108,53 +110,56 @@ auto draw_caption(const Lens& lens, const Reader& reader, const Calibration& rul
 auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, const Candidate& candidate, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> bool {
     const Lens lens = lens_of(reader.rows(), inset, candidate);
     const auto captured = look.opacity > 0.0 ? capture_of(reader, inset, candidate, lens, pipeline) : std::nullopt;
-    return captured.transform([&](const Inset_image& image) {
-        const bool modeled = image.scale.has_value();
-        const double zoom = modeled ? 1.0 : candidate.zoom;
-        const auto ruler = image.annotations == inset_annotations_none ? image.scale.and_then([&](double scale) { return calibration_of(lens, look, scale); }) : std::nullopt;
-        const ON_Color ink = visible(look.ink) ? look.ink : look.stroke;
-        const ON_Color rim = visible(look.stroke) ? look.stroke : ink;
-        const Inset_uniforms uniforms{
-            .ink = rgba(ink),
-            .rim = rgba(rim),
-            .halo = rgba(look.halo),
-            .wash = rgba(look.fill),
-            .center = modeled ? simd_float2{0.5F, 0.5F} : simd_float2{static_cast<float>(inset.sample.x), static_cast<float>(image.bottom_up ? 1.0 - inset.sample.y : inset.sample.y)},
-            .texel =
-                {static_cast<float>(1.0 / (static_cast<double>(image.texture.width) * zoom)), static_cast<float>((image.bottom_up ? -1.0 : 1.0) / (static_cast<double>(image.texture.height) * zoom))},
-            .radius = static_cast<float>(lens.radius),
-            .width = pixel_length(look, look.width),
-            .spread = pixel_length(look, look.halo_width),
-            .opacity = static_cast<float>(look.opacity),
-            .nearest = inset.filter == rhino_inset_filter_nearest || (inset.filter == rhino_inset_filter_automatic && zoom > 1.0) ? 1U : 0U,
-            .ruler = static_cast<float>(ruler.transform(&Calibration::half).value_or(0.0)),
-            .baseline = static_cast<float>(ruler.transform(&Calibration::baseline).value_or(0.0)),
-            .weight = static_cast<float>(look.dpi),
-            .clip_count = static_cast<std::uint32_t>(image.outline.length / (3U * sizeof(std::uint32_t))),
-            .associated_alpha = magic_enum::enum_flags_test(inset.flags, rhino_inset_flags_associated_alpha) ? 1U : 0U,
-            .opaque = modeled ? 1U : 0U,
-            .annotations = image.annotations
-        };
-        const auto corner = [&, edge = lens.radius + 1.0](double across, double down) {
-            const simd_float2 at = clipped(view, lens.at + edge * ON_2dVector{across, down});
-            return Surface_vertex{.clip = {at.x, at.y, 0.0F, 1.0F}, .world = {}, .plane = {static_cast<float>(edge * across), static_cast<float>(edge * down)}};
-        };
-        const auto paint = [&](id<MTLRenderCommandEncoder> encoder) {
-            constexpr std::uint32_t unclipped{};
-            image.outline != nil ? [encoder setFragmentBuffer:image.outline offset:0U atIndex:1U] : [encoder setFragmentBytes:&unclipped length:sizeof(unclipped) atIndex:1U];
-            [encoder setFragmentTexture:image.texture atIndex:0U];
-            [encoder setFragmentTexture:image.overlay atIndex:1U];
-            [encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
-            draw_surface(encoder, {corner(-1.0, -1.0), corner(1.0, -1.0), corner(-1.0, 1.0), corner(1.0, 1.0)});
-            return true;
-        };
-        const bool drawn = draw_in_pass(state, pipeline, [&](const Render_pass& pass) { return pass.bound(Fragment::magnified).transform(paint).value_or(false); });
-        if (drawn) {
-            draw_leader(lens, candidate, look, rim, pipeline);
-            std::ranges::for_each(ruler, [&](const Calibration& placed) { draw_caption(lens, reader, placed, look, ink, view, pipeline); });
-        }
-        return drawn;
-    }).value_or(false);
+    return captured
+        .transform([&](const Inset_image& image) {
+            const bool modeled = image.scale.has_value();
+            const double zoom = modeled ? 1.0 : candidate.zoom;
+            const auto ruler = image.annotations == inset_annotations_none ? image.scale.and_then([&](double scale) { return calibration_of(lens, look, scale); }) : std::nullopt;
+            const ON_Color ink = visible(look.ink) ? look.ink : look.stroke;
+            const ON_Color rim = visible(look.stroke) ? look.stroke : ink;
+            const Inset_uniforms uniforms{
+                .ink = rgba(ink),
+                .rim = rgba(rim),
+                .halo = rgba(look.halo),
+                .wash = rgba(look.fill),
+                .center = modeled ? simd_float2{0.5F, 0.5F} : simd_float2{static_cast<float>(inset.sample.x), static_cast<float>(image.bottom_up ? 1.0 - inset.sample.y : inset.sample.y)},
+                .texel =
+                    {static_cast<float>(1.0 / (static_cast<double>(image.texture.width) * zoom)),
+                        static_cast<float>((image.bottom_up ? -1.0 : 1.0) / (static_cast<double>(image.texture.height) * zoom))},
+                .radius = static_cast<float>(lens.radius),
+                .width = pixel_length(look, look.width),
+                .spread = pixel_length(look, look.halo_width),
+                .opacity = static_cast<float>(look.opacity),
+                .nearest = inset.filter == rhino_inset_filter_nearest || (inset.filter == rhino_inset_filter_automatic && zoom > 1.0) ? 1U : 0U,
+                .ruler = static_cast<float>(ruler.transform(&Calibration::half).value_or(0.0)),
+                .baseline = static_cast<float>(ruler.transform(&Calibration::baseline).value_or(0.0)),
+                .weight = static_cast<float>(look.dpi),
+                .clip_count = static_cast<std::uint32_t>(image.outline.length / (3U * sizeof(std::uint32_t))),
+                .associated_alpha = magic_enum::enum_flags_test(inset.flags, rhino_inset_flags_associated_alpha) ? 1U : 0U,
+                .opaque = modeled ? 1U : 0U,
+                .annotations = image.annotations
+            };
+            const auto corner = [&, edge = lens.radius + 1.0](double across, double down) {
+                const simd_float2 at = clipped(view, lens.at + edge * ON_2dVector{across, down});
+                return Surface_vertex{.clip = {at.x, at.y, 0.0F, 1.0F}, .world = {}, .plane = {static_cast<float>(edge * across), static_cast<float>(edge * down)}};
+            };
+            const auto paint = [&](id<MTLRenderCommandEncoder> encoder) {
+                constexpr std::uint32_t unclipped{};
+                image.outline != nil ? [encoder setFragmentBuffer:image.outline offset:0U atIndex:1U] : [encoder setFragmentBytes:&unclipped length:sizeof(unclipped) atIndex:1U];
+                [encoder setFragmentTexture:image.texture atIndex:0U];
+                [encoder setFragmentTexture:image.overlay atIndex:1U];
+                [encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
+                draw_surface(encoder, {corner(-1.0, -1.0), corner(1.0, -1.0), corner(-1.0, 1.0), corner(1.0, 1.0)});
+                return true;
+            };
+            const bool drawn = draw_in_pass(state, pipeline, [&](const Render_pass& pass) { return pass.bound(Fragment::magnified).transform(paint).value_or(false); });
+            if (drawn) {
+                draw_leader(lens, candidate, look, rim, pipeline);
+                std::ranges::for_each(ruler, [&](const Calibration& placed) { draw_caption(lens, reader, placed, look, ink, view, pipeline); });
+            }
+            return drawn;
+        })
+        .value_or(false);
 }
 
 }

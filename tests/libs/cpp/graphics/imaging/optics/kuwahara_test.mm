@@ -24,9 +24,9 @@ extern "C" {
 
 namespace imaging {
 
-namespace {
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [MODELS] --------------------------------------------------------------------------
+namespace {
 
 struct Brush {
     static constexpr auto side = 8UZ;

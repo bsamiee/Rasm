@@ -12,8 +12,6 @@ namespace finishing {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [GAIN_MAP]
-
 template <typename Map, typename Signal>
 static inline auto gain_encoded(const float4 standard, const float4 alternate, const Map map, const Signal signal) -> float4 {
     const auto exposure = [&](const float4 color, const float3 offset) {
@@ -38,8 +36,6 @@ static inline auto gain_applied(const float4 standard, const float3 gain, const 
     return record.weight != 0.0F && standard.a > 0.0F ? applied() : standard;
 }
 
-// --- [LIGHT_LEAK]
-
 static inline auto light_leak(const float2 uv, const float aspect, const metal_light_leak_parameters record) -> float {
     const float2 turn = bearing(record.angle);
     const float2 point = ((uv - 0.5F) * float2(aspect, 1.0F)) * rotation(turn);
@@ -54,8 +50,6 @@ static inline auto light_leak(const float2 uv, const float aspect, const metal_l
     const auto add = [&](const uint index, const float held) { return held + lobe(index); };
     return record.exposure > 0.0F ? fold(0U, record.lobes, 1U, 0.0F, add) * record.exposure : 0.0F;
 }
-
-// --- [DEBAND]
 
 template <typename Tap, typename Deband>
 static inline auto deband(const Tap tap, const float2 position, const int2 pixel, const Deband record) -> float4 {
@@ -90,8 +84,6 @@ static inline auto deband(const Tap tap, const float2 position, const int2 pixel
     };
     return center.a > 0.0F && (smooth || record.dither != 0.0F) ? restored() : center;
 }
-
-// --- [EDGE_ANTIALIAS]
 
 template <typename Tap, typename Protection, typename Perceptual, typename Antialias>
 static inline auto edge_antialias(const Tap tap, const Protection protection, const Perceptual perceptual, const float2 point, const float pixel, const Antialias record) -> float4 {
@@ -161,8 +153,6 @@ static inline auto edge_antialias(const Tap tap, const Protection protection, co
     };
     return exposed > 0.0F ? blend() : center;
 }
-
-// --- [LINE_ENGRAVING]
 
 template <typename Engraving>
 static inline auto line_engraving(const float4 color, const float2 point, const float2 relief, const float pixel, const float4 ink, const float4 paper, const Engraving record) -> float4 {

@@ -28,7 +28,7 @@ namespace rhino::interactive::scene {
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Oscillation {
     double damping;
@@ -39,6 +39,8 @@ struct Oscillation {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [EASINGS]
 
 constexpr auto physical(const rhino_transition& transition) noexcept -> bool { return transition.easing == rhino_easing_spring || transition.easing == rhino_easing_decay; }
 
@@ -83,6 +85,52 @@ auto eased(double time, const std::array<double, 4>& controls) -> double {
     ON_EvaluateBezier(1, false, 4, 1, heights.data(), 0.0, 1.0, 0, inside == real.end() ? time : *inside, 1, &height);
     return height;
 }
+
+}
+
+auto transition_of(const rhino_transition& transition) -> std::expected<rhino_transition, values::Rhino_error> {
+    const auto unit = [](double value) static { return value >= 0.0 && value <= 1.0; };
+    return values::enumerator_of(transition.easing)
+        .and_then([&](rhino_easing easing) {
+            const bool timed = std::isfinite(transition.seconds) && transition.seconds >= 0.0;
+            const bool cubic = unit(transition.x1) && unit(transition.x2) && std::isfinite(transition.y1) && std::isfinite(transition.y2);
+            const bool damped = std::isnormal(transition.seconds) && std::isfinite(transition.velocity) && transition.rest > 0.0 && transition.rest < 1.0
+                                && (easing == rhino_easing_decay || std::fabs(transition.bounce) < 1.0);
+            return values::require(timed && cubic && (!physical(transition) || damped), values::Rhino_error::invalid);
+        })
+        .transform([&transition] { return transition; });
+}
+
+auto span_of(const rhino_transition& transition) -> double { return transition.seconds <= 0.0 ? 0.0 : physical(transition) ? settling_of(transition) : transition.seconds; }
+
+auto progress(const rhino_transition& transition, double duration, Clock::time_point since, Clock::time_point now) -> std::optional<double> {
+    const double elapsed = Clock::elapsed(since, now);
+    const auto moved = [&] {
+        constexpr double control = 0.42;
+        const double time = elapsed / duration;
+        switch (transition.easing) {
+        case rhino_easing_linear:
+            return time;
+        case rhino_easing_bezier:
+            return eased(time, {transition.x1, transition.y1, transition.x2, transition.y2});
+        case rhino_easing_ease_in:
+            return eased(time, {control, 0.0, 1.0, 1.0});
+        case rhino_easing_ease_out:
+            return eased(time, {0.0, 0.0, 1.0 - control, 1.0});
+        case rhino_easing_ease_in_out:
+            return eased(time, {control, 0.0, 1.0 - control, 1.0});
+        case rhino_easing_spring:
+        case rhino_easing_decay:
+            return 1.0 - remaining(transition, elapsed);
+        }
+        __builtin_verbose_trap("scene", "transition easing outside rhino_easing");
+    };
+    return elapsed < duration ? std::optional{moved()} : std::nullopt;
+}
+
+// --- [COMPONENTS]
+
+namespace {
 
 auto rest(List& list, double Value::* at, std::ranges::input_range auto&& components) noexcept -> void {
     const auto target = [&](std::uint32_t component) -> Value& { return list.values[component]; };
@@ -155,52 +203,6 @@ auto sample(List& list, const rhino_value_samples& input, Clock::time_point now)
 
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [EASINGS]
-
-auto transition_of(const rhino_transition& transition) -> std::expected<rhino_transition, values::Rhino_error> {
-    const auto unit = [](double value) static { return value >= 0.0 && value <= 1.0; };
-    return values::enumerator_of(transition.easing)
-        .and_then([&](rhino_easing easing) {
-            const bool timed = std::isfinite(transition.seconds) && transition.seconds >= 0.0;
-            const bool cubic = unit(transition.x1) && unit(transition.x2) && std::isfinite(transition.y1) && std::isfinite(transition.y2);
-            const bool damped = std::isnormal(transition.seconds) && std::isfinite(transition.velocity) && transition.rest > 0.0 && transition.rest < 1.0
-                                && (easing == rhino_easing_decay || std::fabs(transition.bounce) < 1.0);
-            return values::require(timed && cubic && (!physical(transition) || damped), values::Rhino_error::invalid);
-        })
-        .transform([&transition] { return transition; });
-}
-
-auto span_of(const rhino_transition& transition) -> double { return transition.seconds <= 0.0 ? 0.0 : physical(transition) ? settling_of(transition) : transition.seconds; }
-
-auto progress(const rhino_transition& transition, double duration, Clock::time_point since, Clock::time_point now) -> std::optional<double> {
-    const double elapsed = Clock::elapsed(since, now);
-    const auto moved = [&] {
-        constexpr double control = 0.42;
-        const double time = elapsed / duration;
-        switch (transition.easing) {
-        case rhino_easing_linear:
-            return time;
-        case rhino_easing_bezier:
-            return eased(time, {transition.x1, transition.y1, transition.x2, transition.y2});
-        case rhino_easing_ease_in:
-            return eased(time, {control, 0.0, 1.0, 1.0});
-        case rhino_easing_ease_out:
-            return eased(time, {0.0, 0.0, 1.0 - control, 1.0});
-        case rhino_easing_ease_in_out:
-            return eased(time, {control, 0.0, 1.0 - control, 1.0});
-        case rhino_easing_spring:
-        case rhino_easing_decay:
-            return 1.0 - remaining(transition, elapsed);
-        }
-        __builtin_verbose_trap("scene", "transition easing outside rhino_easing");
-    };
-    return elapsed < duration ? std::optional{moved()} : std::nullopt;
-}
-
-// --- [TRANSITIONS]
-
 auto ease(List& list, std::uint32_t first, std::span<const double> values, const rhino_transition& transition, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
     return values::require(
         std::in_range<std::uint32_t>(values.size()) && holds(list.values.size(), {.first = first, .count = static_cast<std::uint32_t>(values.size())}), values::Rhino_error::out_of_range)
@@ -272,9 +274,18 @@ auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base {
 
 auto restore(List& list) noexcept -> void { rest(list, &Value::initial); }
 
-auto mark(List& list, std::uint32_t part, Mark_state marked) noexcept -> void { list.revision += std::exchange(list.marked[part], marked) == marked ? 0U : 1U; }
+auto set_list_values(
+    Scene& state, rhino_handle handle, std::uint32_t first, std::span<const double> given, rhino_transition transition, Clock::time_point now, std::optional<const rhino_value_samples&> sampled)
+    -> std::expected<void, values::Rhino_error> {
+    return state.lists.find(handle).and_then([&](std::shared_ptr<List>& held_list) {
+        return sampled ? values::require(first == 0U && given.empty(), values::Rhino_error::invalid).and_then([&] { return sample(*held_list, *sampled, now); })
+                       : transition_of(transition).and_then([&](const rhino_transition& checked) { return ease(*held_list, first, given, checked, now); });
+    });
+}
 
 // --- [STATES]
+
+auto mark(List& list, std::uint32_t part, Mark_state marked) noexcept -> void { list.revision += std::exchange(list.marked[part], marked) == marked ? 0U : 1U; }
 
 auto is_disabled(const List_snapshot& list, std::uint32_t part) -> bool {
     const Rows& rows = *list.rows;
@@ -319,17 +330,6 @@ auto enter(List& list, const Interaction& next, Clock::time_point now) -> void {
         touched | std::views::transform(members) | std::views::join, [&](std::uint32_t part) { record(list, part, state_of(list, part, list.interaction), state_of(list, part, next), now); });
     list.revision += std::exchange(list.interaction, next) == next ? 0U : 1U;
     settle(list, now);
-}
-
-// --- [REQUESTS]
-
-auto set_list_values(
-    Scene& state, rhino_handle handle, std::uint32_t first, std::span<const double> given, rhino_transition transition, Clock::time_point now, std::optional<const rhino_value_samples&> sampled)
-    -> std::expected<void, values::Rhino_error> {
-    return state.lists.find(handle).and_then([&](std::shared_ptr<List>& held_list) {
-        return sampled ? values::require(first == 0U && given.empty(), values::Rhino_error::invalid).and_then([&] { return sample(*held_list, *sampled, now); })
-                       : transition_of(transition).and_then([&](const rhino_transition& checked) { return ease(*held_list, first, given, checked, now); });
-    });
 }
 
 }

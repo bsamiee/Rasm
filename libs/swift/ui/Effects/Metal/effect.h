@@ -11,7 +11,7 @@
 #include "graphics/shading/primitives.h"
 #include "surface.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Site {
     float4 bounds;
@@ -76,15 +76,6 @@ struct Limit_share {
     Blending_mode_code mode;
 };
 
-template <typename Warp>
-struct Warped {
-    Warp field;
-
-    auto moved(const Layer_site at, const float share) const -> half4 { return at.sample(metal::mix(at.site.position, field(at.site), share)); }
-
-    auto operator()(const Layer_site at) const -> half4 { return moved(at, 1.0F); }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LIMITS]
@@ -103,6 +94,15 @@ template <typename At>
     };
     return share >= 1.0F && mode == blending_mode_code_normal ? over : mixed();
 }
+
+template <typename Warp>
+struct Warped {
+    Warp field;
+
+    auto moved(const Layer_site at, const float share) const -> half4 { return at.sample(metal::mix(at.site.position, field(at.site), share)); }
+
+    auto operator()(const Layer_site at) const -> half4 { return moved(at, 1.0F); }
+};
 
 template <typename Effect, typename At>
 [[gnu::always_inline]] static inline auto drawn(const Effect effect, const At at, const Blending_mode_code mode, const float share) -> half4 {
@@ -153,35 +153,6 @@ template <typename Effect, typename At>
     return {view_site(position, half4(0.0H), bounds, payload, palette, image), layer};
 }
 
-template <typename Input, typename Effect>
-[[stitchable]] half4 view_effect(
-    const float2 position, const Input input, const float4 bounds, const device void* const record, const int size, const device half4* const palette, const int, const metal::texture2d<half> image) {
-    const auto at = view_site(position, input, bounds, step_after<Effect>(record), palette, image);
-    return load_record<Effect>(record, size, [&] { return at.center(); }, [&](const Effect effect) { return effect(at); });
-}
-
-template <typename Input, typename Effect>
-[[stitchable]] half4 limited_view_effect(const float2 position,
-    const Input input,
-    const float4 bounds,
-    const device void* const record,
-    const int size,
-    const device half4* const palette,
-    const int,
-    const metal::texture2d<half> image,
-    const device void* const limit,
-    const int limit_size) {
-    return applied<Effect>(view_site(position, input, bounds, step_after<Effect>(record), palette, image), record, size, image, limit, limit_size);
-}
-
-#define INSTANTIATE_EFFECT(name, input, ...) \
-    INSTANTIATE_STITCHABLE(name, view_effect, input, __VA_ARGS__); \
-    INSTANTIATE_STITCHABLE("limited_" name, limited_view_effect, input, __VA_ARGS__)
-
-#define INSTANTIATE_IMAGE_EFFECT(name, input, ...) \
-    INSTANTIATE_EFFECT(name, input, __VA_ARGS__); \
-    INSTANTIATE_KERNEL("image_" name, image_effect, __VA_ARGS__)
-
 // --- [TEXTURES]
 
 static inline auto texture_layer(const uint2 extent, const metal::texture2d<half> source, const shader_effect_frame frame) -> SwiftUI::Layer {
@@ -219,6 +190,33 @@ template <typename Effect>
     return applied<Effect>(image_site<Effect>(layer, 0), record, size, mask, limit, int(sizeof(shader_limit)));
 }
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+template <typename Input, typename Effect>
+[[stitchable]] half4 view_effect(
+    const float2 position, const Input input, const float4 bounds, const device void* const record, const int size, const device half4* const palette, const int, const metal::texture2d<half> image) {
+    const auto at = view_site(position, input, bounds, step_after<Effect>(record), palette, image);
+    return load_record<Effect>(record, size, [&] { return at.center(); }, [&](const Effect effect) { return effect(at); });
+}
+
+template <typename Input, typename Effect>
+[[stitchable]] half4 limited_view_effect(const float2 position,
+    const Input input,
+    const float4 bounds,
+    const device void* const record,
+    const int size,
+    const device half4* const palette,
+    const int,
+    const metal::texture2d<half> image,
+    const device void* const limit,
+    const int limit_size) {
+    return applied<Effect>(view_site(position, input, bounds, step_after<Effect>(record), palette, image), record, size, image, limit, limit_size);
+}
+
+#define INSTANTIATE_EFFECT(name, input, ...) \
+    INSTANTIATE_STITCHABLE(name, view_effect, input, __VA_ARGS__); \
+    INSTANTIATE_STITCHABLE("limited_" name, limited_view_effect, input, __VA_ARGS__)
+
 template <typename Effect>
 [[kernel]] void image_effect(const metal::texture2d<half, metal::access::write> output [[texture(0)]],
     const metal::texture2d<half> source [[texture(1)]],
@@ -232,3 +230,7 @@ template <typename Effect>
     const auto layer = texture_layer_site(pixel, uint2(output.get_width(), output.get_height()), source, image, frame, colors, step_after<Effect>(record));
     output.write(image_applied<Effect>(layer, mask, record, frame.size, limit), pixel);
 }
+
+#define INSTANTIATE_IMAGE_EFFECT(name, input, ...) \
+    INSTANTIATE_EFFECT(name, input, __VA_ARGS__); \
+    INSTANTIATE_KERNEL("image_" name, image_effect, __VA_ARGS__)

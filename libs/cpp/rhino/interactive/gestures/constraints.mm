@@ -35,9 +35,9 @@
 
 namespace rhino::interactive::gestures {
 
-namespace {
+// --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [MODELS] --------------------------------------------------------------------------
+namespace {
 
 struct Normal {
     ON_3dVector vector;
@@ -51,9 +51,13 @@ struct Freedom final : std::variant<std::monostate, Normal, Direction> {
     using variant::variant;
 };
 
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [TRANSFORMING]
+// --- [DECODING]
+
+namespace {
 
 auto transform_constraint(Constraint constraint, const ON_Xform& outer) -> std::expected<Constraint, values::Rhino_error> {
     const auto move = values::Overloaded{
@@ -96,8 +100,9 @@ auto circled(const Frame& frame, const ON_3dPoint& handle) -> Constraint {
 auto constraint_of(const rhino_motion& motion, const Motion_start& start, const ON_3dPoint& handle) -> std::expected<Constraint, values::Rhino_error> {
     return values::visit_enumerator(motion.kind,
         values::Overloaded{
-            [&](values::One_of<magic_enum::enum_constant<rhino_motion_kind_translate>, magic_enum::enum_constant<rhino_motion_kind_outward>> auto)
-                -> std::expected<Constraint, values::Rhino_error> { return spanned(start.frame, handle); },
+            [&](values::One_of<magic_enum::enum_constant<rhino_motion_kind_translate>, magic_enum::enum_constant<rhino_motion_kind_outward>> auto) -> std::expected<Constraint, values::Rhino_error> {
+                return spanned(start.frame, handle);
+            },
             [&](magic_enum::enum_constant<rhino_motion_kind_rotate>) -> std::expected<Constraint, values::Rhino_error> {
                 return start.frame.count == 1U ? circled(start.frame, handle) : Constraint{};
             },
@@ -162,13 +167,9 @@ auto shape_of(std::span<const rhino_motion> motions, std::span<const Motion_star
 
 }
 
-// --- [DECODING]
-
 auto bounds_of(std::optional<const rhino_bounding_box&> stated) -> std::expected<std::optional<ON_BoundingBox>, values::Rhino_error> {
     return values::decode_optional(stated, [](const rhino_bounding_box& box) static { return values::check(std::bit_cast<ON_BoundingBox>(box)); });
 }
-
-// --- [SHAPES]
 
 auto settings_of(const scene::Reader& reader, std::span<const Motion_start> starts, const ON_Xform& motions, const ON_3dPoint& start, std::uint32_t document)
     -> std::expected<Settings, values::Rhino_error> {
@@ -323,16 +324,6 @@ auto aid(const Settings& settings, CRhinoGetPoint& getter) -> std::expected<void
     return apply_constraint(settings, getter).transform([&] { point_aids(settings, getter); });
 }
 
-Defined_drag::Defined_drag(Subject& subject)
-    : subject_{subject} {
-    AcceptNumber(true);
-    ConstrainDistanceFromBasePoint(0.0);
-    const Settings defaults{};
-    point_aids(defaults, *this);
-    permits(defaults, *this);
-    SetCommandPrompt(subject.prompt());
-}
-
 auto apply(const Settings& settings, CRhinoGetPoint& getter) -> std::expected<void, values::Rhino_error> {
     std::ranges::for_each(settings.base, [&](const ON_3dPoint& base) { getter.SetBasePoint(base, true); });
     return aid(settings, getter).transform([&] { permits(settings, getter); });
@@ -341,6 +332,16 @@ auto apply(const Settings& settings, CRhinoGetPoint& getter) -> std::expected<vo
 auto add_previews(const Settings& settings, CRhinoXformObjectList& previews) -> void {
     const auto whole = [](const CRhinoObjRef& preview) static { return preview.GeometryComponentIndex() == ON_COMPONENT_INDEX::UnsetComponentIndex; };
     std::ranges::for_each(settings.previews | std::views::filter(whole), [&](const CRhinoObjRef& preview) { previews.AddObject(preview, true); });
+}
+
+Defined_drag::Defined_drag(Subject& subject)
+    : subject_{subject} {
+    AcceptNumber(true);
+    ConstrainDistanceFromBasePoint(0.0);
+    const Settings defaults{};
+    point_aids(defaults, *this);
+    permits(defaults, *this);
+    SetCommandPrompt(subject.prompt());
 }
 
 auto Defined_drag::configure(const Settings& settings) -> std::expected<void, values::Rhino_error> {
@@ -352,7 +353,7 @@ auto Defined_drag::configure(const Settings& settings) -> std::expected<void, va
     });
 }
 
-// --- [DIRECT INPUT]
+// --- [DIRECT_INPUT]
 
 namespace {
 
@@ -376,17 +377,14 @@ auto closest_geometry(const ON_Geometry& geometry, const ON_Line& sight, std::op
     const auto nearest = [&](const ON_3dPoint& point) {
         ON_2dPoint uv{};
         ON_3dPoint projected;
-        return curve.and_then([&](const ON_Curve& path) {
-            return path.GetClosestPoint(point, &uv.x) ? std::optional{path.PointAt(uv.x)} : std::nullopt;
-        }).or_else([&] {
-            return brep.and_then([&](const ON_Brep& solid) {
-                return RhinoBrepClosestPoint(solid, point, nullptr, &uv.x, &uv.y, &projected) ? std::optional{projected} : std::nullopt;
+        return curve.and_then([&](const ON_Curve& path) { return path.GetClosestPoint(point, &uv.x) ? std::optional{path.PointAt(uv.x)} : std::nullopt; })
+            .or_else(
+                [&] { return brep.and_then([&](const ON_Brep& solid) { return RhinoBrepClosestPoint(solid, point, nullptr, &uv.x, &uv.y, &projected) ? std::optional{projected} : std::nullopt; }); })
+            .or_else([&] {
+                return values::borrowed(ON_Surface::Cast(&geometry)).and_then([&](const ON_Surface& surface) {
+                    return surface.GetClosestPoint(point, &uv.x, &uv.y) ? std::optional{surface.PointAt(uv.x, uv.y)} : std::nullopt;
+                });
             });
-        }).or_else([&] {
-            return values::borrowed(ON_Surface::Cast(&geometry)).and_then([&](const ON_Surface& surface) {
-                return surface.GetClosestPoint(point, &uv.x, &uv.y) ? std::optional{surface.PointAt(uv.x, uv.y)} : std::nullopt;
-            });
-        });
     };
     const auto toward_ray = [&] -> std::optional<ON_3dPoint> {
         ON_NurbsCurve path;

@@ -16,19 +16,9 @@ extern "C" {
 
 enum Gradient_mode : uint32_t { gradient_mode_linear, gradient_mode_radial };
 
-enum Inset_annotations : uint32_t { inset_annotations_none, inset_annotations_top_down, inset_annotations_bottom_up };
-
 enum Stroke_cap : uint32_t { stroke_cap_flat, stroke_cap_round };
 
 enum Stroke_ends : uint32_t { stroke_ends_joined = 0U, stroke_ends_start = 1U, stroke_ends_finish = 2U, stroke_ends_both = 3U };
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Surface_vertex {
-    packed_float4 clip;
-    packed_float3 world;
-    packed_float2 plane;
-};
 
 struct Stroke_point {
     simd_float4 clip;
@@ -73,6 +63,14 @@ struct Burst_uniforms {
     float progress;
     float weight;
 };
+
+struct Surface_vertex {
+    packed_float4 clip;
+    packed_float3 world;
+    packed_float2 plane;
+};
+
+enum Inset_annotations : uint32_t { inset_annotations_none, inset_annotations_top_down, inset_annotations_bottom_up };
 
 struct Inset_uniforms {
     simd_float4 ink;

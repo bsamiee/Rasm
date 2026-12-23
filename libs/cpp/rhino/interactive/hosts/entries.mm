@@ -1,11 +1,11 @@
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSEvent.h>
+#include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <boost/scope/scope_exit.hpp>
 #include <cmath>
 #include <cstdint>
 #include <expected>
@@ -41,7 +41,7 @@ namespace rhino::interactive::hosts {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr values::Correspondence refusals{
     values::Row{.encoded = scene::Parse_error::invalid, .decoded = L"Not a value"},
@@ -69,9 +69,8 @@ auto admits_entry(const Overlay& owner, const Held_part& held, const CRhinoViewp
 
 auto fields_at(const Overlay& owner, Part part, unsigned int viewport) {
     const auto port = viewport != 0U ? viewport::viewport_of(viewport) : viewport_for(owner, owner.focus_document);
-    const auto held = port && owner.shows(*port) ? owner.part_of(part).and_then([&](Held_part row) {
-        return admits_entry(owner, row, *port) ? std::optional{std::move(row)} : std::nullopt;
-    }) : std::nullopt;
+    const auto held =
+        port && owner.shows(*port) ? owner.part_of(part).and_then([&](Held_part row) { return admits_entry(owner, row, *port) ? std::optional{std::move(row)} : std::nullopt; }) : std::nullopt;
     const auto evaluation = held.and_then([&](const Held_part& row) { return row.list->evaluation(port->RuntimeSerialNumber()); });
     const auto* const pipeline = port ? port->DisplayPipeline() : nullptr;
     const bool drawing = pipeline != nullptr && viewport::active_viewport_of(*pipeline).transform(serial_of) == port.transform(serial_of);
@@ -136,8 +135,9 @@ auto caption_at(const CRhinoViewport& viewport, const ON_4iRect& port, const ON_
     const ON_2dPoint start{static_cast<double>(box.left), static_cast<double>(box.top)};
     const double x = horizontal(start.x);
     const double y = vertical(start.y);
-    const std::array sides{ON_2dPoint{x, static_cast<double>(box.bottom) + gap}, ON_2dPoint{x, start.y - gap - size.y},
-        ON_2dPoint{static_cast<double>(box.right) + gap, y}, ON_2dPoint{start.x - gap - size.x, y}};
+    const std::array sides{
+        ON_2dPoint{x, static_cast<double>(box.bottom) + gap}, ON_2dPoint{x, start.y - gap - size.y}, ON_2dPoint{static_cast<double>(box.right) + gap, y}, ON_2dPoint{start.x - gap - size.x, y}
+    };
     const auto place = [&](ON_2dPoint corner) {
         const ON_2dPoint at{horizontal(corner.x), vertical(corner.y)};
         const ON_2dPoint end = at + size;
@@ -151,24 +151,30 @@ auto caption_at(const CRhinoViewport& viewport, const ON_4iRect& port, const ON_
 
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-Entry::Entry(std::weak_ptr<Overlay> overlay, const Held_part& part, gestures::Hold held, scene::Field field, rhino_display_pointer port,
-    const std::shared_ptr<Pointer_drag>& drag)
-    : target_{part.reference()}, held_{std::move(held)}, drag_{drag}, capture_{drag ? drag->held->authority : held_->authority}, list_{part.list}, source_{part.rows},
-      field_{field}, overlay_{std::move(overlay)}, reading_{Reading{.value = list_->values[field.component].current}}, port_{port},
+Entry::Entry(std::weak_ptr<Overlay> overlay, const Held_part& part, gestures::Hold held, scene::Field field, rhino_display_pointer port, const std::shared_ptr<Pointer_drag>& drag)
+    : target_{part.reference()},
+      held_{std::move(held)},
+      drag_{drag},
+      capture_{drag ? drag->held->authority : held_->authority},
+      list_{part.list},
+      source_{part.rows},
+      field_{field},
+      overlay_{std::move(overlay)},
+      reading_{Reading{.value = list_->values[field.component].current}},
+      port_{port},
       checkpoint_{drag ? std::optional{checkpoint(*drag)} : std::nullopt} {}
 
 auto Entry::checkpoint(const Pointer_drag& drag) -> Checkpoint {
     const auto& held = *drag.held;
     const auto& values = held.list->values;
     auto columns = held.increments.keys() | std::views::filter([&](std::uint32_t column) { return !scene::is_locked(*held.list->rows, column); });
-    const auto column_values = [&](auto member) {
-        return columns | std::views::transform([&](std::uint32_t index) { return std::invoke(member, values[index]); }) | std::ranges::to<std::vector>();
-    };
+    const auto column_values = [&](auto member) { return columns | std::views::transform([&](std::uint32_t index) { return std::invoke(member, values[index]); }) | std::ranges::to<std::vector>(); };
     return {
-        .values = {.components = columns | std::ranges::to<std::vector>(), .requested = column_values(&scene::Value::requested), .values = column_values(&scene::Value::current),
-            .contact = gestures::contact_of(held)},
+        .values =
+            {.components = columns | std::ranges::to<std::vector>(),
+                .requested = column_values(&scene::Value::requested),
+                .values = column_values(&scene::Value::current),
+                .contact = gestures::contact_of(held)},
         .magnet = held.drag->capture,
         .pointer = drag.accepted,
         .sampled = held.authority->contact.sampled,
@@ -203,19 +209,15 @@ auto Entry::notify_field(rhino_display_event_kind kind) const -> void {
     const auto part = target_.index_in(*list_);
     contact.definition = list_->defined;
     contact.part = part.value_or(std::numeric_limits<std::uint32_t>::max());
-    gestures::notify(*list_, gestures::Event{
-        .object = {.document = capture_->document, .id = {}},
-        .edit = field_.component,
-        .kind = kind,
-        .viewport = std::bit_cast<ON_UUID>(port_.viewport),
-        .part = part,
-        .contact = contact
-    });
+    gestures::notify(*list_,
+        gestures::Event{
+            .object = {.document = capture_->document, .id = {}}, .edit = field_.component, .kind = kind, .viewport = std::bit_cast<ON_UUID>(port_.viewport), .part = part, .contact = contact
+        });
 }
 
 auto Entry::shown_in(const Overlay& owner, const CRhinoViewport& port) const -> std::optional<Held_part> {
-    const bool same = owner.entry.get() == this && capture_->active() && port.RuntimeSerialNumber() == port_.viewport_serial && port.DocumentRuntimeSerialNumber() == capture_->document
-                      && owner.shows(port);
+    const bool same =
+        owner.entry.get() == this && capture_->active() && port.RuntimeSerialNumber() == port_.viewport_serial && port.DocumentRuntimeSerialNumber() == capture_->document && owner.shows(port);
     const auto part = same ? owner.part_of(target_) : std::nullopt;
     return part && admits_entry(owner, *part, port) ? part : std::nullopt;
 }
@@ -271,9 +273,8 @@ auto Entry::Draw(CRhinoDisplayPipeline& pipeline) -> void {
         const values::Protected_region region;
         const auto owner = scene::output_pass(pipeline) ? nullptr : overlay_.lock();
         const auto active = viewport::active_viewport_of(pipeline);
-        const auto accepted = owner && active ? shown_in(*owner, *active).and_then([&](Held_part target) {
-            return place(*owner, target, now) ? std::optional{std::move(target)} : std::nullopt;
-        }) : std::nullopt;
+        const auto accepted =
+            owner && active ? shown_in(*owner, *active).and_then([&](Held_part target) { return place(*owner, target, now) ? std::optional{std::move(target)} : std::nullopt; }) : std::nullopt;
         std::ranges::for_each(accepted, [&](const Held_part& held) {
             const scene::Reader reader = reader_of(held, IsBoundToViewport(), now);
             const scene::Look look = refusal().IsEmpty() ? scene::readout_look_of(reader, now) : scene::look_with(reader, held.row().readout_style, rhino_style_state_faulted, now);
@@ -307,9 +308,7 @@ auto Entry::IsMouseOver(const CRhinoMouseEventArgs& mouse) -> bool {
         if (!owner || viewport == nullptr || !is_primary(mouse) || !contains(*viewport, mouse.MousePositionDP())) {
             return false;
         }
-        return shown_in(*owner, *viewport).transform([&](const Held_part& target) {
-            return place(*owner, target, now) && CRhinoUserInterfaceTextBox::IsMouseOver(mouse);
-        }).value_or(false);
+        return shown_in(*owner, *viewport).transform([&](const Held_part& target) { return place(*owner, target, now) && CRhinoUserInterfaceTextBox::IsMouseOver(mouse); }).value_or(false);
     });
 }
 
@@ -391,8 +390,7 @@ auto Entry::accept(Overlay& overlay, scene::Clock::time_point now, bool confirm)
         auto held = std::move(held_);
         const auto gesture = overlay.gesture.authority();
         close(overlay, now, true);
-        return checkpoint_.has_value()
-               || (held && capture_->active() && !overlay.entry && overlay.gesture.authority() == gesture && commit(overlay, std::move(held), now).has_value());
+        return checkpoint_.has_value() || (held && capture_->active() && !overlay.entry && overlay.gesture.authority() == gesture && commit(overlay, std::move(held), now).has_value());
     }
     if (!live || !confirm || !HasKeyboardFocus()) {
         close(overlay, now);
@@ -434,8 +432,12 @@ auto Entry::advance(Overlay& owner, Part target, Direction direction, scene::Clo
     const auto across = [&] {
         const auto parts = stops_of(owner, port->ViewportId());
         const auto following = [&](auto ordered) {
-            auto choices = ordered | std::views::drop_while([target](Part part) { return part != target; }) | std::views::drop(1)
-                           | std::views::filter([target](Part part) { return part.list == target.list; }) | std::views::transform(destination) | std::views::join;
+            auto choices = ordered
+                           | std::views::drop_while([target](Part part) { return part != target; })
+                           | std::views::drop(1)
+                           | std::views::filter([target](Part part) { return part.list == target.list; })
+                           | std::views::transform(destination)
+                           | std::views::join;
             const auto first = choices.begin();
             return first == choices.end() ? std::nullopt : std::optional{*first};
         };
@@ -523,9 +525,7 @@ auto Entry::OnEditCanceled() -> void {
         const values::Protected_region region;
         CRhinoUserInterfaceTextBox::OnEditCanceled();
         const std::shared_ptr<Overlay> shown = overlay_.lock();
-        std::ranges::for_each(values::borrowed(shown.get()), [&](Overlay& owner) {
-            close(owner, now);
-        });
+        std::ranges::for_each(values::borrowed(shown.get()), [&](Overlay& owner) { close(owner, now); });
     });
 }
 
@@ -567,8 +567,6 @@ auto Entry::close(Overlay& overlay, scene::Clock::time_point now, bool keep) -> 
         }
     });
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto parse_value(
     const scene::List& list, const scene::Rows& rows, std::uint32_t component, std::uint32_t format_index, const ON_wString& text, std::optional<const CRhinoDoc&> document, ON::active_space space)
@@ -641,12 +639,10 @@ auto enter_value(Overlay& overlay, const CRhinoDoc& document, Part part, std::op
             const auto view = viewport::viewport_of(port);
             const auto visible = [&](const CRhinoViewport& at) { return eligible(at) && admits_entry(overlay, row, at); };
             const auto held = overlay.gesture.held<Solving>();
-            const bool compatible = !solving || (held && held->state == solving && solving->held && solving->held->authority->active() && !solving->sampling
-                                    && solving->held->list == row.list && solving->held->part() == row.index && solving->down.viewport == port
-                                    && field && solving->held->increments.contains(field->component));
-            return values::require(field && compatible && view.transform(visible).value_or(false), values::Rhino_error::declined).and_then([&] {
-                return open(row, *field, *view, solving);
-            });
+            const bool compatible = !solving
+                                    || (held && held->state == solving && solving->held && solving->held->authority->active() && !solving->sampling && solving->held->list == row.list
+                                        && solving->held->part() == row.index && solving->down.viewport == port && field && solving->held->increments.contains(field->component));
+            return values::require(field && compatible && view.transform(visible).value_or(false), values::Rhino_error::declined).and_then([&] { return open(row, *field, *view, solving); });
         });
     });
 }

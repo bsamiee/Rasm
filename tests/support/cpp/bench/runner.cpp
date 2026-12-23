@@ -46,6 +46,20 @@
 namespace bench {
 namespace {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+#if defined(__APPLE__) && defined(__aarch64__)
+constexpr std::size_t cache_line_bytes = 128U;
+#else
+constexpr std::size_t cache_line_bytes = 64U;
+#endif
+constexpr std::size_t words_per_line = cache_line_bytes / sizeof(std::uint64_t);
+constexpr std::size_t unreported_cache_floor_bytes = std::size_t{128U} << 20U;
+
+constexpr std::array beside{Metric{.name = "invalid", .sampling = Sampling::context}, Metric{.name = "oracle", .sampling = Sampling::context}, Metric{.name = "wall_ns", .unit = Unit::nanoseconds}};
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 enum class Defect : std::uint8_t { efficiency_core, host_stopped_counting, thermal_change };
 
 class Hosting {
@@ -77,10 +91,42 @@ struct Note {
     std::vector<Call_site> sites;
 };
 
-}
-}
+struct Defect_check {
+    bool triggered;
+    Defect defect;
+};
 
-// --- [CODECS] --------------------------------------------------------------------------
+struct Published {
+    Metric metric;
+    Quantity value;
+    std::optional<Quantity> per{Quantity::iterations};
+    bool allocation_required{false};
+};
+
+constexpr std::array published{
+    Published{.metric = {.name = "instructions", .budget = Budget::instructions}, .value = Quantity::instructions},
+    Published{.metric = {.name = "cycles"}, .value = Quantity::cycles},
+    Published{.metric = {.name = "energy_nj", .unit = Unit::nanojoules}, .value = Quantity::energy_nj},
+    Published{.metric = {.name = "ipc", .polarity = Polarity::higher, .sampling = Sampling::context}, .value = Quantity::instructions, .per = Quantity::cycles},
+    Published{.metric = {.name = "p_ipc", .polarity = Polarity::higher, .sampling = Sampling::context}, .value = Quantity::performance_instructions, .per = Quantity::performance_cycles},
+    Published{.metric = {.name = "p_core_ratio", .polarity = Polarity::higher, .sampling = Sampling::context}, .value = Quantity::performance_cycles, .per = Quantity::cycles},
+    Published{.metric = {.name = "branch_misses", .budget = Budget::ceiling}, .value = Quantity::branch_misses},
+    Published{.metric = {.name = "cache_misses", .budget = Budget::ceiling}, .value = Quantity::cache_misses},
+    Published{.metric = {.name = "alloc_count", .budget = Budget::zero_tolerance}, .value = Quantity::alloc_count, .allocation_required = true},
+    Published{.metric = {.name = "alloc_bytes", .budget = Budget::ceiling, .unit = Unit::bytes}, .value = Quantity::alloc_bytes, .allocation_required = true},
+    Published{.metric = {.name = "live_bytes", .budget = Budget::zero_tolerance, .unit = Unit::bytes}, .value = Quantity::live_bytes, .allocation_required = true},
+    Published{.metric = {.name = "lock_contention", .budget = Budget::ceiling}, .value = Quantity::lock_contention},
+    Published{.metric = {.name = "objc_retain", .budget = Budget::ceiling}, .value = Quantity::objc_retain},
+    Published{.metric = {.name = "objc_release", .budget = Budget::ceiling}, .value = Quantity::objc_release},
+    Published{.metric = {.name = "objc_autorelease", .budget = Budget::ceiling}, .value = Quantity::objc_autorelease},
+    Published{.metric = {.name = "objc_msg_send", .budget = Budget::ceiling}, .value = Quantity::objc_msg_send},
+    Published{.metric = {.name = "peak_bytes", .budget = Budget::ceiling, .unit = Unit::bytes}, .value = Quantity::peak_bytes, .per = std::nullopt},
+    Published{.metric = {.name = "footprint_bytes", .budget = Budget::ceiling, .unit = Unit::bytes}, .value = Quantity::footprint_bytes, .per = std::nullopt},
+    Published{.metric = {.name = "resident_peak_bytes", .sampling = Sampling::context, .unit = Unit::bytes}, .value = Quantity::resident_peak_bytes, .per = std::nullopt}
+};
+
+}
+}
 
 template <>
 struct glz::meta<bench::Budget> {
@@ -130,54 +176,6 @@ struct glz::meta<bench::Defect> {
 namespace bench {
 
 namespace {
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-#if defined(__APPLE__) && defined(__aarch64__)
-constexpr std::size_t cache_line_bytes = 128U;
-#else
-constexpr std::size_t cache_line_bytes = 64U;
-#endif
-constexpr std::size_t words_per_line = cache_line_bytes / sizeof(std::uint64_t);
-constexpr std::size_t unreported_cache_floor_bytes = std::size_t{128U} << 20U;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Defect_check {
-    bool triggered;
-    Defect defect;
-};
-
-struct Published {
-    Metric metric;
-    Quantity value;
-    std::optional<Quantity> per{Quantity::iterations};
-    bool allocation_required{false};
-};
-
-constexpr std::array published{
-    Published{.metric = {.name = "instructions", .budget = Budget::instructions}, .value = Quantity::instructions},
-    Published{.metric = {.name = "cycles"}, .value = Quantity::cycles},
-    Published{.metric = {.name = "energy_nj", .unit = Unit::nanojoules}, .value = Quantity::energy_nj},
-    Published{.metric = {.name = "ipc", .polarity = Polarity::higher, .sampling = Sampling::context}, .value = Quantity::instructions, .per = Quantity::cycles},
-    Published{.metric = {.name = "p_ipc", .polarity = Polarity::higher, .sampling = Sampling::context}, .value = Quantity::performance_instructions, .per = Quantity::performance_cycles},
-    Published{.metric = {.name = "p_core_ratio", .polarity = Polarity::higher, .sampling = Sampling::context}, .value = Quantity::performance_cycles, .per = Quantity::cycles},
-    Published{.metric = {.name = "branch_misses", .budget = Budget::ceiling}, .value = Quantity::branch_misses},
-    Published{.metric = {.name = "cache_misses", .budget = Budget::ceiling}, .value = Quantity::cache_misses},
-    Published{.metric = {.name = "alloc_count", .budget = Budget::zero_tolerance}, .value = Quantity::alloc_count, .allocation_required = true},
-    Published{.metric = {.name = "alloc_bytes", .budget = Budget::ceiling, .unit = Unit::bytes}, .value = Quantity::alloc_bytes, .allocation_required = true},
-    Published{.metric = {.name = "live_bytes", .budget = Budget::zero_tolerance, .unit = Unit::bytes}, .value = Quantity::live_bytes, .allocation_required = true},
-    Published{.metric = {.name = "lock_contention", .budget = Budget::ceiling}, .value = Quantity::lock_contention},
-    Published{.metric = {.name = "objc_retain", .budget = Budget::ceiling}, .value = Quantity::objc_retain},
-    Published{.metric = {.name = "objc_release", .budget = Budget::ceiling}, .value = Quantity::objc_release},
-    Published{.metric = {.name = "objc_autorelease", .budget = Budget::ceiling}, .value = Quantity::objc_autorelease},
-    Published{.metric = {.name = "objc_msg_send", .budget = Budget::ceiling}, .value = Quantity::objc_msg_send},
-    Published{.metric = {.name = "peak_bytes", .budget = Budget::ceiling, .unit = Unit::bytes}, .value = Quantity::peak_bytes, .per = std::nullopt},
-    Published{.metric = {.name = "footprint_bytes", .budget = Budget::ceiling, .unit = Unit::bytes}, .value = Quantity::footprint_bytes, .per = std::nullopt},
-    Published{.metric = {.name = "resident_peak_bytes", .sampling = Sampling::context, .unit = Unit::bytes}, .value = Quantity::resident_peak_bytes, .per = std::nullopt}
-};
-
-constexpr std::array beside{Metric{.name = "invalid", .sampling = Sampling::context}, Metric{.name = "oracle", .sampling = Sampling::context}, Metric{.name = "wall_ns", .unit = Unit::nanoseconds}};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -250,8 +248,6 @@ auto counting_environment() -> std::string {
 }
 
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 Cache_evictor::Cache_evictor()
     : Cache_evictor{eviction_bytes()} {}
@@ -412,8 +408,6 @@ auto Measurement::publish() -> void {
     });
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 auto digest(std::span<const std::byte> bytes) noexcept -> std::uint64_t { return XXH3_64bits(bytes.data(), bytes.size()); }
 
 auto verify_oracle(benchmark::State& state, bool holds, std::string_view message) -> void {
@@ -426,8 +420,6 @@ auto describe(std::string_view owner, std::span<const Metric> metrics) -> void {
     std::ranges::for_each(metrics, [&named](const Metric& metric) { named.emplace(metric.name, metric); });
     benchmark::AddCustomContext(std::format("metrics/{}", owner), glz::ex::write_json(named));
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto run(std::span<char*> arguments, const Host& host, const std::function<void(std::string_view)>& report) noexcept -> int {
     const auto fail = [&report](std::string_view reason) noexcept {

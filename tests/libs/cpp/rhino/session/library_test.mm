@@ -12,9 +12,9 @@
 #include "rhino/library_session.hpp"
 #include "rhino/session/library.h"
 
-namespace {
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+namespace {
 
 auto register_list(const test::Library_session& library) -> test::Display_list_registration {
     REQUIRE(library.opened == rhino_status_done);

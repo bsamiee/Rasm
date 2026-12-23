@@ -23,7 +23,7 @@
 
 namespace rhino::interactive::hosts {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Focused_input {
     bool focused;
@@ -51,13 +51,13 @@ inline constexpr auto serial_of = [](const CRhinoViewport& viewport) static { re
 
 inline auto covers(unsigned int document, const CRhinoViewport& viewport) -> bool { return document == CRhinoDoc::NullRuntimeSerialNumber || document == viewport.DocumentRuntimeSerialNumber(); }
 
+inline auto covers(const CRhinoObject& object, const CRhinoViewport& viewport) -> bool {
+    return object.DocumentRuntimeSerialNumber() == viewport.DocumentRuntimeSerialNumber() && object.IsVisible() && object.IsActiveInViewport(viewport);
+}
+
 inline auto bound_viewport(unsigned int document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<CRhinoViewport>, values::Rhino_error> {
     return viewport::viewport_of(id).and_then(
         [document](CRhinoViewport& view) { return values::require(covers(document, view), values::Rhino_error::mismatched).transform([&view] { return std::ref(view); }); });
-}
-
-inline auto covers(const CRhinoObject& object, const CRhinoViewport& viewport) -> bool {
-    return object.DocumentRuntimeSerialNumber() == viewport.DocumentRuntimeSerialNumber() && object.IsVisible() && object.IsActiveInViewport(viewport);
 }
 
 // --- [HOSTS]
@@ -69,12 +69,6 @@ inline auto object_ids(std::span<const rhino_uuid> ids) -> ON_UuidList {
     objects.Compact();
     return objects;
 }
-
-auto add_conduit(scene::Scene& display, rhino_handle list, const rhino_conduit& spec) -> std::expected<rhino_handle, values::Rhino_error>;
-
-auto conduit_of(scene::Scene& state) -> std::unique_ptr<CRhinoDisplayConduit>;
-
-auto add(State& state, rhino_handle list, const rhino_host& host, scene::Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error>;
 
 auto when_idle(const ON_UUID& product, std::unique_ptr<Idle_work> work) -> void;
 
@@ -93,7 +87,17 @@ auto when_idle(const ON_UUID& product, Work work) -> void {
     when_idle(product, std::make_unique<Pending>(std::move(work)));
 }
 
+auto add(State& state, rhino_handle list, const rhino_host& host, scene::Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error>;
+
+auto add_conduit(scene::Scene& display, rhino_handle list, const rhino_conduit& spec) -> std::expected<rhino_handle, values::Rhino_error>;
+
+auto conduit_of(scene::Scene& state) -> std::unique_ptr<CRhinoDisplayConduit>;
+
 auto rebind(const State& state, rhino_handle host, const ON_UUID& from, const ON_UUID& to) -> std::expected<void, values::Rhino_error>;
+
+auto widgets_of(const State& state, const CRhinoObject& object) -> std::vector<rhino_handle>;
+
+// --- [INPUT]
 
 auto focus(State& state, std::uint32_t document, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
@@ -106,7 +110,5 @@ auto parse_value(const scene::List& list,
     const ON_wString& text,
     std::optional<const CRhinoDoc&> document,
     ON::active_space space = ON::model_space) -> std::expected<double, scene::Parse_error>;
-
-auto widgets_of(const State& state, const CRhinoObject& object) -> std::vector<rhino_handle>;
 
 }

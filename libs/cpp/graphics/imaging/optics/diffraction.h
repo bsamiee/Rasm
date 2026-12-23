@@ -4,7 +4,7 @@
 #include "../../shading/primitives.h"
 #include "bloom.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Diffraction_iris_parameters {
     metal_iris_parameters iris;

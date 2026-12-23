@@ -8,7 +8,7 @@
 #include "gradient_noise.h"
 #endif
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct metal_scatter_parameters {
     metal_varying_parameters density;
@@ -87,13 +87,6 @@ struct Scatter_population {
     float phase;
     float jitter;
     float density;
-};
-
-struct Scatter_identity {
-    template <typename T>
-    auto operator()(const T value) const -> T {
-        return value;
-    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -208,6 +201,15 @@ template <typename Read>
 [[gnu::always_inline]] static inline auto scatter_element(const metal_scatter_parameters scatter, const Scatter_lattice lattice, const int2 cell, const float finest, const Read read) -> Scattered {
     return scatter_element_when(scatter, lattice, cell, finest, read, [](const float2) __attribute__((always_inline)) { return true; }, scatter_population(scatter));
 }
+
+// --- [TRAVERSAL]
+
+struct Scatter_identity {
+    template <typename T>
+    auto operator()(const T value) const -> T {
+        return value;
+    }
+};
 
 template <typename T, typename Read, typename Plan, typename Near, typename Paint, typename Done = Scatter_identity>
 [[gnu::always_inline]] static inline auto scatter_swept(const metal_scatter_parameters scatter,

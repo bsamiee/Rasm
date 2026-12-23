@@ -15,8 +15,6 @@ typedef enum Channel_source_code : uint32_t {
     channel_source_code_source_alpha
 } Channel_source_code;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 typedef struct Channels_parameters {
     metal_table_texture source;
     Channel_source_code red;
@@ -48,12 +46,10 @@ static_assert(sizeof(Channels_parameters) == 24U && alignof(Channels_parameters)
 static_assert(sizeof(Difference_parameters) == 56U && alignof(Difference_parameters) == 8U);
 static_assert(sizeof(Matte_parameters) == 8U && alignof(Matte_parameters) == 8U);
 
-#ifdef __METAL_VERSION__
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#ifdef __METAL_VERSION__
 static inline auto channel_routed(const float4 input, const float4 source, const Channel_source_code route) -> float {
     return route < channel_source_code_source_red ? input[uint(route)] : source[uint(route) - uint(channel_source_code_source_red)];
 }
-
 #endif

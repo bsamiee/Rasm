@@ -3,7 +3,7 @@
 #include "../../shading/primitives.h"
 #include "../../shading/varying.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Canvas_weave_parameters {
     float rotation;
@@ -41,13 +41,6 @@ typedef struct Kuwahara_quadrants_varied_parameters {
     Kuwahara_finish_parameters finish;
 } Kuwahara_quadrants_varied_parameters;
 
-typedef struct Brush_resolve_parameters {
-    Kuwahara_finish_parameters finish;
-    float impasto;
-    float length;
-    float bristle;
-} Brush_resolve_parameters;
-
 typedef struct Kuwahara_sectors_parameters {
     metal_varying_parameters radius;
     float sharpness;
@@ -55,13 +48,20 @@ typedef struct Kuwahara_sectors_parameters {
     Kuwahara_finish_parameters finish;
 } Kuwahara_sectors_parameters;
 
-static_assert(sizeof(Box_moments_parameters) == 16U && alignof(Box_moments_parameters) == 4U);
-static_assert(__builtin_offsetof(Box_moments_parameters, reach) == 0U && __builtin_offsetof(Box_moments_parameters, square_values) == 12U);
+typedef struct Brush_resolve_parameters {
+    Kuwahara_finish_parameters finish;
+    float impasto;
+    float length;
+    float bristle;
+} Brush_resolve_parameters;
+
 static_assert(sizeof(Canvas_weave_parameters) == 28U && alignof(Canvas_weave_parameters) == 4U);
 static_assert(sizeof(Kuwahara_finish_parameters) == 48U && alignof(Kuwahara_finish_parameters) == 4U);
+static_assert(sizeof(Box_moments_parameters) == 16U && alignof(Box_moments_parameters) == 4U);
+static_assert(__builtin_offsetof(Box_moments_parameters, reach) == 0U && __builtin_offsetof(Box_moments_parameters, square_values) == 12U);
 static_assert(sizeof(Kuwahara_quadrants_parameters) == 52U && alignof(Kuwahara_quadrants_parameters) == 4U);
 static_assert(sizeof(Kuwahara_quadrants_varied_parameters) == 64U && alignof(Kuwahara_quadrants_varied_parameters) == 8U);
 static_assert(__builtin_offsetof(Kuwahara_quadrants_varied_parameters, reach) == 0U);
-static_assert(sizeof(Brush_resolve_parameters) == 60U && alignof(Brush_resolve_parameters) == 4U);
 static_assert(sizeof(Kuwahara_sectors_parameters) == 72U && alignof(Kuwahara_sectors_parameters) == 8U);
 static_assert(__builtin_offsetof(Kuwahara_sectors_parameters, radius) == 0U && __builtin_offsetof(Kuwahara_sectors_parameters, sharpness) == 16U);
+static_assert(sizeof(Brush_resolve_parameters) == 60U && alignof(Brush_resolve_parameters) == 4U);

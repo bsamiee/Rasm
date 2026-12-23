@@ -3,7 +3,7 @@
 #ifdef __METAL_VERSION__
 #include "gradient_noise.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Noise_sample {
     float value;
@@ -96,17 +96,9 @@ struct Cell_lattice {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [METRICS]
+
 static inline auto cell_axis_maximum(const float4 value) -> float { return metal::max(metal::max(value.x, value.y), metal::max(value.z, value.w)); }
-
-static inline auto cell_site_reach(const int rank, const float randomness, const float exponent) -> float {
-    const float axis = (1.0F + randomness) * 0.5F;
-    const float reach = rank == 1 ? axis : exponent == 2.0F ? axis * metal::sqrt(float(rank)) : axis * metal::precise::powr(float(rank), 1.0F / exponent);
-    return metal::min(reach, Cell_metric::localized(rank, exponent, randomness).support);
-}
-
-static inline auto cell_site(const int4 cell, const float4 offset, const int rank, const float randomness, const uint field) -> float4 {
-    return randomness == 0.0F ? offset : offset + ranked(unit_draws(lattice_neighbor(cell, offset), field) * randomness, rank);
-}
 
 static inline auto cell_exponential_loss(const float4 power, const float4 raised) -> float4 {
     const float4 half_power = 0.5F * metal::max(power, -1.0F);
@@ -145,6 +137,18 @@ inline auto Cell_metric::order(const float4 delta) const -> float {
            : exponent == INFINITY ? largest
            : largest > 0.0F       ? logarithm()
                                   : -INFINITY;
+}
+
+// --- [SITES]
+
+static inline auto cell_site_reach(const int rank, const float randomness, const float exponent) -> float {
+    const float axis = (1.0F + randomness) * 0.5F;
+    const float reach = rank == 1 ? axis : exponent == 2.0F ? axis * metal::sqrt(float(rank)) : axis * metal::precise::powr(float(rank), 1.0F / exponent);
+    return metal::min(reach, Cell_metric::localized(rank, exponent, randomness).support);
+}
+
+static inline auto cell_site(const int4 cell, const float4 offset, const int rank, const float randomness, const uint field) -> float4 {
+    return randomness == 0.0F ? offset : offset + ranked(unit_draws(lattice_neighbor(cell, offset), field) * randomness, rank);
 }
 
 static inline auto cell_precedes(const int4 cell, const int4 other) -> bool {
@@ -246,6 +250,8 @@ static inline auto cell_smoothed(const Cell_lattice lattice, const float exponen
     };
     return lattice.within<false, false>(lattice.point.local, limit, float4(0.0F), Noise_sample{INFINITY, float4(0.0F)}, blended);
 }
+
+// --- [BOUNDARIES]
 
 static inline auto voronoi_bisector(const float4 local, const float4 first, const float4 other) -> Voronoi_plane {
     const float4 delta = other - first;

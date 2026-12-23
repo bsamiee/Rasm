@@ -24,7 +24,7 @@ namespace bench::interactive {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::size_t pick_queries = 64UZ;
 constexpr std::uint32_t grid_columns = 32U;
@@ -38,7 +38,7 @@ constexpr int viewport_width = 1920;
 constexpr int viewport_height = 1080;
 constexpr std::uint32_t no_part = std::numeric_limits<std::uint32_t>::max();
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto part_origin(std::uint32_t part) noexcept -> ON_3dPoint {
     const auto row = part / grid_columns;
@@ -71,7 +71,7 @@ auto perspective_view(CRhinoViewport& viewport) -> std::optional<rhino::interact
 
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [[gnu::aligned(128)]] auto pick(benchmark::State& state) -> void {
     const auto count = static_cast<std::uint32_t>(state.range(0));

@@ -14,7 +14,22 @@
 
 namespace rhino::events {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+namespace {
+
+constexpr auto alias_events = values::Correspondence{
+    values::Row{.encoded = rhino_alias_event_added, .decoded = CRhinoEventWatcher::alias_added},
+    values::Row{.encoded = rhino_alias_event_deleted, .decoded = CRhinoEventWatcher::alias_deleted},
+    values::Row{.encoded = rhino_alias_event_undeleted, .decoded = CRhinoEventWatcher::alias_undeleted},
+    values::Row{.encoded = rhino_alias_event_modified, .decoded = CRhinoEventWatcher::alias_modified},
+    values::Row{.encoded = rhino_alias_event_sorted, .decoded = CRhinoEventWatcher::alias_sorted},
+    values::Row{.encoded = rhino_alias_event_current, .decoded = CRhinoEventWatcher::alias_current}
+};
+
+}
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Close_registration {
 public:
@@ -48,19 +63,6 @@ private:
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr auto alias_events = values::Correspondence{
-    values::Row{.encoded = rhino_alias_event_added, .decoded = CRhinoEventWatcher::alias_added},
-    values::Row{.encoded = rhino_alias_event_deleted, .decoded = CRhinoEventWatcher::alias_deleted},
-    values::Row{.encoded = rhino_alias_event_undeleted, .decoded = CRhinoEventWatcher::alias_undeleted},
-    values::Row{.encoded = rhino_alias_event_modified, .decoded = CRhinoEventWatcher::alias_modified},
-    values::Row{.encoded = rhino_alias_event_sorted, .decoded = CRhinoEventWatcher::alias_sorted},
-    values::Row{.encoded = rhino_alias_event_current, .decoded = CRhinoEventWatcher::alias_current}
-};
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class Application_watcher final : public Sdk_watcher<CRhinoEventWatcher> {
 public:
     Application_watcher()
@@ -68,7 +70,9 @@ public:
 
     auto OnUpdateObjectMesh(CRhinoDoc& doc, CRhinoObject& object, ON::mesh_type mesh_type) -> void override {
         deliver(rhino_event_kind_update_object_mesh, [&] {
-            return rhino::events::Event{.id = values::identity_of(object).id, .document = Document_origin::from(doc), .serial = object.RuntimeSerialNumber(), .value = static_cast<std::uint32_t>(mesh_type)};
+            return rhino::events::Event{
+                .id = values::identity_of(object).id, .document = Document_origin::from(doc), .serial = object.RuntimeSerialNumber(), .value = static_cast<std::uint32_t>(mesh_type)
+            };
         });
     }
 

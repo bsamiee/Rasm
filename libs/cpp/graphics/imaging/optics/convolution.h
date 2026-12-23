@@ -4,9 +4,15 @@
 #include "../../shading/sampling.h"
 #include "edges.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+#ifdef __METAL_VERSION__
+#include "../../shading/color.h"
+#endif
+
+// --- [VALUES] --------------------------------------------------------------------------
 
 enum { feature_inputs = 16, feature_width = 8, feature_height = 4, feature_channels = 32, feature_simdgroups = 4, feature_kernel = 3 };
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Convolution {
     uint32_t width;
@@ -37,11 +43,9 @@ static_assert(sizeof(Adaptive_sharpen_parameters) == 28U && alignof(Adaptive_sha
 static_assert(__builtin_offsetof(Convolution, origin_x) == 8U && __builtin_offsetof(Convolution, across) == 16U);
 static_assert(__builtin_offsetof(Convolution_edges, response) == 24U && __builtin_offsetof(Convolution_edges, count) == 32U);
 
-#ifdef __METAL_VERSION__
-#include "../../shading/color.h"
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#ifdef __METAL_VERSION__
 template <typename Read>
 [[gnu::always_inline]] static inline auto adaptively_sharpened(const float4 center, const Adaptive_sharpen_parameters settings, const Read read) -> float4 {
     const auto sharpened = [&] {

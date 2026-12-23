@@ -19,7 +19,7 @@ namespace {
 
 using Catch::Matchers::WithinAbs;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr double precision = 1e-3;
 constexpr std::array amounts{0.0F, 0.25F, 0.5F, 0.75F, 1.0F};
@@ -47,6 +47,8 @@ auto linear_srgb(double lightness, double chroma, double degrees) -> std::array<
 }
 
 auto hue_of(const std::array<double, 3>& lab) -> std::complex<double> { return {lab[1], lab[2]}; }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 struct Mixing : shading::Probes {
     struct Samples {

@@ -24,7 +24,7 @@ namespace {
 
 using Catch::Matchers::WithinAbs;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr float nan = std::numeric_limits<float>::quiet_NaN();
 constexpr float inf = std::numeric_limits<float>::infinity();
@@ -33,22 +33,14 @@ constexpr std::array projection_cases{shading_projection_case_traced, shading_pr
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto lens_of = [](metal_projection_code kind, float compression = 0.0F) static {
-    return metal_projection_parameters{
-        .kind = kind,
-        .upright = 0,
-        .width = 800,
-        .height = 600,
-        .across = metal_wrap_mode_code_clamp,
-        .down = metal_wrap_mode_code_clamp,
-        .center = {0, 0},
-        .size = {2, 1.5F},
-        .has_distortion = 0,
-        .distortion = {},
-        .sweep = 2.0F,
-        .focal_ratio = 0.7F,
-        .panini = {0.8F, compression},
-        .alpha = 0.25F
+constexpr auto brown_conrady = [](metal_lens_distortion_parameters lens, std::array<float, 2> point) static {
+    const auto px = double(point[0]);
+    const auto py = double(point[1]);
+    const double r2 = (px * px) + (py * py);
+    const double factor = 1 + (double(lens.k1) * r2) + (double(lens.k2) * r2 * r2) + (double(lens.k3) * r2 * r2 * r2);
+    return std::array{
+        (px * factor) + (2 * double(lens.p1) * px * py) + (double(lens.p2) * ((3 * px * px) + (py * py))),
+        (py * factor) + (double(lens.p1) * ((px * px) + (3 * py * py))) + (2 * double(lens.p2) * px * py)
     };
 };
 
@@ -104,14 +96,24 @@ auto expected_direction(const metal_projection_parameters& lens, std::array<floa
     }
 }
 
-constexpr auto brown_conrady = [](metal_lens_distortion_parameters lens, std::array<float, 2> point) static {
-    const auto px = double(point[0]);
-    const auto py = double(point[1]);
-    const double r2 = (px * px) + (py * py);
-    const double factor = 1 + (double(lens.k1) * r2) + (double(lens.k2) * r2 * r2) + (double(lens.k3) * r2 * r2 * r2);
-    return std::array{
-        (px * factor) + (2 * double(lens.p1) * px * py) + (double(lens.p2) * ((3 * px * px) + (py * py))),
-        (py * factor) + (double(lens.p1) * ((px * px) + (3 * py * py))) + (2 * double(lens.p2) * px * py)
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+constexpr auto lens_of = [](metal_projection_code kind, float compression = 0.0F) static {
+    return metal_projection_parameters{
+        .kind = kind,
+        .upright = 0,
+        .width = 800,
+        .height = 600,
+        .across = metal_wrap_mode_code_clamp,
+        .down = metal_wrap_mode_code_clamp,
+        .center = {0, 0},
+        .size = {2, 1.5F},
+        .has_distortion = 0,
+        .distortion = {},
+        .sweep = 2.0F,
+        .focal_ratio = 0.7F,
+        .panini = {0.8F, compression},
+        .alpha = 0.25F
     };
 };
 
@@ -127,6 +129,7 @@ constexpr auto probe_grid(const std::array<Lens, Lenses>& lenses, const std::arr
             std::ranges::transform(samples, points.begin(), [&point_values](std::size_t at) { return point_values[at % Points]; });
         }
     };
+
     return Grid{lenses, points};
 }
 

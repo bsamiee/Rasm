@@ -24,17 +24,46 @@
 
 namespace {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Geometry : std::uint8_t { curve, strip, strip_subd };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr double tolerance = 1.0e-6;
 constexpr double nan = std::numeric_limits<double>::quiet_NaN();
 constexpr auto prism_elevations = std::array{0.0, 2.0, 6.0};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto level(double z, double elevation) -> bool { return std::abs(z - elevation) <= tolerance; }
+
+auto elevations(const ON_Mesh& mesh) -> std::vector<double> {
+    return std::views::indices(mesh.VertexCount()) | std::views::transform([&mesh](int index) { return mesh.Vertex(index).z; }) | std::ranges::to<std::vector>();
+}
+
+auto elevations(const ON_SubD& subd) -> std::vector<double> {
+    const ON_SubDVertexArray vertices = subd.VertexArray();
+    return std::views::indices(vertices.VertexCount()) | std::views::transform([&vertices](unsigned int index) { return vertices[index]->ControlNetPoint().z; }) | std::ranges::to<std::vector>();
+}
+
+auto ring_of(const ON_Mesh& mesh, double elevation) -> std::vector<std::int32_t> {
+    const ON_MeshTopology& topology = mesh.Topology();
+    return std::views::indices(topology.TopEdgeCount()) | std::views::filter([&topology, elevation](int edge) {
+        const auto& ends = topology.m_tope[edge].m_topvi;
+        return level(topology.TopVertexPoint(ends[0]).z, elevation) && level(topology.TopVertexPoint(ends[1]).z, elevation);
+    }) | std::ranges::to<std::vector<std::int32_t>>();
+}
+
+auto ring_of(const ON_SubD& subd, double elevation) -> std::vector<std::int32_t> {
+    const ON_SubDEdgeArray edges = subd.EdgeArray();
+    return std::views::indices(edges.EdgeCount()) | std::views::filter([&edges, elevation](unsigned int index) {
+        const ON_SubDEdge* const edge = edges[index];
+        return edge != nullptr && level(edge->Vertex(0)->ControlNetPoint().z, elevation) && level(edge->Vertex(1)->ControlNetPoint().z, elevation);
+    }) | std::views::transform([&edges](unsigned int index) {
+        return static_cast<std::int32_t>(edges[index]->m_id);
+    }) | std::ranges::to<std::vector>();
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+enum class Geometry : std::uint8_t { curve, strip, strip_subd };
 
 template <std::same_as<ON_Mesh> Surface = ON_Mesh>
 auto sweep(std::span<const ON_3dPoint> section, std::span<const ON_3dVector> offsets, bool closed) -> std::unique_ptr<ON_Mesh> {
@@ -79,35 +108,6 @@ auto geometry_of(Geometry source) -> std::unique_ptr<ON_Geometry> {
         return sweep<ON_SubD>(strip, rows, false);
     }
     std::unreachable();
-}
-
-auto level(double z, double elevation) -> bool { return std::abs(z - elevation) <= tolerance; }
-
-auto elevations(const ON_Mesh& mesh) -> std::vector<double> {
-    return std::views::indices(mesh.VertexCount()) | std::views::transform([&mesh](int index) { return mesh.Vertex(index).z; }) | std::ranges::to<std::vector>();
-}
-
-auto elevations(const ON_SubD& subd) -> std::vector<double> {
-    const ON_SubDVertexArray vertices = subd.VertexArray();
-    return std::views::indices(vertices.VertexCount()) | std::views::transform([&vertices](unsigned int index) { return vertices[index]->ControlNetPoint().z; }) | std::ranges::to<std::vector>();
-}
-
-auto ring_of(const ON_Mesh& mesh, double elevation) -> std::vector<std::int32_t> {
-    const ON_MeshTopology& topology = mesh.Topology();
-    return std::views::indices(topology.TopEdgeCount()) | std::views::filter([&topology, elevation](int edge) {
-        const auto& ends = topology.m_tope[edge].m_topvi;
-        return level(topology.TopVertexPoint(ends[0]).z, elevation) && level(topology.TopVertexPoint(ends[1]).z, elevation);
-    }) | std::ranges::to<std::vector<std::int32_t>>();
-}
-
-auto ring_of(const ON_SubD& subd, double elevation) -> std::vector<std::int32_t> {
-    const ON_SubDEdgeArray edges = subd.EdgeArray();
-    return std::views::indices(edges.EdgeCount()) | std::views::filter([&edges, elevation](unsigned int index) {
-        const ON_SubDEdge* const edge = edges[index];
-        return edge != nullptr && level(edge->Vertex(0)->ControlNetPoint().z, elevation) && level(edge->Vertex(1)->ControlNetPoint().z, elevation);
-    }) | std::views::transform([&edges](unsigned int index) {
-        return static_cast<std::int32_t>(edges[index]->m_id);
-    }) | std::ranges::to<std::vector>();
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

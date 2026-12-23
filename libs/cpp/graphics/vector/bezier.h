@@ -6,7 +6,7 @@
 
 #include "graphics/shading/primitives.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Quadratic_hit {
     float2 offset;
@@ -158,12 +158,12 @@ static inline auto quadratic_ray(const Quadratic_curve curve) -> Quadratic_cross
     return determinant(curve.first, curve.last) == 0.0F || squared == 0.0F ? linear() : curved();
 }
 
-static inline auto sq_bezier_winding(const metal::float3x2 curve, const float2 point) -> int {
-    return quadratic_ray(Quadratic_curve{curve[0] - point, curve[1] - point, curve[2] - point, curve[1] - curve[0], curve[2] - curve[1]}).winding();
-}
-
 [[gnu::always_inline]] static inline auto quadratic_closest(const metal::float3x2 curve, const float2 point) -> Quadratic_hit {
     return quadratic_closest(Quadratic_curve{curve[0] - point, curve[1] - point, curve[2] - point, curve[1] - curve[0], curve[2] - curve[1]});
+}
+
+static inline auto sq_bezier_winding(const metal::float3x2 curve, const float2 point) -> int {
+    return quadratic_ray(Quadratic_curve{curve[0] - point, curve[1] - point, curve[2] - point, curve[1] - curve[0], curve[2] - curve[1]}).winding();
 }
 
 [[gnu::always_inline]] static inline auto sq_bezier_distance_sq(const metal::float3x2 curve, const float2 point) -> float { return metal::length_squared(quadratic_closest(curve, point).offset); }

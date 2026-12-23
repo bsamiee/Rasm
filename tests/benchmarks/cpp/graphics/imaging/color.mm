@@ -36,7 +36,7 @@ namespace {
 using test::metal::Compute_error;
 using test::metal::Compute_harness;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::array<std::int64_t, 2> lattice_sizes{17, 33};
 
@@ -58,7 +58,7 @@ constexpr Gamut_compression_parameters default_gamut{.threshold = {.x = 0.815F, 
 
 constexpr Transfer_gamma_parameters default_gamma{.transfer = {.inverted = 0U}, .exponent = 2.4F, .offset = 0.055F};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto cube_texture_of(const Compute_harness& harness, std::uint32_t size) -> std::expected<id<MTLTexture>, Compute_error> {
     const float inverse = 1.0F / static_cast<float>(std::max(2U, size) - 1U);
@@ -68,6 +68,8 @@ auto cube_texture_of(const Compute_harness& harness, std::uint32_t size) -> std:
     }) | std::ranges::to<std::vector>();
     return texels_of(harness, MTLSizeMake(NSUInteger{size} * size, size, 1), entries);
 }
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 auto grade_chain(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     return stitched_of(harness,

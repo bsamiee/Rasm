@@ -26,9 +26,9 @@
 
 namespace bench {
 
-namespace {
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+namespace {
 
 template <auto Transfer>
 [[gnu::aligned(128)]] auto channels(benchmark::State& state) -> void {

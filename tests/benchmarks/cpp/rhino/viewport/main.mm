@@ -27,7 +27,7 @@ namespace bench {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr int tiles = 4;
 constexpr double ramp_slope = 0.25;
@@ -39,7 +39,7 @@ constexpr double tile_size = 0.25;
 constexpr double depth_tolerance = 1.0e-3;
 constexpr std::uint32_t ramp_id = 1U;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Hit {
     std::uint32_t id{};
@@ -61,7 +61,7 @@ struct Mismatches {
     std::size_t last{};
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto grid_of(int cells, ON_2dPoint from, ON_2dPoint to, double slope, double lift) -> std::unique_ptr<ON_Mesh> {
     const ON_3dVector rise{0.0, 1.0, slope};
@@ -81,6 +81,8 @@ auto axis_samples(std::uint32_t size) -> std::vector<Axis_sample> {
         return Axis_sample{.tile = tile, .normalized = normalized, .margin = std::min(center - edge * radius, (edge + tile_size) * radius - center)};
     }) | std::ranges::to<std::vector>();
 }
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [[gnu::aligned(128)]] auto depth_scene_render(benchmark::State& state) -> void {
     with_geometry_kernel(state, [&] {

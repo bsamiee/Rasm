@@ -36,33 +36,20 @@ using test::metal::Render_pass;
 using test::metal::rgba32f_pass;
 using test::metal::Step;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Pipeline : std::uint8_t { compute, render };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr double half_tolerance = 0.0005;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-struct Binning {
-    MTLSize grid{};
-    id<MTLBuffer> ranges;
-    id<MTLBuffer> bins;
-    id<MTLBuffer> indices;
+constexpr auto coverage = [](float pixel, float start, float end) static { return std::max(0.0F, std::min(pixel + 1, end) - std::max(pixel, start)); };
 
-    auto gather(id<MTLBuffer> uniforms) const -> Dispatch {
-        return {
-            .entry = "vector_tile_bins",
-            .grid = grid,
-            .buffers = {{.index = 0U, .buffer = uniforms}, {.index = 1U, .buffer = ranges}, {.index = 2U, .buffer = bins}, {.index = 3U, .buffer = indices}},
-            .simd_rows = true
-        };
-    }
+constexpr auto over_blue = [](float red, float green = 0.0F) static {
+    const float blue = (1 - red - green) / 4;
+    return std::array{red, green, blue, red + green + blue};
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 constexpr auto pack_chain = [](std::span<const simd_float2> points, simd_float4 bounds) static {
     const auto quantize = [](float coordinate, float origin, float extent) static {
@@ -72,28 +59,18 @@ constexpr auto pack_chain = [](std::span<const simd_float2> points, simd_float4 
     constexpr std::uint32_t lane = std::numeric_limits<std::uint16_t>::digits;
     constexpr std::uint32_t curve = 1U << std::uint32_t{std::numeric_limits<std::int16_t>::digits};
     const auto pack = [&](simd_float2 point) { return quantize(point.x, bounds.x, bounds.z) | (quantize(point.y, bounds.y, bounds.w) << lane); };
-    const auto quadratic = [&](simd_float2 start, simd_float2 control, simd_float2 end) {
-        return std::array{pack(start), pack(control) | curve, pack(end)};
-    };
+    const auto quadratic = [&](simd_float2 start, simd_float2 control, simd_float2 end) { return std::array{pack(start), pack(control) | curve, pack(end)}; };
     return points | std::views::adjacent_transform<3>(quadratic) | std::views::stride(2) | std::views::join | std::ranges::to<std::vector>();
 };
 
-constexpr auto bound = [](const Compute_harness& harness, NSUInteger index, const auto& values) static { return Buffer_binding{.index = index, .buffer = checked(harness.upload(values))}; };
+constexpr auto corners = [](simd_float4 bounds) static {
+    const simd_float2 low = bounds.xy;
+    const simd_float2 high = low + bounds.zw;
+    const simd_float2 mid = (low + high) / 2.0F;
+    return std::array<simd_float2, 9>{{low, {mid.x, low.y}, {high.x, low.y}, {high.x, mid.y}, high, {mid.x, high.y}, {low.x, high.y}, {low.x, mid.y}, low}};
+};
 
-auto prepare_bins(const Compute_harness& harness, vector_tile_uniforms uniforms, std::span<const vector_primitive> primitives) -> Binning {
-    const simd_uint2 grid = vector_tile_grid(uniforms);
-    const auto ranges = primitives
-                        | std::views::transform([uniforms](const vector_primitive& primitive) { return vector_tiles_covered(primitive.bounds, primitive.stroke_width, uniforms); })
-                        | std::ranges::to<std::vector>();
-    const auto area = [](const vector_tile_range& range) static { return std::size_t{range.extent.x} * range.extent.y; };
-    const auto references = std::ranges::fold_left(ranges | std::views::transform(area), 0UZ, std::plus{});
-    return {
-        .grid = MTLSizeMake(grid.x, grid.y, 1),
-        .ranges = checked(harness.upload(ranges)),
-        .bins = checked(harness.upload(std::vector<vector_tile_bin>(std::size_t{grid.x} * grid.y, {.offset = UINT32_MAX, .count = UINT32_MAX}))),
-        .indices = checked(harness.upload(std::vector(references + 1UZ, UINT32_MAX)))
-    };
-}
+constexpr auto rectangle = [](simd_float4 bounds) static { return pack_chain(corners(bounds), bounds); };
 
 constexpr auto filled = [](simd_float4 bounds,
                             float stroke = 0.0F,
@@ -115,23 +92,40 @@ constexpr auto filled = [](simd_float4 bounds,
     };
 };
 
-constexpr auto corners = [](simd_float4 bounds) static {
-    const simd_float2 low = bounds.xy;
-    const simd_float2 high = low + bounds.zw;
-    const simd_float2 mid = (low + high) / 2.0F;
-    return std::array<simd_float2, 9>{{low, {mid.x, low.y}, {high.x, low.y}, {high.x, mid.y}, high, {mid.x, high.y}, {low.x, high.y}, {low.x, mid.y}, low}};
+constexpr auto bound = [](const Compute_harness& harness, NSUInteger index, const auto& values) static { return Buffer_binding{.index = index, .buffer = checked(harness.upload(values))}; };
+
+struct Binning {
+    MTLSize grid{};
+    id<MTLBuffer> ranges;
+    id<MTLBuffer> bins;
+    id<MTLBuffer> indices;
+
+    auto gather(id<MTLBuffer> uniforms) const -> Dispatch {
+        return {
+            .entry = "vector_tile_bins",
+            .grid = grid,
+            .buffers = {{.index = 0U, .buffer = uniforms}, {.index = 1U, .buffer = ranges}, {.index = 2U, .buffer = bins}, {.index = 3U, .buffer = indices}},
+            .simd_rows = true
+        };
+    }
 };
 
-constexpr auto rectangle = [](simd_float4 bounds) static { return pack_chain(corners(bounds), bounds); };
+auto prepare_bins(const Compute_harness& harness, vector_tile_uniforms uniforms, std::span<const vector_primitive> primitives) -> Binning {
+    const simd_uint2 grid = vector_tile_grid(uniforms);
+    const auto ranges = primitives
+                        | std::views::transform([uniforms](const vector_primitive& primitive) { return vector_tiles_covered(primitive.bounds, primitive.stroke_width, uniforms); })
+                        | std::ranges::to<std::vector>();
+    const auto area = [](const vector_tile_range& range) static { return std::size_t{range.extent.x} * range.extent.y; };
+    const auto references = std::ranges::fold_left(ranges | std::views::transform(area), 0UZ, std::plus{});
+    return {
+        .grid = MTLSizeMake(grid.x, grid.y, 1),
+        .ranges = checked(harness.upload(ranges)),
+        .bins = checked(harness.upload(std::vector<vector_tile_bin>(std::size_t{grid.x} * grid.y, {.offset = UINT32_MAX, .count = UINT32_MAX}))),
+        .indices = checked(harness.upload(std::vector(references + 1UZ, UINT32_MAX)))
+    };
+}
 
-constexpr auto coverage = [](float pixel, float start, float end) static { return std::max(0.0F, std::min(pixel + 1, end) - std::max(pixel, start)); };
-
-constexpr auto over_blue = [](float red, float green = 0.0F) static {
-    const float blue = (1 - red - green) / 4;
-    return std::array{red, green, blue, red + green + blue};
-};
-
-// --- [SERVICES] ------------------------------------------------------------------------
+enum class Pipeline : std::uint8_t { compute, render };
 
 struct Raster {
     simd_uint2 viewport{};

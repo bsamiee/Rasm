@@ -27,13 +27,13 @@ auto open_device(id<MTLCommandQueue> queue) -> int {
     const auto digest = metal_denoiser_interface_digest();
     const bool loaded = opened == metal_status_done ? denoiser != nullptr && error == nullptr : opened == metal_status_unsupported && denoiser == nullptr && error != nullptr;
     return digest != DENOISING_INTERFACE_DIGEST ? fail("Installed library digest {:#x} differs from the imported definition {:#x}", digest, DENOISING_INTERFACE_DIGEST)
-           : loaded                              ? EXIT_SUCCESS
-                                                 : fail("Installed OIDN on {} returned {} {}", queue.device.name.UTF8String, std::to_underlying(opened), metal_error_message_read(error.get()));
+           : loaded                             ? EXIT_SUCCESS
+                                                : fail("Installed OIDN on {} returned {} {}", queue.device.name.UTF8String, std::to_underlying(opened), metal_error_message_read(error.get()));
 }
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 auto main() -> int {
     @autoreleasepool {

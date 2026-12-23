@@ -18,12 +18,12 @@
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr double tolerance = 1.0e-6;
 constexpr double straightening = 1.0e-3;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Frustum {
     double radius;
@@ -36,23 +36,6 @@ struct Frustum {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto creased(double deviation) -> ON_NurbsSurface {
-    ON_NurbsSurface surface{3, false, 3, 2, 5, 2};
-    REQUIRE(surface.MakeClampedUniformKnotVector(1, 1.0));
-    std::ranges::for_each(std::views::enumerate(std::array{0.0, 0.0, 0.5, 0.5, 1.0, 1.0}), [&surface](const auto& indexed) {
-        const auto& [index, knot] = indexed;
-        REQUIRE(surface.SetKnot(0, static_cast<int>(index), knot));
-    });
-    const int rows = surface.CVCount(1);
-    std::ranges::for_each(std::views::indices(surface.CVCount()), [&surface, deviation, rows](int index) {
-        const int u_index = index / rows;
-        const int v_index = index % rows;
-        REQUIRE(surface.SetCV(u_index, v_index, ON_3dPoint{static_cast<double>(u_index), 3.0 * v_index, u_index == 3 ? deviation : 0.0}));
-    });
-    REQUIRE(surface.IsValid());
-    return surface;
-}
 
 auto loft(rhino_loft_kind kind, rhino_loft_simplification simplification, const Frustum& frustum) -> std::expected<test::Geometry_batch<ON_Geometry>, rhino_status> {
     constexpr rhino_loft_end natural{
@@ -94,6 +77,25 @@ auto enclosed(const std::expected<test::Geometry_batch<ON_Geometry>, rhino_statu
     ON_MassProperties volume;
     REQUIRE(brep->VolumeMassProperties(volume));
     return std::abs(volume.m_mass);
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+auto creased(double deviation) -> ON_NurbsSurface {
+    ON_NurbsSurface surface{3, false, 3, 2, 5, 2};
+    REQUIRE(surface.MakeClampedUniformKnotVector(1, 1.0));
+    std::ranges::for_each(std::views::enumerate(std::array{0.0, 0.0, 0.5, 0.5, 1.0, 1.0}), [&surface](const auto& indexed) {
+        const auto& [index, knot] = indexed;
+        REQUIRE(surface.SetKnot(0, static_cast<int>(index), knot));
+    });
+    const int rows = surface.CVCount(1);
+    std::ranges::for_each(std::views::indices(surface.CVCount()), [&surface, deviation, rows](int index) {
+        const int u_index = index / rows;
+        const int v_index = index % rows;
+        REQUIRE(surface.SetCV(u_index, v_index, ON_3dPoint{static_cast<double>(u_index), 3.0 * v_index, u_index == 3 ? deviation : 0.0}));
+    });
+    REQUIRE(surface.IsValid());
+    return surface;
 }
 
 }

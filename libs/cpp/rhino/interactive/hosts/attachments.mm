@@ -26,39 +26,11 @@
 #include "rhino/values/identities.h"
 #include "rhino/viewport/displays.hpp"
 
-namespace rhino::interactive {
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-State::State(const ON_UUID& product, std::shared_ptr<viewport::Displays> viewport, std::uint32_t first_pool)
-    : widgets{std::make_shared<hosts::Widgets>(product)},
-      grips{std::make_shared<hosts::Grips>(product)},
-      scene{std::make_shared<scene::Scene>(std::move(viewport), first_pool, first_pool + 1U)},
-      overlays{std::make_shared<hosts::Overlays>()},
-      filters{std::make_unique<picks::Pick_filters>(first_pool + 2U)} {}
-
-State::~State() = default;
-
-auto State::release(rhino_handle handle) const noexcept -> std::expected<void, values::Rhino_error> {
-    return scene::release(*scene, handle).or_else([&](values::Rhino_error error) -> std::expected<void, values::Rhino_error> {
-        return error == values::Rhino_error::mismatched ? filters->release(handle) : std::unexpected{error};
-    });
-}
-
-auto State::close() const noexcept -> void {
-    grips->close();
-    filters->close();
-}
-
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 namespace rhino::interactive::hosts {
 
-Idle_work::~Idle_work() = default;
-
 namespace {
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Host_idle final : public CRhinoIsIdle {
 public:
@@ -90,7 +62,37 @@ private:
 
 }
 
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace rhino::interactive {
+
+State::State(const ON_UUID& product, std::shared_ptr<viewport::Displays> viewport, std::uint32_t first_pool)
+    : widgets{std::make_shared<hosts::Widgets>(product)},
+      grips{std::make_shared<hosts::Grips>(product)},
+      scene{std::make_shared<scene::Scene>(std::move(viewport), first_pool, first_pool + 1U)},
+      overlays{std::make_shared<hosts::Overlays>()},
+      filters{std::make_unique<picks::Pick_filters>(first_pool + 2U)} {}
+
+State::~State() = default;
+
+auto State::release(rhino_handle handle) const noexcept -> std::expected<void, values::Rhino_error> {
+    return scene::release(*scene, handle).or_else([&](values::Rhino_error error) -> std::expected<void, values::Rhino_error> {
+        return error == values::Rhino_error::mismatched ? filters->release(handle) : std::unexpected{error};
+    });
+}
+
+auto State::close() const noexcept -> void {
+    grips->close();
+    filters->close();
+}
+
+}
+
+namespace rhino::interactive::hosts {
+
+Idle_work::~Idle_work() = default;
 
 auto when_idle(const ON_UUID& product, std::unique_ptr<Idle_work> work) -> void {
     const auto enqueue = [product](std::unique_ptr<Idle_work>& queued) {

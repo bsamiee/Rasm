@@ -29,7 +29,7 @@ namespace bench::modeling {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr int cage_order = 4;
 constexpr double refined_fraction = 0.37;
@@ -61,7 +61,7 @@ auto compare_cage(const ON_NurbsCage& source, const rhino_cage_definition& refin
 
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [[gnu::aligned(128)]] auto cage_refine(benchmark::State& state, Cage_axis axis) -> void {
     const int direction = std::to_underlying(axis);

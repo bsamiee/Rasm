@@ -6,7 +6,7 @@
 #include "../../shading/sampling.h"
 #include "../../shading/scatter.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Height_normals {
     packed_float2 texel_size;

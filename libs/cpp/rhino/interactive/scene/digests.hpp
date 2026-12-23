@@ -13,7 +13,7 @@
 
 namespace rhino::interactive::scene {
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Digest {
 public:
@@ -28,8 +28,6 @@ private:
         : viewport_{viewport} {}
 
     auto add(auto&&... contents) -> void { (accumulate(std::forward<decltype(contents)>(contents)), ...); }
-
-    // --- [VALUES]
 
     template <typename Value>
         requires(std::integral<Value> || std::is_enum_v<Value>)
@@ -73,8 +71,6 @@ private:
     auto accumulate(const std::tuple<Fields...>& row) -> void {
         std::apply([this](const auto&... fields) { this->add(fields...); }, row);
     }
-
-    // --- [HOST_STATE]
 
     auto accumulate(const ON_UuidList& ids) -> void;
 

@@ -5,31 +5,33 @@
 #include "graphics/materials/footprint.h"
 #include "graphics/shading/fields.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto circular_segment(const float half_angle, const float triangle) -> float {
-    const float square = half_angle * half_angle;
-    return half_angle < 0.25F ? half_angle * square * (2.0F / 3.0F - square * (2.0F / 15.0F - square * (4.0F / 315.0F))) : half_angle - triangle;
-}
-
-static inline auto uniform_mean_square(const float2 range) -> float { return (metal::dot(range, range) + range.x * range.y) / 3.0F; }
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Disc_moments {
     float area;
     float2 first;
     float2 squares;
 
+    auto radial_second() const -> float { return squares.x + squares.y; }
+
     auto operator+(const Disc_moments other) const -> Disc_moments { return {area + other.area, first + other.first, squares + other.squares}; }
 
     auto operator*(const float weight) const -> Disc_moments { return {area * weight, first * weight, squares * weight}; }
-
-    auto radial_second() const -> float { return squares.x + squares.y; }
 
     auto bowl(const float radius) const -> float2 {
         const float radial = safe_div(radial_second(), radius * radius);
         return float2(metal::fdim(area, radial), 2.0F * metal::fdim(radial, metal::length_squared(safe_div(first, float2(radius)))));
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto uniform_mean_square(const float2 range) -> float { return (metal::dot(range, range) + range.x * range.y) / 3.0F; }
+
+static inline auto circular_segment(const float half_angle, const float triangle) -> float {
+    const float square = half_angle * half_angle;
+    return half_angle < 0.25F ? half_angle * square * (2.0F / 3.0F - square * (2.0F / 15.0F - square * (4.0F / 315.0F))) : half_angle - triangle;
+}
 
 static inline auto disc_moments(const float2 point, const float2 dx, const float2 dy, const float radius) -> Disc_moments {
 #pragma METAL fp math_mode(safe)

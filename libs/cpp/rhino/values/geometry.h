@@ -8,9 +8,7 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-// --- [GEOMETRY]
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct rhino_point {
     double x;
@@ -83,8 +81,6 @@ typedef struct rhino_cylinder {
     double height1;
     double height2;
 } rhino_cylinder;
-
-// --- [MESHING]
 
 typedef struct rhino_mesh_parameters {
     double tolerance;

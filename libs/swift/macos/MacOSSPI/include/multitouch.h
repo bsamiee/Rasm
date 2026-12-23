@@ -5,7 +5,6 @@
 #include <CoreGraphics/CGEventTypes.h>
 #include <IOKit/IOTypes.h>
 #include <ptrcheck.h>
-#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -23,8 +22,6 @@ CF_IMPLICIT_BRIDGING_ENABLED
 typedef struct CF_BRIDGED_TYPE(id) mt_device* mt_device_ref CF_SWIFT_SENDABLE;
 typedef struct CF_BRIDGED_TYPE(id) mt_actuator* mt_actuator_ref CF_SWIFT_SENDABLE;
 typedef struct CF_BRIDGED_TYPE(id) hid_event* hid_event_ref;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct mt_point {
     float x;
@@ -67,7 +64,7 @@ typedef int32_t (*mt_contact_frame_callback)(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [EVENT_SOURCE]
+// --- [EVENTS]
 
 SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED hid_event_ref _Nullable, cg_event_copy_iohid_event, CGEventCopyIOHIDEvent, CGEventRef event);
 SPI_WEAK_SYMBOL(uint64_t, iohid_event_get_sender_id, IOHIDEventGetSenderID, hid_event_ref event);
@@ -85,7 +82,7 @@ SPI_WEAK_SYMBOL(bool, mt_device_is_running, MTDeviceIsRunning, mt_device_ref dev
 SPI_WEAK_SYMBOL(bool, mt_register_contact_frame_callback_with_refcon, MTRegisterContactFrameCallbackWithRefcon, mt_device_ref device, mt_contact_frame_callback callback, void* _Nullable refcon);
 SPI_WEAK_SYMBOL(bool, mt_unregister_contact_frame_callback, MTUnregisterContactFrameCallback, mt_device_ref device, mt_contact_frame_callback callback);
 
-// --- [ACTUATOR]
+// --- [ACTUATORS]
 
 SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED mt_actuator_ref _Nullable, mt_actuator_create_from_device_id, MTActuatorCreateFromDeviceID, uint64_t device_id);
 SPI_WEAK_SYMBOL(int32_t, mt_actuator_open, MTActuatorOpen, mt_actuator_ref actuator);

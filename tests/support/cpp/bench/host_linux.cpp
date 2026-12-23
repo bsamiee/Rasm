@@ -30,7 +30,7 @@ namespace bench {
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Hardware_event {
     perf_hw_id id;
@@ -76,8 +76,6 @@ auto read_uint64(const std::filesystem::path& path) noexcept -> std::optional<st
     std::array<char, 64> buffer{};
     return read_file(path, buffer).and_then(parse_uint64);
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Thread_meter final {
 public:
@@ -154,8 +152,6 @@ private:
 
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 static auto prepare_host() -> void {
     std::array<char, 64> buffer{};
     benchmark::AddCustomContext("perf_event_paranoid", std::string{read_file("/proc/sys/kernel/perf_event_paranoid", buffer).value_or("absent")});
@@ -189,7 +185,7 @@ auto footprint() noexcept -> Reading {
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 auto main(int argc, char** const argv) -> int {
     return bench::run(std::views::counted(argv, argc), {.prepare = bench::prepare_host}, [](std::string_view message) static { std::println(stderr, "{}", message); });

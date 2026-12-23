@@ -26,7 +26,7 @@ namespace rhino::document {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto write_states = values::Correspondence{
     values::Row{.encoded = rhino_write_state_idle, .decoded = CRhinoFileWriteOptions::kNotWriting},
@@ -140,8 +140,6 @@ auto write_file(const CRhinoFileWriteOptions& options, const ON_wString& target,
 }
 
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" rhino_status rhino_document_write_read(uint32_t document, rhino_rows write) noexcept {
     return values::boundary(

@@ -49,14 +49,14 @@ namespace {
 using test::metal::buffer_span;
 using test::metal::Gpu_interval;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t denoising_seed = 0x51A0'2026U;
 constexpr std::size_t alternating_frames = 2U;
 
 constexpr auto resolutions = std::to_array<Extent>({{.width = 512U, .height = 512U}, {.width = 1920U, .height = 1080U}, {.width = 3840U, .height = 2160U}});
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Fixture_spec {
     metal_pixel_format format{metal_pixel_format_float4};
@@ -103,8 +103,6 @@ struct In_flight {
 }
 
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 @interface DNOCapturingQueue : NSObject
 - (instancetype _Nonnull)initWithQueue:(id<MTLCommandQueue> _Nonnull)queue;
@@ -242,6 +240,29 @@ auto squared_error(simd_float4 actual, simd_float4 target) noexcept -> double { 
 
 constexpr auto pixel_bytes(metal_pixel_format format) noexcept -> std::size_t { return format == metal_pixel_format_half4 ? sizeof(simd_half4) : sizeof(simd_float4); }
 
+auto timing_of(NSArray<id<MTLCommandBuffer>>* _Nonnull commands, double previous_end) -> std::expected<Queue_timing, std::string> {
+    const auto widened = [](Gpu_interval held, Gpu_interval next) static { return Gpu_interval{.start = std::min(held.start, next.start), .end = std::max(held.end, next.end)}; };
+    const auto valid = [](Gpu_interval interval) static { return interval.start > 0.0 && interval.end > interval.start && std::isfinite(interval.end); };
+    const auto submitted = std::views::indices(commands.count);
+    const auto folded = std::ranges::fold_left(submitted, Queue_timing{}, [&](Queue_timing held, NSUInteger index) {
+        const auto command = commands[index];
+        [command waitUntilCompleted];
+        const Gpu_interval gpu{.start = command.GPUStartTime, .end = command.GPUEndTime};
+        const Gpu_interval schedule{.start = command.kernelStartTime, .end = command.kernelEndTime};
+        const bool complete = command.status == MTLCommandBufferStatusCompleted && valid(gpu) && valid(schedule);
+        const double end = std::max(previous_end, held.gpu.end);
+        const double gap = end > 0.0 ? std::max(0.0, gpu.start - end) : 0.0;
+        return Queue_timing{
+            .gpu = widened(held.gpu, gpu), .schedule = widened(held.schedule, schedule), .stall_seconds = held.stall_seconds + gap, .passes = held.passes + static_cast<std::size_t>(complete)
+        };
+    });
+    return folded.passes == 0U || folded.passes != submitted.size() ? std::unexpected{std::string{"OIDN command buffers failed, are missing, or reported no GPU interval"}}
+           : folded.gpu.start < previous_end                        ? std::unexpected{std::string{"OIDN command buffers of consecutive frames overlapped, so their GPU intervals stretch each other"}}
+                                                                    : std::expected<Queue_timing, std::string>{folded};
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 auto scene_of(id<MTLDevice> _Nonnull device, Extent extent, Fixture_spec spec) -> std::expected<Scene, std::string> {
     struct Exposure {
         std::span<std::byte> bytes;
@@ -357,27 +378,6 @@ auto oracle_of(const Scene& scene, const Frame& frame) -> std::expected<Oracle, 
     return bytes.size() == scene.clean.size() * pixel_bytes(format) ? read() : std::unexpected{std::string{"Expected a shared OIDN output buffer with the scene's byte length"}};
 }
 
-auto timing_of(NSArray<id<MTLCommandBuffer>>* _Nonnull commands, double previous_end) -> std::expected<Queue_timing, std::string> {
-    const auto widened = [](Gpu_interval held, Gpu_interval next) static { return Gpu_interval{.start = std::min(held.start, next.start), .end = std::max(held.end, next.end)}; };
-    const auto valid = [](Gpu_interval interval) static { return interval.start > 0.0 && interval.end > interval.start && std::isfinite(interval.end); };
-    const auto submitted = std::views::indices(commands.count);
-    const auto folded = std::ranges::fold_left(submitted, Queue_timing{}, [&](Queue_timing held, NSUInteger index) {
-        const auto command = commands[index];
-        [command waitUntilCompleted];
-        const Gpu_interval gpu{.start = command.GPUStartTime, .end = command.GPUEndTime};
-        const Gpu_interval schedule{.start = command.kernelStartTime, .end = command.kernelEndTime};
-        const bool complete = command.status == MTLCommandBufferStatusCompleted && valid(gpu) && valid(schedule);
-        const double end = std::max(previous_end, held.gpu.end);
-        const double gap = end > 0.0 ? std::max(0.0, gpu.start - end) : 0.0;
-        return Queue_timing{
-            .gpu = widened(held.gpu, gpu), .schedule = widened(held.schedule, schedule), .stall_seconds = held.stall_seconds + gap, .passes = held.passes + static_cast<std::size_t>(complete)
-        };
-    });
-    return folded.passes == 0U || folded.passes != submitted.size() ? std::unexpected{std::string{"OIDN command buffers failed, are missing, or reported no GPU interval"}}
-           : folded.gpu.start < previous_end                        ? std::unexpected{std::string{"OIDN command buffers of consecutive frames overlapped, so their GPU intervals stretch each other"}}
-                                                                    : std::expected<Queue_timing, std::string>{folded};
-}
-
 auto fixture_of(Extent extent, Fixture_spec spec) -> std::expected<Fixture, std::string> {
     return test::metal::select_device()
         .transform_error(described)
@@ -398,6 +398,8 @@ auto fixture_of(Extent extent, Fixture_spec spec) -> std::expected<Fixture, std:
             });
         });
 }
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [[gnu::aligned(128)]] auto denoise_case(benchmark::State& state, Fixture_spec spec, std::function<std::chrono::steady_clock::time_point()> now) -> void {
     const auto outcome = fixture_of(extent_of(state), spec).and_then([&](const Fixture& fixture) {

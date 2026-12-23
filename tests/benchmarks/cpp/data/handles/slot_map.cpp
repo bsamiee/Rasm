@@ -28,11 +28,7 @@ namespace bench {
 
 namespace {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Locality : std::uint8_t { hot, cold };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t handles_seed = 0xB004'2026U;
 constexpr std::uint32_t pool_serial = 1U;
@@ -43,7 +39,9 @@ constexpr std::array<std::int64_t, 3> hot_counts{64, 4'096, 262'144};
 constexpr std::array<std::int64_t, 2> cold_counts{4'096, 262'144};
 constexpr std::array<std::int64_t, 3> occupancies{10, 50, 90};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Locality : std::uint8_t { hot, cold };
 
 struct Pooled {
     std::unique_ptr<data::handles::Slot_map<std::uint64_t>> pool;
@@ -56,7 +54,7 @@ struct Find_row {
     Locality locality;
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 constexpr auto payload_of(std::size_t index) noexcept -> std::uint64_t { return (std::uint64_t{index} * 31U) + 7U; }
 
@@ -85,6 +83,8 @@ auto pool_of(std::size_t count, Order order = {}) -> Pooled {
         std::views::indices(count) | std::views::transform([&pool](std::size_t index) { return add_payload(*pool, index).value_or(data::handles::Handle<>{}); }) | std::ranges::to<std::vector>();
     return {.pool = std::move(pool), .handles = std::invoke(order, std::move(issued))};
 }
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 auto sum_found(const data::handles::Slot_map<std::uint64_t>& pool, std::span<const data::handles::Handle<>> handles) noexcept -> std::uint64_t {
     return std::ranges::fold_left(handles, std::uint64_t{0U}, [&pool](std::uint64_t sum, data::handles::Handle<> handle) noexcept {
@@ -176,13 +176,13 @@ auto measure_cold_find(benchmark::State& state, std::size_t count, std::size_t b
     processed(state, live, live * static_cast<std::int64_t>(sizeof(std::uint64_t)));
 }
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
 auto counted(benchmark::Benchmark& registered, std::span<const std::int64_t> counts) -> void {
     registered.ArgName("count")->ArgsProduct({counts | std::ranges::to<std::vector>()})->Complexity(benchmark::oN);
 }
 
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_benchmarks() -> void {
     constexpr std::array find_rows{

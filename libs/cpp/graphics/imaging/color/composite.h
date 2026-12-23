@@ -8,8 +8,6 @@ typedef enum Mask_operation_code : uint32_t { mask_operation_code_add, mask_oper
 
 typedef enum Mask_key_code : uint32_t { mask_key_code_alpha, mask_key_code_lightness, mask_key_code_luminance, mask_key_code_clipping } Mask_key_code;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 typedef struct Composited_parameters {
     Blending_mode_code mode;
     float opacity;

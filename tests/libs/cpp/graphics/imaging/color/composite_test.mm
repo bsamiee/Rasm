@@ -28,23 +28,13 @@ extern "C" {
 namespace imaging {
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr double fp32_tolerance = 2e-6;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto luminance = [](const auto& rgb) static { return 0.3F * rgb[0] + 0.59F * rgb[1] + 0.11F * rgb[2]; };
-
-auto matte_row(const Image& image, std::span<const std::array<float, 4>> samples) -> id<MTLTexture> _Nonnull {
-    const auto half = [&] {
-        const auto pixels = samples
-                            | std::views::transform([](const auto& sample) static { return std::apply([](auto... channel) static { return std::array{static_cast<_Float16>(channel)...}; }, sample); })
-                            | std::ranges::to<std::vector>();
-        return checked(image.gpu.texture(MTLSizeMake(samples.size(), 1U, 1U), MTLPixelFormatRGBA16Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{pixels})));
-    };
-    return image.gpu.device().supports32BitFloatFiltering ? image.plane(samples, samples.size()) : half();
-}
 
 auto composite(const Image& image,
     id<MTLTexture> _Nonnull backdrop,
@@ -58,6 +48,18 @@ auto composite(const Image& image,
     const auto payload = std::views::concat(std::as_bytes(std::span{&layer, 1UZ}), std::as_bytes(masks));
     const auto settings = masks.empty() ? image.uniform(layer) : checked(image.gpu.upload(payload | std::ranges::to<std::vector>()));
     return image.pass("composited", {backdrop, source}, {settings, image.uniform(metal_grid_origin{})}, std::move(reads));
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+auto matte_row(const Image& image, std::span<const std::array<float, 4>> samples) -> id<MTLTexture> _Nonnull {
+    const auto half = [&] {
+        const auto pixels = samples
+                            | std::views::transform([](const auto& sample) static { return std::apply([](auto... channel) static { return std::array{static_cast<_Float16>(channel)...}; }, sample); })
+                            | std::ranges::to<std::vector>();
+        return checked(image.gpu.texture(MTLSizeMake(samples.size(), 1U, 1U), MTLPixelFormatRGBA16Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{pixels})));
+    };
+    return image.gpu.device().supports32BitFloatFiltering ? image.plane(samples, samples.size()) : half();
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

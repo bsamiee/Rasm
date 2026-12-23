@@ -5,7 +5,7 @@
 #include "graphics/shading/fields.h"
 #include "graphics/shading/noise.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constant bool has_dry_substrate [[function_constant(0)]];
 

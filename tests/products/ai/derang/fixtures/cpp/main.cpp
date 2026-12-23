@@ -33,7 +33,7 @@ auto next_step() -> bool {
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 auto main(int argc, char** const argv) -> int {
     constexpr std::array names{"ada", "grace", "linus"};

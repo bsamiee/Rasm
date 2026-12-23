@@ -8,14 +8,6 @@
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 struct Fabric {
-    shader_fabric record;
-
-    auto crossing(const float2 cell) const -> float {
-        constexpr uint bits = metal::numeric_limits<uint32_t>::digits;
-        const uint index = cell_index(cell.y, record.rows) * record.columns + cell_index(cell.x, record.columns);
-        return float(metal::extract_bits(record.warp_on_top[index / bits], index % bits, 1U));
-    }
-
     struct Yarns {
         Surface_material surface;
         float2 areas;
@@ -24,6 +16,14 @@ struct Fabric {
         metal::float2x2 orientation;
         metal::float2x2 slope;
     };
+
+    shader_fabric record;
+
+    auto crossing(const float2 cell) const -> float {
+        constexpr uint bits = metal::numeric_limits<uint32_t>::digits;
+        const uint index = cell_index(cell.y, record.rows) * record.columns + cell_index(cell.x, record.columns);
+        return float(metal::extract_bits(record.warp_on_top[index / bits], index % bits, 1U));
+    }
 
     template <typename Measure>
     auto gather(const float2 first, const uint2 count, const float2 widths, const Measure measure) const -> metal::float3x3 {

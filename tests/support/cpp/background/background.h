@@ -10,6 +10,8 @@ extern "C" {
 #define BACKGROUND_NOEXCEPT __attribute__((__nothrow__))
 #endif
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 bool background_install(const char* _Nullable preferences_domain, const char* _Nullable alert_log_path) BACKGROUND_NOEXCEPT;
 void background_license_progress_set(int32_t active) BACKGROUND_NOEXCEPT;
 

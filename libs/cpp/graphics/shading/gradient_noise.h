@@ -4,7 +4,7 @@
 #include "hash.h"
 #endif
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
 #define GRADIENT_CONSTANT constexpr constant
@@ -26,7 +26,7 @@ GRADIENT_CONSTANT float metal_largest_slope_four = 3.0F;
 
 #ifdef __METAL_VERSION__
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Noise_point {
     float4 at;

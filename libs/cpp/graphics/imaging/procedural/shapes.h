@@ -12,8 +12,6 @@ typedef enum Bolt_limit : uint32_t { bolt_limit_forks = 4, bolt_limit_levels = 6
 
 static_assert(bolt_limit_forks <= bolt_limit_levels);
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 typedef struct Bolt_path {
     float length;
     float thickness;
@@ -64,8 +62,6 @@ static_assert(__builtin_offsetof(Shape_layer, gate) == 24U && __builtin_offsetof
 
 #ifdef __METAL_VERSION__
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 struct Bolt_subfork {
     float2 start;
     float2 direction;
@@ -73,6 +69,8 @@ struct Bolt_subfork {
     float scale;
     bool active;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto bolt_draw(const Bolt_path parameters, const int3 cell) -> float {
     return 0.5F + 0.5F * gradient_noise(float4(2.0F * float3(cell) + 0.5F, parameters.clock), seeded(parameters.seed));

@@ -48,7 +48,7 @@ concept Finds_in_temporary = requires(Handle<> key) { Slot_map<Value>{1U}.find(k
 template <typename Value>
 concept Lists_temporary = requires { Slot_map<Value>{1U}.entries(); };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 template <typename Index, typename Generation>
 struct Key {
@@ -232,8 +232,6 @@ TEST_CASE("teardown closes the map before the first value is destroyed") {
         CHECK(closing.removed == std::unexpected{Slot_error::missing});
     });
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 TEST_CASE("the ownership model agrees after each command", "[replay]") {
     const auto path = GENERATE(Catch::Generators::from_range(test::seeds_of(SEED_CORPUS)));

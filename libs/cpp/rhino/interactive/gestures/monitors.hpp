@@ -13,7 +13,7 @@
 
 namespace rhino::interactive::gestures {
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Remove_monitor {
     auto operator()(id monitor) const noexcept -> void { [NSEvent removeMonitor:monitor]; }

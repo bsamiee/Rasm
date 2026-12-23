@@ -20,11 +20,11 @@
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto headless = static_cast<rhino_headless_flags>(rhino_headless_flags_documents | rhino_headless_flags_application);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 template <typename Listener>
 auto subscribe(const test::Library_session& library, Listener& listener, rhino_event_kind kind, rhino_headless_flags audience = headless) -> rhino_handle {

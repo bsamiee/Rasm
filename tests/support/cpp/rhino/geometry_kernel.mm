@@ -7,8 +7,7 @@
 
 #include "rhino/values/callbacks.hpp"
 
-extern "C" auto TL_Begin() -> int;
-extern "C" auto TL_End() -> int;
+// --- [TYPES] ---------------------------------------------------------------------------
 
 namespace {
 
@@ -20,6 +19,11 @@ struct Kernel_lifetime {
 constinit const Kernel_lifetime lifetime{};
 
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extern "C" auto TL_Begin() -> int;
+extern "C" auto TL_End() -> int;
 
 namespace test {
 

@@ -25,7 +25,7 @@
 
 namespace rhino::document {
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Holds::Hold {
     class [[clang::capability("mutex"), clang::reentrant_capability]] Document_lock {
@@ -99,10 +99,8 @@ public:
 
     auto restore() const -> std::expected<void, values::Rhino_error> {
         return state_->with_document([this](CRhinoDoc& doc) {
-            const auto snapshot = state_->registration->saved.visit(values::Overloaded{
-                [](ON_UUID id) static { return std::optional{id}; },
-                [](auto) static -> std::optional<ON_UUID> { return std::nullopt; }
-            });
+            const auto snapshot =
+                state_->registration->saved.visit(values::Overloaded{[](ON_UUID id) static { return std::optional{id}; }, [](auto) static -> std::optional<ON_UUID> { return std::nullopt; }});
             return values::present(snapshot, values::Rhino_error::mismatched).and_then([&doc](ON_UUID id) {
                 return values::require(doc.Properties().SnapshotsTemporaryRestore(id), values::Rhino_error::declined);
             });
@@ -167,6 +165,22 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto Holds::hold_snapshot(std::uint32_t document) -> std::expected<rhino_handle, values::Rhino_error> {
+    return Hold::snapshot(document).and_then([this](std::shared_ptr<Hold> held) { return holds_.emplace(std::move(held)); });
+}
+
+auto Holds::restore_snapshot_hold(rhino_handle handle) -> std::expected<void, values::Rhino_error> {
+    return values::require_main_thread().and_then([this, handle] { return holds_.find(handle); }).and_then([](std::shared_ptr<Hold> held) static { return held->restore(); });
+}
+
+auto Holds::pause_history(std::uint32_t document) -> std::expected<rhino_handle, values::Rhino_error> {
+    return Hold::pause(document).and_then([this](std::shared_ptr<Hold> held) { return holds_.emplace(std::move(held)); });
+}
+
+auto Holds::release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
+    return values::all(values::require_main_thread().and_then([this, handle] { return holds_.take(handle); }));
+}
+
 auto document_at(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoDoc>, values::Rhino_error> {
     return values::require_main_thread().and_then([serial] { return values::document_of(serial); });
 }
@@ -197,22 +211,6 @@ auto viewport_in(const CRhinoDoc& document, const rhino_uuid& id) -> std::expect
 
 auto viewport_at(std::uint32_t document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error> {
     return document_at(document).and_then(std::bind_back(viewport_in, std::cref(id)));
-}
-
-auto Holds::hold_snapshot(std::uint32_t document) -> std::expected<rhino_handle, values::Rhino_error> {
-    return Hold::snapshot(document).and_then([this](std::shared_ptr<Hold> held) { return holds_.emplace(std::move(held)); });
-}
-
-auto Holds::restore_snapshot_hold(rhino_handle handle) -> std::expected<void, values::Rhino_error> {
-    return values::require_main_thread().and_then([this, handle] { return holds_.find(handle); }).and_then([](std::shared_ptr<Hold> held) static { return held->restore(); });
-}
-
-auto Holds::pause_history(std::uint32_t document) -> std::expected<rhino_handle, values::Rhino_error> {
-    return Hold::pause(document).and_then([this](std::shared_ptr<Hold> held) { return holds_.emplace(std::move(held)); });
-}
-
-auto Holds::release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
-    return values::all(values::require_main_thread().and_then([this, handle] { return holds_.take(handle); }));
 }
 
 }

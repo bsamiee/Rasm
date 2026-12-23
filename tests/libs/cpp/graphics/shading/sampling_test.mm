@@ -26,34 +26,14 @@ extern "C" {
 
 namespace {
 
-struct Filter {
-    metal_sampling_code sampling;
-    int reach;
-};
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr float nan = std::numeric_limits<float>::quiet_NaN();
 constexpr float inf = std::numeric_limits<float>::infinity();
 constexpr std::array borders{metal_wrap_mode_code_black, metal_wrap_mode_code_clamp, metal_wrap_mode_code_mirror, metal_wrap_mode_code_periodic};
 constexpr std::array sample_cases{shading_sample_case_straight, shading_sample_case_associated};
-constexpr std::array nearest_filter{Filter{.sampling = metal_sampling_code_nearest, .reach = 1}};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-constexpr auto sample_at = [](std::array<float, 2> point, metal_wrap_mode_code wrap, metal_sampling_code sampling, int reach) static {
-    return shading_sample_input{.point = std::bit_cast<packed_float2>(point), .sampling = sampling, .wrap = wrap, .reach = reach};
-};
-
-auto sample_grid(std::ranges::viewable_range auto&& points, std::span<const Filter> filters) -> std::vector<shading_sample_input> {
-    const auto samples = std::views::indices(borders.size() * filters.size());
-    return std::forward<decltype(points)>(points) | std::views::transform([samples, filters](std::array<float, 2> point) {
-        return samples | std::views::transform([point, filters](std::size_t index) {
-            const auto& filter = filters[index % filters.size()];
-            return sample_at(point, borders[index / filters.size()], filter.sampling, filter.reach);
-        });
-    }) | std::views::join | std::ranges::to<std::vector>();
-}
 
 auto filter_weight(metal_sampling_code sampling, int reach, double delta) -> double {
     const double dist = std::abs(delta);
@@ -118,6 +98,32 @@ auto convolve_reference(std::mdspan<const std::array<float, 4>, std::dextents<in
         return std::pair{row ? through_row() : accumulated.first, accumulated.second + vertical};
     });
     return std::bit_cast<std::array<double, 4>>(sum / (horizontal_total * vertical_total));
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+struct Filter {
+    metal_sampling_code sampling;
+    int reach;
+};
+
+constexpr std::array nearest_filter{Filter{.sampling = metal_sampling_code_nearest, .reach = 1}};
+
+constexpr auto sample_at = [](std::array<float, 2> point, metal_wrap_mode_code wrap, metal_sampling_code sampling, int reach) static {
+    return shading_sample_input{.point = std::bit_cast<packed_float2>(point), .sampling = sampling, .wrap = wrap, .reach = reach};
+};
+
+auto sample_grid(std::ranges::viewable_range auto&& points, std::span<const Filter> filters) -> std::vector<shading_sample_input> {
+    const auto samples = std::views::indices(borders.size() * filters.size());
+    return std::forward<decltype(points)>(points)
+           | std::views::transform([samples, filters](std::array<float, 2> point) {
+                 return samples | std::views::transform([point, filters](std::size_t index) {
+                     const auto& filter = filters[index % filters.size()];
+                     return sample_at(point, borders[index / filters.size()], filter.sampling, filter.reach);
+                 });
+             })
+           | std::views::join
+           | std::ranges::to<std::vector>();
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

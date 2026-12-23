@@ -12,6 +12,8 @@
 #import <Foundation/NSArray.h>
 #import <Foundation/NSString.h>
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 @interface NSWindow (MacOSSPI)
 - (void)_zoomFill:(nullable id)sender;
 - (void)_zoomCenter:(nullable id)sender;
@@ -29,8 +31,6 @@
 
 CF_EXTERN_C_BEGIN
 CF_ASSUME_NONNULL_BEGIN
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] bool ax_is_process_trusted(CFStringRef _Nullable bundle_identifier, bool prompt);
 #if defined(__OBJC__) && defined(__MAC_27_3)

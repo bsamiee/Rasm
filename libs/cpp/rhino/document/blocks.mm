@@ -26,9 +26,9 @@
 
 namespace rhino::document {
 
-namespace {
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
 
 template <auto Count, typename Table, typename Row = std::remove_cvref_t<decltype(std::declval<const Table&>()[0])>>
 auto live_row(const Table& table [[clang::lifetimebound]], int index) -> std::optional<const Row&> {
@@ -88,13 +88,6 @@ auto definition_index(const CRhinoInstanceDefinitionTable& table, rhino_uuid id)
     return found >= 0 ? std::expected<int, values::Rhino_error>{found} : std::unexpected{values::Rhino_error::missing};
 }
 
-auto edit_definition(std::uint32_t document, rhino_uuid definition, std::optional<const rhino_text&> name, auto edit) {
-    return document_at(document).and_then([&](CRhinoDoc& doc) {
-        auto& table = doc.m_instance_definition_table;
-        return values::build_from(std::bind_front(edit, std::ref(table)), definition_index(table, definition), values::decode_optional(name, values::terminated_text));
-    });
-}
-
 auto reference_settings(const CRhinoInstanceDefinition& definition, std::span<const rhino_uuid> path) -> std::optional<const ON_ReferencedComponentSettings&> {
     return std::ranges::fold_left(path, values::borrowed(definition.LinkedIdefReferenceComponentSettings()), [](auto parent, rhino_uuid id) static {
         return parent.and_then([id](const ON_ReferencedComponentSettings& held) { return values::borrowed(held.NestedLinkedIdefSettings(std::bit_cast<ON_UUID>(id))); });
@@ -110,13 +103,11 @@ auto linked_layers(const CRhinoDoc& doc, std::span<const rhino_uuid> path, rhino
                 const auto& layer = layers[index];
                 return values::borrowed(layer.Index() == index && !layer.IsDeleted() ? &layer : nullptr);
             };
-            auto paired = std::views::indices(layers.LayerCount()) | std::views::transform(current_layer) | std::views::join
-                                | std::views::transform([&settings](const ON_Layer& current) {
-                                      return values::borrowed(settings.FindReferenceFileLayer(current.Id())).transform([&current](const ON_Layer& original) {
-                                          return std::pair<const ON_Layer&, const ON_Layer&>{original, current};
-                                      });
-                                  })
-                                | std::views::join;
+            auto paired = std::views::indices(layers.LayerCount()) | std::views::transform(current_layer) | std::views::join | std::views::transform([&settings](const ON_Layer& current) {
+                return values::borrowed(settings.FindReferenceFileLayer(current.Id())).transform([&current](const ON_Layer& original) {
+                    return std::pair<const ON_Layer&, const ON_Layer&>{original, current};
+                });
+            }) | std::views::join;
             return values::traverse(paired, [&](const auto& pair) {
                 const auto& [original, current] = pair;
                 return values::build_from(
@@ -132,9 +123,14 @@ auto linked_layers(const CRhinoDoc& doc, std::span<const rhino_uuid> path, rhino
     });
 }
 
+auto edit_definition(std::uint32_t document, rhino_uuid definition, std::optional<const rhino_text&> name, auto edit) {
+    return document_at(document).and_then([&](CRhinoDoc& doc) {
+        auto& table = doc.m_instance_definition_table;
+        return values::build_from(std::bind_front(edit, std::ref(table)), definition_index(table, definition), values::decode_optional(name, values::terminated_text));
+    });
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+}
 
 extern "C" rhino_status rhino_linked_layers_read(uint32_t document, rhino_uuid definition, const rhino_uuid* _Nullable nested, size_t count, rhino_rows layers) noexcept {
     return values::boundary(

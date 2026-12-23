@@ -177,7 +177,8 @@ extension LensDistortionParameters {
             let next = x - value / derivative
             return positive(next) && abs(value) > Double.ulpOfOne ? next : x
         }
-        let fold = roots().lazy.filter(positive).map { refined(refined($0)) }.min().map(Float.init) ?? .infinity
+        let first = roots().lazy.filter(positive).map { refined(refined($0)) }.min()
+        let fold = first.map { Float($0) } ?? .infinity
         self.init(k1: k1, k2: k2, p1: p1, p2: p2, k3: k3, fold: fold)
     }
 

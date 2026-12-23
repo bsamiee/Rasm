@@ -19,12 +19,6 @@ namespace rhino::interactive::scene {
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-static_assert(std::cmp_equal(std::to_underlying(rhino_snap_curve_extent_segment), std::to_underlying(CRhinoInferredCurve::csSegment))
-              && std::cmp_equal(std::to_underlying(rhino_snap_curve_extent_infinite), std::to_underlying(CRhinoInferredCurve::csInfinite))
-              && std::cmp_equal(std::to_underlying(rhino_snap_curve_extent_ray), std::to_underlying(CRhinoInferredCurve::csRay)));
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto snap_all(std::ranges::input_range auto&& items, auto submit) -> bool {
@@ -32,8 +26,6 @@ auto snap_all(std::ranges::input_range auto&& items, auto submit) -> bool {
 }
 
 auto bezier_spans(const ON_NurbsCurve& curve) { return std::views::indices(std::max(curve.CVCount() - curve.Degree(), 0)); }
-
-// --- [PRIMITIVES]
 
 auto measure_snap(const CRhinoSnapContext& context, CRhinoSnapEvent& event) -> void {
     const auto metrics = [&](const ON_3dPoint& at) {
@@ -87,9 +79,7 @@ auto add_intersections(const CRhinoObject& object, const ON_NurbsCurve& curve, c
         return curve.ConvertSpanToBezier(span, bezier) && local.SnapToBBox(bezier.BoundingBox()) && local.NearSnapToBezier(bezier, &parameter, local.m_bCheckVisibility) ? std::optional{near()}
                                                                                                                                                                          : std::nullopt;
     };
-    const auto append = [&](const CRhinoIntSnapCandidate& candidate) {
-        const_cast<ON_ClassArray<CRhinoIntSnapCandidate>&>(source.m_int_snap_candidates).Append(candidate);
-    };
+    const auto append = [&](const CRhinoIntSnapCandidate& candidate) { const_cast<ON_ClassArray<CRhinoIntSnapCandidate>&>(source.m_int_snap_candidates).Append(candidate); };
     std::ranges::for_each(bezier_spans(curve) | std::views::transform(candidate_of) | std::views::join | std::views::take(remaining), append);
 }
 
@@ -114,7 +104,8 @@ auto snap_primitive(
             candidate.m_objref = CRhinoObjRef{&object};
             return RhCheckObjectSnapPoints(snaps_of(shape), local, candidate, std::bit_cast<ON_Xform>(shape.unit)) && event.CompareAndUpdate(candidate);
         },
-        [](const values::One_of<rhino_geometry_primitive, rhino_sector, rhino_path, rhino_ruler, rhino_label, rhino_image, rhino_uuid, rhino_field, rhino_burst, rhino_inset, Aperture_marker> auto&) static {
+        [](const values::
+                One_of<rhino_geometry_primitive, rhino_sector, rhino_path, rhino_ruler, rhino_label, rhino_image, rhino_uuid, rhino_field, rhino_burst, rhino_inset, Aperture_marker> auto&) static {
             return false;
         }
     });
@@ -145,7 +136,9 @@ auto snap_copy(const Reader& reader, const CRhinoObject& object, const CRhinoSna
     return placed.IsIdentity() ? checked(base) : transformed();
 }
 
-// --- [CURVES]
+static_assert(std::cmp_equal(std::to_underlying(rhino_snap_curve_extent_segment), std::to_underlying(CRhinoInferredCurve::csSegment))
+              && std::cmp_equal(std::to_underlying(rhino_snap_curve_extent_infinite), std::to_underlying(CRhinoInferredCurve::csInfinite))
+              && std::cmp_equal(std::to_underlying(rhino_snap_curve_extent_ray), std::to_underlying(CRhinoInferredCurve::csRay)));
 
 auto snap_curve(const Reader& reader, const rhino_snap_curve& row, const CRhinoObject& object, const CRhinoViewport& viewport, const CRhinoSnapContext& context, CRhinoSnapEvent& event) -> bool {
     const auto inference = std::to_underlying(row.inference);
@@ -221,8 +214,6 @@ auto snap_curve(const Reader& reader, const rhino_snap_curve& row, const CRhinoO
 }
 
 }
-
-// --- [PARTS]
 
 auto snap(List& list, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event, const Selection& selection, Clock::time_point now) -> bool {
     const auto viewport = values::borrowed<const CRhinoViewport>(

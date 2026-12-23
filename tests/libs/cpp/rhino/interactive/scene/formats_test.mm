@@ -29,9 +29,9 @@
 
 namespace rhino::interactive::scene {
 
-namespace {
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [MODELS] --------------------------------------------------------------------------
+namespace {
 
 struct Piece {
     double radix;
@@ -46,8 +46,6 @@ struct Format_text {
 };
 
 constexpr std::array clock_pieces{Piece{.radix = 60.0, .separator = L":"}, Piece{.radix = 60.0, .separator = L":"}};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto rows_of(rhino_format_kind kind, int digits, Format_text written = {}) -> Rows {
     Rows rows{};

@@ -36,7 +36,7 @@ namespace rhino::events {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto rendering_infos = values::Correspondence{
     values::Row{.encoded = rhino_rendering_info_dithering, .decoded = CRhRdkEventWatcher::ri_dithering},
@@ -65,7 +65,15 @@ constexpr auto content_texts = values::Correspondence{
     values::Row{.encoded = rhino_content_text_tags, .decoded = &CRhRdkContent::Tags}
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+constexpr auto render_window_events = values::Correspondence{
+    values::Row{.encoded = rhino_event_kind_render_window_channel, .decoded = IRhRdkRenderWindow::IEventWatcher::Hints::Channel},
+    values::Row{.encoded = rhino_event_kind_render_window_session_state, .decoded = IRhRdkRenderWindow::IEventWatcher::Hints::SessionState},
+    values::Row{.encoded = rhino_event_kind_render_window_post_effect_progress, .decoded = IRhRdkRenderWindow::IEventWatcher::Hints::PostEffectProgress},
+    values::Row{.encoded = rhino_event_kind_render_window_histogram, .decoded = IRhRdkRenderWindow::IEventWatcher::Hints::Histogram},
+    values::Row{.encoded = rhino_event_kind_render_window_post_effect_on_off, .decoded = IRhRdkRenderWindow::IEventWatcher::Hints::PostEffectOnOff}
+};
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 auto contents_of(const CRhRdkContentArray& contents [[clang::lifetimebound]]) {
     return std::span{contents} | std::views::transform([](const CRhRdkContent* content) static { return values::borrowed(content); }) | std::views::join;
@@ -123,8 +131,6 @@ auto filter_event(const CRhRdkDocument& rdk_document, const CRhRdkUuidCollection
 auto factory_event(const CRhRdkContentFactory& factory) -> Event {
     return {.id = std::bit_cast<rhino_uuid>(factory.ContentTypeId()), .value = static_cast<std::uint32_t>(render::content_kinds.encode(factory.Kind()).value_or(rhino_content_kind_unset))};
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Rendering_watcher final : public CRhRdkEventWatcher, public Watcher {
 public:
@@ -213,15 +219,12 @@ public:
     }
 
     auto OnContentBlossomEnd(const CRhRdkBasicMaterial* blossom) -> void override {
-        deliver(rhino_event_kind_content_blossom_end, [&] {
-            return values::borrowed(blossom).transform([](const CRhRdkBasicMaterial& material) static { return content_event(material); }).value_or(Event{});
-        });
+        deliver(rhino_event_kind_content_blossom_end,
+            [&] { return values::borrowed(blossom).transform([](const CRhRdkBasicMaterial& material) static { return content_event(material); }).value_or(Event{}); });
     }
 
     auto OnContentGroupIdChanged(const CRhRdkContent& content, const UUID& group, const UUID& previous) -> void override {
-        deliver(rhino_event_kind_content_group_id_changed, [&] {
-            return content_event(content, Event_objects{.ids = {std::bit_cast<rhino_uuid>(group), std::bit_cast<rhino_uuid>(previous)}});
-        });
+        deliver(rhino_event_kind_content_group_id_changed, [&] { return content_event(content, Event_objects{.ids = {std::bit_cast<rhino_uuid>(group), std::bit_cast<rhino_uuid>(previous)}}); });
     }
 
     // --- [FACTORIES]
@@ -377,9 +380,7 @@ private:
     auto remember_text(const CRhRdkContent& content) -> void {
         protect([&] {
             constexpr auto read = *content_texts.decode(Field);
-            const auto generation = prior_texts_->gate.run([this] noexcept {
-                return interested(rhino_event_kind_content_text_changed) ? std::optional{prior_texts_->generation} : std::nullopt;
-            });
+            const auto generation = prior_texts_->gate.run([this] noexcept { return interested(rhino_event_kind_content_text_changed) ? std::optional{prior_texts_->generation} : std::nullopt; });
             if (!generation) {
                 return;
             }
@@ -408,14 +409,6 @@ private:
 
     std::shared_ptr<Prior_texts> prior_texts_{std::make_shared<Prior_texts>()};
     Close_listener close_listener_{};
-};
-
-constexpr auto render_window_events = values::Correspondence{
-    values::Row{.encoded = rhino_event_kind_render_window_channel, .decoded = IRhRdkRenderWindow::IEventWatcher::Hints::Channel},
-    values::Row{.encoded = rhino_event_kind_render_window_session_state, .decoded = IRhRdkRenderWindow::IEventWatcher::Hints::SessionState},
-    values::Row{.encoded = rhino_event_kind_render_window_post_effect_progress, .decoded = IRhRdkRenderWindow::IEventWatcher::Hints::PostEffectProgress},
-    values::Row{.encoded = rhino_event_kind_render_window_histogram, .decoded = IRhRdkRenderWindow::IEventWatcher::Hints::Histogram},
-    values::Row{.encoded = rhino_event_kind_render_window_post_effect_on_off, .decoded = IRhRdkRenderWindow::IEventWatcher::Hints::PostEffectOnOff}
 };
 
 class Render_window_watcher final : public IRhRdkRenderWindow::IEventWatcher, public Watcher {

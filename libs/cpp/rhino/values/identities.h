@@ -12,10 +12,6 @@ extern "C" {
 
 typedef uint32_t rhino_object_type;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-// --- [OBJECTS]
-
 typedef struct rhino_uuid {
     uint32_t data1;
     uint16_t data2;
@@ -38,8 +34,6 @@ typedef struct rhino_object_component {
     rhino_component_index component;
 } rhino_object_component;
 
-// --- [HANDLES]
-
 typedef struct rhino_range {
     uint32_t first;
     uint32_t count;
@@ -51,8 +45,6 @@ typedef struct rhino_handle {
     uint32_t pool;
 } rhino_handle;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 typedef struct rhino_session rhino_session;
 
 #pragma clang assume_nonnull end
@@ -60,7 +52,7 @@ typedef struct rhino_session rhino_session;
 #ifdef __cplusplus
 }
 
-// --- [HANDLES]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto operator==(const rhino_handle& left, const rhino_handle& right) noexcept -> bool { return left.index == right.index && left.generation == right.generation && left.pool == right.pool; }
 #endif

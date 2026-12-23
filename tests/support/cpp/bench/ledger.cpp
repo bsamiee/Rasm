@@ -21,7 +21,7 @@
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 auto retry(std::invocable auto pending) noexcept -> void {
     while (pending()) {
@@ -242,16 +242,18 @@ struct Ledger {
     }
 };
 
+static_assert(std::atomic<std::uint32_t>::is_always_lock_free && std::atomic<std::uint64_t>::is_always_lock_free && std::atomic<std::int64_t>::is_always_lock_free);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 auto ledger() noexcept -> Ledger& {
     [[clang::no_destroy]] static constinit Ledger state{};
     return state;
 }
 
-static_assert(std::atomic<std::uint32_t>::is_always_lock_free && std::atomic<std::uint64_t>::is_always_lock_free && std::atomic<std::int64_t>::is_always_lock_free);
-
 }
 
-// --- [RECORDING] -----------------------------------------------------------------------
+// --- [EVENTS]
 
 bench::Allocation_event::Allocation_event() noexcept
     : admitted_{ledger().admission.enter()} {}
@@ -289,7 +291,7 @@ auto bench::interposer_address() noexcept -> std::uintptr_t { return ledger().in
 extern "C" void bench_register_interposer(const void* marker) noexcept { ledger().interposer.store(std::bit_cast<std::uintptr_t>(marker), std::memory_order_release); }
 #endif
 
-// --- [READING] -------------------------------------------------------------------------
+// --- [RECORDING]
 
 extern "C" bool bench_ledger_hooked() noexcept { return bench::trace_hooked(); }
 

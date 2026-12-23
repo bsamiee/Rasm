@@ -30,17 +30,28 @@
 
 namespace rhino::interactive::gestures {
 
-namespace {
+// --- [VALUES] --------------------------------------------------------------------------
 
-// --- [MODELS] --------------------------------------------------------------------------
+namespace {
 
 constexpr auto no_part = std::numeric_limits<std::uint32_t>::max();
 
-// --- [EVENTS]
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto result_of(const std::expected<void, values::Rhino_error>& outcome) noexcept -> CRhinoCommand::result {
+    return outcome ? CRhinoCommand::success : outcome.error() == values::Rhino_error::declined ? CRhinoCommand::cancel : CRhinoCommand::failure;
+}
+
+// --- [CAPTURES]
+
+namespace {
 
 auto older(const scene::List& list, std::uint64_t hold) {
     return std::ranges::subrange(list.captures.begin(), list.captures.lower_bound(hold))
-           | std::views::values | std::views::transform(&std::weak_ptr<Authority>::lock)
+           | std::views::values
+           | std::views::transform(&std::weak_ptr<Authority>::lock)
            | std::views::filter([](const std::shared_ptr<Authority>& prior) { return prior != nullptr; });
 }
 
@@ -71,187 +82,6 @@ auto overlaps_part(const Authority& left, const Authority& right) -> bool {
                                            : left.contact.part != no_part && left.contact.part == right.contact.part && left.contact.definition == right.contact.definition;
 }
 
-auto writable_columns(const Holding& held) {
-    return held.increments.keys() | std::views::filter([&held](std::uint32_t column) {
-        return !scene::is_locked(*held.list->rows, column) && !held.list->values[column].external
-               && (!held.authority || !held.authority->superseded_columns.contains(column));
-    });
-}
-
-auto held_for(const scene::List& list, const Event& event, std::optional<const rhino_display_contact&> contact) -> std::optional<std::uint32_t> {
-    const auto part = [&] {
-        const auto current = contact.transform([](const rhino_display_contact& held) static { return held.part; }).or_else([&] { return event.part.or_else([&] { return list.interaction.held(); }); });
-        return current.and_then([&](std::uint32_t ordinal) { return ordinal < list.rows->parts.size() ? step_of(list, ordinal) : std::nullopt; });
-    };
-    switch (event.kind) {
-    case rhino_display_event_kind_grip_replacement_finished:
-        return std::nullopt;
-    case rhino_display_event_kind_hovered:
-    case rhino_display_event_kind_adopted:
-        return list.interaction.hovered;
-    case rhino_display_event_kind_focused:
-        return list.interaction.focused;
-    case rhino_display_event_kind_ran:
-    case rhino_display_event_kind_scrub:
-        return event.part;
-    case rhino_display_event_kind_moved:
-    case rhino_display_event_kind_dropped:
-    case rhino_display_event_kind_canceled:
-    case rhino_display_event_kind_transformed:
-    case rhino_display_event_kind_removed:
-    case rhino_display_event_kind_detached:
-    case rhino_display_event_kind_transforming:
-    case rhino_display_event_kind_grips_deleted:
-    case rhino_display_event_kind_resolving:
-    case rhino_display_event_kind_acquired:
-    case rhino_display_event_kind_field_opened:
-    case rhino_display_event_kind_field_closed:
-        return part();
-    }
-    __builtin_verbose_trap("gestures", "unknown display event");
-}
-
-auto encode(const scene::List& list, const Event& event, std::optional<const Edit_sample&> sample = {}, std::span<double> resolved = {}, std::optional<double&> scrubbed = {})
-    -> rhino_display_event {
-    const auto contact = values::borrowed(event.contact ? &*event.contact : sample && sample->contact ? &*sample->contact : nullptr);
-    const std::span<const std::uint32_t> columns = sample ? std::span{sample->components} : std::span<const std::uint32_t>{};
-    const auto viewport = !ON_UuidIsNil(event.viewport) || !contact ? std::bit_cast<rhino_uuid>(event.viewport) : contact->sampled.viewport;
-    return {
-        .values = sample ? sample->values.data() : nullptr,
-        .text = {.units = event.text.data(), .count = event.text.size()},
-        .replacement = event.replacement ? &*event.replacement : nullptr,
-        .value_count = sample ? sample->values.size() : 0U,
-        .xform = std::bit_cast<rhino_xform>(event.xform),
-        .point = std::bit_cast<rhino_point>(event.point),
-        .object = event.object,
-        .component = event.component,
-        .edit = event.edit,
-        .kind = event.kind,
-        .held = held_for(list, event, contact).value_or(columns.size() == 1U ? columns.front() : no_part),
-        .parts = columns.data(),
-        .part_count = columns.size(),
-        .scrubbed = scrubbed ? &*scrubbed : nullptr,
-        .viewport = viewport,
-        .grip_replacement = event.grip_replacement ? &*event.grip_replacement : nullptr,
-        .definition = event.definition.value_or(contact ? contact->definition : list.defined),
-        .requested = sample ? sample->requested.data() : nullptr,
-        .resolved = resolved.data(),
-        .contact = contact ? &*contact : nullptr
-    };
-}
-
-auto sample_of(const scene::List& list, std::ranges::input_range auto&& columns) -> Edit_sample {
-    auto components = std::forward<decltype(columns)>(columns) | std::ranges::to<std::vector>();
-    auto requested = components | std::views::transform([&](std::uint32_t component) { return list.values[component].requested; }) | std::ranges::to<std::vector>();
-    auto values = components | std::views::transform([&](std::uint32_t component) { return list.values[component].current; }) | std::ranges::to<std::vector>();
-    return {.components = std::move(components), .requested = std::move(requested), .values = std::move(values), .contact = {}};
-}
-
-auto terminal(const Holding& held, rhino_display_event_kind kind, std::optional<void*&> replacement = {}) -> Event {
-    auto contact = contact_of(held);
-    std::ranges::for_each(contact, [&](rhino_display_contact& ended) {
-        ended.sampled = held.accepted.and_then(&Edit_sample::contact).transform([](const rhino_display_contact& sample) static { return sample.sampled; }).value_or(ended.sampled);
-    });
-    return {
-        .replacement = replacement,
-        .object = {.document = held.document, .id = {}},
-        .kind = kind,
-        .viewport = contact ? std::bit_cast<ON_UUID>(contact->sampled.viewport) : held.viewport,
-        .part = held.part(),
-        .contact = contact
-    };
-}
-
-auto owns(const Holding& held) -> bool { return !held.authority || held.authority->active(); }
-
-auto release(Holding& held, scene::Clock::time_point now) -> void {
-    std::ranges::for_each(values::borrowed(held.authority.get()), &Authority::finish);
-    const auto part = held.part();
-    held.lowering.stop();
-    const auto pressed = held.list->interaction.held(held.authority ? held.authority->contact.hold : 0U);
-    const bool same = part && pressed == part && (!held.authority || !held.authority->superseded_press);
-    if (same) {
-        auto next = held.list->interaction;
-        next.pressed.reset();
-        scene::enter(*held.list, next, now);
-    }
-}
-
-auto restore(scene::List& list, std::span<const std::uint32_t> columns) -> void {
-    std::ranges::for_each(columns, [&](std::uint32_t column) {
-        auto& value = list.values[column];
-        value = value.rested(value.initial);
-    });
-    list.revision += !columns.empty() ? 1U : 0U;
-}
-
-}
-
-// --- [CAPTURES]
-
-auto pointer_contact(std::optional<const CRhinoViewport&> viewport,
-    std::optional<const Pointer&> pointer,
-    std::optional<ON_2dPoint> device,
-    std::optional<double> dpi,
-    std::optional<ON_2dPoint> source) -> rhino_display_pointer {
-    const auto pipeline = viewport.and_then([](const CRhinoViewport& view) {
-        return values::borrowed<const CRhinoDisplayPipeline>(view.DisplayPipeline()).and_then([&](const CRhinoDisplayPipeline& current) {
-            const auto active = viewport::active_viewport_of(current);
-            return values::borrowed(active && &*active == &view ? &current : nullptr);
-        });
-    });
-    const auto projection = pipeline.transform([](const CRhinoDisplayPipeline& current) -> const ON_Viewport& { return current.VP(); })
-                                .or_else([&] { return viewport.transform([](const CRhinoViewport& view) -> const ON_Viewport& { return view.VP(); }); });
-    const auto local = projection.and_then(viewport::screen_port_of).and_then([&](const rhino_frame_screen_port& port) -> std::optional<ON_2dPoint> {
-        return device && device->IsValid() && port.left != port.right && port.top != port.bottom
-                   ? std::optional{ON_2dPoint{device->x - static_cast<double>(std::min(port.left, port.right)), device->y - static_cast<double>(std::min(port.top, port.bottom))}}
-                   : std::nullopt;
-    });
-    const auto scale = dpi.or_else([&] { return pipeline.transform(scene::dpi_of); });
-    const auto world = pointer.transform(&Pointer::point);
-    const auto ray = pointer.transform(&Pointer::ray);
-    const auto snap = pointer.and_then(&Pointer::snap);
-    const auto pressure = pointer.and_then(&Pointer::pressure);
-    const bool known_scale = scale && ON_IsValidPositiveNumber(*scale);
-    const bool known_world = world && world->IsValid();
-    const bool known_ray = ray && ray->IsValid();
-    const bool known_source = source && source->IsValid();
-    const bool known_pressure = pressure && ON_IsValid(*pressure);
-    const auto snap_source = [](Snap_source provenance) {
-        switch (provenance) {
-        case Snap_source::geometry:
-            return rhino_display_snap_source_geometry;
-        case Snap_source::added_point:
-            return rhino_display_snap_source_added_point;
-        case Snap_source::construction_point:
-            return rhino_display_snap_source_construction_point;
-        case Snap_source::inference:
-            return rhino_display_snap_source_inference;
-        }
-        __builtin_verbose_trap("gestures", "unknown snap provenance");
-    };
-    return {
-        .viewport = std::bit_cast<rhino_uuid>(viewport.transform(&CRhinoViewport::ViewportId).value_or(ON_nil_uuid)),
-        .device = local.transform([](ON_2dPoint point) { return rhino_vector2d{.x = point.x, .y = point.y}; }).value_or(rhino_vector2d{}),
-        .dpi = known_scale ? *scale : 0.0,
-        .world = known_world ? std::bit_cast<rhino_point>(*world) : rhino_point{},
-        .ray = known_ray ? rhino_line{.from = std::bit_cast<rhino_point>(ray->from), .to = std::bit_cast<rhino_point>(ray->to)} : rhino_line{},
-        .source = known_source ? rhino_vector2d{.x = source->x, .y = source->y} : rhino_vector2d{},
-        .snap = snap ? std::bit_cast<rhino_point>(snap->point) : rhino_point{},
-        .pressure = known_pressure ? *pressure : 0.0,
-        .viewport_serial = viewport ? viewport->RuntimeSerialNumber() : 0U,
-        .snap_mode = snap ? static_cast<std::uint32_t>(snap->mode) : 0U,
-        .snap_source = snap ? snap_source(snap->source) : rhino_display_snap_source_geometry,
-        .flags = values::held_flags(std::array{
-            values::Row{.encoded = rhino_display_pointer_flags_device, .decoded = local.has_value()},
-            values::Row{.encoded = rhino_display_pointer_flags_dpi, .decoded = known_scale},
-            values::Row{.encoded = rhino_display_pointer_flags_world, .decoded = known_world},
-            values::Row{.encoded = rhino_display_pointer_flags_ray, .decoded = known_ray},
-            values::Row{.encoded = rhino_display_pointer_flags_source, .decoded = known_source},
-            values::Row{.encoded = rhino_display_pointer_flags_snap, .decoded = snap.has_value()},
-            values::Row{.encoded = rhino_display_pointer_flags_pressure, .decoded = known_pressure}
-        })
-    };
 }
 
 auto Authority::active() const -> bool {
@@ -272,12 +102,7 @@ auto Authority::announce() -> void {
     std::ranges::for_each(values::borrowed(source.get()), [&](scene::List& target) {
         announced = true;
         std::ranges::for_each(older(target, contact.hold), [&](const std::shared_ptr<Authority>& prior) { prior->superseded_press |= overlaps_part(*prior, *this); });
-        notify(target, Event{
-            .object = {.document = document, .id = {}},
-            .kind = rhino_display_event_kind_acquired,
-            .viewport = std::bit_cast<ON_UUID>(contact.origin.viewport),
-            .contact = contact
-        });
+        notify(target, Event{.object = {.document = document, .id = {}}, .kind = rhino_display_event_kind_acquired, .viewport = std::bit_cast<ON_UUID>(contact.origin.viewport), .contact = contact});
     });
 }
 
@@ -317,10 +142,16 @@ auto acquire(const std::shared_ptr<scene::List>& list, std::optional<std::uint32
     auto authority = std::make_shared<Authority>(Authority{
         .at = now,
         .list = list,
-        .contact = {
-            .hold = hold, .initiating_part = id, .editing_part = id, .captured_definition = list->defined, .definition = list->defined,
-            .origin = origin, .sampled = origin, .part = part.value_or(no_part), .reserved = 0U
-        },
+        .contact =
+            {.hold = hold,
+                .initiating_part = id,
+                .editing_part = id,
+                .captured_definition = list->defined,
+                .definition = list->defined,
+                .origin = origin,
+                .sampled = origin,
+                .part = part.value_or(no_part),
+                .reserved = 0U},
         .document = document
     });
     list->captures.emplace(hold, authority);
@@ -373,32 +204,137 @@ auto contact_of(const Holding& held) -> std::optional<rhino_display_contact> {
     });
 }
 
-// --- [EVENTS]
+// --- [FEEDBACK]
 
-auto resolve(Holding& held, std::span<const std::uint32_t> components, std::span<const double> requested, std::span<double> resolved) -> std::expected<void, values::Rhino_error> {
-    auto authority = held.authority;
-    return values::require(owns(held), values::Rhino_error::declined).and_then([&] {
-        const auto version = authority ? ++authority->sample_version : 0U;
-        const auto rows = held.list->rows;
-        Edit_sample sample{
-            .components = components | std::ranges::to<std::vector>(),
-            .requested = requested | std::ranges::to<std::vector>(),
-            .values = resolved | std::ranges::to<std::vector>(),
-            .contact = contact_of(held)
-        };
-        const Event event{
-            .object = {.document = held.document, .id = {}}, .kind = rhino_display_event_kind_resolving, .part = held.part()
-        };
-        return held.list->registration.ask(encode(*held.list, event, sample, resolved)).and_then([&] {
-            const bool current = owns(held) && held.list->rows == rows && (!authority || authority->sample_version == version);
-            return values::require(current, values::Rhino_error::declined);
-        }).and_then([&] {
-            return values::require(std::ranges::all_of(resolved, [](double value) static { return ON_IsValid(value); }), values::Rhino_error::invalid);
-        }).transform([&] {
-            std::ranges::copy(resolved, sample.values.begin());
-            held.accepted = std::move(sample);
+namespace {
+
+auto held_for(const scene::List& list, const Event& event, std::optional<const rhino_display_contact&> contact) -> std::optional<std::uint32_t> {
+    const auto part = [&] {
+        const auto current = contact.transform([](const rhino_display_contact& held) static { return held.part; }).or_else([&] { return event.part.or_else([&] { return list.interaction.held(); }); });
+        return current.and_then([&](std::uint32_t ordinal) { return ordinal < list.rows->parts.size() ? step_of(list, ordinal) : std::nullopt; });
+    };
+    switch (event.kind) {
+    case rhino_display_event_kind_grip_replacement_finished:
+        return std::nullopt;
+    case rhino_display_event_kind_hovered:
+    case rhino_display_event_kind_adopted:
+        return list.interaction.hovered;
+    case rhino_display_event_kind_focused:
+        return list.interaction.focused;
+    case rhino_display_event_kind_ran:
+    case rhino_display_event_kind_scrub:
+        return event.part;
+    case rhino_display_event_kind_moved:
+    case rhino_display_event_kind_dropped:
+    case rhino_display_event_kind_canceled:
+    case rhino_display_event_kind_transformed:
+    case rhino_display_event_kind_removed:
+    case rhino_display_event_kind_detached:
+    case rhino_display_event_kind_transforming:
+    case rhino_display_event_kind_grips_deleted:
+    case rhino_display_event_kind_resolving:
+    case rhino_display_event_kind_acquired:
+    case rhino_display_event_kind_field_opened:
+    case rhino_display_event_kind_field_closed:
+        return part();
+    }
+    __builtin_verbose_trap("gestures", "unknown display event");
+}
+
+auto encode(const scene::List& list, const Event& event, std::optional<const Edit_sample&> sample = {}, std::span<double> resolved = {}, std::optional<double&> scrubbed = {}) -> rhino_display_event {
+    const auto contact = values::borrowed(event.contact ? &*event.contact : sample && sample->contact ? &*sample->contact : nullptr);
+    const std::span<const std::uint32_t> columns = sample ? std::span{sample->components} : std::span<const std::uint32_t>{};
+    const auto viewport = !ON_UuidIsNil(event.viewport) || !contact ? std::bit_cast<rhino_uuid>(event.viewport) : contact->sampled.viewport;
+    return {
+        .values = sample ? sample->values.data() : nullptr,
+        .text = {.units = event.text.data(), .count = event.text.size()},
+        .replacement = event.replacement ? &*event.replacement : nullptr,
+        .value_count = sample ? sample->values.size() : 0U,
+        .xform = std::bit_cast<rhino_xform>(event.xform),
+        .point = std::bit_cast<rhino_point>(event.point),
+        .object = event.object,
+        .component = event.component,
+        .edit = event.edit,
+        .kind = event.kind,
+        .held = held_for(list, event, contact).value_or(columns.size() == 1U ? columns.front() : no_part),
+        .parts = columns.data(),
+        .part_count = columns.size(),
+        .scrubbed = scrubbed ? &*scrubbed : nullptr,
+        .viewport = viewport,
+        .grip_replacement = event.grip_replacement ? &*event.grip_replacement : nullptr,
+        .definition = event.definition.value_or(contact ? contact->definition : list.defined),
+        .requested = sample ? sample->requested.data() : nullptr,
+        .resolved = resolved.data(),
+        .contact = contact ? &*contact : nullptr
+    };
+}
+
+}
+
+auto notify(const scene::List& list, const Event& event) -> void { list.registration.notify(encode(list, event)); }
+
+auto pointer_contact(
+    std::optional<const CRhinoViewport&> viewport, std::optional<const Pointer&> pointer, std::optional<ON_2dPoint> device, std::optional<double> dpi, std::optional<ON_2dPoint> source)
+    -> rhino_display_pointer {
+    const auto pipeline = viewport.and_then([](const CRhinoViewport& view) {
+        return values::borrowed<const CRhinoDisplayPipeline>(view.DisplayPipeline()).and_then([&](const CRhinoDisplayPipeline& current) {
+            const auto active = viewport::active_viewport_of(current);
+            return values::borrowed(active && &*active == &view ? &current : nullptr);
         });
     });
+    const auto projection = pipeline.transform([](const CRhinoDisplayPipeline& current) -> const ON_Viewport& { return current.VP(); }).or_else([&] {
+        return viewport.transform([](const CRhinoViewport& view) -> const ON_Viewport& { return view.VP(); });
+    });
+    const auto local = projection.and_then(viewport::screen_port_of).and_then([&](const rhino_frame_screen_port& port) -> std::optional<ON_2dPoint> {
+        return device && device->IsValid() && port.left != port.right && port.top != port.bottom
+                   ? std::optional{ON_2dPoint{device->x - static_cast<double>(std::min(port.left, port.right)), device->y - static_cast<double>(std::min(port.top, port.bottom))}}
+                   : std::nullopt;
+    });
+    const auto scale = dpi.or_else([&] { return pipeline.transform(scene::dpi_of); });
+    const auto world = pointer.transform(&Pointer::point);
+    const auto ray = pointer.transform(&Pointer::ray);
+    const auto snap = pointer.and_then(&Pointer::snap);
+    const auto pressure = pointer.and_then(&Pointer::pressure);
+    const bool known_scale = scale && ON_IsValidPositiveNumber(*scale);
+    const bool known_world = world && world->IsValid();
+    const bool known_ray = ray && ray->IsValid();
+    const bool known_source = source && source->IsValid();
+    const bool known_pressure = pressure && ON_IsValid(*pressure);
+    const auto snap_source = [](Snap_source provenance) {
+        switch (provenance) {
+        case Snap_source::geometry:
+            return rhino_display_snap_source_geometry;
+        case Snap_source::added_point:
+            return rhino_display_snap_source_added_point;
+        case Snap_source::construction_point:
+            return rhino_display_snap_source_construction_point;
+        case Snap_source::inference:
+            return rhino_display_snap_source_inference;
+        }
+        __builtin_verbose_trap("gestures", "unknown snap provenance");
+    };
+    return {
+        .viewport = std::bit_cast<rhino_uuid>(viewport.transform(&CRhinoViewport::ViewportId).value_or(ON_nil_uuid)),
+        .device = local.transform([](ON_2dPoint point) { return rhino_vector2d{.x = point.x, .y = point.y}; }).value_or(rhino_vector2d{}),
+        .dpi = known_scale ? *scale : 0.0,
+        .world = known_world ? std::bit_cast<rhino_point>(*world) : rhino_point{},
+        .ray = known_ray ? rhino_line{.from = std::bit_cast<rhino_point>(ray->from), .to = std::bit_cast<rhino_point>(ray->to)} : rhino_line{},
+        .source = known_source ? rhino_vector2d{.x = source->x, .y = source->y} : rhino_vector2d{},
+        .snap = snap ? std::bit_cast<rhino_point>(snap->point) : rhino_point{},
+        .pressure = known_pressure ? *pressure : 0.0,
+        .viewport_serial = viewport ? viewport->RuntimeSerialNumber() : 0U,
+        .snap_mode = snap ? static_cast<std::uint32_t>(snap->mode) : 0U,
+        .snap_source = snap ? snap_source(snap->source) : rhino_display_snap_source_geometry,
+        .flags = values::held_flags(std::array{
+            values::Row{.encoded = rhino_display_pointer_flags_device, .decoded = local.has_value()},
+            values::Row{.encoded = rhino_display_pointer_flags_dpi, .decoded = known_scale},
+            values::Row{.encoded = rhino_display_pointer_flags_world, .decoded = known_world},
+            values::Row{.encoded = rhino_display_pointer_flags_ray, .decoded = known_ray},
+            values::Row{.encoded = rhino_display_pointer_flags_source, .decoded = known_source},
+            values::Row{.encoded = rhino_display_pointer_flags_snap, .decoded = snap.has_value()},
+            values::Row{.encoded = rhino_display_pointer_flags_pressure, .decoded = known_pressure}
+        })
+    };
 }
 
 auto raise(const scene::List& list, const Event& event, std::optional<const Edit_sample&> sample) -> std::expected<void, values::Rhino_error> {
@@ -413,10 +349,86 @@ auto scrub(const scene::List& list, std::uint32_t part, double initial, const ON
     return list.registration.ask(encode(list, event, {}, {}, value)).and_then([&value] { return values::valid(value); });
 }
 
-auto notify(const scene::List& list, const Event& event) -> void { list.registration.notify(encode(list, event)); }
+// --- [HOLDS]
 
-auto result_of(const std::expected<void, values::Rhino_error>& outcome) noexcept -> CRhinoCommand::result {
-    return outcome ? CRhinoCommand::success : outcome.error() == values::Rhino_error::declined ? CRhinoCommand::cancel : CRhinoCommand::failure;
+namespace {
+
+auto writable_columns(const Holding& held) {
+    return held.increments.keys() | std::views::filter([&held](std::uint32_t column) {
+        return !scene::is_locked(*held.list->rows, column) && !held.list->values[column].external && (!held.authority || !held.authority->superseded_columns.contains(column));
+    });
+}
+
+auto sample_of(const scene::List& list, std::ranges::input_range auto&& columns) -> Edit_sample {
+    auto components = std::forward<decltype(columns)>(columns) | std::ranges::to<std::vector>();
+    auto requested = components | std::views::transform([&](std::uint32_t component) { return list.values[component].requested; }) | std::ranges::to<std::vector>();
+    auto values = components | std::views::transform([&](std::uint32_t component) { return list.values[component].current; }) | std::ranges::to<std::vector>();
+    return {.components = std::move(components), .requested = std::move(requested), .values = std::move(values), .contact = {}};
+}
+
+auto terminal(const Holding& held, rhino_display_event_kind kind, std::optional<void*&> replacement = {}) -> Event {
+    auto contact = contact_of(held);
+    std::ranges::for_each(contact, [&](rhino_display_contact& ended) {
+        ended.sampled = held.accepted.and_then(&Edit_sample::contact).transform([](const rhino_display_contact& sample) static { return sample.sampled; }).value_or(ended.sampled);
+    });
+    return {
+        .replacement = replacement,
+        .object = {.document = held.document, .id = {}},
+        .kind = kind,
+        .viewport = contact ? std::bit_cast<ON_UUID>(contact->sampled.viewport) : held.viewport,
+        .part = held.part(),
+        .contact = contact
+    };
+}
+
+auto owns(const Holding& held) -> bool { return !held.authority || held.authority->active(); }
+
+auto release(Holding& held, scene::Clock::time_point now) -> void {
+    std::ranges::for_each(values::borrowed(held.authority.get()), &Authority::finish);
+    const auto part = held.part();
+    held.lowering.stop();
+    const auto pressed = held.list->interaction.held(held.authority ? held.authority->contact.hold : 0U);
+    const bool same = part && pressed == part && (!held.authority || !held.authority->superseded_press);
+    if (same) {
+        auto next = held.list->interaction;
+        next.pressed.reset();
+        scene::enter(*held.list, next, now);
+    }
+}
+
+auto restore(scene::List& list, std::span<const std::uint32_t> columns) -> void {
+    std::ranges::for_each(columns, [&](std::uint32_t column) {
+        auto& value = list.values[column];
+        value = value.rested(value.initial);
+    });
+    list.revision += !columns.empty() ? 1U : 0U;
+}
+
+}
+
+auto resolve(Holding& held, std::span<const std::uint32_t> components, std::span<const double> requested, std::span<double> resolved) -> std::expected<void, values::Rhino_error> {
+    auto authority = held.authority;
+    return values::require(owns(held), values::Rhino_error::declined).and_then([&] {
+        const auto version = authority ? ++authority->sample_version : 0U;
+        const auto rows = held.list->rows;
+        Edit_sample sample{
+            .components = components | std::ranges::to<std::vector>(),
+            .requested = requested | std::ranges::to<std::vector>(),
+            .values = resolved | std::ranges::to<std::vector>(),
+            .contact = contact_of(held)
+        };
+        const Event event{.object = {.document = held.document, .id = {}}, .kind = rhino_display_event_kind_resolving, .part = held.part()};
+        return held.list->registration.ask(encode(*held.list, event, sample, resolved))
+            .and_then([&] {
+                const bool current = owns(held) && held.list->rows == rows && (!authority || authority->sample_version == version);
+                return values::require(current, values::Rhino_error::declined);
+            })
+            .and_then([&] { return values::require(std::ranges::all_of(resolved, [](double value) static { return ON_IsValid(value); }), values::Rhino_error::invalid); })
+            .transform([&] {
+                std::ranges::copy(resolved, sample.values.begin());
+                held.accepted = std::move(sample);
+            });
+    });
 }
 
 auto Cancel_hold::operator()(Holding* _Nonnull held) const noexcept -> void {
@@ -449,12 +461,13 @@ auto drop(Hold held, scene::Clock::time_point now, std::optional<void*&> replace
                 const auto& [index, before] = column;
                 const auto& current = list.values[index];
                 return (!owned->authority || !owned->authority->superseded_columns.contains(index)) && current.changed == before.changed && current.external == before.external
-                       && scene::identical(current.current, before.current) && scene::identical(current.initial, before.initial)
-                       && scene::identical(current.requested, before.requested) && scene::identical(current.from, before.from);
+                       && scene::identical(current.current, before.current) && scene::identical(current.initial, before.initial) && scene::identical(current.requested, before.requested)
+                       && scene::identical(current.from, before.from);
             };
             const auto unchanged = [&] {
-                return std::views::zip(sample.components, retained) | std::views::filter(preserved)
-                       | std::views::transform([](const auto& column) { return std::get<0>(column); }) | std::ranges::to<std::vector>();
+                return std::views::zip(sample.components, retained) | std::views::filter(preserved) | std::views::transform([](const auto& column) {
+                    return std::get<0>(column);
+                }) | std::ranges::to<std::vector>();
             };
             const auto columns = list.rows == rows ? unchanged() : std::vector<std::uint32_t>{};
             outcome ? scene::hold(list, columns) : restore(list, columns);

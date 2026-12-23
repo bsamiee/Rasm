@@ -20,11 +20,11 @@
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr double tolerance = 1.0e-6;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 struct Offset_path {
     ON_PlaneSurface surface;
@@ -44,8 +44,6 @@ struct Offset_path {
         };
     }
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <std::size_t Count, std::size_t Anchors>
 auto surface_nodes(const std::array<ON_2dPoint, Count>& coordinates, std::array<std::size_t, Anchors> fixed) -> std::array<rhino_surface_node, Count> {

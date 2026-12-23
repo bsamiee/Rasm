@@ -34,8 +34,6 @@ concept One_of = (std::same_as<std::remove_cvref_t<Value>, Cases> || ...);
 template <typename Interface, typename Sdk>
 concept Same_layout = sizeof(Interface) == sizeof(Sdk) && alignof(Interface) == alignof(Sdk) && std::is_trivially_copyable_v<Interface>;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 template <typename... Cases>
 struct Overloaded : Cases..., std::ranges::range_adaptor_closure<Overloaded<Cases...>> {
     using Cases::operator()...;
@@ -53,7 +51,7 @@ struct Strided_bounds {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [HOST_ANSWERS]
+// --- [OUTCOMES]
 
 template <typename Value>
 constexpr auto present(Value* _Nullable found [[clang::lifetimebound]], Rhino_error refusal) noexcept -> std::expected<std::reference_wrapper<Value>, Rhino_error> {
@@ -148,6 +146,8 @@ auto ensure_slot(std::vector<Element, Allocator>& items) -> void {
     const auto needed = items.size() + 1UZ;
     items.reserve(needed <= items.capacity() ? needed : std::max(needed, std::min(items.max_size(), std::saturating_mul(items.capacity(), 2UZ))));
 }
+
+// --- [ITERATION]
 
 template <std::ranges::input_range Rows, typename Step, typename Out = std::remove_cvref_t<std::invoke_result_t<Step&, std::ranges::range_reference_t<Rows>>>>
 constexpr auto each(Rows&& rows, Step step) -> Out {

@@ -16,19 +16,6 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum rhino_localizer_kind : uint32_t {
-    rhino_localizer_kind_control,
-    rhino_localizer_kind_sphere,
-    rhino_localizer_kind_cylinder,
-    rhino_localizer_kind_box,
-    rhino_localizer_kind_plane,
-    rhino_localizer_kind_convex
-} rhino_localizer_kind;
-
-typedef enum rhino_control_kind : uint32_t { rhino_control_kind_unset, rhino_control_kind_curves, rhino_control_kind_surfaces, rhino_control_kind_cage } rhino_control_kind;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 // --- [CAGES]
 
 typedef struct rhino_cage {
@@ -49,7 +36,41 @@ typedef struct rhino_cage_definition {
     size_t localizer_size;
 } rhino_cage_definition;
 
+// --- [LOCALIZERS]
+
+typedef enum rhino_localizer_kind : uint32_t {
+    rhino_localizer_kind_control,
+    rhino_localizer_kind_sphere,
+    rhino_localizer_kind_cylinder,
+    rhino_localizer_kind_box,
+    rhino_localizer_kind_plane,
+    rhino_localizer_kind_convex
+} rhino_localizer_kind;
+
+typedef struct rhino_convex_region {
+    const rhino_plane* _Nullable planes;
+    size_t count;
+} rhino_convex_region;
+
+typedef union rhino_localizer_shape {
+    rhino_point center;
+    rhino_line axis;
+    rhino_bounding_box box;
+    rhino_plane plane;
+    rhino_convex_region convex;
+} rhino_localizer_shape;
+
+typedef struct rhino_localizer {
+    rhino_localizer_kind kind;
+    uint32_t reserved;
+    double support_distance;
+    double falloff_distance;
+    rhino_localizer_shape shape;
+} rhino_localizer;
+
 // --- [CONTROLS]
+
+typedef enum rhino_control_kind : uint32_t { rhino_control_kind_unset, rhino_control_kind_curves, rhino_control_kind_surfaces, rhino_control_kind_cage } rhino_control_kind;
 
 typedef struct rhino_control_pair {
     const void* origin;
@@ -81,27 +102,6 @@ typedef struct rhino_control_state {
     rhino_morph_settings settings;
     rhino_control_reference reference;
 } rhino_control_state;
-
-typedef struct rhino_convex_region {
-    const rhino_plane* _Nullable planes;
-    size_t count;
-} rhino_convex_region;
-
-typedef union rhino_localizer_shape {
-    rhino_point center;
-    rhino_line axis;
-    rhino_bounding_box box;
-    rhino_plane plane;
-    rhino_convex_region convex;
-} rhino_localizer_shape;
-
-typedef struct rhino_localizer {
-    rhino_localizer_kind kind;
-    uint32_t reserved;
-    double support_distance;
-    double falloff_distance;
-    rhino_localizer_shape shape;
-} rhino_localizer;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

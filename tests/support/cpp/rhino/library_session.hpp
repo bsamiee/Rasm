@@ -29,11 +29,9 @@
 
 namespace test {
 
-// --- [IDENTITIES] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 inline auto new_uuid() -> rhino_uuid { return std::bit_cast<rhino_uuid>(ON_CreateId()); }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 struct Library_session {
     rhino_uuid product = new_uuid();
@@ -59,7 +57,8 @@ public:
                     const auto previous = completed.releases.fetch_add(1U, std::memory_order::relaxed);
                     const auto released = previous == 0U ? std::move(completed.native_owner) : std::shared_ptr<Receipt>{};
                 },
-            .context = receipt.get(), .paint = nullptr
+            .context = receipt.get(),
+            .paint = nullptr
         };
         rhino_handle handle{};
         const auto status = rhino_display_list_add(session.get(), &list, callbacks, &handle, nullptr);

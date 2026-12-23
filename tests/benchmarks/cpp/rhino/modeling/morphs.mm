@@ -23,16 +23,16 @@
 
 namespace bench::modeling {
 
-namespace {
+// --- [VALUES] --------------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+namespace {
 
 constexpr double half_extent = 10.0;
 constexpr int lattice_side = 4;
 
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [[gnu::aligned(128)]] auto morph_apply(benchmark::State& state) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));

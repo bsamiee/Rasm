@@ -17,6 +17,27 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [SYMMETRY]
+
+typedef enum rhino_subd_symmetry_kind : uint32_t { rhino_subd_symmetry_kind_reflect, rhino_subd_symmetry_kind_rotate, rhino_subd_symmetry_kind_reflect_and_rotate } rhino_subd_symmetry_kind;
+
+typedef struct rhino_subd_symmetry {
+    rhino_plane mirror;
+    rhino_line axis;
+    rhino_subd_symmetry_kind kind;
+    uint32_t rotations;
+    bool world;
+    uint8_t reserved[7];
+} rhino_subd_symmetry;
+
+typedef struct rhino_subd_symmetry_state {
+    rhino_subd_symmetry symmetry;
+    bool holds;
+    uint8_t reserved[7];
+} rhino_subd_symmetry_state;
+
+// --- [EDITS]
+
 typedef enum rhino_subd_edit_kind : uint32_t {
     rhino_subd_edit_kind_patch,
     rhino_subd_edit_kind_extrude,
@@ -37,16 +58,6 @@ typedef enum rhino_subd_edit_kind : uint32_t {
     rhino_subd_edit_kind_delete_on_plane,
     rhino_subd_edit_kind_bridge
 } rhino_subd_edit_kind;
-
-typedef enum rhino_subd_symmetry_kind : uint32_t { rhino_subd_symmetry_kind_reflect, rhino_subd_symmetry_kind_rotate, rhino_subd_symmetry_kind_reflect_and_rotate } rhino_subd_symmetry_kind;
-
-typedef enum rhino_subd_correspondence_kind : uint32_t {
-    rhino_subd_correspondence_kind_exact,
-    rhino_subd_correspondence_kind_partial,
-    rhino_subd_correspondence_kind_unknown
-} rhino_subd_correspondence_kind;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct rhino_subd_component {
     int32_t type;
@@ -104,21 +115,6 @@ typedef struct rhino_subd_face_split {
     uint32_t to;
 } rhino_subd_face_split;
 
-typedef struct rhino_subd_symmetry {
-    rhino_plane mirror;
-    rhino_line axis;
-    rhino_subd_symmetry_kind kind;
-    uint32_t rotations;
-    bool world;
-    uint8_t reserved[7];
-} rhino_subd_symmetry;
-
-typedef struct rhino_subd_symmetry_state {
-    rhino_subd_symmetry symmetry;
-    bool holds;
-    uint8_t reserved[7];
-} rhino_subd_symmetry_state;
-
 typedef struct rhino_subd_planar {
     rhino_plane plane;
     double distance;
@@ -147,6 +143,12 @@ typedef struct rhino_subd_edit {
     size_t count;
 } rhino_subd_edit;
 
+typedef enum rhino_subd_correspondence_kind : uint32_t {
+    rhino_subd_correspondence_kind_exact,
+    rhino_subd_correspondence_kind_partial,
+    rhino_subd_correspondence_kind_unknown
+} rhino_subd_correspondence_kind;
+
 typedef struct rhino_subd_change {
     rhino_component_index source;
     rhino_component_index target;
@@ -161,6 +163,8 @@ typedef struct rhino_subd_edit_report {
     bool has_affected_count;
     uint8_t reserved[7];
 } rhino_subd_edit_report;
+
+// --- [PATCHES]
 
 typedef struct rhino_subd_region {
     const uint16_t* _Nullable subdivisions;

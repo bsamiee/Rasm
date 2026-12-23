@@ -36,44 +36,6 @@ typedef enum __attribute__((flag_enum)) rhino_mesh_attribute_flags : uint32_t {
     rhino_mesh_attribute_flags_curvatures = 1U << 3U
 } rhino_mesh_attribute_flags;
 
-// --- [JOINS]
-
-typedef enum rhino_mesh_boolean_kind : uint32_t {
-    rhino_mesh_boolean_kind_union,
-    rhino_mesh_boolean_kind_intersection,
-    rhino_mesh_boolean_kind_difference,
-    rhino_mesh_boolean_kind_split,
-    rhino_mesh_boolean_kind_self_union
-} rhino_mesh_boolean_kind;
-
-typedef enum rhino_mesh_boolean_outcome : uint32_t { rhino_mesh_boolean_outcome_declined, rhino_mesh_boolean_outcome_unchanged, rhino_mesh_boolean_outcome_changed } rhino_mesh_boolean_outcome;
-
-typedef enum rhino_mesh_boolean_fact_kind : uint32_t {
-    rhino_mesh_boolean_fact_kind_open_cut_end,
-    rhino_mesh_boolean_fact_kind_unmerged_pair,
-    rhino_mesh_boolean_fact_kind_open_result,
-    rhino_mesh_boolean_fact_kind_failed_pair,
-    rhino_mesh_boolean_fact_kind_unchanged,
-    rhino_mesh_boolean_fact_kind_contributor,
-    rhino_mesh_boolean_fact_kind_declined
-} rhino_mesh_boolean_fact_kind;
-
-// --- [FIELDS]
-
-typedef enum rhino_mesh_field : uint32_t {
-    rhino_mesh_field_voronoi,
-    rhino_mesh_field_topology_voronoi,
-    rhino_mesh_field_gaussian,
-    rhino_mesh_field_gaussian_boundary,
-    rhino_mesh_field_dihedral_mean,
-    rhino_mesh_field_dihedral_mean_boundary,
-    rhino_mesh_field_laplacian_mean
-} rhino_mesh_field;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-// --- [EDITS]
-
 typedef struct rhino_mesh_vertex_collapse {
     int32_t vertex;
     int32_t into;
@@ -122,6 +84,14 @@ typedef struct rhino_mesh_edit {
 
 // --- [JOINS]
 
+typedef enum rhino_mesh_boolean_kind : uint32_t {
+    rhino_mesh_boolean_kind_union,
+    rhino_mesh_boolean_kind_intersection,
+    rhino_mesh_boolean_kind_difference,
+    rhino_mesh_boolean_kind_split,
+    rhino_mesh_boolean_kind_self_union
+} rhino_mesh_boolean_kind;
+
 typedef struct rhino_mesh_boolean {
     rhino_mesh_boolean_kind kind;
     bool completes_open_cuts;
@@ -131,6 +101,18 @@ typedef struct rhino_mesh_boolean {
     double overlap_tolerance;
     rhino_cancellation cancellation;
 } rhino_mesh_boolean;
+
+typedef enum rhino_mesh_boolean_outcome : uint32_t { rhino_mesh_boolean_outcome_declined, rhino_mesh_boolean_outcome_unchanged, rhino_mesh_boolean_outcome_changed } rhino_mesh_boolean_outcome;
+
+typedef enum rhino_mesh_boolean_fact_kind : uint32_t {
+    rhino_mesh_boolean_fact_kind_open_cut_end,
+    rhino_mesh_boolean_fact_kind_unmerged_pair,
+    rhino_mesh_boolean_fact_kind_open_result,
+    rhino_mesh_boolean_fact_kind_failed_pair,
+    rhino_mesh_boolean_fact_kind_unchanged,
+    rhino_mesh_boolean_fact_kind_contributor,
+    rhino_mesh_boolean_fact_kind_declined
+} rhino_mesh_boolean_fact_kind;
 
 typedef struct rhino_mesh_boolean_fact {
     rhino_point point;
@@ -147,6 +129,16 @@ typedef struct rhino_mesh_boolean_observer {
 } rhino_mesh_boolean_observer;
 
 // --- [FIELDS]
+
+typedef enum rhino_mesh_field : uint32_t {
+    rhino_mesh_field_voronoi,
+    rhino_mesh_field_topology_voronoi,
+    rhino_mesh_field_gaussian,
+    rhino_mesh_field_gaussian_boundary,
+    rhino_mesh_field_dihedral_mean,
+    rhino_mesh_field_dihedral_mean_boundary,
+    rhino_mesh_field_laplacian_mean
+} rhino_mesh_field;
 
 typedef struct rhino_mesh_topology {
     int32_t topology_vertices;

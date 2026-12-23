@@ -37,7 +37,7 @@
 
 namespace bench {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Extent {
     std::uint32_t width;
@@ -61,8 +61,6 @@ struct Gpu_workload {
     std::size_t complexity{};
     test::metal::Commit_mode mode{test::metal::Commit_mode::unmeasured};
 };
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 struct Bench_context {
     test::metal::Compute_harness harness;

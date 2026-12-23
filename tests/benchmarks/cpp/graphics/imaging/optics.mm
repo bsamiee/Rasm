@@ -55,13 +55,7 @@ using test::metal::Dispatch;
 using test::metal::Step;
 using test::metal::Stitched_graph;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Convolution_path : std::uint8_t { tiled, direct };
-
-enum class Warp_kind : std::uint8_t { planar, turbulence, reprojection };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr MTLSize tile_group{.width = 32U, .height = 8U, .depth = 1U};
 constexpr std::uint32_t minimum_side = 8U;
@@ -104,7 +98,13 @@ constexpr std::array<float, 18> scharr_gradients{
     -3.0F / 32.0F
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Convolution_path : std::uint8_t { tiled, direct };
+
+enum class Warp_kind : std::uint8_t { planar, turbulence, reprojection };
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 constexpr auto identity_mat4() noexcept -> metal_packed_float4x4 { return {.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}}; }
 
@@ -225,6 +225,8 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase) -> std::vector<std
     }
     std::unreachable();
 }
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 auto convolution_workload(const Compute_harness& harness, const benchmark::State& state, Convolution_path path) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);

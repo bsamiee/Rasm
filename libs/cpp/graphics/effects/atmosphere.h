@@ -7,14 +7,14 @@
 #include <stdint.h>
 #endif
 
+#include "../shading/color.h"
 #include "coverage.h"
-#include "graphics/shading/color.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 enum { shader_weather_maximum_layers = 8 };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct shader_sky_camera {
     simd_float3 direction;

@@ -2,6 +2,10 @@
 
 #include "../../shading/primitives.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { sky_profile_threads = 256, sky_coarse_stride = 4 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum Level_channel_code : uint32_t {
@@ -14,10 +18,6 @@ typedef enum Level_channel_code : uint32_t {
 } Level_channel_code;
 
 typedef enum Geometry_key_code : uint32_t { geometry_key_code_distance, geometry_key_code_elevation, geometry_key_code_facing } Geometry_key_code;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-enum { sky_profile_threads = 256, sky_coarse_stride = 4 };
 
 typedef struct Sky_profile {
     float band;
@@ -57,10 +57,9 @@ static_assert(sizeof(Peak_key) == 20U && alignof(Peak_key) == 4U);
 static_assert(sizeof(Level_key) == 28U && alignof(Level_key) == 4U);
 static_assert(sizeof(Geometry_key) == 24U && alignof(Geometry_key) == 4U);
 
-#ifdef __METAL_VERSION__
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#ifdef __METAL_VERSION__
 static inline auto hue_window(const float hue, const float low, const float high, const float softness) -> float {
     const float span = high - low;
     const float radius = 0.5F * (span >= 1.0F ? 1.0F : metal::fract(span));
@@ -68,5 +67,4 @@ static inline auto hue_window(const float hue, const float low, const float high
     const float distance = metal::abs(center - metal::rint(center)) - radius;
     return softness > 0.0F ? 1.0F - smootherstep(0.0F, softness, distance) : float(distance <= 0.0F);
 }
-
 #endif

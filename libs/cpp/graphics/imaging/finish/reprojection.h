@@ -3,7 +3,7 @@
 #include "../../shading/primitives.h"
 #include "../../shading/projections.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Depth_relight {
     metal_camera_parameters camera;

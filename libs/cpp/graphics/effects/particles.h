@@ -9,15 +9,15 @@
 
 #include "../shading/color.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { shader_key_block_stages = 10 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum shader_image_pairing : uint32_t { shader_image_pairing_aligned, shader_image_pairing_covered, shader_image_pairing_authored } shader_image_pairing;
 
 typedef enum shader_particle_emitter : uint32_t { shader_particle_emitter_box, shader_particle_emitter_ellipse, shader_particle_emitter_ring, shader_particle_emitter_point } shader_particle_emitter;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-enum { shader_key_block_stages = 10 };
 
 typedef struct shader_key_step {
     uint32_t stage;

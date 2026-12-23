@@ -31,7 +31,7 @@ namespace imaging {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr double pq_peak = 10'000.0;
 
@@ -116,6 +116,7 @@ TEST_CASE("The BT.2100 HLG display gain follows scene luminance with black adjus
         const auto bias = static_cast<float>(offset);
         return Instruction<Affine_parameters>{.parameters = {.matrix = {.rows = {{scale, 0, 0, 0}, {0, scale, 0, 0}, {0, 0, scale, 0}, {bias, bias, bias, 1}}}}};
     };
+
     const struct {
         Instruction<Affine_parameters> before;
         Instruction<Transfer_hlg_parameters> transfer;
@@ -125,11 +126,11 @@ TEST_CASE("The BT.2100 HLG display gain follows scene luminance with black adjus
         .transfer = {.parameters = {.transfer = {.inverted = inverted}, .range = {.white = white, .peak = peak}, .luminance = luma}},
         .after = inverted != 0U ? affine(1.0, 0.0) : affine(1.0 / span, -lift / span)
     };
+
     const auto display = std::apply([&](const auto&... signal) { return std::array{displayed(signal)...}; }, signals);
     const auto& input = inverted == 0U ? display : signals;
-    const auto actual = with_image(input.size(), 1U, [&](const Image& image) {
-        return image.color_program(std::vector<std::string>{"affine", "transfer_hlg", "affine"}, image.uniform(steps), std::span{input});
-    });
+    const auto actual =
+        with_image(input.size(), 1U, [&](const Image& image) { return image.color_program(std::vector<std::string>{"affine", "transfer_hlg", "affine"}, image.uniform(steps), std::span{input}); });
     CAPTURE(peak, black, inverted);
     const auto& expected = inverted == 0U ? signals : display;
     CHECK_THAT(actual | std::views::join, Catch::Matchers::RangeEquals(expected | std::views::join, test::Tolerance{.absolute = 2e-6, .relative = 2e-5}));

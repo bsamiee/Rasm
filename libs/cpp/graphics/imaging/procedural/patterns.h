@@ -4,6 +4,12 @@
 #include "../../shading/noise.h"
 #include "../../shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "../../shading/color.h"
+#include "../../shading/fields.h"
+#include "../../shading/perceptual.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum Gradient_kind_code : uint32_t { gradient_kind_code_linear, gradient_kind_code_radial, gradient_kind_code_angular, gradient_kind_code_box } Gradient_kind_code;
@@ -16,8 +22,6 @@ typedef enum Grid_pattern_code : uint32_t {
     grid_pattern_code_hexagon,
     grid_pattern_code_triangle
 } Grid_pattern_code;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct Ramp_bins {
     metal_wave_profile_code profile;
@@ -39,6 +43,13 @@ typedef struct Stripe_layer {
     float radial;
 } Stripe_layer;
 
+typedef struct Color_field_layer {
+    float falloff;
+    float grain;
+    float hue;
+    metal_seed_parameters seed;
+} Color_field_layer;
+
 typedef struct Grid_layer {
     metal_packed_float3x2 frame;
     metal_seed_parameters seed;
@@ -54,28 +65,17 @@ typedef struct Grid_layer {
     float color_spread;
 } Grid_layer;
 
-typedef struct Color_field_layer {
-    float falloff;
-    float grain;
-    float hue;
-    metal_seed_parameters seed;
-} Color_field_layer;
-
 static_assert(sizeof(Ramp_bins) == 12U && alignof(Ramp_bins) == 4U);
 static_assert(sizeof(Ramp_gradient) == 36U && alignof(Ramp_gradient) == 4U);
 static_assert(sizeof(Stripe_layer) == 44U && alignof(Stripe_layer) == 4U);
-static_assert(sizeof(Grid_layer) == 76U && alignof(Grid_layer) == 4U);
 static_assert(sizeof(Color_field_layer) == 24U && alignof(Color_field_layer) == 4U);
+static_assert(sizeof(Grid_layer) == 76U && alignof(Grid_layer) == 4U);
 static_assert(__builtin_offsetof(Ramp_gradient, kind) == 32U && __builtin_offsetof(Stripe_layer, wavelength) == 32U);
 static_assert(__builtin_offsetof(Grid_layer, pattern) == 36U && __builtin_offsetof(Grid_layer, band) == 68U);
 
-#ifdef __METAL_VERSION__
-#include "../../shading/color.h"
-#include "../../shading/fields.h"
-#include "../../shading/perceptual.h"
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#ifdef __METAL_VERSION__
 template <typename Site, typename Color>
 static inline auto color_field_shade(const float2 uv, const float2 aspect, const float falloff, const float hue, const float grain, const uint count, const Site site, const Color color) -> float4 {
     const auto sum = [=](const uint index, const metal::float2x4 held) {

@@ -21,6 +21,8 @@
 
 namespace test::metal {
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 namespace {
 
 struct Allocation_hash {
@@ -71,34 +73,6 @@ private:
     NSURL* _Nonnull directory_;
 };
 
-auto serialized_bytes(id<MTLDevice> _Nonnull device, auto descriptor) -> std::expected<std::uint64_t, Compute_error> {
-    MTL4PipelineDataSetSerializerDescriptor* const capture = [MTL4PipelineDataSetSerializerDescriptor new];
-    capture.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
-    return present([device newPipelineDataSetSerializerWithDescriptor:capture], Compute_failure::pipeline, "Cannot create MTL4PipelineDataSetSerializer")
-        .and_then([&](id<MTL4PipelineDataSetSerializer> _Nonnull serializer) {
-            MTL4CompilerDescriptor* const settings = [MTL4CompilerDescriptor new];
-            settings.pipelineDataSetSerializer = serializer;
-            NSError* error = nil;
-            const auto compiler = [device newCompilerWithDescriptor:settings error:&error];
-            return present(compiler, Compute_failure::pipeline, "Cannot create capturing MTL4Compiler", error).and_then([&](id<MTL4Compiler> _Nonnull owner) {
-                return compile_pipeline(owner, descriptor).and_then([serializer](const auto&) { return Temporary_archive::measure(serializer); });
-            });
-        });
-}
-
-auto min_positive(NSUInteger lhs, NSUInteger rhs) noexcept -> NSUInteger { return lhs == 0U ? rhs : rhs == 0U ? lhs : std::min(lhs, rhs); }
-
-auto joined(const Pipeline_metrics& held, const Pipeline_metrics& next) -> Pipeline_metrics {
-    return Pipeline_metrics{
-        .max_threads_per_threadgroup = min_positive(held.max_threads_per_threadgroup, next.max_threads_per_threadgroup),
-        .simd_width = min_positive(held.simd_width, next.simd_width),
-        .threadgroup_bytes = std::max(held.threadgroup_bytes, next.threadgroup_bytes),
-        .render_imageblock_sample_bytes = std::max(held.render_imageblock_sample_bytes, next.render_imageblock_sample_bytes),
-        .allocated_bytes = held.allocated_bytes + next.allocated_bytes,
-        .archive_bytes = held.archive_bytes + next.archive_bytes
-    };
-}
-
 }
 
 struct Pipeline_inspector::State {
@@ -135,6 +109,45 @@ public:
 
     auto inspect_graph(std::span<const Compiled_command> commands) const -> std::expected<Pipeline_metrics, Compute_error>;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto Pipeline_inspector::open(const Compute_harness& harness) -> Pipeline_inspector { return Pipeline_inspector{harness}; }
+
+Pipeline_inspector::Pipeline_inspector(const Compute_harness& harness)
+    : state_{std::make_shared<const State>(harness)} {}
+
+namespace {
+
+auto serialized_bytes(id<MTLDevice> _Nonnull device, auto descriptor) -> std::expected<std::uint64_t, Compute_error> {
+    MTL4PipelineDataSetSerializerDescriptor* const capture = [MTL4PipelineDataSetSerializerDescriptor new];
+    capture.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
+    return present([device newPipelineDataSetSerializerWithDescriptor:capture], Compute_failure::pipeline, "Cannot create MTL4PipelineDataSetSerializer")
+        .and_then([&](id<MTL4PipelineDataSetSerializer> _Nonnull serializer) {
+            MTL4CompilerDescriptor* const settings = [MTL4CompilerDescriptor new];
+            settings.pipelineDataSetSerializer = serializer;
+            NSError* error = nil;
+            const auto compiler = [device newCompilerWithDescriptor:settings error:&error];
+            return present(compiler, Compute_failure::pipeline, "Cannot create capturing MTL4Compiler", error).and_then([&](id<MTL4Compiler> _Nonnull owner) {
+                return compile_pipeline(owner, descriptor).and_then([serializer](const auto&) { return Temporary_archive::measure(serializer); });
+            });
+        });
+}
+
+auto min_positive(NSUInteger lhs, NSUInteger rhs) noexcept -> NSUInteger { return lhs == 0U ? rhs : rhs == 0U ? lhs : std::min(lhs, rhs); }
+
+auto joined(const Pipeline_metrics& held, const Pipeline_metrics& next) -> Pipeline_metrics {
+    return Pipeline_metrics{
+        .max_threads_per_threadgroup = min_positive(held.max_threads_per_threadgroup, next.max_threads_per_threadgroup),
+        .simd_width = min_positive(held.simd_width, next.simd_width),
+        .threadgroup_bytes = std::max(held.threadgroup_bytes, next.threadgroup_bytes),
+        .render_imageblock_sample_bytes = std::max(held.render_imageblock_sample_bytes, next.render_imageblock_sample_bytes),
+        .allocated_bytes = held.allocated_bytes + next.allocated_bytes,
+        .archive_bytes = held.archive_bytes + next.archive_bytes
+    };
+}
+
+}
 
 auto Pipeline_inspector::State::inspect_graph(std::span<const Compiled_command> commands) const -> std::expected<Pipeline_metrics, Compute_error> {
     std::unordered_set<id<MTLAllocation>, Allocation_hash> allocations;
@@ -189,11 +202,6 @@ auto Pipeline_inspector::State::inspect_graph(std::span<const Compiled_command> 
         return usage;
     });
 }
-
-auto Pipeline_inspector::open(const Compute_harness& harness) -> Pipeline_inspector { return Pipeline_inspector{harness}; }
-
-Pipeline_inspector::Pipeline_inspector(const Compute_harness& harness)
-    : state_{std::make_shared<const State>(harness)} {}
 
 auto Pipeline_inspector::inspect_graph(std::span<const Compiled_command> commands) const -> std::expected<Pipeline_metrics, Compute_error> {
     return state_ ? state_->inspect_graph(commands) : failure(Compute_failure::pipeline, "Cannot inspect pipelines after moving the inspector");

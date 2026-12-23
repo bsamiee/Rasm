@@ -5,7 +5,7 @@
 #include "graphics/effects/material.h"
 #include "graphics/shading/projections.h"
 
-// --- [MODELS] ----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Surface_location {
     float3 point;

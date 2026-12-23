@@ -31,7 +31,7 @@
 
 namespace rhino::interactive::gestures {
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Gesture {
     struct Tracking {
@@ -47,6 +47,8 @@ struct Gesture {
     std::shared_ptr<Tracking> tracking{};
     bool attached{true};
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
 
@@ -199,8 +201,6 @@ auto Gestures::interrupt(std::uint64_t hold) -> void {
         gesture_->tracking.reset();
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto monitor_of(NSEventMask mask, std::function<bool(NSEvent* _Nonnull, scene::Clock::time_point)> consumes) -> boost::scope::unique_resource<id, Remove_monitor> {
     const id monitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask

@@ -21,7 +21,7 @@
 
 namespace rhino::interactive::hosts {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Grip_binding {
     std::weak_ptr<scene::Scene> display;
@@ -44,8 +44,6 @@ struct Grip_owner {
     unsigned int document;
     ON_UUID object;
 };
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 struct Enabler_slot final : CRhinoGripsEnabler {
     Enabler_slot() = default;

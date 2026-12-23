@@ -19,7 +19,7 @@ namespace {
 
 using Catch::Matchers::WithinAbs;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr int samples = 10000;
 
@@ -61,6 +61,8 @@ constexpr auto distance_reference = [](const std::array<std::array<float, 2>, 4>
     });
     return std::min({dist_sq(lo), dist_sq(hi), dist_sq(std::midpoint(lower, upper))});
 };
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 struct Curves : shading::Probes {
     auto observe(const std::vector<std::array<std::array<float, 2>, 4>>& curves, auto&& compare) const -> void {

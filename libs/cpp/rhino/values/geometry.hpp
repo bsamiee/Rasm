@@ -24,7 +24,7 @@
 
 namespace rhino::values {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 static_assert(Same_layout<rhino_point, ON_3dPoint> && offsetof(rhino_point, y) == offsetof(ON_3dPoint, y) && offsetof(rhino_point, z) == offsetof(ON_3dPoint, z));
 static_assert(Same_layout<rhino_vector, ON_3dVector> && offsetof(rhino_vector, y) == offsetof(ON_3dVector, y) && offsetof(rhino_vector, z) == offsetof(ON_3dVector, z));
@@ -43,8 +43,6 @@ static_assert(Same_layout<rhino_sphere, ON_Sphere> && offsetof(rhino_sphere, rad
 static_assert(Same_layout<rhino_cylinder, ON_Cylinder> && offsetof(rhino_cylinder, height1) == offsetof(ON_Cylinder, height)
               && offsetof(rhino_cylinder, height2) == offsetof(ON_Cylinder, height) + sizeof(double));
 static_assert(std::same_as<decltype(rhino_mesh_parameters::subd_location), std::underlying_type_t<ON_SubDComponentLocation>>);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Cancellation {
 public:
@@ -76,6 +74,11 @@ private:
     ON_Terminator terminator_{};
 };
 
+struct Geometry_batch {
+    const void* _Nonnull span;
+    std::unique_ptr<ON_Geometry> (*_Nonnull extract)(const void* _Nonnull, std::size_t) noexcept;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [ELEMENTS]
@@ -100,15 +103,13 @@ auto simple_array_of(const Range& range, Projection projection = {}) -> std::exp
     return assign_range(array, range, projection).transform([&] { return std::move(array); });
 }
 
-// --- [SCALARS]
+// --- [CHECKS]
 
 inline auto valid(double value) noexcept -> std::expected<double, Rhino_error> { return ON_IsValid(value) ? std::expected<double, Rhino_error>{value} : std::unexpected{Rhino_error::invalid}; }
 
 inline auto positive(double value) noexcept -> std::expected<double, Rhino_error> {
     return valid(value).and_then([](double held) static { return held > 0.0 ? std::expected<double, Rhino_error>{held} : std::unexpected{Rhino_error::out_of_range}; });
 }
-
-// --- [GEOMETRY]
 
 template <typename Geometry>
     requires requires(const Geometry& geometry) {
@@ -118,34 +119,7 @@ auto check(const Geometry& geometry) -> std::expected<Geometry, Rhino_error> {
     return geometry.IsValid() ? std::expected<Geometry, Rhino_error>{geometry} : std::unexpected{Rhino_error::invalid};
 }
 
-template <std::derived_from<ON_Object> Derived>
-auto as(const ON_Object& object [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Derived>, Rhino_error> {
-    return present(Derived::Cast(&object), Rhino_error::mismatched);
-}
-
-template <std::derived_from<ON_Object> Derived>
-auto as(const void* _Nullable lent [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Derived>, Rhino_error> {
-    return present(static_cast<const ON_Object*>(lent), Rhino_error::invalid).and_then([](const ON_Object& object) { return as<Derived>(object); });
-}
-
-template <std::derived_from<ON_Geometry> Geometry>
-auto adopt(std::unique_ptr<Geometry> geometry, Rhino_error refusal = Rhino_error::declined) -> std::expected<std::unique_ptr<ON_Geometry>, Rhino_error> {
-    return geometry == nullptr ? std::unexpected{refusal} : std::expected<std::unique_ptr<ON_Geometry>, Rhino_error>{std::move(geometry)};
-}
-
-template <std::derived_from<ON_Geometry> Geometry, std::predicate<Geometry&> Modify>
-    requires(!Outcome<std::invoke_result_t<Modify&, Geometry&>>)
-auto modify(std::unique_ptr<Geometry> geometry, Modify modification, Rhino_error refusal = Rhino_error::declined) -> std::expected<std::unique_ptr<ON_Geometry>, Rhino_error> {
-    return require(geometry && std::invoke(modification, *geometry), refusal).transform([&] { return std::unique_ptr<ON_Geometry>{std::move(geometry)}; });
-}
-
-template <std::derived_from<ON_Geometry> Geometry, std::invocable<Geometry&> Modify>
-    requires std::same_as<std::invoke_result_t<Modify&, Geometry&>, std::expected<void, Rhino_error>>
-auto modify(std::unique_ptr<Geometry> geometry, Modify modification) -> std::expected<std::unique_ptr<ON_Geometry>, Rhino_error> {
-    return present(geometry.get(), Rhino_error::out_of_memory).and_then([&](Geometry& held) { return std::invoke(modification, held); }).transform([&geometry] {
-        return std::unique_ptr<ON_Geometry>{std::move(geometry)};
-    });
-}
+// --- [RECORDS]
 
 inline auto point_of(const rhino_point& point) -> std::expected<ON_3dPoint, Rhino_error> { return check(std::bit_cast<ON_3dPoint>(point)); }
 
@@ -178,8 +152,9 @@ inline auto circle_of(const rhino_plane& plane, double radius) -> std::expected<
 inline auto circle_of(const rhino_circle& circle) -> std::expected<ON_Circle, Rhino_error> { return circle_of(circle.plane, circle.radius); }
 
 inline auto arc_of(const rhino_arc& arc) -> std::expected<ON_Arc, Rhino_error> {
-    return circle_of(arc.plane, arc.radius).and_then(
-        [angle = std::bit_cast<ON_Interval>(arc.angle)](const ON_Circle& circle) { return filled(ON_Arc{}, Rhino_error::invalid, [&](ON_Arc& decoded) { return decoded.Create(circle, angle); }); });
+    return circle_of(arc.plane, arc.radius).and_then([angle = std::bit_cast<ON_Interval>(arc.angle)](const ON_Circle& circle) {
+        return filled(ON_Arc{}, Rhino_error::invalid, [&](ON_Arc& decoded) { return decoded.Create(circle, angle); });
+    });
 }
 
 inline auto ellipse_of(const rhino_ellipse& ellipse) -> std::expected<ON_Ellipse, Rhino_error> {
@@ -208,49 +183,6 @@ inline auto cylinder_of(const rhino_cylinder& cylinder) -> std::expected<ON_Cyli
         });
     });
 }
-
-inline auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<std::reference_wrapper<const ON_Light>>, Rhino_error> {
-    return traverse(geometry, [](const ON_Geometry* element) static { return as<ON_Light>(element); });
-}
-
-struct Geometry_batch {
-    const void* _Nonnull span;
-    std::unique_ptr<ON_Geometry> (*_Nonnull extract)(const void* _Nonnull, std::size_t) noexcept;
-};
-
-extern "C" {
-
-#pragma clang assume_nonnull begin
-
-static inline void* _Nullable take_geometry_row(const void* _Nonnull const batch, std::size_t index) noexcept {
-    const auto& rows = *static_cast<const Geometry_batch* _Nonnull>(batch);
-    return rows.extract(rows.span, index).release();
-}
-
-#pragma clang assume_nonnull end
-
-}
-
-template <One_of<rhino_rows, rhino_owned_rows> Receiver, std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
-auto deliver_owned(const Receiver& receiver, std::ranges::contiguous_range auto&& rows, std::span<std::unique_ptr<Geometry>, Extent> copies) -> std::expected<void, Rhino_error> {
-    const std::span metadata{rows};
-    return require(metadata.size() == copies.size(), Rhino_error::mismatched).and_then([&] {
-        if constexpr (std::same_as<Receiver, rhino_rows>) {
-            deliver(receiver, metadata);
-            std::ranges::for_each(copies, [](std::unique_ptr<Geometry>& copy) static { static_cast<void>(copy.release()); });
-            return std::expected<void, Rhino_error>{};
-        } else {
-            const auto extract = [](const void* _Nonnull const span, std::size_t index) static noexcept -> std::unique_ptr<ON_Geometry> {
-                const auto& slots = *static_cast<const std::span<std::unique_ptr<Geometry>, Extent>* _Nonnull>(span);
-                return index < slots.size() ? std::move(slots[index]) : nullptr;
-            };
-            const Geometry_batch batch{&copies, extract};
-            return outcome_of(receiver.receive(receiver.context, static_cast<const void*>(metadata.data()), metadata.size(), &batch, take_geometry_row));
-        }
-    });
-}
-
-// --- [MESHING]
 
 inline auto mesh_parameters_of(std::optional<const rhino_mesh_parameters&> parameters) -> std::expected<ON_MeshParameters, Rhino_error> {
     const auto build = [](const rhino_mesh_parameters& stated) static {
@@ -282,6 +214,72 @@ inline auto mesh_parameters_of(std::optional<const rhino_mesh_parameters&> param
         });
     };
     return parameters ? build(*parameters) : std::expected<ON_MeshParameters, Rhino_error>{ON_MeshParameters::DefaultMesh};
+}
+
+// --- [OBJECTS]
+
+template <std::derived_from<ON_Object> Derived>
+auto as(const ON_Object& object [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Derived>, Rhino_error> {
+    return present(Derived::Cast(&object), Rhino_error::mismatched);
+}
+
+template <std::derived_from<ON_Object> Derived>
+auto as(const void* _Nullable lent [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Derived>, Rhino_error> {
+    return present(static_cast<const ON_Object*>(lent), Rhino_error::invalid).and_then([](const ON_Object& object) { return as<Derived>(object); });
+}
+
+template <std::derived_from<ON_Geometry> Geometry>
+auto adopt(std::unique_ptr<Geometry> geometry, Rhino_error refusal = Rhino_error::declined) -> std::expected<std::unique_ptr<ON_Geometry>, Rhino_error> {
+    return geometry == nullptr ? std::unexpected{refusal} : std::expected<std::unique_ptr<ON_Geometry>, Rhino_error>{std::move(geometry)};
+}
+
+template <std::derived_from<ON_Geometry> Geometry, std::predicate<Geometry&> Modify>
+    requires(!Outcome<std::invoke_result_t<Modify&, Geometry&>>)
+auto modify(std::unique_ptr<Geometry> geometry, Modify modification, Rhino_error refusal = Rhino_error::declined) -> std::expected<std::unique_ptr<ON_Geometry>, Rhino_error> {
+    return require(geometry && std::invoke(modification, *geometry), refusal).transform([&] { return std::unique_ptr<ON_Geometry>{std::move(geometry)}; });
+}
+
+template <std::derived_from<ON_Geometry> Geometry, std::invocable<Geometry&> Modify>
+    requires std::same_as<std::invoke_result_t<Modify&, Geometry&>, std::expected<void, Rhino_error>>
+auto modify(std::unique_ptr<Geometry> geometry, Modify modification) -> std::expected<std::unique_ptr<ON_Geometry>, Rhino_error> {
+    return present(geometry.get(), Rhino_error::out_of_memory).and_then([&](Geometry& held) { return std::invoke(modification, held); }).transform([&geometry] {
+        return std::unique_ptr<ON_Geometry>{std::move(geometry)};
+    });
+}
+
+inline auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<std::reference_wrapper<const ON_Light>>, Rhino_error> {
+    return traverse(geometry, [](const ON_Geometry* element) static { return as<ON_Light>(element); });
+}
+
+extern "C" {
+
+#pragma clang assume_nonnull begin
+
+static inline void* _Nullable take_geometry_row(const void* _Nonnull const batch, std::size_t index) noexcept {
+    const auto& rows = *static_cast<const Geometry_batch* _Nonnull>(batch);
+    return rows.extract(rows.span, index).release();
+}
+
+#pragma clang assume_nonnull end
+}
+
+template <One_of<rhino_rows, rhino_owned_rows> Receiver, std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
+auto deliver_owned(const Receiver& receiver, std::ranges::contiguous_range auto&& rows, std::span<std::unique_ptr<Geometry>, Extent> copies) -> std::expected<void, Rhino_error> {
+    const std::span metadata{rows};
+    return require(metadata.size() == copies.size(), Rhino_error::mismatched).and_then([&] {
+        if constexpr (std::same_as<Receiver, rhino_rows>) {
+            deliver(receiver, metadata);
+            std::ranges::for_each(copies, [](std::unique_ptr<Geometry>& copy) static { static_cast<void>(copy.release()); });
+            return std::expected<void, Rhino_error>{};
+        } else {
+            const auto extract = [](const void* _Nonnull const span, std::size_t index) static noexcept -> std::unique_ptr<ON_Geometry> {
+                const auto& slots = *static_cast<const std::span<std::unique_ptr<Geometry>, Extent>* _Nonnull>(span);
+                return index < slots.size() ? std::move(slots[index]) : nullptr;
+            };
+            const Geometry_batch batch{&copies, extract};
+            return outcome_of(receiver.receive(receiver.context, static_cast<const void*>(metadata.data()), metadata.size(), &batch, take_geometry_row));
+        }
+    });
 }
 
 // --- [ARCHIVES]

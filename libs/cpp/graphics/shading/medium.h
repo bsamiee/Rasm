@@ -1,6 +1,23 @@
 #pragma once
 
 #include "primitives.h"
+#ifdef __METAL_VERSION__
+#include "filter.h"
+#include "geometry.h"
+#endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
+namespace shading {
+
+constexpr constant uint occlusion_sector_count = uint(sizeof(uint) * CHAR_BIT);
+constexpr constant float occlusion_sector_angle = M_PI_F / float(occlusion_sector_count);
+
+}
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
@@ -23,13 +40,20 @@ static_assert(__builtin_offsetof(metal_occlusion_parameters, radius) == 0U && __
 #endif
 
 #ifdef __METAL_VERSION__
-#include "filter.h"
-#include "geometry.h"
-
 namespace shading {
 
-constexpr constant uint occlusion_sector_count = uint(sizeof(uint) * CHAR_BIT);
-constexpr constant float occlusion_sector_angle = M_PI_F / float(occlusion_sector_count);
+struct Occlusion_frame {
+    float2 pixel;
+    float3 center;
+    float3 origin;
+    float3 normal;
+    float3 middle;
+    float3 facing;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [AMBIENT_OCCLUSION]
 
 static inline auto sectors(const float2 endpoints) -> uint {
     const float2 bounds = float2(metal::min(endpoints.x, endpoints.y), metal::max(endpoints.x, endpoints.y));
@@ -64,15 +88,6 @@ static inline auto occlusion_flux(const uint mask, const float2 normal) -> float
     const float total = flux(hemisphere);
     return float2(mask == ~0U ? total : fold(0U, occlusion_sector_count, 1U, Covered{mask, 0.0F}, integrate, [](const Covered held) { return held.mask != 0U; }).flux, total);
 }
-
-struct Occlusion_frame {
-    float2 pixel;
-    float3 center;
-    float3 origin;
-    float3 normal;
-    float3 middle;
-    float3 facing;
-};
 
 template <typename Unproject, typename Project>
 static inline auto occluded_slice(const metal::texture2d<float, metal::access::read> positions,
@@ -177,6 +192,8 @@ static inline auto filtered_occlusion(const metal::texture2d<float, metal::acces
     };
     return center.w > 0.0F && present(center.xyz) ? (step != 0 ? filtered() : occlusion.read(position).r) : 0.0F;
 }
+
+// --- [SHADOWS]
 
 template <typename Trace>
 static inline auto sun_occlusion(const float3 position, const float3 normal, const float3 up, const float4 sun, const float2 random, const Trace trace) -> float {

@@ -34,7 +34,7 @@ namespace rhino::interactive::scene {
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Layer {
     float spread;
@@ -92,7 +92,8 @@ auto draw_gradient_lines(CRhinoDisplayPipeline& pipeline,
     const Primitive_cache::Gradient& gradient,
     const ON_SimpleArray<ON_ColorStop>& stops,
     std::optional<CRhinoCacheHandle&> cache = std::nullopt) -> void {
-    pipeline.DrawLines(static_cast<int>(lines.size()), lines.data(), width, stops.Count(), stops.Array(), gradient.from, gradient.to, gradient.type, static_cast<float>(gradient.repeat), cache ? &*cache : nullptr);
+    pipeline.DrawLines(
+        static_cast<int>(lines.size()), lines.data(), width, stops.Count(), stops.Array(), gradient.from, gradient.to, gradient.type, static_cast<float>(gradient.repeat), cache ? &*cache : nullptr);
 }
 
 // --- [HEADS]
@@ -154,7 +155,7 @@ auto shaft_of(Stroke& stroke, const std::array<std::optional<Head>, 2>& heads) -
     return heads[0] || heads[1] ? trimmed_shaft() : std::optional{Shaft_span{.span = stroke.curve->Domain()}};
 }
 
-// --- [DRAWING]
+// --- [LAYERS]
 
 auto halo_of(const Look& look) -> std::optional<Layer> {
     const float spread = pixel_length(look, 2.0 * look.halo_width);
@@ -171,6 +172,8 @@ auto draw_layers(CRhinoDisplayPipeline& pipeline, const std::optional<Layer>& ha
     std::ranges::for_each(halo, [&](const Layer& layer) { draw_translucent(pipeline, [&] { std::invoke(draw, layer); }); });
     std::invoke(draw, base);
 }
+
+// --- [FILLS]
 
 auto draw_fill(CRhinoDisplayPipeline& pipeline, Primitive_cache& built, std::optional<const Primitive_cache::Gradient&> ramp, const Look& look) -> void {
     const auto flat = [&](const ON_Color& color) {
@@ -233,10 +236,7 @@ auto draw_hatch(CRhinoDisplayPipeline& pipeline, Primitive_cache& built, const P
     });
 }
 
-auto point_style(const Look& look, bool visible) -> std::optional<ERhinoPointStyle> {
-    const auto style = point_styles.decode(look.row.get().point_style);
-    return visible && style ? std::optional{*style} : std::nullopt;
-}
+// --- [STROKES]
 
 auto draw_curve(CRhinoDisplayPipeline& pipeline, const ON_Curve& curve, const Ink& ink, const Look& look, std::optional<CRhinoCacheHandle&> cache) -> void {
     const auto pattern = look.dash.pixels(look.dpi) | std::ranges::to<std::vector>();
@@ -314,7 +314,8 @@ auto draw_gradient(CRhinoDisplayPipeline& pipeline, Stroke& stroke, const Shaft_
     const float thickness = pixel_length(look, look.width) + ink.spread;
     const auto stops = faded(gradient.stops, look.opacity);
     const auto draw_lines = [&](std::span<const ON_Line> lines, const ON_3dPoint& from, const ON_3dPoint& to, CRhinoCacheHandle* cache) {
-        pipeline.DrawLines(static_cast<int>(lines.size()), lines.data(), thickness, stops.Count(), stops.Array(), from, to, gradient.type, static_cast<float>(gradient.repeat), cache ? &*cache : nullptr);
+        pipeline.DrawLines(
+            static_cast<int>(lines.size()), lines.data(), thickness, stops.Count(), stops.Array(), from, to, gradient.type, static_cast<float>(gradient.repeat), cache ? &*cache : nullptr);
     };
     const auto draw_flat = [&] {
         draw_span(stroke, shaft.span, [&](const ON_Curve& curve) { pipeline.DrawCurve(curve, stops[0].m_color, thickness, nullptr); });
@@ -373,6 +374,13 @@ auto draw_outline(Scene& state, Stroke& stroke, const Shaft_span& shaft, const I
     const auto uniform = [&] { host(stroke); };
     const auto plain = [&] { ink.color.Alpha() > 0 ? draw_translucent(pipeline, uniform) : uniform(); };
     comparative || additive || styled || ink.gradient || ink.halo ? draw_translucent(pipeline, composited) : plain();
+}
+
+// --- [PRIMITIVES]
+
+auto point_style(const Look& look, bool visible) -> std::optional<ERhinoPointStyle> {
+    const auto style = point_styles.decode(look.row.get().point_style);
+    return visible && style ? std::optional{*style} : std::nullopt;
 }
 
 auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, const Look& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
@@ -480,9 +488,15 @@ auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, con
     });
 }
 
-auto draw_geometry(
-    Scene& state, const Reader& reader, const rhino_geometry_primitive& row, std::uint32_t primitive, const Look& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline, std::optional<const List&> live)
-    -> void {
+auto draw_geometry(Scene& state,
+    const Reader& reader,
+    const rhino_geometry_primitive& row,
+    std::uint32_t primitive,
+    const Look& look,
+    Occlusion occlusion,
+    const View& view,
+    CRhinoDisplayPipeline& pipeline,
+    std::optional<const List&> live) -> void {
     const Geometry& geometry = reader.rows().geometries[row.geometry];
     Primitive_cache& built = reader.cache(primitive);
     const ON_Color fill = with_opacity(look.fill, look.opacity);
@@ -527,12 +541,12 @@ auto draw_geometry(
     const bool patterned = faces && solid && visible(fill) && magic_enum::enum_flags_test(row.flags, rhino_geometry_primitive_flags_pattern);
     const auto attached = [&](const List& list) { return state.lists.find(list.handle).transform([&list](const std::shared_ptr<List>& current) { return current.get() == &list; }).value_or(false); };
     const bool submitted = (patterned ? live : std::nullopt)
-        .transform([&](const List& list) {
-            return attached(list) && draw_translucent(pipeline, [&] {
-                return list.registration.ask(&rhino_display_callbacks::paint, reader.list().defined, reader.part(), primitive, values::argb_of(fill), &pipeline).has_value();
-            });
-        })
-        .value_or(false);
+                               .transform([&](const List& list) {
+                                   return attached(list) && draw_translucent(pipeline, [&] {
+                                       return list.registration.ask(&rhino_display_callbacks::paint, reader.list().defined, reader.part(), primitive, values::argb_of(fill), &pipeline).has_value();
+                                   });
+                               })
+                               .value_or(false);
     const auto material = solid.and_then([&](Solid& held) -> std::optional<CDisplayPipelineMaterial&> {
         return !submitted && held.material && shades(*held.material, fill, pipeline.ModelTransform()) ? std::optional<CDisplayPipelineMaterial&>{*held.material} : std::nullopt;
     });
@@ -612,9 +626,15 @@ auto draw_geometry(
 
 }
 
-// --- [PRIMITIVES]
-
-auto draw(Scene& state, const Reader& reader, std::uint32_t primitive, std::uint32_t copy, const Look& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline, std::optional<const List&> live) -> bool {
+auto draw(Scene& state,
+    const Reader& reader,
+    std::uint32_t primitive,
+    std::uint32_t copy,
+    const Look& look,
+    Occlusion occlusion,
+    const View& view,
+    CRhinoDisplayPipeline& pipeline,
+    std::optional<const List&> live) -> bool {
     Primitive_cache& built = reader.cache(primitive);
     return reader.rows().primitives[primitive].shape.visit(values::Overloaded{
         [&](const rhino_geometry_primitive& geometry) {
@@ -642,7 +662,8 @@ auto draw(Scene& state, const Reader& reader, std::uint32_t primitive, std::uint
         [&](const rhino_burst& burst) { return draw_effect(state, reader, burst, built.anchor, look, view, pipeline); },
         [&](const rhino_inset& inset) {
             return std::ranges::fold_left(accepted(reader, primitive, Claim::inset) | std::views::filter([copy](const Candidate& held) { return held.run == copy; }),
-                true, [&](bool drawn, const Candidate& held) { return draw_effect(state, reader, inset, held, look, view, pipeline) && drawn; });
+                true,
+                [&](bool drawn, const Candidate& held) { return draw_effect(state, reader, inset, held, look, view, pipeline) && drawn; });
         },
         [&](const rhino_image& image) {
             blit(reader.rows(), image, pipeline, rectangle_of(built.image_box(view.device * pipeline.ModelTransform(), look.dpi)), look);

@@ -7,6 +7,8 @@
 
 namespace test {
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 class Geometry_kernel {
     Geometry_kernel() noexcept = default;
 

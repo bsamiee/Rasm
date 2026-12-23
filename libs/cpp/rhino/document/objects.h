@@ -16,6 +16,17 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef struct rhino_override {
+    rhino_uuid object_id;
+    rhino_uuid viewport;
+    rhino_uuid material;
+} rhino_override;
+
+typedef struct rhino_display_mode_entry {
+    rhino_uuid viewport;
+    rhino_uuid mode;
+} rhino_display_mode_entry;
+
 typedef enum rhino_decal_edit_kind : uint32_t {
     rhino_decal_edit_kind_update,
     rhino_decal_edit_kind_transform,
@@ -24,7 +35,18 @@ typedef enum rhino_decal_edit_kind : uint32_t {
     rhino_decal_edit_kind_cull
 } rhino_decal_edit_kind;
 
-typedef enum rhino_captive_change_kind : uint32_t { rhino_captive_change_kind_capture, rhino_captive_change_kind_release, rhino_captive_change_kind_show_grips } rhino_captive_change_kind;
+typedef union rhino_decal_edit_data {
+    const void* _Nullable decal;
+    rhino_xform transform;
+    bool visible;
+    int32_t position;
+} rhino_decal_edit_data;
+
+typedef struct rhino_decal_edit {
+    rhino_decal_edit_kind kind;
+    uint32_t crc;
+    rhino_decal_edit_data data;
+} rhino_decal_edit;
 
 typedef enum __attribute__((flag_enum)) rhino_iterator_flags : uint32_t {
     rhino_iterator_flags_none = 0U,
@@ -48,8 +70,6 @@ typedef enum __attribute__((flag_enum)) rhino_iterator_flags : uint32_t {
     rhino_iterator_flags_inactive_in_viewport = 1U << 17U
 } rhino_iterator_flags;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 typedef struct rhino_object_filter {
     const int32_t* _Nullable layers;
     size_t layer_count;
@@ -61,29 +81,7 @@ typedef struct rhino_object_filter {
     rhino_uuid markup;
 } rhino_object_filter;
 
-typedef struct rhino_override {
-    rhino_uuid object_id;
-    rhino_uuid viewport;
-    rhino_uuid material;
-} rhino_override;
-
-typedef struct rhino_display_mode_entry {
-    rhino_uuid viewport;
-    rhino_uuid mode;
-} rhino_display_mode_entry;
-
-typedef union rhino_decal_edit_data {
-    const void* _Nullable decal;
-    rhino_xform transform;
-    bool visible;
-    int32_t position;
-} rhino_decal_edit_data;
-
-typedef struct rhino_decal_edit {
-    rhino_decal_edit_kind kind;
-    uint32_t crc;
-    rhino_decal_edit_data data;
-} rhino_decal_edit;
+typedef enum rhino_captive_change_kind : uint32_t { rhino_captive_change_kind_capture, rhino_captive_change_kind_release, rhino_captive_change_kind_show_grips } rhino_captive_change_kind;
 
 typedef struct rhino_captive_change {
     rhino_object control;
@@ -98,6 +96,8 @@ typedef struct rhino_captive_link {
 } rhino_captive_link;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [ATTRIBUTES]
 
 [[gnu::nothrow]] rhino_status rhino_object_attributes_crc(uint32_t document, uint32_t serial, uint32_t seed, uint32_t* crc);
 
@@ -117,9 +117,17 @@ typedef struct rhino_captive_link {
 
 [[gnu::nothrow]] rhino_status rhino_attributes_markup_id_set(void* attributes, rhino_uuid markup_id);
 
+// --- [DISPLAY]
+
 [[gnu::nothrow]] rhino_status rhino_page_view_groups_sort(uint32_t document, const int32_t* _Nullable indices, size_t count);
 
 [[gnu::nothrow]] rhino_status rhino_object_per_viewport_visible(uint32_t document, uint32_t serial, rhino_uuid viewport, bool* visible);
+
+[[gnu::nothrow]] rhino_status rhino_clipping_dynamic_display_read(rhino_object object, bool* enabled);
+
+[[gnu::nothrow]] rhino_status rhino_clipping_dynamic_display_set(rhino_object object, bool enabled);
+
+// --- [TABLE]
 
 [[gnu::nothrow]] rhino_status rhino_object_replace_keep_grips(uint32_t document, rhino_uuid id, const void* geometry, bool ignore_modes, bool keep_grips);
 
@@ -129,9 +137,7 @@ typedef struct rhino_captive_link {
 
 [[gnu::nothrow]] rhino_status rhino_object_count_read(uint32_t document, const rhino_object_filter* filter, size_t* count);
 
-[[gnu::nothrow]] rhino_status rhino_clipping_dynamic_display_read(rhino_object object, bool* enabled);
-
-[[gnu::nothrow]] rhino_status rhino_clipping_dynamic_display_set(rhino_object object, bool enabled);
+// --- [CAGES]
 
 [[gnu::nothrow]] rhino_status rhino_control_set(rhino_object object, const void* control, rhino_uuid* id);
 

@@ -24,8 +24,6 @@
 #include "bench/ledger.h"
 #include "bench/trace.hpp"
 
-// --- [LINKAGE] -------------------------------------------------------------------------
-
 #ifdef __arm64e__
 #define BENCH_OBJC_IMPORT_ALIASES
 #endif
@@ -37,10 +35,21 @@ extern void (*malloc_logger)(std::uint32_t, std::uintptr_t, std::uintptr_t, std:
 #undef BENCH_OBJC_HOOK
 }
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 alignas(128) constinit std::atomic<std::uint64_t> bench::Objc_traffic::retain{};
 alignas(128) constinit std::atomic<std::uint64_t> bench::Objc_traffic::release{};
 alignas(128) constinit std::atomic<std::uint64_t> bench::Objc_traffic::autorelease{};
 alignas(128) constinit std::atomic<std::uint64_t> bench::Objc_traffic::msg_send{};
+
+namespace {
+
+constexpr char callback_marker{};
+constexpr auto unavailable = std::numeric_limits<double>::quiet_NaN();
+
+}
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct bench::Trace_configuration {
     pthread_key_t key;
@@ -48,8 +57,6 @@ struct bench::Trace_configuration {
 };
 
 namespace {
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 enum class Missing_size : std::uint8_t { allocated = 1U, released = 2U };
 
@@ -112,11 +119,11 @@ struct Recording {
 };
 
 static_assert(decltype(Recording::active)::is_always_lock_free && decltype(Recording::missing_sizes)::is_always_lock_free);
-constexpr char callback_marker{};
-constexpr auto unavailable = std::numeric_limits<double>::quiet_NaN();
 static_assert(std::atomic_ref<decltype(malloc_logger)>::is_always_lock_free && std::atomic_ref<decltype(malloc_logger)>::required_alignment <= alignof(decltype(malloc_logger)));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [CONFIGURATION]
 
 auto image_of(std::uintptr_t symbol) noexcept -> bench::Image {
     Dl_info info{};
@@ -163,6 +170,8 @@ auto allocator_bindings() noexcept -> bool {
         &os_unfair_lock_lock,
         &os_unfair_lock_lock_with_flags);
 }
+
+// --- [EVENTS]
 
 auto exchange_context(pthread_key_t key, std::uintptr_t address) noexcept -> std::optional<void*> {
     auto* const previous = pthread_getspecific(key);
@@ -241,8 +250,6 @@ static void logged(std::uint32_t type, std::uintptr_t zone, std::uintptr_t old, 
 
 }
 
-// --- [RECORDING] -----------------------------------------------------------------------
-
 auto bench::Resize_event::recording(std::optional<std::size_t> requested) noexcept -> bool { return requested != 0UZ && active_configuration().has_value(); }
 
 bench::Resize_event::Resize_event(std::uintptr_t original, std::size_t requested, std::optional<malloc_zone_t&> zone) noexcept
@@ -263,7 +270,7 @@ auto bench::Resize_event::released(std::uintptr_t original, std::size_t requeste
     return original_ == original && requested_ == requested && (!zone_ || (zone && &*zone_ == &*zone)) ? std::exchange(size_, std::nullopt) : std::nullopt;
 }
 
-// --- [READING] -------------------------------------------------------------------------
+// --- [TRACING]
 
 auto bench::interposer_address() noexcept -> std::uintptr_t {
     Dl_info binding{};

@@ -17,8 +17,6 @@
 
 typedef enum shader_draft_cap : uint32_t { shader_draft_cap_round, shader_draft_cap_butt, shader_draft_cap_square } shader_draft_cap;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 typedef struct shader_view_camera {
     simd_float4x4 projection;
     simd_float4x4 inverse;

@@ -7,6 +7,10 @@
 #include "../../shading/sampling.h"
 #include "../../shading/varying.h"
 
+#ifdef __METAL_VERSION__
+#include "../../shading/distortion.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum Coordinate_map_code : uint32_t {
@@ -23,8 +27,6 @@ typedef enum Coordinate_map_code : uint32_t {
 
 typedef enum Displacement_code : uint32_t { displacement_code_twirl, displacement_code_bulge, displacement_code_wave, displacement_code_turbulence, displacement_code_kaleidoscope } Displacement_code;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 typedef struct Warped_parameters {
     metal_varying_parameters share;
     uint32_t samples;
@@ -34,6 +36,15 @@ typedef struct Warped_parameters {
 typedef struct Warp_sample_parameters {
     packed_float4 gains;
 } Warp_sample_parameters;
+
+typedef struct St_map_parameters {
+    uint32_t width;
+    uint32_t height;
+} St_map_parameters;
+
+typedef struct Fitted_edges {
+    metal_projection_parameters lens;
+} Fitted_edges;
 
 typedef struct Map_parameters {
     Coordinate_map_code kind;
@@ -77,10 +88,6 @@ typedef struct Reprojection_map_parameters {
     metal_table_texture output_window;
     metal_table_texture input_window;
 } Reprojection_map_parameters;
-
-typedef struct Fitted_edges {
-    metal_projection_parameters lens;
-} Fitted_edges;
 
 typedef struct Displacement_map_parameters {
     Map_parameters map;
@@ -156,40 +163,33 @@ typedef struct Kaleidoscope_parameters {
     float zoom;
 } Kaleidoscope_parameters;
 
-typedef struct St_map_parameters {
-    uint32_t width;
-    uint32_t height;
-} St_map_parameters;
-
 static_assert(sizeof(Warped_parameters) == 24U && alignof(Warped_parameters) == 8U);
+static_assert(sizeof(Warp_sample_parameters) == 16U && alignof(Warp_sample_parameters) == 4U);
+static_assert(sizeof(St_map_parameters) == 8U && alignof(St_map_parameters) == 4U);
+static_assert(sizeof(Fitted_edges) == 88U && alignof(Fitted_edges) == 4U);
 static_assert(sizeof(Map_parameters) == 20U && alignof(Map_parameters) == 4U);
 static_assert(sizeof(St_map_map_parameters) == 32U && alignof(St_map_map_parameters) == 8U);
 static_assert(sizeof(Offsets_map_parameters) == 96U && alignof(Offsets_map_parameters) == 8U);
 static_assert(sizeof(Gradient_map_parameters) == 80U && alignof(Gradient_map_parameters) == 8U);
 static_assert(sizeof(Planar_map_parameters) == 84U && alignof(Planar_map_parameters) == 4U);
 static_assert(sizeof(Reprojection_map_parameters) == 232U && alignof(Reprojection_map_parameters) == 8U);
-static_assert(sizeof(Fitted_edges) == 88U && alignof(Fitted_edges) == 4U);
 static_assert(sizeof(Displacement_map_parameters) == 32U && alignof(Displacement_map_parameters) == 4U);
 static_assert(sizeof(Polar_map_parameters) == 36U && alignof(Polar_map_parameters) == 4U);
 static_assert(sizeof(Pose_shake_parameters) == 56U && alignof(Pose_shake_parameters) == 4U);
 static_assert(sizeof(Shaken_map_parameters) == 128U && alignof(Shaken_map_parameters) == 4U);
-static_assert(sizeof(Wave_parameters) == 68U && alignof(Wave_parameters) == 4U);
-static_assert(sizeof(Turbulence_parameters) == 124U && alignof(Turbulence_parameters) == 4U);
-static_assert(sizeof(Warp_sample_parameters) == 16U && alignof(Warp_sample_parameters) == 4U);
 static_assert(sizeof(Twirl_parameters) == 20U && alignof(Twirl_parameters) == 4U);
 static_assert(sizeof(Bulge_parameters) == 16U && alignof(Bulge_parameters) == 4U);
+static_assert(sizeof(Wave_parameters) == 68U && alignof(Wave_parameters) == 4U);
+static_assert(sizeof(Turbulence_parameters) == 124U && alignof(Turbulence_parameters) == 4U);
 static_assert(sizeof(Kaleidoscope_parameters) == 12U && alignof(Kaleidoscope_parameters) == 4U);
-static_assert(sizeof(St_map_parameters) == 8U && alignof(St_map_parameters) == 4U);
 static_assert(__builtin_offsetof(Warped_parameters, share) == 0U && __builtin_offsetof(Warped_parameters, samples) == 16U);
 static_assert(__builtin_offsetof(St_map_map_parameters, coordinates) == 24U && __builtin_offsetof(Offsets_map_parameters, plane) == 24U);
 static_assert(__builtin_offsetof(Gradient_map_parameters, height) == 24U && __builtin_offsetof(Gradient_map_parameters, plane) == 56U);
 static_assert(__builtin_offsetof(Reprojection_map_parameters, output_window) == 216U && __builtin_offsetof(Reprojection_map_parameters, input_window) == 224U);
 
-#ifdef __METAL_VERSION__
-#include "../../shading/distortion.h"
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#ifdef __METAL_VERSION__
 template <typename Height>
 [[gnu::always_inline]] static inline auto relief_slope(const Height height, const float2 point, const float step) -> float2 {
     const float2 diagonal = float2(1.0F, -1.0F);

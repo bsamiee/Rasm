@@ -1,8 +1,8 @@
 #include <algorithm>
 #include <bit>
 #include <compare>
-#include <cstdint>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <flat_map>
 #include <functional>
@@ -32,7 +32,7 @@ namespace rhino::viewport {
 
 namespace {
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Mode_profile final : public CRhinoProfileContext {
     struct Key {
@@ -119,68 +119,20 @@ private:
     mutable std::flat_map<Key, ON_wString> rows_;
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto mode_of(const rhino_uuid& mode) -> std::expected<std::reference_wrapper<DisplayAttrsMgrListDesc>, values::Rhino_error> {
-    return values::require_main_thread().and_then([&mode] { return values::present(CRhinoDisplayAttrsMgr::FindDisplayAttrsDesc(std::bit_cast<ON_UUID>(mode)), values::Rhino_error::missing); });
-}
-
-auto attributes_of(const DisplayAttrsMgrListDesc& mode) -> std::expected<std::reference_wrapper<CDisplayPipelineAttributes>, values::Rhino_error> {
-    return values::present(mode.m_pAttrs, values::Rhino_error::missing);
-}
-
-auto draft_attributes(const DisplayAttrsMgrListDesc& draft) -> std::expected<std::reference_wrapper<CDisplayPipelineAttributes>, values::Rhino_error> {
-    return values::require_main_thread().and_then([&draft] { return attributes_of(draft); });
-}
-
-auto adopt_appearance(DisplayAttrsMgrListDesc& target, DisplayAttrsMgrListDesc& source) -> std::expected<void, values::Rhino_error> {
-    return values::build_from(
-        [&](const CDisplayPipelineAttributes& prior, CDisplayPipelineAttributes& appearance) {
-            appearance.SetUuid(prior.Id());
-            appearance.SetName(prior.Name());
-            std::swap(target.m_pAttrs, source.m_pAttrs);
-            target.m_bSupportsShadeCmd = source.m_bSupportsShadeCmd;
-            target.m_bSupportsShading = source.m_bSupportsShading;
-            target.m_bAllowObjectAssignment = source.m_bAllowObjectAssignment;
-            target.m_bShadedPipelineRequired = source.m_bShadedPipelineRequired;
-            target.m_bWireframePipelineRequired = source.m_bWireframePipelineRequired;
-            target.m_bPipelineLocked = source.m_bPipelineLocked;
-            target.m_bSupportsStereo = source.m_bSupportsStereo;
-        },
-        attributes_of(target),
-        attributes_of(source));
-}
-
-auto rendering_of(const CDisplayPipelineAttributes& attributes) -> rhino_mode_rendering {
-    return {
-        .ssao_radius_multiplier = attributes.GetSSAORadiusMultiplier(),
-        .dynamic_range = static_cast<rhino_mode_dynamic_range>(attributes.DynamicRangeQuality()),
-        .custom_render_meshes = attributes.SupportsCustomRenderMeshes(),
-        .post_gamma = attributes.m_customLinearWorkflowSettings.PostProcessGammaOn(),
-        .surface_color = attributes.SurfaceColorWriting()
-    };
-}
-
-auto apply_rendering(CDisplayPipelineAttributes& attributes, const rhino_mode_rendering& rendering) -> void {
-    attributes.SetSSAORadiusMultiplier(rendering.ssao_radius_multiplier);
-    attributes.SetDynamicRangeQuality(std::to_underlying(rendering.dynamic_range));
-    attributes.SetSupportsCustomRenderMeshes(rendering.custom_render_meshes);
-    attributes.m_customLinearWorkflowSettings.SetPostProcessGammaOn(rendering.post_gamma);
-    attributes.EnableSurfaceColorWriting(rendering.surface_color);
-}
-
 struct Runtime_appearance {
     explicit Runtime_appearance(const CDisplayPipelineAttributes& attributes)
-        : iso_{attributes.IsoDrawEffectSettings()}, ssao_radius_{attributes.GetSSAORadiusMultiplier()}, dither_{attributes.GetDitherTransparencyEffectAmount()},
-          custom_meshes_{attributes.SupportsCustomRenderMeshes()}, post_gamma_{attributes.m_customLinearWorkflowSettings.PostProcessGammaOn()} {
+        : iso_{attributes.IsoDrawEffectSettings()},
+          ssao_radius_{attributes.GetSSAORadiusMultiplier()},
+          dither_{attributes.GetDitherTransparencyEffectAmount()},
+          custom_meshes_{attributes.SupportsCustomRenderMeshes()},
+          post_gamma_{attributes.m_customLinearWorkflowSettings.PostProcessGammaOn()} {
         attributes.GetColorFadeEffect(fade_color_, fade_amount_);
         attributes.GetDiagonalHatchEffect(hatch_strength_, hatch_width_);
     }
 
     auto operator==(const Runtime_appearance& other) const -> bool {
-        return custom_meshes_ == other.custom_meshes_ && post_gamma_ == other.post_gamma_ && fade_color_ == other.fade_color_
-               && std::strong_order(ssao_radius_, other.ssao_radius_) == 0 && std::strong_order(fade_amount_, other.fade_amount_) == 0
-               && std::strong_order(dither_, other.dither_) == 0 && std::strong_order(hatch_strength_, other.hatch_strength_) == 0
+        return custom_meshes_ == other.custom_meshes_ && post_gamma_ == other.post_gamma_ && fade_color_ == other.fade_color_ && std::strong_order(ssao_radius_, other.ssao_radius_) == 0
+               && std::strong_order(fade_amount_, other.fade_amount_) == 0 && std::strong_order(dither_, other.dither_) == 0 && std::strong_order(hatch_strength_, other.hatch_strength_) == 0
                && std::strong_order(hatch_width_, other.hatch_width_) == 0 && (iso_ == other.iso_ || (iso_ && other.iso_ && *iso_ == *other.iso_));
     }
 
@@ -207,6 +159,44 @@ private:
     bool post_gamma_;
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto mode_of(const rhino_uuid& mode) -> std::expected<std::reference_wrapper<DisplayAttrsMgrListDesc>, values::Rhino_error> {
+    return values::require_main_thread().and_then([&mode] { return values::present(CRhinoDisplayAttrsMgr::FindDisplayAttrsDesc(std::bit_cast<ON_UUID>(mode)), values::Rhino_error::missing); });
+}
+
+auto attributes_of(const DisplayAttrsMgrListDesc& mode) -> std::expected<std::reference_wrapper<CDisplayPipelineAttributes>, values::Rhino_error> {
+    return values::present(mode.m_pAttrs, values::Rhino_error::missing);
+}
+
+auto draft_attributes(const DisplayAttrsMgrListDesc& draft) -> std::expected<std::reference_wrapper<CDisplayPipelineAttributes>, values::Rhino_error> {
+    return values::require_main_thread().and_then([&draft] { return attributes_of(draft); });
+}
+
+auto built_in_defaults(DisplayAttrsMgrListDesc source) -> std::expected<DisplayAttrsMgrListDesc, values::Rhino_error> {
+    return values::filled(DisplayAttrsMgrListDesc{}, values::Rhino_error::missing, [&](DisplayAttrsMgrListDesc& defaults) { return source.GetBuiltInDefaults(defaults); });
+}
+
+// --- [DRAFTS]
+
+auto adopt_appearance(DisplayAttrsMgrListDesc& target, DisplayAttrsMgrListDesc& source) -> std::expected<void, values::Rhino_error> {
+    return values::build_from(
+        [&](const CDisplayPipelineAttributes& prior, CDisplayPipelineAttributes& appearance) {
+            appearance.SetUuid(prior.Id());
+            appearance.SetName(prior.Name());
+            std::swap(target.m_pAttrs, source.m_pAttrs);
+            target.m_bSupportsShadeCmd = source.m_bSupportsShadeCmd;
+            target.m_bSupportsShading = source.m_bSupportsShading;
+            target.m_bAllowObjectAssignment = source.m_bAllowObjectAssignment;
+            target.m_bShadedPipelineRequired = source.m_bShadedPipelineRequired;
+            target.m_bWireframePipelineRequired = source.m_bWireframePipelineRequired;
+            target.m_bPipelineLocked = source.m_bPipelineLocked;
+            target.m_bSupportsStereo = source.m_bSupportsStereo;
+        },
+        attributes_of(target),
+        attributes_of(source));
+}
+
 auto equal_light(const ON_Light& current, const ON_Light& target) -> std::expected<bool, values::Rhino_error> {
     const auto version = ON_BinaryArchive::CurrentArchiveVersion();
     const auto opennurbs = ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(static_cast<unsigned int>(version), ON::Version());
@@ -222,89 +212,87 @@ auto equal_light(const ON_Light& current, const ON_Light& target) -> std::expect
 }
 
 auto equal_lights(const ON_ObjectArray<ON_Light>& current, const ON_ObjectArray<ON_Light>& target) -> std::expected<bool, values::Rhino_error> {
-    return current.Count() == target.Count()
-               ? std::ranges::fold_left(std::views::zip(current, target), std::expected<bool, values::Rhino_error>{true}, [](auto equal, const auto& lights) static {
-                     return equal.and_then([&](bool same) -> std::expected<bool, values::Rhino_error> { return same ? equal_light(std::get<0>(lights), std::get<1>(lights)) : std::expected<bool, values::Rhino_error>{false}; });
-                 })
-               : std::expected<bool, values::Rhino_error>{false};
+    return current.Count() == target.Count() ? std::ranges::fold_left(std::views::zip(current, target),
+                                                   std::expected<bool, values::Rhino_error>{true},
+                                                   [](auto equal, const auto& lights) static {
+                                                       return equal.and_then([&](bool same) -> std::expected<bool, values::Rhino_error> {
+                                                           return same ? equal_light(std::get<0>(lights), std::get<1>(lights)) : std::expected<bool, values::Rhino_error>{false};
+                                                       });
+                                                   })
+                                             : std::expected<bool, values::Rhino_error>{false};
 }
 
-auto replace_lights(CDisplayPipelineAttributes& attributes, std::span<const void* const> entries) -> std::expected<void, values::Rhino_error> {
-    ON_ObjectArray<ON_Light> lights;
-    const auto append = [&](const void* entry) {
-        return values::as<ON_Light>(entry).and_then([&](const ON_Light& light) {
-            return values::require(light.IsValid(), values::Rhino_error::invalid).transform([&] {
-                const auto* const prior = attributes.m_Lights.At(lights.Count());
-                auto& copy = lights.AppendNew();
-                copy = light;
-                if (ON_UuidIsNil(copy.m_light_id)) {
-                    copy.m_light_id = prior != nullptr && !ON_UuidIsNil(prior->m_light_id) ? prior->m_light_id : ON_CreateId();
+auto publish_mode(const DisplayAttrsMgrListDesc& live, const DisplayAttrsMgrListDesc& draft) -> std::expected<rhino_mode_publication, values::Rhino_error> {
+    return values::build_from(
+        [&](CDisplayPipelineAttributes& current, const CDisplayPipelineAttributes& target) -> std::expected<rhino_mode_publication, values::Rhino_error> {
+            if (!(live == draft)) {
+                return values::require(CRhinoDisplayAttrsMgr::UpdateAttributes(draft), values::Rhino_error::declined).transform([] static { return rhino_mode_publication_host; });
+            }
+            const Runtime_appearance prior{current};
+            const Runtime_appearance desired{target};
+            const bool runtime_changed = !(prior == desired);
+            const bool rendering_changed = current.DynamicRangeQuality() != target.DynamicRangeQuality() || current.SurfaceColorWriting() != target.SurfaceColorWriting();
+            return equal_lights(current.m_Lights, target.m_Lights).transform([&](bool same_lights) {
+                if (same_lights && !runtime_changed && !rendering_changed) {
+                    return rhino_mode_publication_unchanged;
                 }
+                if (!same_lights) {
+                    ON_ObjectArray<ON_Light> replacement{target.m_Lights};
+                    current.m_Lights = std::move(replacement);
+                }
+                if (runtime_changed) {
+                    desired.apply(current);
+                }
+                if (rendering_changed) {
+                    current.SetDynamicRangeQuality(target.DynamicRangeQuality());
+                    current.EnableSurfaceColorWriting(target.SurfaceColorWriting());
+                }
+                CRhinoDisplayAttrsMgr::SetIsModified(true);
+                return rhino_mode_publication_payload;
             });
-        });
-    };
-    return values::require(entries.empty() || lights.Reserve(entries.size()) != nullptr, values::Rhino_error::out_of_memory)
-        .and_then([&] { return values::each(entries, append); })
-        .transform([&] { attributes.m_Lights = std::move(lights); });
+        },
+        attributes_of(live),
+        attributes_of(draft));
 }
 
-auto iso_of(const CRhinoIsoDrawEffect& effect, const rhino_rows& receiver) -> rhino_mode_iso {
-    const auto colors = std::views::iota(0, static_cast<int>(rhino_mode_iso_capacity_bands))
-                        | std::views::transform([&effect](int band) { return rhino_color{.argb = values::argb_of(effect.GetBandColor(band))}; })
-                        | std::ranges::to<std::vector>();
-    values::deliver(receiver, colors);
-    return {
-        .point = std::bit_cast<rhino_point>(effect.GetPoint()),
-        .direction = std::bit_cast<rhino_vector>(effect.GetDirection()),
-        .gap_size = effect.GapSize(),
-        .falloff = effect.Falloff(),
-        .rotation_radians = effect.RotationRadians(),
-        .gap_color = {.argb = values::argb_of(effect.GapColor())},
-        .mode = static_cast<std::int32_t>(effect.DrawMode()),
-        .frequency = effect.Frequency(),
-        .used_band_count = effect.UsedBandCount(),
-        .discard_gap = effect.DiscardGap()
-    };
 }
 
-auto replace_iso(CDisplayPipelineAttributes& attributes, const rhino_mode_iso& iso, std::span<const rhino_color> bands) -> std::expected<void, values::Rhino_error> {
-    const auto set = [&](IsoDrawMode mode) {
-        const auto prior = attributes.IsoDrawEffectSettings();
-        auto effect = prior ? std::make_shared<CRhinoIsoDrawEffect>(*prior) : std::make_shared<CRhinoIsoDrawEffect>();
-        effect->SetDrawMode(mode);
-        effect->SetFrequency(iso.frequency);
-        effect->SetPoint(std::bit_cast<ON_3dPoint>(iso.point));
-        effect->SetDirection(std::bit_cast<ON_3dVector>(iso.direction));
-        effect->SetGapColor(values::color_of(iso.gap_color));
-        effect->SetGapSize(iso.gap_size);
-        effect->SetFalloff(iso.falloff);
-        effect->SetRotation(iso.rotation_radians);
-        effect->SetDiscardGap(iso.discard_gap);
-        const auto placed = values::each(std::views::enumerate(bands), [&](const auto& band) {
-            const auto& [index, color] = band;
-            return values::require(effect->SetBandColor(static_cast<int>(index), values::color_of(color)), values::Rhino_error::declined);
-        });
-        return placed.and_then([&] {
-            effect->SetUsedBandCount(iso.used_band_count);
-            return values::require(effect->UsedBandCount() == iso.used_band_count, values::Rhino_error::declined);
-        }).transform([&] {
-            std::shared_ptr<const CRhinoIsoDrawEffect> owned{std::move(effect)};
-            attributes.SetIsoDrawEffectSettings(owned);
-        });
-    };
-    return values::require(std::in_range<std::uint8_t>(iso.mode) && bands.size() <= static_cast<std::size_t>(rhino_mode_iso_capacity_bands)
-                            && iso.used_band_count >= 0 && iso.used_band_count <= rhino_mode_iso_capacity_bands, values::Rhino_error::out_of_range)
-        .and_then([&] { return values::enumerator_of(static_cast<IsoDrawMode>(iso.mode)); })
-        .and_then(set);
+extern "C" rhino_status rhino_display_mode_draft_defaults(void* draft) noexcept {
+    return values::boundary(
+        [](DisplayAttrsMgrListDesc& description) static {
+            return values::require_main_thread().and_then([&] { return built_in_defaults(description); }).and_then([&](DisplayAttrsMgrListDesc defaults) {
+                return adopt_appearance(description, defaults);
+            });
+        },
+        values::borrowed(static_cast<DisplayAttrsMgrListDesc*>(draft)));
 }
 
-auto pipeline_of(const DisplayAttrsMgrListDesc& mode) -> std::expected<rhino_uuid, values::Rhino_error> {
-    return attributes_of(mode).transform([](const CDisplayPipelineAttributes& attributes) static { return std::bit_cast<rhino_uuid>(attributes.PipelineId()); });
+extern "C" rhino_status rhino_display_mode_draft_appearance(void* target, const void* source) noexcept {
+    return values::boundary(
+        [](DisplayAttrsMgrListDesc& receiving, const DisplayAttrsMgrListDesc& edited) static {
+            return values::require_main_thread().and_then([&] {
+                DisplayAttrsMgrListDesc copy{edited};
+                return adopt_appearance(receiving, copy);
+            });
+        },
+        values::borrowed(static_cast<DisplayAttrsMgrListDesc*>(target)),
+        values::borrowed(static_cast<const DisplayAttrsMgrListDesc*>(source)));
 }
 
-auto built_in_defaults(DisplayAttrsMgrListDesc source) -> std::expected<DisplayAttrsMgrListDesc, values::Rhino_error> {
-    return values::filled(DisplayAttrsMgrListDesc{}, values::Rhino_error::missing, [&](DisplayAttrsMgrListDesc& defaults) { return source.GetBuiltInDefaults(defaults); });
+extern "C" rhino_status rhino_display_mode_draft_publish(const void* draft, rhino_mode_publication* publication) noexcept {
+    return values::boundary(
+        values::borrowed(publication),
+        [](const DisplayAttrsMgrListDesc& held) static {
+            return draft_attributes(held).and_then([&](const CDisplayPipelineAttributes& attributes) {
+                return mode_of(std::bit_cast<rhino_uuid>(attributes.Id())).and_then([&](const DisplayAttrsMgrListDesc& live) { return publish_mode(live, held); });
+            });
+        },
+        values::borrowed(static_cast<const DisplayAttrsMgrListDesc*>(draft)));
 }
+
+// --- [ROWS]
+
+namespace {
 
 auto read_rows(const DisplayAttrsMgrListDesc& mode, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
     return attributes_of(mode).and_then([&](const CDisplayPipelineAttributes& attributes) {
@@ -342,48 +330,11 @@ auto overlay_rows(const DisplayAttrsMgrListDesc& mode, const rhino_uuid& id, std
         attributes_of(defaults));
 }
 
-auto publish_mode(const DisplayAttrsMgrListDesc& live, const DisplayAttrsMgrListDesc& draft) -> std::expected<rhino_mode_publication, values::Rhino_error> {
-    return values::build_from(
-        [&](CDisplayPipelineAttributes& current, const CDisplayPipelineAttributes& target) -> std::expected<rhino_mode_publication, values::Rhino_error> {
-            if (!(live == draft)) {
-                return values::require(CRhinoDisplayAttrsMgr::UpdateAttributes(draft), values::Rhino_error::declined).transform([] static { return rhino_mode_publication_host; });
-            }
-            const Runtime_appearance prior{current};
-            const Runtime_appearance desired{target};
-            const bool runtime_changed = !(prior == desired);
-            const bool rendering_changed = current.DynamicRangeQuality() != target.DynamicRangeQuality() || current.SurfaceColorWriting() != target.SurfaceColorWriting();
-            return equal_lights(current.m_Lights, target.m_Lights).transform([&](bool same_lights) {
-                if (same_lights && !runtime_changed && !rendering_changed) {
-                    return rhino_mode_publication_unchanged;
-                }
-                if (!same_lights) {
-                    ON_ObjectArray<ON_Light> replacement{target.m_Lights};
-                    current.m_Lights = std::move(replacement);
-                }
-                if (runtime_changed) {
-                    desired.apply(current);
-                }
-                if (rendering_changed) {
-                    current.SetDynamicRangeQuality(target.DynamicRangeQuality());
-                    current.EnableSurfaceColorWriting(target.SurfaceColorWriting());
-                }
-                CRhinoDisplayAttrsMgr::SetIsModified(true);
-                return rhino_mode_publication_payload;
-            });
-        },
-        attributes_of(live),
-        attributes_of(draft));
-}
-
 auto update_mode(const DisplayAttrsMgrListDesc& live, const rhino_uuid& id, std::span<const rhino_mode_row> rows, const DisplayAttrsMgrListDesc& defaults) -> std::expected<void, values::Rhino_error> {
-    return overlay_rows(live, id, rows, defaults)
-        .and_then([&live](const DisplayAttrsMgrListDesc& draft) { return publish_mode(live, draft); })
-        .transform([](rhino_mode_publication) static {});
+    return overlay_rows(live, id, rows, defaults).and_then([&live](const DisplayAttrsMgrListDesc& draft) { return publish_mode(live, draft); }).transform([](rhino_mode_publication) static {});
 }
 
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" rhino_status rhino_display_mode_rows_read(rhino_uuid mode, bool factory, rhino_rows rows) noexcept {
     return values::boundary(
@@ -420,37 +371,40 @@ extern "C" rhino_status rhino_display_mode_draft_rows_read(const void* draft, rh
         values::receiver_of(rows));
 }
 
-extern "C" rhino_status rhino_display_mode_draft_defaults(void* draft) noexcept {
+extern "C" rhino_status rhino_display_mode_draft_rows_write(void* draft, rhino_uuid mode, const rhino_mode_row* _Nullable rows, size_t count) noexcept {
     return values::boundary(
-        [](DisplayAttrsMgrListDesc& description) static {
+        [=](DisplayAttrsMgrListDesc& held) {
             return values::require_main_thread()
-                .and_then([&] { return built_in_defaults(description); })
-                .and_then([&](DisplayAttrsMgrListDesc defaults) { return adopt_appearance(description, defaults); });
+                .and_then([&] { return values::elements_of(rows, count); })
+                .and_then([&](std::span<const rhino_mode_row> entries) { return overlay_rows(held, mode, entries, held); })
+                .transform([&held](const DisplayAttrsMgrListDesc& overlaid) { held = overlaid; });
         },
         values::borrowed(static_cast<DisplayAttrsMgrListDesc*>(draft)));
 }
 
-extern "C" rhino_status rhino_display_mode_draft_appearance(void* target, const void* source) noexcept {
-    return values::boundary(
-        [](DisplayAttrsMgrListDesc& receiving, const DisplayAttrsMgrListDesc& edited) static {
-            return values::require_main_thread().and_then([&] {
-                DisplayAttrsMgrListDesc copy{edited};
-                return adopt_appearance(receiving, copy);
+// --- [LIGHTS]
+
+namespace {
+
+auto replace_lights(CDisplayPipelineAttributes& attributes, std::span<const void* const> entries) -> std::expected<void, values::Rhino_error> {
+    ON_ObjectArray<ON_Light> lights;
+    const auto append = [&](const void* entry) {
+        return values::as<ON_Light>(entry).and_then([&](const ON_Light& light) {
+            return values::require(light.IsValid(), values::Rhino_error::invalid).transform([&] {
+                const auto* const prior = attributes.m_Lights.At(lights.Count());
+                auto& copy = lights.AppendNew();
+                copy = light;
+                if (ON_UuidIsNil(copy.m_light_id)) {
+                    copy.m_light_id = prior != nullptr && !ON_UuidIsNil(prior->m_light_id) ? prior->m_light_id : ON_CreateId();
+                }
             });
-        },
-        values::borrowed(static_cast<DisplayAttrsMgrListDesc*>(target)),
-        values::borrowed(static_cast<const DisplayAttrsMgrListDesc*>(source)));
+        });
+    };
+    return values::require(entries.empty() || lights.Reserve(entries.size()) != nullptr, values::Rhino_error::out_of_memory).and_then([&] { return values::each(entries, append); }).transform([&] {
+        attributes.m_Lights = std::move(lights);
+    });
 }
 
-extern "C" rhino_status rhino_display_mode_draft_publish(const void* draft, rhino_mode_publication* publication) noexcept {
-    return values::boundary(
-        values::borrowed(publication),
-        [](const DisplayAttrsMgrListDesc& held) static {
-            return draft_attributes(held).and_then([&](const CDisplayPipelineAttributes& attributes) {
-                return mode_of(std::bit_cast<rhino_uuid>(attributes.Id())).and_then([&](const DisplayAttrsMgrListDesc& live) { return publish_mode(live, held); });
-            });
-        },
-        values::borrowed(static_cast<const DisplayAttrsMgrListDesc*>(draft)));
 }
 
 extern "C" rhino_status rhino_display_mode_draft_lights_read(const void* draft, rhino_owned_rows rows) noexcept {
@@ -458,8 +412,7 @@ extern "C" rhino_status rhino_display_mode_draft_lights_read(const void* draft, 
         [](const DisplayAttrsMgrListDesc& mode, const rhino_owned_rows& receiver) static {
             return draft_attributes(mode).and_then([&receiver](const CDisplayPipelineAttributes& attributes) {
                 const auto& lights = attributes.m_Lights;
-                const auto identities = lights | std::views::transform([](const ON_Light& light) static { return std::bit_cast<rhino_uuid>(light.m_light_id); })
-                                        | std::ranges::to<std::vector>();
+                const auto identities = lights | std::views::transform([](const ON_Light& light) static { return std::bit_cast<rhino_uuid>(light.m_light_id); }) | std::ranges::to<std::vector>();
                 auto copies = lights | std::views::transform([](const ON_Light& light) static { return std::make_unique<ON_Light>(light); }) | std::ranges::to<std::vector>();
                 return values::deliver_owned(receiver, identities, std::span{copies});
             });
@@ -472,11 +425,33 @@ extern "C" rhino_status rhino_display_mode_draft_light_geometry_write(void* draf
     return values::boundary(
         [lights, count](DisplayAttrsMgrListDesc& mode) {
             return values::build_from(
-                replace_lights,
-                draft_attributes(mode),
-                values::require(std::in_range<int>(count), values::Rhino_error::out_of_range).and_then([=] { return values::elements_of(lights, count); }));
+                replace_lights, draft_attributes(mode), values::require(std::in_range<int>(count), values::Rhino_error::out_of_range).and_then([=] { return values::elements_of(lights, count); }));
         },
         values::borrowed(static_cast<DisplayAttrsMgrListDesc*>(draft)));
+}
+
+// --- [RENDERING]
+
+namespace {
+
+auto rendering_of(const CDisplayPipelineAttributes& attributes) -> rhino_mode_rendering {
+    return {
+        .ssao_radius_multiplier = attributes.GetSSAORadiusMultiplier(),
+        .dynamic_range = static_cast<rhino_mode_dynamic_range>(attributes.DynamicRangeQuality()),
+        .custom_render_meshes = attributes.SupportsCustomRenderMeshes(),
+        .post_gamma = attributes.m_customLinearWorkflowSettings.PostProcessGammaOn(),
+        .surface_color = attributes.SurfaceColorWriting()
+    };
+}
+
+auto apply_rendering(CDisplayPipelineAttributes& attributes, const rhino_mode_rendering& rendering) -> void {
+    attributes.SetSSAORadiusMultiplier(rendering.ssao_radius_multiplier);
+    attributes.SetDynamicRangeQuality(std::to_underlying(rendering.dynamic_range));
+    attributes.SetSupportsCustomRenderMeshes(rendering.custom_render_meshes);
+    attributes.m_customLinearWorkflowSettings.SetPostProcessGammaOn(rendering.post_gamma);
+    attributes.EnableSurfaceColorWriting(rendering.surface_color);
+}
+
 }
 
 extern "C" rhino_status rhino_display_mode_draft_rendering_read(const void* draft, rhino_mode_rendering* rendering) noexcept {
@@ -489,13 +464,71 @@ extern "C" rhino_status rhino_display_mode_draft_rendering_read(const void* draf
 extern "C" rhino_status rhino_display_mode_draft_rendering_write(void* draft, rhino_mode_rendering rendering) noexcept {
     return values::boundary(
         [&rendering](DisplayAttrsMgrListDesc& mode) {
-            return values::build_from(
-                [&rendering](CDisplayPipelineAttributes& attributes, rhino_mode_dynamic_range, double) { apply_rendering(attributes, rendering); },
+            return values::build_from([&rendering](CDisplayPipelineAttributes& attributes, rhino_mode_dynamic_range, double) { apply_rendering(attributes, rendering); },
                 draft_attributes(mode),
                 values::enumerator_of(rendering.dynamic_range),
                 values::valid(rendering.ssao_radius_multiplier));
         },
         values::borrowed(static_cast<DisplayAttrsMgrListDesc*>(draft)));
+}
+
+// --- [ISO_BANDS]
+
+namespace {
+
+auto iso_of(const CRhinoIsoDrawEffect& effect, const rhino_rows& receiver) -> rhino_mode_iso {
+    const auto colors = std::views::iota(0, static_cast<int>(rhino_mode_iso_capacity_bands))
+                        | std::views::transform([&effect](int band) { return rhino_color{.argb = values::argb_of(effect.GetBandColor(band))}; })
+                        | std::ranges::to<std::vector>();
+    values::deliver(receiver, colors);
+    return {
+        .point = std::bit_cast<rhino_point>(effect.GetPoint()),
+        .direction = std::bit_cast<rhino_vector>(effect.GetDirection()),
+        .gap_size = effect.GapSize(),
+        .falloff = effect.Falloff(),
+        .rotation_radians = effect.RotationRadians(),
+        .gap_color = {.argb = values::argb_of(effect.GapColor())},
+        .mode = static_cast<std::int32_t>(effect.DrawMode()),
+        .frequency = effect.Frequency(),
+        .used_band_count = effect.UsedBandCount(),
+        .discard_gap = effect.DiscardGap()
+    };
+}
+
+auto replace_iso(CDisplayPipelineAttributes& attributes, const rhino_mode_iso& iso, std::span<const rhino_color> bands) -> std::expected<void, values::Rhino_error> {
+    const auto set = [&](IsoDrawMode mode) {
+        const auto prior = attributes.IsoDrawEffectSettings();
+        auto effect = prior ? std::make_shared<CRhinoIsoDrawEffect>(*prior) : std::make_shared<CRhinoIsoDrawEffect>();
+        effect->SetDrawMode(mode);
+        effect->SetFrequency(iso.frequency);
+        effect->SetPoint(std::bit_cast<ON_3dPoint>(iso.point));
+        effect->SetDirection(std::bit_cast<ON_3dVector>(iso.direction));
+        effect->SetGapColor(values::color_of(iso.gap_color));
+        effect->SetGapSize(iso.gap_size);
+        effect->SetFalloff(iso.falloff);
+        effect->SetRotation(iso.rotation_radians);
+        effect->SetDiscardGap(iso.discard_gap);
+        const auto placed = values::each(std::views::enumerate(bands), [&](const auto& band) {
+            const auto& [index, color] = band;
+            return values::require(effect->SetBandColor(static_cast<int>(index), values::color_of(color)), values::Rhino_error::declined);
+        });
+        return placed
+            .and_then([&] {
+                effect->SetUsedBandCount(iso.used_band_count);
+                return values::require(effect->UsedBandCount() == iso.used_band_count, values::Rhino_error::declined);
+            })
+            .transform([&] {
+                std::shared_ptr<const CRhinoIsoDrawEffect> owned{std::move(effect)};
+                attributes.SetIsoDrawEffectSettings(owned);
+            });
+    };
+    return values::require(std::in_range<std::uint8_t>(iso.mode) && bands.size() <= static_cast<std::size_t>(rhino_mode_iso_capacity_bands) && iso.used_band_count >= 0
+                               && iso.used_band_count <= rhino_mode_iso_capacity_bands,
+        values::Rhino_error::out_of_range)
+        .and_then([&] { return values::enumerator_of(static_cast<IsoDrawMode>(iso.mode)); })
+        .and_then(set);
+}
+
 }
 
 extern "C" rhino_status rhino_display_mode_draft_iso_read(const void* draft, rhino_mode_iso* iso, rhino_rows bands) noexcept {
@@ -529,15 +562,14 @@ extern "C" rhino_status rhino_display_mode_draft_iso_write(void* draft, const rh
         values::borrowed(static_cast<DisplayAttrsMgrListDesc*>(draft)));
 }
 
-extern "C" rhino_status rhino_display_mode_draft_rows_write(void* draft, rhino_uuid mode, const rhino_mode_row* _Nullable rows, size_t count) noexcept {
-    return values::boundary(
-        [=](DisplayAttrsMgrListDesc& held) {
-            return values::require_main_thread()
-                .and_then([&] { return values::elements_of(rows, count); })
-                .and_then([&](std::span<const rhino_mode_row> entries) { return overlay_rows(held, mode, entries, held); })
-                .transform([&held](const DisplayAttrsMgrListDesc& overlaid) { held = overlaid; });
-        },
-        values::borrowed(static_cast<DisplayAttrsMgrListDesc*>(draft)));
+// --- [MODES]
+
+namespace {
+
+auto pipeline_of(const DisplayAttrsMgrListDesc& mode) -> std::expected<rhino_uuid, values::Rhino_error> {
+    return attributes_of(mode).transform([](const CDisplayPipelineAttributes& attributes) static { return std::bit_cast<rhino_uuid>(attributes.PipelineId()); });
+}
+
 }
 
 extern "C" rhino_status rhino_display_mode_copy(rhino_uuid source, rhino_uuid id, bool persistent) noexcept {

@@ -46,13 +46,7 @@ extern "C" {
 
 namespace bench::imaging {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Content : std::uint8_t { natural, flat, depth, normals, identities };
-
-enum class Sample_storage : std::uint8_t { float32, float16 };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 inline constexpr std::uint32_t imaging_seed = 0x1A6E'2026U;
 inline constexpr MTLTextureUsage sampled_usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
@@ -64,7 +58,11 @@ inline constexpr packed_float3 rec709_luminance{.x = 0.2126F, .y = 0.7152F, .z =
 inline constexpr std::array full_hd_only{Extent{.width = 1920U, .height = 1080U}};
 inline constexpr std::array resolutions{Extent{.width = 512U, .height = 512U}, full_hd_only.front(), Extent{.width = 3840U, .height = 2160U}};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Content : std::uint8_t { natural, flat, depth, normals, identities };
+
+enum class Sample_storage : std::uint8_t { float32, float16 };
 
 struct Field_program {
     metal_field_program_parameters layout;
@@ -85,7 +83,9 @@ struct Filter_spec {
     Sample_storage storage{Sample_storage::float32};
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [TEXTURES]
 
 auto image_of(const test::metal::Compute_harness& harness,
     Extent extent,
@@ -93,35 +93,6 @@ auto image_of(const test::metal::Compute_harness& harness,
     Content content = Content::natural,
     metal_pixel_alpha alpha = metal_pixel_alpha_straight,
     Sample_storage storage = Sample_storage::float32) -> std::expected<id<MTLTexture>, test::metal::Compute_error>;
-
-template <typename Input, std::size_t Frames>
-auto workload_of(
-    Extent extent, std::variant<id<MTLBuffer>, id<MTLTexture>> output, std::size_t bytes, std::size_t iterations, const std::array<Input, Frames>& inputs, std::invocable<const Input&> auto frame)
-    -> Gpu_workload {
-    constexpr test::metal::Overloaded batch{[](test::metal::Step step) static { return std::vector{std::move(step)}; }, [](std::vector<test::metal::Step> steps) static { return steps; }};
-    return {
-        .frames = inputs | std::views::transform([&](const Input& input) { return batch(std::invoke(frame, input)); }) | std::ranges::to<std::vector>(),
-        .output = std::move(output),
-        .pixels = extent.pixels(),
-        .bytes = bytes,
-        .complexity = extent.pixels() * iterations
-    };
-}
-
-auto sampled_workload(const test::metal::Compute_harness& harness,
-    Extent extent,
-    std::variant<id<MTLBuffer>, id<MTLTexture>> output,
-    std::size_t additional_bytes,
-    Filter_spec spec,
-    std::invocable<id<MTLTexture>> auto frame) -> std::expected<Gpu_workload, test::metal::Compute_error> {
-    const auto make = [&](std::uint32_t index) { return image_of(harness, extent, index, spec.content, spec.alpha, spec.storage); };
-    const auto source_bytes = spec.storage == Sample_storage::float32 ? texel_bytes : half_texel_bytes;
-    return make(0U).and_then([&](id<MTLTexture> first) {
-        return make(1U).transform([&](id<MTLTexture> second) {
-            return workload_of(extent, std::move(output), extent.pixels() * source_bytes * spec.reads + additional_bytes, spec.iterations, std::array{first, second}, std::move(frame));
-        });
-    });
-}
 
 auto r32_plane_of(const test::metal::Compute_harness& harness, Extent extent, std::uint32_t frame, float scale = 1.0F) -> std::expected<id<MTLTexture>, test::metal::Compute_error>;
 
@@ -133,21 +104,9 @@ auto texels_of(const test::metal::Compute_harness& harness, MTLSize size, std::s
 
 auto texel_of(const test::metal::Compute_harness& harness, std::array<float, 4> value) -> std::expected<id<MTLTexture>, test::metal::Compute_error>;
 
-auto kernel(test::metal::Dispatch shape, Extent grid, id<MTLTexture> _Nonnull into, std::initializer_list<id<MTLTexture>> reading = {}, std::initializer_list<id<MTLBuffer>> buffers = {})
-    -> test::metal::Dispatch;
-
-auto generator_of(const test::metal::Compute_harness& harness,
-    Extent extent,
-    test::metal::Dispatch shape,
-    std::expected<id<MTLBuffer>, test::metal::Compute_error> first,
-    std::expected<id<MTLBuffer>, test::metal::Compute_error> second,
-    std::size_t passes = 1U) -> std::expected<Gpu_workload, test::metal::Compute_error>;
-
-auto filter_of(const test::metal::Compute_harness& harness, Extent extent, test::metal::Dispatch shape, Filter_spec spec = {}) -> std::expected<Gpu_workload, test::metal::Compute_error>;
-
-auto stitched_of(const test::metal::Compute_harness& harness, Extent extent, std::span<const Program_step> steps, Filter_spec spec = {}) -> std::expected<Gpu_workload, test::metal::Compute_error>;
-
 auto table_handle(id<MTLTexture> _Nonnull texture) noexcept -> metal_table_texture;
+
+// --- [RECORDS]
 
 auto record_bytes(std::span<const std::byte> body = {}, std::span<const std::byte> trailing = {}) -> std::vector<std::byte>;
 
@@ -166,6 +125,10 @@ template <typename Payload>
 auto step(std::string function, const Payload& payload, std::vector<id<MTLAllocation>> reads = {}) -> Program_step {
     return {.function = std::move(function), .record = record_bytes(payload), .reads = std::move(reads)};
 }
+
+auto field_program_of(std::uint32_t shapes) -> Field_program;
+
+// --- [PARAMETERS]
 
 constexpr auto reduced(Extent extent, std::size_t level) noexcept -> Extent {
     const auto dimension = [level](std::uint32_t length) { return length == 0U ? 0U : std::cmp_less_equal(std::bit_width(length - 1U), level) ? 1U : 1U + ((length - 1U) >> level); };
@@ -237,9 +200,54 @@ constexpr auto default_style() noexcept -> Grading_style_parameters {
 
 auto sort_network_of(std::uint32_t width) -> std::vector<Row_sort_stage>;
 
+// --- [WORKLOADS]
+
+template <typename Input, std::size_t Frames>
+auto workload_of(
+    Extent extent, std::variant<id<MTLBuffer>, id<MTLTexture>> output, std::size_t bytes, std::size_t iterations, const std::array<Input, Frames>& inputs, std::invocable<const Input&> auto frame)
+    -> Gpu_workload {
+    constexpr test::metal::Overloaded batch{[](test::metal::Step step) static { return std::vector{std::move(step)}; }, [](std::vector<test::metal::Step> steps) static { return steps; }};
+    return {
+        .frames = inputs | std::views::transform([&](const Input& input) { return batch(std::invoke(frame, input)); }) | std::ranges::to<std::vector>(),
+        .output = std::move(output),
+        .pixels = extent.pixels(),
+        .bytes = bytes,
+        .complexity = extent.pixels() * iterations
+    };
+}
+
+auto sampled_workload(const test::metal::Compute_harness& harness,
+    Extent extent,
+    std::variant<id<MTLBuffer>, id<MTLTexture>> output,
+    std::size_t additional_bytes,
+    Filter_spec spec,
+    std::invocable<id<MTLTexture>> auto frame) -> std::expected<Gpu_workload, test::metal::Compute_error> {
+    const auto make = [&](std::uint32_t index) { return image_of(harness, extent, index, spec.content, spec.alpha, spec.storage); };
+    const auto source_bytes = spec.storage == Sample_storage::float32 ? texel_bytes : half_texel_bytes;
+    return make(0U).and_then([&](id<MTLTexture> first) {
+        return make(1U).transform([&](id<MTLTexture> second) {
+            return workload_of(extent, std::move(output), extent.pixels() * source_bytes * spec.reads + additional_bytes, spec.iterations, std::array{first, second}, std::move(frame));
+        });
+    });
+}
+
+auto kernel(test::metal::Dispatch shape, Extent grid, id<MTLTexture> _Nonnull into, std::initializer_list<id<MTLTexture>> reading = {}, std::initializer_list<id<MTLBuffer>> buffers = {})
+    -> test::metal::Dispatch;
+
+auto generator_of(const test::metal::Compute_harness& harness,
+    Extent extent,
+    test::metal::Dispatch shape,
+    std::expected<id<MTLBuffer>, test::metal::Compute_error> first,
+    std::expected<id<MTLBuffer>, test::metal::Compute_error> second,
+    std::size_t passes = 1U) -> std::expected<Gpu_workload, test::metal::Compute_error>;
+
+auto filter_of(const test::metal::Compute_harness& harness, Extent extent, test::metal::Dispatch shape, Filter_spec spec = {}) -> std::expected<Gpu_workload, test::metal::Compute_error>;
+
+auto stitched_of(const test::metal::Compute_harness& harness, Extent extent, std::span<const Program_step> steps, Filter_spec spec = {}) -> std::expected<Gpu_workload, test::metal::Compute_error>;
+
 auto row_sort_passes(Extent sorted, id<MTLBuffer> _Nonnull network, std::size_t stages, id<MTLTexture> _Nonnull keys, std::array<id<MTLTexture>, 2> pair) -> std::vector<test::metal::Dispatch>;
 
-auto field_program_of(std::uint32_t shapes) -> Field_program;
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 template <typename Build>
 [[gnu::aligned(128)]] auto workload_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, const Build& build) -> void {
@@ -247,6 +255,8 @@ template <typename Build>
         run_workload(state, context, [&](const test::metal::Compute_harness& harness) { return std::invoke(build, harness, std::as_const(state)); });
     }
 }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 template <typename Build, std::same_as<Parameter>... Axes>
 auto register_workload(const std::expected<std::shared_ptr<Bench_context>, std::string>& context, std::string_view name, Build build, const Axes&... axes) -> void {

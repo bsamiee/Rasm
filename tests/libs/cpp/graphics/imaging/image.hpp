@@ -30,23 +30,19 @@ namespace imaging {
 using test::metal::checked;
 using test::metal::Step;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Program_linkage : std::uint8_t { stitched, table };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 inline constexpr std::array<std::array<float, 4>, 6> hue_wheel{{{1, 0, 1, 1}, {1, 0, 0, 1}, {1, 1, 0, 1}, {0, 1, 0, 1}, {0, 1, 1, 1}, {0, 0, 1, 1}}};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Program_linkage : std::uint8_t { stitched, table };
 
 template <typename Parameters>
 struct alignas(sizeof(metal_step_header)) Instruction {
     metal_step_header header{.stride = sizeof(Instruction), .reserved = {}};
     Parameters parameters;
 };
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 struct Image {
     static constexpr NSUInteger table_width = 16'384U;

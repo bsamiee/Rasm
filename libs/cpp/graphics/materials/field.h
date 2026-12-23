@@ -6,7 +6,7 @@
 #include "graphics/materials/footprint.h"
 #include "graphics/shading/noise.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Surface_coat {
     float3 transmittance = float3(1.0F);

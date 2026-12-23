@@ -21,10 +21,6 @@ typedef enum rhino_snapshot_change_kind : uint32_t {
     rhino_snapshot_change_kind_client_partial_restore
 } rhino_snapshot_change_kind;
 
-typedef enum rhino_snapshot_read_kind : uint32_t { rhino_snapshot_read_kind_clients, rhino_snapshot_read_kind_client_data, rhino_snapshot_read_kind_thumbnail } rhino_snapshot_read_kind;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 typedef struct rhino_snapshot_texts {
     const rhino_text_pair* _Nullable pairs;
     size_t count;
@@ -56,6 +52,8 @@ typedef struct rhino_snapshot_change {
     uint32_t reserved;
     rhino_snapshot_change_data data;
 } rhino_snapshot_change;
+
+typedef enum rhino_snapshot_read_kind : uint32_t { rhino_snapshot_read_kind_clients, rhino_snapshot_read_kind_client_data, rhino_snapshot_read_kind_thumbnail } rhino_snapshot_read_kind;
 
 typedef struct rhino_snapshot_client {
     rhino_uuid id;

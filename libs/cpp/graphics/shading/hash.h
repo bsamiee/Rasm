@@ -33,8 +33,6 @@ typedef enum metal_seed_stream : uint32_t {
     metal_seed_stream_coverage
 } metal_seed_stream;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 typedef struct metal_seed_parameters {
     int32_t seed;
     uint32_t period;

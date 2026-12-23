@@ -1,11 +1,6 @@
 #pragma once
 
 #include "primitives.h"
-
-typedef enum metal_surface_mark_code : uint32_t { metal_surface_mark_code_hatch, metal_surface_mark_code_dots } metal_surface_mark_code;
-
-typedef enum metal_hatch_filter_code : uint32_t { metal_hatch_filter_code_stroke, metal_hatch_filter_code_area } metal_hatch_filter_code;
-
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
@@ -15,8 +10,20 @@ typedef enum metal_hatch_filter_code : uint32_t { metal_hatch_filter_code_stroke
 #include "noise.h"
 #include "projections.h"
 #include "sampling.h"
+#endif
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum metal_surface_mark_code : uint32_t { metal_surface_mark_code_hatch, metal_surface_mark_code_dots } metal_surface_mark_code;
+
+typedef enum metal_hatch_filter_code : uint32_t { metal_hatch_filter_code_stroke, metal_hatch_filter_code_area } metal_hatch_filter_code;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
 namespace shading {
+
+// --- [COVERAGE]
 
 template <typename T>
 static inline auto periodic_distance(const T level) -> T {
@@ -37,6 +44,8 @@ static inline auto strip_coverage(const float position, const float footprint, c
                                         : float(periodic_distance(position) <= 0.5F * duty);
 }
 
+// --- [ISOLINES]
+
 static inline auto isoline(const float2 field, const float2 widths, const float index_step) -> float {
     const float2 steps(1.0F, index_step);
     const float2 distances = periodic_distance(field.x / steps) * steps;
@@ -44,6 +53,33 @@ static inline auto isoline(const float2 field, const float2 widths, const float 
     const float2 ink = resolved * float2(line_coverage(distances.x, field.y, widths.x), line_coverage(distances.y, field.y, widths.y));
     return metal::max(ink.x, ink.y) * metal::step(1e-7F, field.y);
 }
+
+template <typename Scalar, typename Ramp, typename Gap>
+static inline auto isoline_band(const Scalar scalar, const Ramp ramp, const float4 style, const float2 range, const float origin, const float index_width, const float4 ink, const Gap gap) -> float4 {
+    const float2 sample = scalar(int2(0));
+    const auto valid = [](const float2 point) { return point.y > 0.0F && metal::isfinite(point.x); };
+    const auto covered = [&] {
+        const auto slope = [&](const int2 axis) {
+            const float2 after = scalar(axis);
+            const float2 before = scalar(-axis);
+            const float forward = valid(after) ? metal::abs(after.x - sample.x) : INFINITY;
+            const float backward = valid(before) ? metal::abs(sample.x - before.x) : INFINITY;
+            const float width = metal::min(forward, backward);
+            return metal::isfinite(width) ? width : 0.0F;
+        };
+        const float level = (sample.x - origin) / style.x;
+        const float footprint = (slope(int2(1, 0)) + slope(int2(0, 1))) / style.x;
+        const float marks = isoline(float2(level, footprint), float2(style.z, index_width), style.y);
+        const float mapped = metal::mix(sample.x, origin + (metal::floor(level) + 0.5F) * style.x, style.w);
+        const float tone = metal::saturate(safe_div(mapped - range.x, range.y - range.x, metal::step(range.x, mapped)));
+        const float4 color = ramp_sample(ramp, 0U, ramp.get_width(), 0.0F, tone);
+        const float coverage = marks > 0.0F ? marks * (1.0F - metal::saturate(gap())) : 0.0F;
+        return metal::saturate(sample.y) * blend_normal_premul(premultiply(color), with_coverage(ink, coverage));
+    };
+    return valid(sample) ? covered() : float4(0.0F);
+}
+
+// --- [SURFACE_MARKS]
 
 template <typename Plate>
 static inline auto print_layers(const float2 paper, const float2 footprint, const float spacing, const float aspect_floor, const Plate& plate) -> float {
@@ -137,31 +173,6 @@ static inline auto surface_print(const metal::texture2d<float, metal::access::re
         return metal::saturate(world.w) * blend_normal_premul(premultiply(paper_color), with_coverage(ink_color, stroke));
     };
     return world.w > 0.0F && metal::all(metal::isfinite(world.xyz)) ? covered() : float4(0.0F);
-}
-
-template <typename Scalar, typename Ramp, typename Gap>
-static inline auto isoline_band(const Scalar scalar, const Ramp ramp, const float4 style, const float2 range, const float origin, const float index_width, const float4 ink, const Gap gap) -> float4 {
-    const float2 sample = scalar(int2(0));
-    const auto valid = [](const float2 point) { return point.y > 0.0F && metal::isfinite(point.x); };
-    const auto covered = [&] {
-        const auto slope = [&](const int2 axis) {
-            const float2 after = scalar(axis);
-            const float2 before = scalar(-axis);
-            const float forward = valid(after) ? metal::abs(after.x - sample.x) : INFINITY;
-            const float backward = valid(before) ? metal::abs(sample.x - before.x) : INFINITY;
-            const float width = metal::min(forward, backward);
-            return metal::isfinite(width) ? width : 0.0F;
-        };
-        const float level = (sample.x - origin) / style.x;
-        const float footprint = (slope(int2(1, 0)) + slope(int2(0, 1))) / style.x;
-        const float marks = isoline(float2(level, footprint), float2(style.z, index_width), style.y);
-        const float mapped = metal::mix(sample.x, origin + (metal::floor(level) + 0.5F) * style.x, style.w);
-        const float tone = metal::saturate(safe_div(mapped - range.x, range.y - range.x, metal::step(range.x, mapped)));
-        const float4 color = ramp_sample(ramp, 0U, ramp.get_width(), 0.0F, tone);
-        const float coverage = marks > 0.0F ? marks * (1.0F - metal::saturate(gap())) : 0.0F;
-        return metal::saturate(sample.y) * blend_normal_premul(premultiply(color), with_coverage(ink, coverage));
-    };
-    return valid(sample) ? covered() : float4(0.0F);
 }
 
 }

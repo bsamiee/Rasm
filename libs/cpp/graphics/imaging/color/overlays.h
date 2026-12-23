@@ -2,7 +2,7 @@
 
 #include "../../shading/primitives.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Hatch_geometry {
     float turn;
@@ -49,9 +49,9 @@ static_assert(sizeof(Hatch_geometry) == 16U && alignof(Hatch_geometry) == 4U);
 static_assert(sizeof(Contours_parameters) == 104U && alignof(Contours_parameters) == 8U);
 static_assert(sizeof(Isolation_parameters) == 80U && alignof(Isolation_parameters) == 8U);
 
-#ifdef __METAL_VERSION__
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
 
 static inline auto hatch_coverage(const Hatch_geometry geometry, const float2 point, const float pitch) -> float {
     const auto covered = [&] {

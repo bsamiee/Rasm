@@ -15,14 +15,12 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum rhino_hold_kind : uint32_t {
-    rhino_hold_kind_snapshot,
-    rhino_hold_kind_history_recording,
-    rhino_hold_kind_content_changes,
-    rhino_hold_kind_main_loop
-} rhino_hold_kind;
+typedef struct rhino_documents {
+    uint32_t modeless;
+    uint32_t target;
+} rhino_documents;
 
-// --- [MODELS] --------------------------------------------------------------------------
+typedef enum rhino_hold_kind : uint32_t { rhino_hold_kind_snapshot, rhino_hold_kind_history_recording, rhino_hold_kind_content_changes, rhino_hold_kind_main_loop } rhino_hold_kind;
 
 typedef struct rhino_content_hold {
     int32_t expected_changes;
@@ -39,11 +37,6 @@ typedef struct rhino_hold {
     rhino_hold_kind kind;
     rhino_hold_data data;
 } rhino_hold;
-
-typedef struct rhino_documents {
-    uint32_t modeless;
-    uint32_t target;
-} rhino_documents;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

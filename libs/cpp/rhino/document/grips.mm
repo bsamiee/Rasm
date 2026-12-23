@@ -33,7 +33,7 @@ namespace rhino::document {
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Grip_owner {
     rhino_uuid id;
@@ -60,7 +60,11 @@ struct Callback_morph final : ON_SpaceMorph {
     auto MorphPoint(ON_3dPoint point) const -> ON_3dPoint override { return std::bit_cast<ON_3dPoint>(stated.morph_point(stated.context, std::bit_cast<rhino_point>(point))); }
 };
 
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
 
 auto grips_of(const CRhinoObject& owner) -> std::expected<std::reference_wrapper<CRhinoObjectGrips>, values::Rhino_error> {
     return values::present(owner.IsDeleted() ? nullptr : owner.m_grips, values::Rhino_error::declined).and_then([&owner](CRhinoObjectGrips& grips) {
@@ -78,8 +82,7 @@ auto grip_at(const rhino_object& owner, std::int32_t index) -> std::expected<std
 
 auto live_owner(std::uint32_t document, std::uint32_t serial) -> std::expected<std::reference_wrapper<const CRhinoObject>, values::Rhino_error> {
     const auto* const live = CRhinoObject::FromRuntimeSerialNumber(document, serial);
-    return values::present(live != nullptr && !live->IsDeleted() && live->DocumentRuntimeSerialNumber() == document && CRhinoObject::FromId(document, live->ModelObjectId()) == live
-                               ? live : nullptr,
+    return values::present(live != nullptr && !live->IsDeleted() && live->DocumentRuntimeSerialNumber() == document && CRhinoObject::FromId(document, live->ModelObjectId()) == live ? live : nullptr,
         values::Rhino_error::missing);
 }
 
@@ -92,11 +95,86 @@ auto live_grip(std::uint32_t document, std::uint32_t serial) -> std::expected<st
         });
 }
 
+auto installed_grip(std::uint32_t document, std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoGripObject>, values::Rhino_error> {
+    return values::require_main_thread().and_then([=] { return live_grip(document, serial); });
+}
+
+// --- [EDITING]
+
+auto active_document(std::uint32_t document) -> std::expected<void, values::Rhino_error> {
+    const auto* const active = RhinoApp().ActiveDoc();
+    return values::require(active != nullptr && active->RuntimeSerialNumber() == document && !active->IsClosing(), values::Rhino_error::unsupported);
+}
+
+auto grip_revision(const CRhinoObject& owner, std::uint32_t grip = 0U) -> Grip_owner {
+    return {.id = values::identity_of(owner).id, .revision = {.owner_serial = owner.RuntimeSerialNumber(), .grip_serial = grip}};
+}
+
+auto publishing_grips(std::uint32_t document, const Grip_owner& target) -> std::expected<std::reference_wrapper<CRhinoObjectGrips>, values::Rhino_error> {
+    return live_owner(document, target.revision.owner_serial).and_then(grips_of).and_then([&](CRhinoObjectGrips& grips) {
+        return target.revision.grip_serial == 0U ? values::present(&grips, values::Rhino_error::missing) : live_grip(document, target.revision.grip_serial).and_then([&](const CRhinoGripObject& grip) {
+            return values::present(grip.Owner() == grips.m_owner_object ? &grips : nullptr, values::Rhino_error::mismatched);
+        });
+    });
+}
+
+auto publish_grips(std::uint32_t document, auto input, auto lookup, rhino_grip_commit commit, bool keep_stationary, const rhino_grip_prepare& prepare, std::vector<rhino_grip_update>& updates)
+    -> std::expected<rhino_status, values::Rhino_error> {
+    return values::all(values::enumerator_of(commit), values::require_main_thread())
+        .and_then([&] { return active_document(document); })
+        .and_then([&] { return input.and_then([&](auto rows) { return values::traverse(rows, std::bind_front(lookup, document)); }); })
+        .transform([&](const std::vector<Grip_owner>& owners) {
+            updates.reserve(owners.size());
+            ON_2dexMap groups;
+            ankerl::unordered_dense::map<std::uint32_t, std::size_t> installed;
+            installed.reserve(owners.size());
+            const auto update = [&](const Grip_owner& owner) {
+                return publishing_grips(document, owner).and_then([&](const CRhinoObjectGrips& grips) -> std::expected<rhino_grip_update, values::Rhino_error> {
+                    rhino_grip_update row{.owner = owner.id, .installed = {}, .owner_serial = owner.revision.owner_serial, .installed_serial = 0U};
+                    return keep_stationary && !grips.m_bGripsMoved
+                               ? std::expected<rhino_grip_update, values::Rhino_error>{row}
+                               : values::require(grips.m_bGripsMoved, values::Rhino_error::declined)
+                                     .and_then([&] {
+                                         return values::present(
+                                             RhinoUpdateGripOwner(grips.m_owner_object, commit != rhino_grip_commit_in_place, commit == rhino_grip_commit_grouped_copies ? &groups : nullptr),
+                                             values::Rhino_error::declined);
+                                     })
+                                     .transform([&](const CRhinoObject& result) {
+                                         row.installed = values::identity_of(result).id;
+                                         row.installed_serial = result.RuntimeSerialNumber();
+                                         return row;
+                                     });
+                });
+            };
+            return values::pooled_catch(std::identity{}, [&] {
+                return values::status_of(values::each(owners, [&](const Grip_owner& owner) {
+                    return (prepare.before_owner == nullptr ? std::expected<void, values::Rhino_error>{} : values::outcome_of(prepare.before_owner(prepare.context, owner.revision.owner_serial)))
+                        .and_then([&] { return active_document(document); })
+                        .and_then([&] {
+                            const auto duplicate = installed.find(owner.revision.owner_serial);
+                            return commit == rhino_grip_commit_in_place && duplicate != installed.end() ? std::expected<rhino_grip_update, values::Rhino_error>{updates[duplicate->second]}
+                                                                                                        : update(owner);
+                        })
+                        .and_then([&](const rhino_grip_update& row) {
+                            updates.push_back(row);
+                            installed.try_emplace(owner.revision.owner_serial, updates.size() - 1UZ);
+                            const bool copy = commit != rhino_grip_commit_in_place;
+                            const bool same_id = std::bit_cast<ON_UUID>(row.installed) == std::bit_cast<ON_UUID>(row.owner);
+                            return row.installed_serial == 0U ? std::expected<void, values::Rhino_error>{}
+                                                              : values::all(live_owner(document, row.installed_serial),
+                                                                    values::require(copy != same_id, values::Rhino_error::mismatched),
+                                                                    copy ? values::all(live_owner(document, row.owner_serial)) : std::expected<void, values::Rhino_error>{});
+                        });
+                }));
+            });
+        });
+}
+
 auto edit_grips(auto&& targets, auto find, auto ready, auto edit) -> std::expected<void, values::Rhino_error> {
     return values::each(targets, [&](const auto& target) { return find(target).and_then([&](const CRhinoGripObject& grip) { return std::invoke(ready, grip, target); }); }).and_then([&] {
-        return values::each(targets, [&](const auto& target) { return find(target).and_then([&](CRhinoGripObject& grip) {
-            return std::invoke(ready, std::as_const(grip), target).and_then([&] { return std::invoke(edit, grip, target); });
-        }); });
+        return values::each(targets, [&](const auto& target) {
+            return find(target).and_then([&](CRhinoGripObject& grip) { return std::invoke(ready, std::as_const(grip), target).and_then([&] { return std::invoke(edit, grip, target); }); });
+        });
     });
 }
 
@@ -158,74 +236,6 @@ auto morph_grips(std::uint32_t document, std::span<const std::uint32_t> serials,
     });
 }
 
-auto active_document(std::uint32_t document) -> std::expected<void, values::Rhino_error> {
-    const auto* const active = RhinoApp().ActiveDoc();
-    return values::require(active != nullptr && active->RuntimeSerialNumber() == document && !active->IsClosing(), values::Rhino_error::unsupported);
-}
-
-auto grip_revision(const CRhinoObject& owner, std::uint32_t grip = 0U) -> Grip_owner {
-    return {.id = values::identity_of(owner).id, .revision = {.owner_serial = owner.RuntimeSerialNumber(), .grip_serial = grip}};
-}
-
-auto publishing_grips(std::uint32_t document, const Grip_owner& target) -> std::expected<std::reference_wrapper<CRhinoObjectGrips>, values::Rhino_error> {
-    return live_owner(document, target.revision.owner_serial).and_then(grips_of).and_then([&](CRhinoObjectGrips& grips) {
-        return target.revision.grip_serial == 0U ? values::present(&grips, values::Rhino_error::missing)
-            : live_grip(document, target.revision.grip_serial).and_then([&](const CRhinoGripObject& grip) {
-                return values::present(grip.Owner() == grips.m_owner_object ? &grips : nullptr, values::Rhino_error::mismatched);
-            });
-    });
-}
-
-auto publish_grips(std::uint32_t document, auto input, auto lookup, rhino_grip_commit commit, bool keep_stationary, const rhino_grip_prepare& prepare, std::vector<rhino_grip_update>& updates)
-    -> std::expected<rhino_status, values::Rhino_error> {
-    return values::all(values::enumerator_of(commit), values::require_main_thread())
-        .and_then([&] { return active_document(document); })
-        .and_then([&] { return input.and_then([&](auto rows) { return values::traverse(rows, std::bind_front(lookup, document)); }); })
-        .transform([&](const std::vector<Grip_owner>& owners) {
-            updates.reserve(owners.size());
-            ON_2dexMap groups;
-            ankerl::unordered_dense::map<std::uint32_t, std::size_t> installed;
-            installed.reserve(owners.size());
-            const auto update = [&](const Grip_owner& owner) {
-                return publishing_grips(document, owner).and_then([&](const CRhinoObjectGrips& grips) -> std::expected<rhino_grip_update, values::Rhino_error> {
-                    rhino_grip_update row{.owner = owner.id, .installed = {}, .owner_serial = owner.revision.owner_serial, .installed_serial = 0U};
-                    return keep_stationary && !grips.m_bGripsMoved
-                        ? std::expected<rhino_grip_update, values::Rhino_error>{row}
-                        : values::require(grips.m_bGripsMoved, values::Rhino_error::declined).and_then([&] {
-                            return values::present(RhinoUpdateGripOwner(grips.m_owner_object, commit != rhino_grip_commit_in_place, commit == rhino_grip_commit_grouped_copies ? &groups : nullptr),
-                                values::Rhino_error::declined);
-                        }).transform([&](const CRhinoObject& result) {
-                            row.installed = values::identity_of(result).id;
-                            row.installed_serial = result.RuntimeSerialNumber();
-                            return row;
-                        });
-                });
-            };
-            return values::pooled_catch(std::identity{}, [&] {
-                return values::status_of(values::each(owners, [&](const Grip_owner& owner) {
-                    return (prepare.before_owner == nullptr ? std::expected<void, values::Rhino_error>{}
-                                                            : values::outcome_of(prepare.before_owner(prepare.context, owner.revision.owner_serial)))
-                        .and_then([&] { return active_document(document); })
-                        .and_then([&] {
-                            const auto duplicate = installed.find(owner.revision.owner_serial);
-                            return commit == rhino_grip_commit_in_place && duplicate != installed.end()
-                                ? std::expected<rhino_grip_update, values::Rhino_error>{updates[duplicate->second]} : update(owner);
-                        })
-                        .and_then([&](const rhino_grip_update& row) {
-                            updates.push_back(row);
-                            installed.try_emplace(owner.revision.owner_serial, updates.size() - 1UZ);
-                            const bool copy = commit != rhino_grip_commit_in_place;
-                            const bool same_id = std::bit_cast<ON_UUID>(row.installed) == std::bit_cast<ON_UUID>(row.owner);
-                            return row.installed_serial == 0U ? std::expected<void, values::Rhino_error>{}
-                                : values::all(live_owner(document, row.installed_serial),
-                                    values::require(copy != same_id, values::Rhino_error::mismatched),
-                                    copy ? values::all(live_owner(document, row.owner_serial)) : std::expected<void, values::Rhino_error>{});
-                        });
-                }));
-            });
-        });
-}
-
 auto delete_grips(const CRhinoObject& owner, std::span<const std::int32_t> indices) -> std::expected<void, values::Rhino_error> {
     const auto replace = [&](CRhinoObjectGrips& held) {
         auto unique = indices | std::ranges::to<std::vector>();
@@ -244,29 +254,30 @@ auto delete_grips(const CRhinoObject& owner, std::span<const std::int32_t> indic
             const auto anchor = grip_at(held, unique.front()).transform(&CRhinoObject::RuntimeSerialNumber);
             std::unique_ptr<CRhinoObject> staged{held.DeleteGrips(deleting)};
             const auto replace_if_current = [&](const CRhinoObject& live, const CRhinoGripObject& grip) {
-                return values::require(staged && grip.Owner() == &live && is_editable(live) && is_grip_replaceable(live), values::Rhino_error::declined)
-                    .and_then([&] {
-                        const auto revision = staged->RuntimeSerialNumber();
-                        staged->Attributes().m_uuid = id;
-                        const bool copy_history = live.CopyHistoryOnReplace();
-                        const auto restore = boost::scope::make_scope_exit([&] noexcept {
-                            values::contain([&] {
-                                std::ranges::for_each(values::borrowed(CRhinoObject::FromRuntimeSerialNumber(document, serial)),
-                                    [copy_history](const CRhinoObject& prior) { prior.SetCopyHistoryOnReplace(copy_history); });
-                            });
+                return values::require(staged && grip.Owner() == &live && is_editable(live) && is_grip_replaceable(live), values::Rhino_error::declined).and_then([&] {
+                    const auto revision = staged->RuntimeSerialNumber();
+                    staged->Attributes().m_uuid = id;
+                    const bool copy_history = live.CopyHistoryOnReplace();
+                    const auto restore = boost::scope::make_scope_exit([&] noexcept {
+                        values::contain([&] {
+                            std::ranges::for_each(
+                                values::borrowed(CRhinoObject::FromRuntimeSerialNumber(document, serial)), [copy_history](const CRhinoObject& prior) { prior.SetCopyHistoryOnReplace(copy_history); });
                         });
-                        live.SetCopyHistoryOnReplace(true);
-                        return values::require(live.Document()->ReplaceObject(CRhinoObjRef{&live}, staged.get()), values::Rhino_error::declined).and_then([&] {
-                            auto* const installed = staged.release();
-                            return live_owner(document, revision).and_then([&](const CRhinoObject& current) {
+                    });
+                    live.SetCopyHistoryOnReplace(true);
+                    return values::require(live.Document()->ReplaceObject(CRhinoObjRef{&live}, staged.get()), values::Rhino_error::declined).and_then([&] {
+                        auto* const installed = staged.release();
+                        return live_owner(document, revision)
+                            .and_then([&](const CRhinoObject& current) {
                                 return values::require(&current == installed && current.ModelObjectId() == id, values::Rhino_error::mismatched).transform([&] {
                                     if (current.GripsOn() == 0) {
                                         enabler != nullptr ? enabler->TurnOnGrips(installed) : installed->EnableGrips(true);
                                     }
                                 });
-                            }).and_then([&] { return values::all(live_owner(document, revision)); });
-                        });
+                            })
+                            .and_then([&] { return values::all(live_owner(document, revision)); });
                     });
+                });
             };
             return values::build_from(replace_if_current, live_owner(document, serial), anchor.and_then(std::bind_front(live_grip, document)));
         });
@@ -277,43 +288,16 @@ auto delete_grips(const CRhinoObject& owner, std::span<const std::int32_t> indic
         .and_then([&](CRhinoObjectGrips& held) { return indices.empty() ? std::expected<void, values::Rhino_error>{} : replace(held); });
 }
 
-auto cv_at(const rhino_object& owner, rhino_grip_cv kind, const rhino_cage_cv_index& index) -> std::expected<std::reference_wrapper<const CRhinoGripObject>, values::Rhino_error> {
-    return object_at(owner).and_then(grips_of).and_then([&](const CRhinoObjectGrips& grips) {
-        const auto present = [](const CRhinoGripObject* _Nullable grip) static { return values::present(grip, values::Rhino_error::declined); };
-        switch (kind) {
-        case rhino_grip_cv_curve:
-            return present(grips.NurbsCurveGrip(index.i));
-        case rhino_grip_cv_surface:
-            return present(grips.NurbsSurfaceGrip(index.i, index.j));
-        case rhino_grip_cv_cage:
-            return present(grips.NurbsCageGrip(index.i, index.j, index.k));
-        case rhino_grip_cv_mesh: {
-            const auto vertex = static_cast<unsigned int>(index.i);
-            auto matches = grips.m_grip_list | std::views::filter([vertex](const CRhinoGripObject* grip) { return grip != nullptr && grip->MeshVertexIndex() == vertex; });
-            const auto found = matches.begin();
-            return present(found == matches.end() ? nullptr : *found).and_then([&](const CRhinoGripObject& grip) {
-                return values::require(std::next(found) == matches.end(), values::Rhino_error::mismatched).transform([&grip] { return std::cref(grip); });
-            });
-        }
-        }
-        std::unreachable();
-    });
 }
-
-auto installed_grip(std::uint32_t document, std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoGripObject>, values::Rhino_error> {
-    return values::require_main_thread().and_then([=] { return live_grip(document, serial); });
-}
-
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" rhino_status rhino_grips_commit(uint32_t document, const rhino_uuid* _Nullable objects, size_t count, rhino_grip_commit commit, rhino_rows installed) noexcept {
     return values::boundary(
         [objects, count, document, commit](const rhino_rows& receiver) {
             std::vector<rhino_grip_update> updates;
             std::vector<rhino_uuid> ids;
-            const auto lookup = [](std::uint32_t serial, const rhino_uuid& id) static { return values::object_of({.document = serial, .id = id}).transform([](const CRhinoObject& owner) static { return grip_revision(owner); }); };
+            const auto lookup = [](std::uint32_t serial, const rhino_uuid& id) static {
+                return values::object_of({.document = serial, .id = id}).transform([](const CRhinoObject& owner) static { return grip_revision(owner); });
+            };
             const auto input = values::elements_of(objects, count).transform([&](std::span<const rhino_uuid> rows) {
                 ids.reserve(rows.size());
                 return rows;
@@ -326,8 +310,7 @@ extern "C" rhino_status rhino_grips_commit(uint32_t document, const rhino_uuid* 
         values::receiver_of(installed));
 }
 
-extern "C" rhino_status rhino_grips_publish(
-    uint32_t document,
+extern "C" rhino_status rhino_grips_publish(uint32_t document,
     const rhino_grip_owner* _Nullable owners,
     size_t count,
     rhino_grip_commit commit,
@@ -354,9 +337,8 @@ extern "C" rhino_status rhino_grips_drag(const rhino_grip_drag* drag) noexcept {
     return values::boundary(
         [](const rhino_grip_drag& stated) static {
             return values::elements_of(stated.grips, stated.count).and_then([&](std::span<const std::int32_t> indices) {
-                return with_indices(stated.owner, indices, [&](std::span<const std::uint32_t> serials) {
-                    return drag_grips(stated.owner.document, stated.viewport, stated.pointer, stated.delta, serials);
-                });
+                return with_indices(
+                    stated.owner, indices, [&](std::span<const std::uint32_t> serials) { return drag_grips(stated.owner.document, stated.viewport, stated.pointer, stated.delta, serials); });
             });
         },
         values::borrowed(drag));
@@ -390,6 +372,35 @@ extern "C" rhino_status rhino_grips_morph_callback(rhino_object owner, const int
 
 extern "C" rhino_status rhino_grips_delete(rhino_object owner, const int32_t* _Nullable grips, size_t count) noexcept {
     return values::boundary([grips, count, owner] { return values::build_from(delete_grips, object_at(owner), values::elements_of(grips, count)); });
+}
+
+// --- [CONTROL_POINTS]
+
+namespace {
+
+auto cv_at(const rhino_object& owner, rhino_grip_cv kind, const rhino_cage_cv_index& index) -> std::expected<std::reference_wrapper<const CRhinoGripObject>, values::Rhino_error> {
+    return object_at(owner).and_then(grips_of).and_then([&](const CRhinoObjectGrips& grips) {
+        const auto present = [](const CRhinoGripObject* _Nullable grip) static { return values::present(grip, values::Rhino_error::declined); };
+        switch (kind) {
+        case rhino_grip_cv_curve:
+            return present(grips.NurbsCurveGrip(index.i));
+        case rhino_grip_cv_surface:
+            return present(grips.NurbsSurfaceGrip(index.i, index.j));
+        case rhino_grip_cv_cage:
+            return present(grips.NurbsCageGrip(index.i, index.j, index.k));
+        case rhino_grip_cv_mesh: {
+            const auto vertex = static_cast<unsigned int>(index.i);
+            auto matches = grips.m_grip_list | std::views::filter([vertex](const CRhinoGripObject* grip) { return grip != nullptr && grip->MeshVertexIndex() == vertex; });
+            const auto found = matches.begin();
+            return present(found == matches.end() ? nullptr : *found).and_then([&](const CRhinoGripObject& grip) {
+                return values::require(std::next(found) == matches.end(), values::Rhino_error::mismatched).transform([&grip] { return std::cref(grip); });
+            });
+        }
+        }
+        std::unreachable();
+    });
+}
+
 }
 
 extern "C" rhino_status rhino_cage_grip_read(rhino_object object, int32_t r, int32_t s, int32_t t, int32_t* grip) noexcept {
@@ -443,6 +454,8 @@ extern "C" rhino_status rhino_grip_neighbors_read(uint32_t document, uint32_t gr
         },
         values::receiver_of(neighbors));
 }
+
+// --- [TRANSFORMS]
 
 extern "C" rhino_status rhino_grip_transform_read(uint32_t document, uint32_t grip, rhino_grip_transform* transform) noexcept {
     return values::boundary(values::borrowed(transform), [=] {

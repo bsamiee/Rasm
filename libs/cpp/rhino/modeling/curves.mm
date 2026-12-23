@@ -33,11 +33,13 @@ namespace rhino::modeling {
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr rhino_curve_offset_report initial_offset_report{
     .sampled_deviation = std::numeric_limits<double>::quiet_NaN(), .spine_control_points = 0, .refinements = 0U, .stop = rhino_curve_offset_stop_unavailable, .reserved = 0U
 };
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Offset_step {
     std::unique_ptr<ON_NurbsCurve> curve;
@@ -164,9 +166,7 @@ auto offset_within(const ON_Surface& surface,
         report.stop = rhino_curve_offset_stop_control_point_limit;
         return std::unexpected{values::Rhino_error::out_of_range};
     }
-    return converge(step(0U), step)
-        .and_then([&] { return values::require(!cancellation.requested(), values::Rhino_error::declined); })
-        .and_then([&] { return values::adopt(std::move(best)); });
+    return converge(step(0U), step).and_then([&] { return values::require(!cancellation.requested(), values::Rhino_error::declined); }).and_then([&] { return values::adopt(std::move(best)); });
 }
 
 auto height_spline(const ON_NurbsCurve& curve, std::span<const rhino_height> heights, values::Cancellation& cancellation) -> std::expected<std::unique_ptr<ON_NurbsCurve>, values::Rhino_error> {
@@ -257,7 +257,58 @@ auto perform_edit(const ON_NurbsCurve& curve, const rhino_curve_edit& edit) -> s
         });
 }
 
+}
+
+extern "C" rhino_status rhino_curve_edit_apply(const void* curve, const rhino_curve_edit* edit, void* _Nullable* _Nonnull result) noexcept {
+    return values::boundary(
+        values::borrowed(result),
+        [curve](const rhino_curve_edit& stated) { return values::as<ON_NurbsCurve>(curve).and_then([&stated](const ON_NurbsCurve& source) { return perform_edit(source, stated); }); },
+        values::borrowed(edit));
+}
+
+extern "C" rhino_status rhino_curve_offset_normal(
+    const void* curve, const rhino_curve_offset* offset, uint32_t max_refinements, rhino_cancellation cancellation, void* _Nullable* _Nonnull result) noexcept {
+    return values::boundary(
+        values::borrowed(result),
+        [=](const rhino_curve_offset& stated) {
+            return values::as<ON_NurbsCurve>(curve).and_then([&](const ON_NurbsCurve& source) {
+                return offset_normal(source, stated, {.max_control_points = 0U, .max_refinements = max_refinements, .reserved = 0U, .cancellation = cancellation});
+            });
+        },
+        values::borrowed(offset));
+}
+
+extern "C" rhino_status rhino_curve_offset_normal_solve(
+    const void* curve, const rhino_curve_offset* offset, const rhino_curve_offset_options* options, rhino_curve_offset_report* report, void* _Nullable* _Nonnull result) noexcept {
+    const auto diagnosis = values::borrowed(report);
+    std::ranges::for_each(diagnosis, [](rhino_curve_offset_report& out) static { out = initial_offset_report; });
+    return values::boundary(
+        values::borrowed(result),
+        [curve](const rhino_curve_offset& stated, const rhino_curve_offset_options& limits, rhino_curve_offset_report& measured) {
+            return values::as<ON_NurbsCurve>(curve).and_then([&](const ON_NurbsCurve& source) { return offset_normal(source, stated, limits, measured); });
+        },
+        values::borrowed(offset),
+        values::borrowed(options),
+        diagnosis);
+}
+
+extern "C" rhino_status rhino_curve_symmetry_read(const void* curve, double tolerance, double angle_tolerance, rhino_rows planes) noexcept {
+    return values::boundary(
+        [=](const rhino_rows& receiver) {
+            return values::build_from(
+                [&](const ON_NurbsCurve& source, double accuracy, double angle) {
+                    return reflection_planes(source, accuracy, angle).transform([&](const ON_SimpleArray<ON_Plane>& mirrors) { values::deliver(receiver, mirrors); });
+                },
+                values::as<ON_NurbsCurve>(curve),
+                values::positive(tolerance),
+                values::positive(angle_tolerance));
+        },
+        values::receiver_of(planes));
+}
+
 // --- [OVERLAPS]
+
+namespace {
 
 auto overlaps(const ON_SimpleArray<const ON_Geometry*>& geometries, const rhino_overlap& options, const auto& receiver) -> std::expected<void, values::Rhino_error> {
     const ON_SimpleArray<const ON_Geometry*> unlocked;
@@ -305,11 +356,27 @@ auto overlaps(const ON_SimpleArray<const ON_Geometry*>& geometries, const rhino_
 }
 
 auto read_overlaps(std::optional<const ON_SimpleArray<const ON_Geometry*>&> geometries, std::optional<const rhino_overlap&> options, const auto& receiver) noexcept -> rhino_status {
-    return values::boundary([](const auto& inputs, const rhino_overlap& request, const auto& out) static { return overlaps(inputs, request, out); },
-        geometries, options, values::receiver_of(receiver));
+    return values::boundary(
+        [](const auto& inputs, const rhino_overlap& request, const auto& out) static { return overlaps(inputs, request, out); }, geometries, options, values::receiver_of(receiver));
 }
 
+}
+
+extern "C" rhino_status rhino_overlaps_read(const void* geometries, const rhino_overlap* options, rhino_rows fates) noexcept {
+    return read_overlaps(values::borrowed(static_cast<const ON_SimpleArray<const ON_Geometry*>*>(geometries)), values::borrowed(options), fates);
+}
+
+extern "C" rhino_status rhino_overlaps_read_owned(const void* geometries, const rhino_overlap* options, rhino_owned_rows fates) noexcept {
+    return read_overlaps(values::borrowed(static_cast<const ON_SimpleArray<const ON_Geometry*>*>(geometries)), values::borrowed(options), fates);
+}
+
+// --- [HIDDEN_LINES]
+
+extern "C" int32_t rhino_hidden_line_perspective_clip_count() noexcept { return ON_HiddenLineDrawing::PerspectiveViewClipCount; }
+
 // --- [DIFFERENTIALS]
+
+namespace {
 
 auto differentials_of(std::span<const rhino_vector> input) -> std::expected<rhino_curve_differentials, values::Rhino_error> {
     std::array<ON_3dVector, 4> derivatives{};
@@ -324,10 +391,10 @@ auto differentials_of(std::span<const rhino_vector> input) -> std::expected<rhin
         ON_3dVector yank{};
         const auto evaluated = [&](bool condition, std::size_t count) { return condition && tangent.IsUnitVector() ? std::optional{count} : std::nullopt; };
         const auto order = evaluated(valid >= 4U && ON_EvYank(d1, d2, d3, d4, tangent, curvature, jerk, yank) && curvature.IsValid() && jerk.IsValid() && yank.IsValid(), 4U)
-            .or_else([&] { return evaluated(valid >= 3U && ON_EvJerk(d1, d2, d3, tangent, curvature, jerk) && curvature.IsValid() && jerk.IsValid(), 3U); })
-            .or_else([&] { return evaluated(valid >= 2U && ON_EvCurvature(d1, d2, tangent, curvature) && curvature.IsValid(), 2U); })
-            .or_else([&] { return evaluated(valid >= 1U && ON_EvTangent(d1, ON_3dVector::ZeroVector, tangent), 1U); })
-            .value_or(0U);
+                               .or_else([&] { return evaluated(valid >= 3U && ON_EvJerk(d1, d2, d3, tangent, curvature, jerk) && curvature.IsValid() && jerk.IsValid(), 3U); })
+                               .or_else([&] { return evaluated(valid >= 2U && ON_EvCurvature(d1, d2, tangent, curvature) && curvature.IsValid(), 2U); })
+                               .or_else([&] { return evaluated(valid >= 1U && ON_EvTangent(d1, ON_3dVector::ZeroVector, tangent), 1U); })
+                               .value_or(0U);
         ON_3dVector torsion_tangent{};
         ON_3dVector torsion_curvature{};
         double torsion{};
@@ -347,7 +414,15 @@ auto differentials_of(std::span<const rhino_vector> input) -> std::expected<rhin
     });
 }
 
+}
+
+extern "C" rhino_status rhino_curve_differentials_read(const rhino_vector* _Nullable derivatives, size_t count, rhino_curve_differentials* result) noexcept {
+    return values::boundary(values::borrowed(result), [=] { return values::elements_of(derivatives, count).and_then(differentials_of); });
+}
+
 // --- [SURFACE_CURVES]
+
+namespace {
 
 auto solve(const ON_Surface& surface, std::span<const rhino_surface_node> nodes, ON_SimpleArray<double> tolerances, const rhino_surface_curve_options& options)
     -> std::expected<Surface_path, values::Rhino_error> {
@@ -432,79 +507,6 @@ auto solve_path(const ON_Surface& surface,
 }
 
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-// --- [EDITS]
-
-extern "C" rhino_status rhino_curve_edit_apply(const void* curve, const rhino_curve_edit* edit, void* _Nullable* _Nonnull result) noexcept {
-    return values::boundary(
-        values::borrowed(result),
-        [curve](const rhino_curve_edit& stated) { return values::as<ON_NurbsCurve>(curve).and_then([&stated](const ON_NurbsCurve& source) { return perform_edit(source, stated); }); },
-        values::borrowed(edit));
-}
-
-extern "C" rhino_status rhino_curve_offset_normal(
-    const void* curve, const rhino_curve_offset* offset, uint32_t max_refinements, rhino_cancellation cancellation, void* _Nullable* _Nonnull result) noexcept {
-    return values::boundary(
-        values::borrowed(result),
-        [=](const rhino_curve_offset& stated) {
-            return values::as<ON_NurbsCurve>(curve).and_then([&](const ON_NurbsCurve& source) {
-                return offset_normal(source, stated, {.max_control_points = 0U, .max_refinements = max_refinements, .reserved = 0U, .cancellation = cancellation});
-            });
-        },
-        values::borrowed(offset));
-}
-
-extern "C" rhino_status rhino_curve_offset_normal_solve(
-    const void* curve, const rhino_curve_offset* offset, const rhino_curve_offset_options* options, rhino_curve_offset_report* report, void* _Nullable* _Nonnull result) noexcept {
-    const auto diagnosis = values::borrowed(report);
-    std::ranges::for_each(diagnosis, [](rhino_curve_offset_report& out) static { out = initial_offset_report; });
-    return values::boundary(
-        values::borrowed(result),
-        [curve](const rhino_curve_offset& stated, const rhino_curve_offset_options& limits, rhino_curve_offset_report& measured) {
-            return values::as<ON_NurbsCurve>(curve).and_then([&](const ON_NurbsCurve& source) { return offset_normal(source, stated, limits, measured); });
-        },
-        values::borrowed(offset),
-        values::borrowed(options),
-        diagnosis);
-}
-
-extern "C" rhino_status rhino_curve_symmetry_read(const void* curve, double tolerance, double angle_tolerance, rhino_rows planes) noexcept {
-    return values::boundary(
-        [=](const rhino_rows& receiver) {
-            return values::build_from(
-                [&](const ON_NurbsCurve& source, double accuracy, double angle) {
-                    return reflection_planes(source, accuracy, angle).transform([&](const ON_SimpleArray<ON_Plane>& mirrors) { values::deliver(receiver, mirrors); });
-                },
-                values::as<ON_NurbsCurve>(curve),
-                values::positive(tolerance),
-                values::positive(angle_tolerance));
-        },
-        values::receiver_of(planes));
-}
-
-// --- [OVERLAPS]
-
-extern "C" rhino_status rhino_overlaps_read(const void* geometries, const rhino_overlap* options, rhino_rows fates) noexcept {
-    return read_overlaps(values::borrowed(static_cast<const ON_SimpleArray<const ON_Geometry*>*>(geometries)), values::borrowed(options), fates);
-}
-
-extern "C" rhino_status rhino_overlaps_read_owned(const void* geometries, const rhino_overlap* options, rhino_owned_rows fates) noexcept {
-    return read_overlaps(values::borrowed(static_cast<const ON_SimpleArray<const ON_Geometry*>*>(geometries)), values::borrowed(options), fates);
-}
-
-// --- [HIDDEN_LINES]
-
-extern "C" int32_t rhino_hidden_line_perspective_clip_count() noexcept { return ON_HiddenLineDrawing::PerspectiveViewClipCount; }
-
-// --- [DIFFERENTIALS]
-
-extern "C" rhino_status rhino_curve_differentials_read(const rhino_vector* _Nullable derivatives, size_t count, rhino_curve_differentials* result) noexcept {
-    return values::boundary(values::borrowed(result), [=] { return values::elements_of(derivatives, count).and_then(differentials_of); });
-}
-
-// --- [SURFACE_CURVES]
 
 extern "C" rhino_status rhino_surface_curve_solve(
     const void* surface, const rhino_surface_node* nodes, size_t count, const double* _Nullable tolerances, int32_t levels, bool periodic, rhino_rows solved) noexcept {

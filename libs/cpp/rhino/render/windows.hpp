@@ -22,7 +22,7 @@
 
 namespace rhino::render {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 template <typename Flags>
 inline constexpr auto flag_mask = std::ranges::fold_left(magic_enum::enum_values<Flags, magic_enum::as_flags<>>(),
@@ -32,12 +32,6 @@ inline constexpr auto flag_mask = std::ranges::fold_left(magic_enum::enum_values
 template <typename Encoded, typename Native>
 inline constexpr bool matching_flags = std::cmp_equal(flag_mask<Encoded>, flag_mask<Native>);
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-struct Dispose_session {
-    static auto operator()(const ON_UUID& session) noexcept -> void { rhino_render_window_destroy(std::bit_cast<rhino_uuid>(session)); }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Code>
@@ -45,16 +39,16 @@ constexpr auto encoded(auto native) {
     return values::present(magic_enum::enum_cast<Code>(std::to_underlying(native)), values::Rhino_error::unsupported);
 }
 
-// --- [SESSIONS]
-
 inline auto session_of(const rhino_uuid& id) -> std::expected<std::reference_wrapper<IRhRdkRenderSession>, values::Rhino_error> {
     return require_rdk(values::Rhino_error::missing).and_then([&id] { return values::present(RhRdkFindRenderSession(std::bit_cast<ON_UUID>(id)), values::Rhino_error::missing); });
 }
 
+struct Dispose_session {
+    static auto operator()(const ON_UUID& session) noexcept -> void { rhino_render_window_destroy(std::bit_cast<rhino_uuid>(session)); }
+};
+
 auto open_session(const CRhinoDoc& document, const ON_UUID& engine, const ON_3dmView& camera, ON_2iSize size)
     -> std::expected<boost::scope::unique_resource<ON_UUID, Dispose_session>, values::Rhino_error>;
-
-// --- [VIEWS]
 
 auto view_of(const rhino_render_view& given) -> std::expected<ON_3dmView, values::Rhino_error>;
 
@@ -71,8 +65,6 @@ auto read_camera(const ON_3dmView& source, std::optional<ON_Viewport&> destinati
         values::present(destination, values::Rhino_error::invalid),
         encoded<rhino_focal_blur>(source.FocalBlurMode()));
 }
-
-// --- [PIXELS]
 
 inline auto fits(const rhino_region& region, ON_2iSize extent) -> bool {
     const auto [left, top, width, height] = region;

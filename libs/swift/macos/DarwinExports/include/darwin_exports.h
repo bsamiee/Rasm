@@ -31,6 +31,8 @@ typedef enum [[clang::enum_extensibility(open)]] darwin_unified_log_privacy : ui
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [VISION]
+
 [[gnu::nothrow]] darwin_vision_status darwin_vision_document_recognize(CGImageRef image, const uint8_t* options_json, size_t options_count, CFStringRef _Nullable CF_RETURNS_RETAINED* _Nonnull result);
 
 [[gnu::nothrow]] darwin_vision_status darwin_vision_text_recognize(CGImageRef image, const uint8_t* options_json, size_t options_count, CFStringRef _Nullable CF_RETURNS_RETAINED* _Nonnull result);
@@ -43,15 +45,21 @@ typedef enum [[clang::enum_extensibility(open)]] darwin_unified_log_privacy : ui
 
 [[gnu::nothrow]] void darwin_vision_request_close(struct darwin_vision_request* request);
 
+// --- [POWER]
+
 [[gnu::nothrow]] bool darwin_low_power_mode_read();
 
 [[gnu::nothrow]] struct darwin_power_observation* _Nullable darwin_low_power_mode_observe(const char* notification);
 
 [[gnu::nothrow]] void darwin_low_power_mode_stop(struct darwin_power_observation* observation);
 
+// --- [NUMBERS]
+
 [[gnu::nothrow]] void darwin_cf_number_create_uint64(uint64_t value, CFNumberRef _Nullable CF_RETURNS_RETAINED* _Nonnull result);
 
 [[gnu::nothrow]] darwin_cf_integer_representation darwin_cf_number_read_integer(CFNumberRef number, uint64_t* bits);
+
+// --- [LOGS]
 
 [[gnu::nothrow]] struct darwin_unified_log* _Nullable darwin_unified_log_open(const char* subsystem, const char* category);
 

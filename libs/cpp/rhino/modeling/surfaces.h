@@ -16,7 +16,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [LOFTS]
+// --- [CONSTRUCTION]
 
 typedef enum rhino_loft_kind : uint32_t { rhino_loft_kind_normal, rhino_loft_kind_loose, rhino_loft_kind_tight, rhino_loft_kind_straight, rhino_loft_kind_uniform } rhino_loft_kind;
 
@@ -27,36 +27,6 @@ typedef enum rhino_loft_condition : uint32_t {
     rhino_loft_condition_natural,
     rhino_loft_condition_tangent
 } rhino_loft_condition;
-
-typedef enum rhino_loft_simplification : uint32_t { rhino_loft_simplification_none, rhino_loft_simplification_rebuild, rhino_loft_simplification_refit } rhino_loft_simplification;
-
-// --- [BLENDS]
-
-typedef enum rhino_multi_blend_center_kind : uint32_t {
-    rhino_multi_blend_center_kind_automatic,
-    rhino_multi_blend_center_kind_center,
-    rhino_multi_blend_center_kind_center_and_normal,
-    rhino_multi_blend_center_kind_refined
-} rhino_multi_blend_center_kind;
-
-// --- [FITS]
-
-typedef enum rhino_fit_kind : uint32_t { rhino_fit_kind_straighten, rhino_fit_kind_linearize, rhino_fit_kind_polyline } rhino_fit_kind;
-
-// --- [CROSSINGS]
-
-typedef enum rhino_surface_crossing_kind : uint32_t {
-    rhino_surface_crossing_kind_transverse,
-    rhino_surface_crossing_kind_tangent,
-    rhino_surface_crossing_kind_overlap,
-    rhino_surface_crossing_kind_transverse_point,
-    rhino_surface_crossing_kind_tangent_point,
-    rhino_surface_crossing_kind_unknown
-} rhino_surface_crossing_kind;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-// --- [LOFTS]
 
 typedef struct rhino_loft_end {
     rhino_point point;
@@ -78,6 +48,8 @@ typedef struct rhino_loft_section {
     uint8_t reserved[2];
 } rhino_loft_section;
 
+typedef enum rhino_loft_simplification : uint32_t { rhino_loft_simplification_none, rhino_loft_simplification_rebuild, rhino_loft_simplification_refit } rhino_loft_simplification;
+
 typedef struct rhino_loft {
     rhino_loft_end start;
     rhino_loft_end end;
@@ -93,7 +65,12 @@ typedef struct rhino_loft {
     uint8_t reserved;
 } rhino_loft;
 
-// --- [BLENDS]
+typedef enum rhino_multi_blend_center_kind : uint32_t {
+    rhino_multi_blend_center_kind_automatic,
+    rhino_multi_blend_center_kind_center,
+    rhino_multi_blend_center_kind_center_and_normal,
+    rhino_multi_blend_center_kind_refined
+} rhino_multi_blend_center_kind;
 
 typedef struct rhino_multi_blend {
     double tolerance;
@@ -108,14 +85,14 @@ typedef struct rhino_multi_blend {
     double curvature_zero_tolerance;
 } rhino_multi_blend;
 
-// --- [UNROLLING]
+typedef enum rhino_fit_kind : uint32_t { rhino_fit_kind_straighten, rhino_fit_kind_linearize, rhino_fit_kind_polyline } rhino_fit_kind;
 
 typedef struct rhino_unroll_result {
     int32_t face_index;
     int32_t source_index;
 } rhino_unroll_result;
 
-// --- [CROSSINGS]
+// --- [INTERSECTIONS]
 
 typedef struct rhino_surface_limits {
     rhino_interval u;
@@ -133,6 +110,15 @@ typedef struct rhino_surface_intersection {
     rhino_surface_limits b;
 } rhino_surface_intersection;
 
+typedef enum rhino_surface_crossing_kind : uint32_t {
+    rhino_surface_crossing_kind_transverse,
+    rhino_surface_crossing_kind_tangent,
+    rhino_surface_crossing_kind_overlap,
+    rhino_surface_crossing_kind_transverse_point,
+    rhino_surface_crossing_kind_tangent_point,
+    rhino_surface_crossing_kind_unknown
+} rhino_surface_crossing_kind;
+
 typedef struct rhino_surface_crossing {
     rhino_point point;
     rhino_vector2d uv_a;
@@ -145,24 +131,14 @@ typedef struct rhino_surface_crossing {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [LOFTS]
-
 [[gnu::nothrow]] rhino_status rhino_loft_create(const rhino_loft* loft, const rhino_loft_section* sections, size_t count, void* geometries);
-
-// --- [BLENDS]
 
 [[gnu::nothrow]] rhino_status rhino_multi_blend_create(const void* boundaries, const rhino_multi_blend* blend, void* surfaces);
 
-// --- [FITS]
-
 [[gnu::nothrow]] rhino_status rhino_fit_create(const void* geometry, rhino_fit_kind kind, double tolerance, void* _Nullable* _Nonnull fit);
-
-// --- [UNROLLING]
 
 [[gnu::nothrow]] rhino_status rhino_unroll_read(
     const void* source, const void* _Nullable const* _Nullable marks, size_t mark_count, double absolute_tolerance, double relative_tolerance, rhino_owned_rows results);
-
-// --- [CROSSINGS]
 
 [[gnu::nothrow]] rhino_status rhino_surface_crossings_read(const void* first, const void* second, const rhino_surface_intersection* options, rhino_rows crossings, void* curves);
 

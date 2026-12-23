@@ -26,9 +26,9 @@
 
 namespace rhino::interactive::gestures {
 
-namespace {
+// --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [MODELS] --------------------------------------------------------------------------
+namespace {
 
 struct Carry {
     ON_Xform pointer;
@@ -60,13 +60,13 @@ struct Solution {
     std::optional<Rail_position> rail{};
 };
 
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [AXES]
+namespace {
 
-auto value_of(const Solving& solving, std::size_t index, double placed) -> double {
-    return motion_input_of(solving.reader, solving.motion, index, placed).value_or(solving.current[index]);
-}
+auto value_of(const Solving& solving, std::size_t index, double placed) -> double { return motion_input_of(solving.reader, solving.motion, index, placed).value_or(solving.current[index]); }
 
 auto solve_axes(const Solving& solving, std::invocable<std::size_t, std::size_t> auto solve) -> Solution {
     const auto axes = solving.frame().axes();
@@ -269,10 +269,10 @@ auto continue_on(const ON_Curve& curve, const ON_3dPoint& target, double seed, b
             };
             return seam ? local(over, span).and_then(nearer) : std::nullopt;
         };
-        return !closed ? found
+        return !closed                       ? found
                : window.Min() < domain.Min() ? across(domain.Min(), domain.Max(), {window.Min() + domain.Length(), domain.Max()}).value_or(found)
                : window.Max() > domain.Max() ? across(domain.Max(), domain.Min(), {domain.Min(), window.Max() - domain.Length()}).value_or(found)
-                                            : found;
+                                             : found;
     });
 }
 
@@ -307,15 +307,15 @@ auto solve_along(const Solving& solving) -> Solution {
         return parameter
             .and_then([&](double at) { return measure_on(pressed, at, pressed.rail_position.transform(&Rail_position::fraction).value_or(track.curve->Domain().NormalizedParameterAt(at))); })
             .and_then([&](const Rail_position& at) {
-                return track.station_at(at.fraction)
-                    .and_then([&](double station) { return motion_input_of(solving.reader, solving.motion, 0U, station); })
-                    .transform([&](double value) { return Solution{.count = 1U, .values = {value}, .rail = at}; });
+                return track.station_at(at.fraction).and_then([&](double station) { return motion_input_of(solving.reader, solving.motion, 0U, station); }).transform([&](double value) {
+                    return Solution{.count = 1U, .values = {value}, .rail = at};
+                });
             });
     };
     return pressed.track.and_then(place).value_or(Solution{});
 }
 
-// --- [KINDS]
+// --- [INVERSES]
 
 auto solve_plane(const Solving& solving,
     double step,
@@ -365,22 +365,6 @@ auto solve(const Solving& solving, const std::flat_map<std::uint32_t, double>& i
 
 }
 
-// --- [MAPS]
-
-auto placement_of(const scene::Reader& reader, std::span<const rhino_motion> motions, std::span<const double> values) -> ON_Xform {
-    return placement_of(motions, [&](const rhino_motion& motion) { return motion_of(reader, motion, scene::slice(values, motion.components)); });
-}
-
-auto outer_of(const scene::Reader& reader) -> std::vector<rhino_motion> {
-    const scene::Rows& rows = reader.rows();
-    return scene::slice(rows.motions, reader.row().motions) | std::views::filter([&](const rhino_motion& motion) {
-        return std::ranges::none_of(scene::drag_motions(rows, reader.part()), [&](const rhino_motion& held) { return scene::same(rows, motion, held); })
-               && std::ranges::none_of(scene::indices_of(motion.components), [&](std::uint32_t component) { return std::ranges::binary_search(rows.facts[reader.part()].writes, component); });
-    }) | std::ranges::to<std::vector>();
-}
-
-// --- [INVERSES]
-
 auto motion_input_of(const scene::Reader& reader, const rhino_motion& motion, std::size_t index, double placed) -> std::optional<double> {
     const scene::Rows& rows = reader.rows();
     const std::span<const rhino_scalar> spans = scene::slice(rows.scalars, motion.spans);
@@ -393,8 +377,13 @@ auto motion_input_of(const scene::Reader& reader, const rhino_motion& motion, st
     return !ON_IsValid(placed) ? std::nullopt : spans.empty() ? std::optional{placed} : ranged().and_then(valid);
 }
 
-auto invert(const scene::Reader& reader, const Drag& drag, const Sample& sample, std::span<const double> currents, std::span<double> requested,
-    const std::flat_map<std::uint32_t, double>& increments, std::span<std::optional<Rail_position>> rail_candidates) -> std::expected<void, values::Rhino_error> {
+auto invert(const scene::Reader& reader,
+    const Drag& drag,
+    const Sample& sample,
+    std::span<const double> currents,
+    std::span<double> requested,
+    const std::flat_map<std::uint32_t, double>& increments,
+    std::span<std::optional<Rail_position>> rail_candidates) -> std::expected<void, values::Rhino_error> {
     const std::span<const rhino_motion> motions = scene::drag_motions(reader.rows(), reader.part());
     const ON_Xform into = placement_of(reader, drag.outer, currents).Inverse();
     Carry carry{.pointer = into, .start = into};
@@ -425,6 +414,20 @@ auto invert(const scene::Reader& reader, const Drag& drag, const Sample& sample,
         return true;
     });
     return resolved ? std::expected<void, values::Rhino_error>{} : std::unexpected{values::Rhino_error::declined};
+}
+
+// --- [PLACEMENTS]
+
+auto placement_of(const scene::Reader& reader, std::span<const rhino_motion> motions, std::span<const double> values) -> ON_Xform {
+    return placement_of(motions, [&](const rhino_motion& motion) { return motion_of(reader, motion, scene::slice(values, motion.components)); });
+}
+
+auto outer_of(const scene::Reader& reader) -> std::vector<rhino_motion> {
+    const scene::Rows& rows = reader.rows();
+    return scene::slice(rows.motions, reader.row().motions) | std::views::filter([&](const rhino_motion& motion) {
+        return std::ranges::none_of(scene::drag_motions(rows, reader.part()), [&](const rhino_motion& held) { return scene::same(rows, motion, held); })
+               && std::ranges::none_of(scene::indices_of(motion.components), [&](std::uint32_t component) { return std::ranges::binary_search(rows.facts[reader.part()].writes, component); });
+    }) | std::ranges::to<std::vector>();
 }
 
 }

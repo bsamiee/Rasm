@@ -7,7 +7,7 @@
 #include "luts.h"
 #endif
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Tone_curve_parameters {
     float preserve_hue;
@@ -206,21 +206,6 @@ inline auto tone_curve_drago_applied(const float3 color, const Tone_curve_drago_
 
 inline auto tone_curve_reinhard_applied(const float3 color, const Tone_curve_parameters parameters) -> float3 { return tone_curve_graded(color, color / (1.0F + metal::abs(color)), parameters); }
 
-inline auto aces_fitted_applied(const float3 color) -> float3 {
-    constexpr float numerator_quadratic = 2.51F;
-    constexpr float numerator_linear = 0.03F;
-    constexpr float denominator_quadratic = 2.43F;
-    constexpr float denominator_linear = 0.59F;
-    constexpr float denominator_constant = 0.14F;
-    constexpr float quadratic = numerator_quadratic - denominator_quadratic;
-    constexpr float linear = denominator_linear - numerator_linear;
-    const float white = (linear + metal::sqrt(linear * linear + 4.0F * quadratic * denominator_constant)) / (2.0F * quadratic);
-    const float3 exposed = 0.6F * metal::max(color, 0.0F);
-    const float3 light = metal::min(exposed, white);
-    const float3 mapped = light * (numerator_quadratic * light + numerator_linear) / (light * (denominator_quadratic * light + denominator_linear) + denominator_constant);
-    return metal::select(mapped, float3(1.0F), exposed >= white);
-}
-
 inline auto tone_curve_reinhard_extended_applied(const float3 color, const Tone_curve_reinhard_extended_parameters parameters) -> float3 {
     const float inverse = 1.0F / white_level(parameters.statistic, parameters.white);
     const float3 magnitude = metal::abs(color);
@@ -301,6 +286,21 @@ inline auto photoreceptor_applied(const float3 color, const Photoreceptor_parame
     const float3 ratio = metal::exp(-metal::abs(difference));
     const float3 compressed = metal::select(float3(1.0F), ratio, difference > 0.0F) / (1.0F + ratio);
     return metal::copysign(metal::select(compressed, float3(0.0F), magnitude == 0.0F), color);
+}
+
+inline auto aces_fitted_applied(const float3 color) -> float3 {
+    constexpr float numerator_quadratic = 2.51F;
+    constexpr float numerator_linear = 0.03F;
+    constexpr float denominator_quadratic = 2.43F;
+    constexpr float denominator_linear = 0.59F;
+    constexpr float denominator_constant = 0.14F;
+    constexpr float quadratic = numerator_quadratic - denominator_quadratic;
+    constexpr float linear = denominator_linear - numerator_linear;
+    const float white = (linear + metal::sqrt(linear * linear + 4.0F * quadratic * denominator_constant)) / (2.0F * quadratic);
+    const float3 exposed = 0.6F * metal::max(color, 0.0F);
+    const float3 light = metal::min(exposed, white);
+    const float3 mapped = light * (numerator_quadratic * light + numerator_linear) / (light * (denominator_quadratic * light + denominator_linear) + denominator_constant);
+    return metal::select(mapped, float3(1.0F), exposed >= white);
 }
 
 inline auto film_transmitted(const float3 light, const Film_density_parameters film) -> float3 {

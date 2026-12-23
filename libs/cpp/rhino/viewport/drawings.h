@@ -16,19 +16,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum rhino_path_fill_kind : uint32_t { rhino_path_fill_kind_none, rhino_path_fill_kind_color, rhino_path_fill_kind_gradient, rhino_path_fill_kind_texture } rhino_path_fill_kind;
-
-typedef enum rhino_drawing_kind : uint32_t { rhino_drawing_kind_bitmap, rhino_drawing_kind_path } rhino_drawing_kind;
-
-typedef enum rhino_preview_kind : uint32_t {
-    rhino_preview_kind_zebra,
-    rhino_preview_kind_curvature,
-    rhino_preview_kind_draft_angle,
-    rhino_preview_kind_silhouette,
-    rhino_preview_kind_technical_wires
-} rhino_preview_kind;
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [DRAWINGS]
 
 typedef struct rhino_path_segment {
     rhino_vector2d points[3];
@@ -76,6 +64,8 @@ typedef struct rhino_path_texture {
     float opacity;
 } rhino_path_texture;
 
+typedef enum rhino_path_fill_kind : uint32_t { rhino_path_fill_kind_none, rhino_path_fill_kind_color, rhino_path_fill_kind_gradient, rhino_path_fill_kind_texture } rhino_path_fill_kind;
+
 typedef union rhino_path_fill_data {
     rhino_color color;
     rhino_path_gradient gradient;
@@ -95,6 +85,8 @@ typedef struct rhino_path_drawing {
     rhino_path_fill fill;
 } rhino_path_drawing;
 
+typedef enum rhino_drawing_kind : uint32_t { rhino_drawing_kind_bitmap, rhino_drawing_kind_path } rhino_drawing_kind;
+
 typedef union rhino_drawing_data {
     rhino_pixels bitmap;
     rhino_path_drawing path;
@@ -105,6 +97,16 @@ typedef struct rhino_drawing {
     uint32_t reserved;
     rhino_drawing_data data;
 } rhino_drawing;
+
+// --- [PREVIEWS]
+
+typedef enum rhino_preview_kind : uint32_t {
+    rhino_preview_kind_zebra,
+    rhino_preview_kind_curvature,
+    rhino_preview_kind_draft_angle,
+    rhino_preview_kind_silhouette,
+    rhino_preview_kind_technical_wires
+} rhino_preview_kind;
 
 typedef struct rhino_zebra_preview {
     int32_t thickness;

@@ -14,7 +14,7 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct rhino_layer_look {
     rhino_color color;

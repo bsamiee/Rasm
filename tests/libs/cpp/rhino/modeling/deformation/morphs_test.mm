@@ -20,11 +20,11 @@
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr double tolerance = 1.0e-6;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto morph_of(const rhino_morph_definition& definition) {
     std::unique_ptr<void, std::constant_wrapper<rhino_morph_destroy>> morph;

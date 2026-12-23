@@ -65,7 +65,7 @@ struct Pick_filters;
 
 namespace rhino::interactive::scene {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 inline constexpr auto coordinates = static_cast<std::uint32_t>(sizeof(rhino_place) / sizeof(rhino_scalar));
 
@@ -73,9 +73,9 @@ inline constexpr std::uint32_t plane_components = 3U * coordinates;
 
 inline constexpr std::uint32_t pair = 2U;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [PRIMITIVES]
+// --- [ROWS]
 
 struct Aperture_marker {
     std::uint64_t identity{};
@@ -85,11 +85,11 @@ struct Primitive {
     double hatch_pitch{};
     double hatch_angle{};
     rhino_range fill{};
-    std::variant<rhino_geometry_primitive, rhino_place, rhino_sector, rhino_path, rhino_ruler, rhino_shape, rhino_label, rhino_image, rhino_uuid, rhino_field, rhino_burst, rhino_inset, Aperture_marker> shape;
+    std::
+        variant<rhino_geometry_primitive, rhino_place, rhino_sector, rhino_path, rhino_ruler, rhino_shape, rhino_label, rhino_image, rhino_uuid, rhino_field, rhino_burst, rhino_inset, Aperture_marker>
+            shape;
     std::shared_ptr<const void> resource{};
 };
-
-// --- [ROWS]
 
 struct Part_facts {
     std::vector<std::uint32_t> reads;
@@ -224,7 +224,7 @@ private:
     }
 };
 
-// --- [VALUES]
+// --- [LISTS]
 
 struct Value {
     double current{};
@@ -324,41 +324,6 @@ struct Drag_base {
     Evaluation evaluation{};
 };
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-class Host : public values::Protected_region::Retire_node {
-public:
-    explicit Host(rhino_handle list) noexcept
-        : list_{list} {}
-
-    Host(Host&&) = delete("host owns the SDK object drawing its list");
-    auto operator=(Host&&) -> Host& = delete("host owns the SDK object drawing its list");
-    virtual ~Host();
-
-    auto list() const noexcept -> rhino_handle { return list_; }
-
-    virtual auto shows(const CRhinoViewport& viewport) const -> bool = 0;
-
-    virtual auto attached(const CRhinoViewport& viewport) const -> bool { return shows(viewport); }
-
-    virtual auto extends(const CRhinoViewport&) const -> bool { return false; }
-
-    virtual auto excludes(const CRhinoViewport&) const -> bool { return false; }
-
-    virtual auto participates(const CRhinoDisplayPipeline&) const -> bool { return true; }
-
-    virtual auto outputs(const CRhinoDisplayPipeline&) const -> bool { return false; }
-
-    virtual auto overlaid() const noexcept -> bool { return false; }
-
-    virtual auto rebind(const CRhinoViewport&, const CRhinoViewport&) -> std::expected<void, values::Rhino_error> { return std::unexpected{values::Rhino_error::mismatched}; }
-
-    virtual auto redefined(Clock::time_point) -> void {}
-
-private:
-    rhino_handle list_;
-};
-
 class List_readers {
     friend struct List;
 
@@ -416,6 +381,41 @@ private:
     auto finish_read(Clock::time_point now) noexcept -> void;
 };
 
+// --- [SCENES]
+
+class Host : public values::Protected_region::Retire_node {
+public:
+    explicit Host(rhino_handle list) noexcept
+        : list_{list} {}
+
+    Host(Host&&) = delete("host owns the SDK object drawing its list");
+    auto operator=(Host&&) -> Host& = delete("host owns the SDK object drawing its list");
+    virtual ~Host();
+
+    auto list() const noexcept -> rhino_handle { return list_; }
+
+    virtual auto shows(const CRhinoViewport& viewport) const -> bool = 0;
+
+    virtual auto attached(const CRhinoViewport& viewport) const -> bool { return shows(viewport); }
+
+    virtual auto extends(const CRhinoViewport&) const -> bool { return false; }
+
+    virtual auto excludes(const CRhinoViewport&) const -> bool { return false; }
+
+    virtual auto participates(const CRhinoDisplayPipeline&) const -> bool { return true; }
+
+    virtual auto outputs(const CRhinoDisplayPipeline&) const -> bool { return false; }
+
+    virtual auto overlaid() const noexcept -> bool { return false; }
+
+    virtual auto rebind(const CRhinoViewport&, const CRhinoViewport&) -> std::expected<void, values::Rhino_error> { return std::unexpected{values::Rhino_error::mismatched}; }
+
+    virtual auto redefined(Clock::time_point) -> void {}
+
+private:
+    rhino_handle list_;
+};
+
 struct Shaders;
 
 struct Animation_request {
@@ -425,9 +425,9 @@ struct Animation_request {
 };
 
 struct Scene : std::enable_shared_from_this<Scene> {
-    std::shared_ptr<Shaders> shaders{};
     Scene(std::shared_ptr<viewport::Displays> viewport_state, std::uint32_t list_serial, std::uint32_t host_serial) noexcept;
 
+    std::shared_ptr<Shaders> shaders{};
     std::shared_ptr<viewport::Displays> viewport;
     data::handles::Slot_map<std::shared_ptr<List>, rhino_handle, values::Rhino_error> lists;
     data::handles::Slot_map<std::shared_ptr<Host>, rhino_handle, values::Rhino_error> hosts;
@@ -470,6 +470,33 @@ namespace rhino::interactive::scene {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+template <typename Row, std::size_t Count, typename Kind>
+consteval auto indexed(const std::array<Row, Count>& rows, Kind Row::* kind) -> bool {
+    return Count == magic_enum::enum_count<Kind>() && std::ranges::all_of(std::views::indices(Count), [&](std::size_t index) { return std::cmp_equal(std::to_underlying(rows[index].*kind), index); });
+}
+
+template <auto Decode>
+auto from_unsigned(std::integral auto value) -> std::expected<std::invoke_result_t<decltype(Decode), unsigned int>, values::Rhino_error> {
+    return values::require(std::in_range<unsigned int>(value), values::Rhino_error::invalid).and_then([value] {
+        const auto host = Decode(static_cast<unsigned int>(value));
+        return values::require(std::cmp_equal(std::to_underlying(host), value), values::Rhino_error::invalid).transform([host] { return host; });
+    });
+}
+
+template <typename Value>
+    requires std::is_trivially_copyable_v<Value> && (sizeof(Value) % sizeof(std::uint64_t) == 0U)
+constexpr auto identical(const Value& left, const Value& right) noexcept -> bool {
+    return std::bit_cast<std::array<std::uint64_t, sizeof(Value) / sizeof(std::uint64_t)>>(left) == std::bit_cast<std::array<std::uint64_t, sizeof(Value) / sizeof(std::uint64_t)>>(right);
+}
+
+constexpr auto equal(double left, double right) noexcept [[clang::nonallocating]] -> bool {
+    return std::isfinite(left) && std::isfinite(right)
+               ? std::fabs(std::midpoint(left, -right)) <= 0.5 * std::max(ON_ZERO_TOLERANCE, (std::fabs(left) * ON_SQRT_EPSILON) + (std::fabs(right) * ON_SQRT_EPSILON))
+               : std::equal_to{}(left, right);
+}
+
+// --- [READERS]
+
 inline Reader::Reader(const List_snapshot& list, Evaluation& evaluation, std::uint32_t part, Source source) noexcept
     : list_{evaluation.prepared && !list.left && evaluation.prepared->rows == list.rows ? *evaluation.prepared : list}, evaluation_{evaluation}, part_{part}, source_{source} {}
 
@@ -490,39 +517,6 @@ inline auto Reader::value(std::uint32_t component) const noexcept [[clang::nonal
     const Value& stated = list().values[component];
     const std::span<const double> sampled = evaluation().components;
     return source_ == Source::initial ? stated.initial : sampled.empty() || evaluation().sampled_revision != list().revision ? stated.current : sampled[component];
-}
-
-// --- [TABLES]
-
-template <typename Row, std::size_t Count, typename Kind>
-consteval auto indexed(const std::array<Row, Count>& rows, Kind Row::* kind) -> bool {
-    return Count == magic_enum::enum_count<Kind>() && std::ranges::all_of(std::views::indices(Count), [&](std::size_t index) { return std::cmp_equal(std::to_underlying(rows[index].*kind), index); });
-}
-
-template <auto Decode>
-auto from_unsigned(std::integral auto value) -> std::expected<std::invoke_result_t<decltype(Decode), unsigned int>, values::Rhino_error> {
-    return values::require(std::in_range<unsigned int>(value), values::Rhino_error::invalid).and_then([value] {
-        const auto host = Decode(static_cast<unsigned int>(value));
-        return values::require(std::cmp_equal(std::to_underlying(host), value), values::Rhino_error::invalid).transform([host] { return host; });
-    });
-}
-
-// --- [NUMBERS]
-
-template <typename Value>
-    requires std::is_trivially_copyable_v<Value> && (sizeof(Value) % sizeof(std::uint64_t) == 0U)
-constexpr auto identical(const Value& left, const Value& right) noexcept -> bool {
-    return std::bit_cast<std::array<std::uint64_t, sizeof(Value) / sizeof(std::uint64_t)>>(left) == std::bit_cast<std::array<std::uint64_t, sizeof(Value) / sizeof(std::uint64_t)>>(right);
-}
-
-constexpr auto equal(double left, double right) noexcept [[clang::nonallocating]] -> bool {
-    return std::isfinite(left) && std::isfinite(right)
-               ? std::fabs(std::midpoint(left, -right)) <= 0.5 * std::max(ON_ZERO_TOLERANCE, (std::fabs(left) * ON_SQRT_EPSILON) + (std::fabs(right) * ON_SQRT_EPSILON))
-               : std::equal_to{}(left, right);
-}
-
-inline auto scale_of(const rhino_component& component) -> Scale {
-    return {.range = std::bit_cast<ON_Interval>(component.range), .curve = component.curve, .mirrored = magic_enum::enum_flags_test(component.flags, rhino_component_flags_mirrored)};
 }
 
 // --- [ROWS]
@@ -561,9 +555,7 @@ inline auto inset_anchor(const Reader& reader, const rhino_inset& inset) -> ON_3
 }
 
 inline auto drag_of(const Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part) -> std::optional<const rhino_drag&> {
-    return rows.part_at(part).and_then([&rows](const rhino_part& row) {
-        return values::borrowed(row.input.kind == rhino_input_kind_hold ? &rows.drags[row.input.drag] : nullptr);
-    });
+    return rows.part_at(part).and_then([&rows](const rhino_part& row) { return values::borrowed(row.input.kind == rhino_input_kind_hold ? &rows.drags[row.input.drag] : nullptr); });
 }
 
 template <typename Element>
@@ -577,6 +569,10 @@ inline auto drag_motions(const Rows& rows [[clang::lifetimebound]], std::optiona
 
 inline auto values_of(const List_snapshot& list, double Value::* field) -> std::vector<double> { return list.values | std::views::transform(field) | std::ranges::to<std::vector>(); }
 
+inline auto scale_of(const rhino_component& component) -> Scale {
+    return {.range = std::bit_cast<ON_Interval>(component.range), .curve = component.curve, .mirrored = magic_enum::enum_flags_test(component.flags, rhino_component_flags_mirrored)};
+}
+
 inline auto is_locked(const Rows& rows, std::uint32_t component) noexcept -> bool { return magic_enum::enum_flags_test(rows.components[component].flags, rhino_component_flags_locked); }
 
 inline auto menu_backdrop(const rhino_part& part) noexcept -> bool {
@@ -589,9 +585,8 @@ inline auto outputs(const Rows& rows, const rhino_part& part) noexcept -> bool {
 
 template <typename Shape>
 constexpr auto as(const Primitive& primitive [[clang::lifetimebound]]) -> std::optional<const Shape&> {
-    return primitive.shape.visit(values::Overloaded{
-        [](const Shape& shape [[clang::lifetimebound]]) static { return std::optional<const Shape&>{shape}; }, [](const auto&) static { return std::optional<const Shape&>{}; }
-    });
+    return primitive.shape.visit(
+        values::Overloaded{[](const Shape& shape [[clang::lifetimebound]]) static { return std::optional<const Shape&>{shape}; }, [](const auto&) static { return std::optional<const Shape&>{}; }});
 }
 
 template <typename... Shapes>
@@ -616,6 +611,22 @@ auto plane_at(std::invocable<std::size_t> auto component) -> ON_Plane {
     const auto at = [&component](std::size_t first) { return ON_3dVector{component(first), component(first + 1U), component(first + 2U)}; };
     return ON_Plane{ON_3dPoint{at(0U)}, at(coordinates), at(2U * coordinates)};
 }
+
+constexpr auto refused_in(rhino_display_pool pool, std::uint32_t row = 0U) noexcept {
+    return [pool, row](values::Rhino_error error) noexcept { return Refusal{.error = error, .pool = pool, .row = row}; };
+}
+
+auto measure_programs(Rows& rows) -> std::expected<Programs, Refusal>;
+
+auto same_program(const Rows& before, rhino_range left, const Rows& after, rhino_range right) -> bool;
+
+auto validate_list_rows(const decltype(viewport::Displays::drawings)& drawings, const rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
+
+auto prepare_list_parts(Rows rows) -> std::expected<Rows, Refusal>;
+
+auto same(const Rows& rows, const rhino_motion& left, const rhino_motion& right) -> bool;
+
+auto same(const Rows& rows, const rhino_rail& from, const rhino_rail& to) -> bool;
 
 // --- [SCALARS]
 
@@ -689,7 +700,7 @@ inline auto digest_of(const Reader& reader, const auto& node) -> std::uint64_t {
     return digest;
 }
 
-// --- [TEXT]
+// --- [STYLES]
 
 inline auto themes_of(const Rows& rows [[clang::lifetimebound]], std::uint32_t style) {
     return std::views::indices(rows.alternate == 0U ? 1U : 2U)
@@ -712,7 +723,64 @@ inline auto spans_of(const Rows& rows [[clang::lifetimebound]], const rhino_styl
 
 inline auto lettering_of(const Reader& reader [[clang::lifetimebound]]) -> const Lettering& { return reader.evaluation().refreshed->lettering; }
 
-// --- [HOSTS]
+// --- [LISTS]
+
+auto add_list(Scene& state, const rhino_display_list& spec, rhino_display_callbacks callbacks, Clock::time_point now, std::optional<rhino_refused_row&> detail)
+    -> std::expected<rhino_handle, values::Rhino_error>;
+
+auto define_list(Scene& state, rhino_handle handle, const rhino_display_list& spec, Clock::time_point now, std::optional<rhino_refused_row&> detail) -> std::expected<void, values::Rhino_error>;
+
+auto define(List& list, Rows rows, Clock::time_point now) -> void;
+
+auto settle(List& list, Clock::time_point now) -> void;
+
+auto transition_of(const rhino_transition& transition) -> std::expected<rhino_transition, values::Rhino_error>;
+
+auto set_list_values(
+    Scene& state, rhino_handle handle, std::uint32_t first, std::span<const double> given, rhino_transition transition, Clock::time_point now, std::optional<const rhino_value_samples&> sampled)
+    -> std::expected<void, values::Rhino_error>;
+
+auto ease(List& list, std::uint32_t first, std::span<const double> values, const rhino_transition& transition, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+
+auto track(List& list, std::uint32_t component, double current, double requested) noexcept -> void;
+
+auto hold(List& list) noexcept -> void;
+
+auto hold(List& list, std::span<const std::uint32_t> components) noexcept -> void;
+
+auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base;
+
+auto restore(List& list) noexcept -> void;
+
+auto enter(List& list, const Interaction& next, Clock::time_point now) -> void;
+
+auto mark(List& list, std::uint32_t part, Mark_state marked) noexcept -> void;
+
+auto presentation(const List& list, const CRhinoViewport& view) -> rhino_display_presentation;
+
+auto set_apertures(Scene& state,
+    rhino_handle handle,
+    std::uint64_t definition,
+    CRhinoDisplayPipeline& pipeline,
+    rhino_pipeline_stage_flags stage,
+    std::span<const rhino_display_aperture> apertures,
+    std::span<const rhino_display_aperture_vertex> vertices) -> std::expected<void, values::Rhino_error>;
+
+auto read_list_bounds(Scene& state, rhino_handle handle, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error>;
+
+auto draw_list(Scene& state, rhino_handle handle, CRhinoDisplayPipeline& target, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+
+auto draw(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+
+auto redraw(const List& list) -> void;
+
+inline auto selected(const List_snapshot& list [[clang::lifetimebound]], Evaluation& evaluation [[clang::lifetimebound]], const Selection& selection) {
+    return indices_of(parts_of(list, selection))
+           | std::views::transform([&list, &evaluation](std::uint32_t part) { return Reader{list, evaluation, part}; })
+           | std::views::filter([selection](const Reader& reader) { return is_selected(reader, selection) && !is_disabled(reader.list(), reader.part()); });
+}
+
+// --- [SCENES]
 
 inline auto hosts_of(const Scene& state [[clang::lifetimebound]], rhino_handle list) {
     return state.hosts.entries() | std::views::filter([list](const auto entry) noexcept { return entry.second->list() == list; });
@@ -741,78 +809,8 @@ auto add_host(Scene& state, std::invocable<rhino_handle> auto make) -> std::expe
     });
 }
 
-// --- [LISTS]
-
-constexpr auto refused_in(rhino_display_pool pool, std::uint32_t row = 0U) noexcept {
-    return [pool, row](values::Rhino_error error) noexcept { return Refusal{.error = error, .pool = pool, .row = row}; };
-}
-
-auto measure_programs(Rows& rows) -> std::expected<Programs, Refusal>;
-
-auto same_program(const Rows& before, rhino_range left, const Rows& after, rhino_range right) -> bool;
-
-auto validate_list_rows(const decltype(viewport::Displays::drawings)& drawings, const rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
-
-auto prepare_list_parts(Rows rows) -> std::expected<Rows, Refusal>;
-
-auto define(List& list, Rows rows, Clock::time_point now) -> void;
-
-auto transition_of(const rhino_transition& transition) -> std::expected<rhino_transition, values::Rhino_error>;
-
-auto same(const Rows& rows, const rhino_motion& left, const rhino_motion& right) -> bool;
-
-auto same(const Rows& rows, const rhino_rail& from, const rhino_rail& to) -> bool;
-
 auto access_of(const std::weak_ptr<Scene>& display, rhino_handle list) -> std::optional<List_access>;
 
-auto settle(List& list, Clock::time_point now) -> void;
-
 auto release(Scene& state, rhino_handle handle) -> std::expected<void, values::Rhino_error>;
-
-auto add_list(Scene& state, const rhino_display_list& spec, rhino_display_callbacks callbacks, Clock::time_point now, std::optional<rhino_refused_row&> detail)
-    -> std::expected<rhino_handle, values::Rhino_error>;
-
-auto define_list(Scene& state, rhino_handle handle, const rhino_display_list& spec, Clock::time_point now, std::optional<rhino_refused_row&> detail) -> std::expected<void, values::Rhino_error>;
-
-auto set_list_values(
-    Scene& state, rhino_handle handle, std::uint32_t first, std::span<const double> given, rhino_transition transition, Clock::time_point now, std::optional<const rhino_value_samples&> sampled)
-    -> std::expected<void, values::Rhino_error>;
-
-auto presentation(const List& list, const CRhinoViewport& view) -> rhino_display_presentation;
-
-auto set_apertures(Scene& state, rhino_handle handle, std::uint64_t definition, CRhinoDisplayPipeline& pipeline, rhino_pipeline_stage_flags stage,
-    std::span<const rhino_display_aperture> apertures, std::span<const rhino_display_aperture_vertex> vertices) -> std::expected<void, values::Rhino_error>;
-
-auto read_list_bounds(Scene& state, rhino_handle handle, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error>;
-
-auto draw_list(Scene& state, rhino_handle handle, CRhinoDisplayPipeline& target, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
-
-auto ease(List& list, std::uint32_t first, std::span<const double> values, const rhino_transition& transition, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
-
-auto track(List& list, std::uint32_t component, double current, double requested) noexcept -> void;
-
-auto hold(List& list) noexcept -> void;
-
-auto hold(List& list, std::span<const std::uint32_t> components) noexcept -> void;
-
-auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base;
-
-auto restore(List& list) noexcept -> void;
-
-auto enter(List& list, const Interaction& next, Clock::time_point now) -> void;
-
-auto mark(List& list, std::uint32_t part, Mark_state marked) noexcept -> void;
-
-auto draw(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
-
-auto redraw(const List& list) -> void;
-
-// --- [PICKING]
-
-inline auto selected(const List_snapshot& list [[clang::lifetimebound]], Evaluation& evaluation [[clang::lifetimebound]], const Selection& selection) {
-    return indices_of(parts_of(list, selection))
-           | std::views::transform([&list, &evaluation](std::uint32_t part) { return Reader{list, evaluation, part}; })
-           | std::views::filter([selection](const Reader& reader) { return is_selected(reader, selection) && !is_disabled(reader.list(), reader.part()); });
-}
 
 }

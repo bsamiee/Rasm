@@ -21,7 +21,12 @@ extern "C" auto __libc_malloc(std::size_t size) noexcept -> void*;
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+constinit pthread_once_t initialized = PTHREAD_ONCE_INIT;
+[[gnu::tls_model("initial-exec")]] constinit thread_local bool recording{};
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Allocation_frames {
     std::array<bench::Image, 3> images;
@@ -34,8 +39,6 @@ struct Allocation_frames {
 };
 
 constinit Allocation_frames allocation_frames{};
-constinit pthread_once_t initialized = PTHREAD_ONCE_INIT;
-[[gnu::tls_model("initial-exec")]] constinit thread_local bool recording{};
 
 class Callback_scope final {
 public:
@@ -53,6 +56,8 @@ struct Walk {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [CONFIGURATION]
 
 auto image_of(std::uintptr_t symbol) noexcept -> bench::Image {
     dl_find_object object;
@@ -78,6 +83,8 @@ void initialize_tracing() noexcept {
     };
 }
 
+// --- [EVENTS]
+
 auto visit_frame(_Unwind_Context* context, void* argument) noexcept -> _Unwind_Reason_Code {
     auto& walk = *static_cast<Walk*>(argument);
     int at_instruction{};
@@ -97,8 +104,6 @@ auto capture_stack() noexcept -> std::array<const void*, bench_stack_depth> {
 
 }
 
-// --- [RECORDING] -----------------------------------------------------------------------
-
 extern "C" auto bench_trace_interval() noexcept -> std::uint64_t { return recording ? 0U : bench::Allocation_event::interval(); }
 
 extern "C" void bench_moved(std::uint64_t interval, void* block, std::size_t released) noexcept {
@@ -116,7 +121,7 @@ extern "C" void bench_trace_contended(std::uint64_t interval) noexcept {
     bench::Allocation_event{interval}.contended();
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TRACING]
 
 auto bench::trace_hooked() noexcept -> bool {
     const auto native_dependencies = [] static noexcept {

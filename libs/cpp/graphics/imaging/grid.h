@@ -4,11 +4,15 @@
 
 #include "graphics/shading/primitives.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 uint2 dispatch_thread [[thread_position_in_grid]];
 
 #ifdef IMAGING_REGIONS
 constant metal_grid_origin* constant dispatch_origin [[buffer(1)]];
 #endif
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto grid_position(const uint2 local, const metal_grid_origin origin) -> uint2 { return metal::addsat(local, uint2(origin.x, origin.y)); }
 

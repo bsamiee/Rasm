@@ -24,8 +24,6 @@ concept Releasing = std::is_trivially_copyable_v<Callbacks> && requires(const Ca
     { callbacks.on != nullptr } -> std::same_as<bool>;
 };
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 template <Releasing Callbacks>
 class Registration {
 public:
@@ -41,12 +39,15 @@ public:
     }
 
     template <typename Call, typename... Args>
-    auto ask(Call Callbacks::*member, Args&&... args) const noexcept -> std::expected<void, Rhino_error> {
+    auto ask(Call Callbacks::* member, Args&&... args) const noexcept -> std::expected<void, Rhino_error> {
         return dispatch(member, outcome_of, std::forward<Args>(args)...);
     }
 
 private:
     struct Guard {
+        Callbacks callbacks;
+        std::atomic<bool> adopted{};
+
         explicit Guard(Callbacks held) noexcept
             : callbacks{held} {}
 
@@ -59,13 +60,10 @@ private:
                 contain(std::bind_front(callbacks.released, callbacks.context));
             }
         }
-
-        Callbacks callbacks;
-        std::atomic<bool> adopted{};
     };
 
     template <typename Call, typename... Args>
-    auto dispatch(Call Callbacks::*member, auto finish, Args&&... args) const noexcept {
+    auto dispatch(Call Callbacks::* member, auto finish, Args&&... args) const noexcept {
         const Protected_region region;
         const auto pin = guard_;
         const auto& callbacks = pin->callbacks;

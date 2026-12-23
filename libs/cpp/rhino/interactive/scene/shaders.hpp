@@ -19,15 +19,15 @@
 
 namespace rhino::interactive::scene {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Fragment : std::uint8_t { ink, gradient, dust, magnified };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 inline constexpr std::size_t inline_buffer_limit = 4096UZ;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Shaders;
+
+enum class Fragment : std::uint8_t { ink, gradient, dust, magnified };
 
 struct Piece {
     struct Node {
@@ -40,10 +40,6 @@ struct Piece {
     Node head;
     Node tail;
 };
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-struct Shaders;
 
 struct Render_pass {
     struct Format {
@@ -62,16 +58,16 @@ struct Render_pass {
         std::vector<Dash_gap> dashes;
     };
 
-    Render_pass(std::shared_ptr<Shaders> owner, const rhino_frame& active [[clang::lifetimebound]], const rhino_frame_pass& pass [[clang::lifetimebound]]);
-
-    Render_pass(const Render_pass&) = delete;
-    auto operator=(const Render_pass&) -> Render_pass& = delete;
-
     std::shared_ptr<Shaders> shaders;
     __unsafe_unretained id<MTLRenderCommandEncoder> encoder;
     Format format;
     std::reference_wrapper<const rhino_frame> frame;
     std::reference_wrapper<const rhino_frame_pass> metadata;
+
+    Render_pass(std::shared_ptr<Shaders> owner, const rhino_frame& active [[clang::lifetimebound]], const rhino_frame_pass& pass [[clang::lifetimebound]]);
+
+    Render_pass(const Render_pass&) = delete;
+    auto operator=(const Render_pass&) -> Render_pass& = delete;
 
     auto stroke() const [[clang::lifetimebound]] -> Stroke_buffers&;
 

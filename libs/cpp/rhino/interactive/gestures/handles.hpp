@@ -18,12 +18,12 @@ struct Pane;
 
 namespace rhino::interactive::gumball {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 inline constexpr int axes = gb_mode_translatexy - gb_mode_translatex;
 inline constexpr std::size_t compass = gb_mode_uvn_extraordinary - gb_mode_uvn_east;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Steps {
     double move;

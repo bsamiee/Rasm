@@ -19,33 +19,6 @@ extern "C" {
 
 typedef enum rhino_tangent_direction : uint32_t { rhino_tangent_direction_automatic, rhino_tangent_direction_isocurve, rhino_tangent_direction_perpendicular } rhino_tangent_direction;
 
-// --- [EDITS]
-
-typedef enum rhino_brep_edit_kind : uint32_t {
-    rhino_brep_edit_kind_collapse_edge,
-    rhino_brep_edit_kind_disconnect_edge,
-    rhino_brep_edit_kind_unnest,
-    rhino_brep_edit_kind_combine,
-    rhino_brep_edit_kind_bend_face
-} rhino_brep_edit_kind;
-
-typedef enum rhino_unnest_curves : uint32_t { rhino_unnest_curves_edges, rhino_unnest_curves_trims, rhino_unnest_curves_both } rhino_unnest_curves;
-
-typedef enum rhino_bend_constraint_kind : uint32_t {
-    rhino_bend_constraint_kind_trim_curve,
-    rhino_bend_constraint_kind_trim_surface,
-    rhino_bend_constraint_kind_side_curve,
-    rhino_bend_constraint_kind_side_surface,
-    rhino_bend_constraint_kind_point,
-    rhino_bend_constraint_kind_singular_side,
-    rhino_bend_constraint_kind_closed_side,
-    rhino_bend_constraint_kind_seam
-} rhino_bend_constraint_kind;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-// --- [EDGE_CHAINS]
-
 typedef struct rhino_edge_link {
     int32_t trim;
     bool reversed;
@@ -72,12 +45,22 @@ typedef struct rhino_edge_tangents {
 
 // --- [EDITS]
 
+typedef enum rhino_brep_edit_kind : uint32_t {
+    rhino_brep_edit_kind_collapse_edge,
+    rhino_brep_edit_kind_disconnect_edge,
+    rhino_brep_edit_kind_unnest,
+    rhino_brep_edit_kind_combine,
+    rhino_brep_edit_kind_bend_face
+} rhino_brep_edit_kind;
+
 typedef struct rhino_brep_edge_collapse {
     int32_t edge;
     int32_t vertex;
     bool close_trim_gap;
     uint8_t reserved[3];
 } rhino_brep_edge_collapse;
+
+typedef enum rhino_unnest_curves : uint32_t { rhino_unnest_curves_edges, rhino_unnest_curves_trims, rhino_unnest_curves_both } rhino_unnest_curves;
 
 typedef struct rhino_brep_unnest {
     rhino_unnest_curves curves;
@@ -92,6 +75,17 @@ typedef struct rhino_brep_combine {
     size_t edge_count;
     double tolerance;
 } rhino_brep_combine;
+
+typedef enum rhino_bend_constraint_kind : uint32_t {
+    rhino_bend_constraint_kind_trim_curve,
+    rhino_bend_constraint_kind_trim_surface,
+    rhino_bend_constraint_kind_side_curve,
+    rhino_bend_constraint_kind_side_surface,
+    rhino_bend_constraint_kind_point,
+    rhino_bend_constraint_kind_singular_side,
+    rhino_bend_constraint_kind_closed_side,
+    rhino_bend_constraint_kind_seam
+} rhino_bend_constraint_kind;
 
 typedef struct rhino_bend_constraint {
     rhino_bend_constraint_kind kind;
@@ -126,14 +120,10 @@ typedef struct rhino_brep_edit {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [EDGE_CHAINS]
-
 [[gnu::nothrow]] rhino_status rhino_edge_chain_read(const void* brep, const rhino_edge_link* chain, size_t count, double normalized, rhino_tangent_direction direction, rhino_edge_tangents* tangents);
 
 [[gnu::nothrow]] rhino_status rhino_edge_chain_sample(
     const void* brep, const rhino_edge_link* _Nullable chain, size_t link_count, rhino_tangent_direction direction, const double* _Nullable parameters, size_t sample_count, rhino_rows tangents);
-
-// --- [EDITS]
 
 [[gnu::nothrow]] rhino_status rhino_brep_edit_apply(const void* brep, const rhino_brep_edit* edit, void* _Nullable* _Nonnull result, bool* _Nullable complete);
 

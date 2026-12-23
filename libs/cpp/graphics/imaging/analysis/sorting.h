@@ -4,9 +4,11 @@
 #include "../../shading/primitives.h"
 #include "../color/grading.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 enum { image_row_sort_threads = 256 };
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Spans_parameters {
     packed_float3 axis;
@@ -28,10 +30,9 @@ typedef struct Row_sort_stage {
 static_assert(sizeof(Spans_parameters) == 136U && alignof(Spans_parameters) == 4U);
 static_assert(sizeof(Row_sort_stage) == 12U && alignof(Row_sort_stage) == 4U);
 
-#ifdef __METAL_VERSION__
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#ifdef __METAL_VERSION__
 static inline auto ordered_float(const float value) -> uint {
     constexpr uint sign = uint(1) << (sizeof(uint) * 8U - 1U);
     const uint bits = as_type<uint>(value);
@@ -39,5 +40,4 @@ static inline auto ordered_float(const float value) -> uint {
 }
 
 static inline auto compare_high(const uint column, const uint block, const uint gap) -> bool { return ((column & block) == 0U) == ((column & gap) == 0U); }
-
 #endif

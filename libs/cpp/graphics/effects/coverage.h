@@ -37,8 +37,6 @@ typedef enum shader_coverage_kind : uint32_t {
     shader_coverage_kind_focal = 9U
 } shader_coverage_kind;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 typedef struct shader_effect_frame {
     float pixel;
     metal_display_encoding encoding;
@@ -99,6 +97,8 @@ static_assert(sizeof(shader_luma_reduce_result) == 8U && alignof(shader_luma_red
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
 #endif
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
 template <typename T>

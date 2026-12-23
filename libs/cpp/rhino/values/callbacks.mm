@@ -18,7 +18,7 @@
 
 namespace rhino::values {
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Protected_region::Queue {
     std::atomic<std::size_t> active{};
@@ -66,6 +66,8 @@ struct Protected_region::Queue {
 };
 
 [[clang::no_destroy]] constinit Protected_region::Queue Protected_region::pending{};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 Protected_region::Protected_region() noexcept { pending.active.fetch_add(1UZ, std::memory_order::seq_cst); }
 

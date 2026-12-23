@@ -5,13 +5,15 @@
 #include "../../shading/noise.h"
 #include "../../shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "../../shading/color.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum Separation_code : uint32_t { separation_code_mono, separation_code_process } Separation_code;
 
 typedef enum Glyph_coloring_code : uint32_t { glyph_coloring_code_input, glyph_coloring_code_text, glyph_coloring_code_per_cell } Glyph_coloring_code;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct Mosaic_finish {
     float grout;
@@ -42,6 +44,11 @@ typedef struct Halftone_plates {
     packed_float2 center_offset;
 } Halftone_plates;
 
+typedef struct Glyph_alignment {
+    packed_float3 luminance;
+    float follow;
+} Glyph_alignment;
+
 typedef struct Glyph_tiles {
     packed_float3 luminance;
     Glyph_coloring_code coloring;
@@ -52,24 +59,18 @@ typedef struct Glyph_tiles {
     metal_table_texture alignment;
 } Glyph_tiles;
 
-typedef struct Glyph_alignment {
-    packed_float3 luminance;
-    float follow;
-} Glyph_alignment;
-
 static_assert(sizeof(Mosaic_finish) == 16U && alignof(Mosaic_finish) == 4U);
 static_assert(sizeof(Mosaic_sites) == 136U && alignof(Mosaic_sites) == 4U);
 static_assert(sizeof(Halftone_plates) == 144U && alignof(Halftone_plates) == 4U);
-static_assert(sizeof(Glyph_tiles) == 48U && alignof(Glyph_tiles) == 8U);
 static_assert(sizeof(Glyph_alignment) == 16U && alignof(Glyph_alignment) == 4U);
+static_assert(sizeof(Glyph_tiles) == 48U && alignof(Glyph_tiles) == 8U);
 static_assert(__builtin_offsetof(Mosaic_sites, seed) == 108U && __builtin_offsetof(Glyph_tiles, seed) == 28U);
 static_assert(__builtin_offsetof(Halftone_plates, luminance) == 96U && __builtin_offsetof(Halftone_plates, separation) == 116U);
 static_assert(__builtin_offsetof(Halftone_plates, ink_gamma) == 132U && __builtin_offsetof(Halftone_plates, center_offset) == 136U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 #ifdef __METAL_VERSION__
-#include "../../shading/color.h"
-
-// --- [MOSAIC] --------------------------------------------------------------------------
-
 static inline auto mosaic_finish_reach(const Mosaic_finish finish) -> float { return 0.5F * finish.grout + metal::max(finish.bevel, finish.grout > 0.0F ? 0.5F : 0.0F); }
 
 static inline auto cell_seam(const float2 local, const float2 period) -> float3 {
@@ -90,8 +91,6 @@ static inline auto tiled_color(const float4 source, const float4 mean, const Gro
     };
     return premultiply_translucent(float4(mortar > 0.0F ? joint() : tile, source.a));
 }
-
-// --- [SCREENS] -------------------------------------------------------------------------
 
 static inline auto halftone_applied(const float3 color, const float2 local, const float3 key, const float3 paper, const Halftone_plates plates) -> float3 {
     const float2 point = local + float2(plates.center_offset);

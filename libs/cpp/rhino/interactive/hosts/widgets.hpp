@@ -13,12 +13,10 @@
 
 namespace rhino::interactive::hosts {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Object_binding;
 struct Held_part;
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 struct Widgets : std::enable_shared_from_this<Widgets> {
     explicit Widgets(const ON_UUID& product);

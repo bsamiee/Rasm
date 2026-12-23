@@ -139,19 +139,6 @@ TEST_CASE("Two sparse threadgroup allocations serve full and partial groups with
     }
 }
 
-TEST_CASE("An unstitched pipeline cannot stand in for an empty stitching graph", "[gpu]") {
-    @autoreleasepool {
-        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
-        const auto word = checked(harness.upload(std::array{1}));
-        const Dispatch plain{.entry = "compute_probe", .grid = MTLSizeMake(1, 1, 1), .buffers = {{.index = 2, .buffer = word}, {.index = 5, .buffer = word}, {.index = 7, .buffer = word}}};
-        auto stitched = plain;
-        stitched.stitched.emplace();
-        const auto result = harness.compile(std::array<Step, 2>{plain, stitched});
-        REQUIRE_FALSE(result.has_value());
-        CHECK(result.error().kind == Compute_failure::pipeline);
-    }
-}
-
 TEST_CASE("A texture bound to the wrong direction is refused before encoding", "[gpu]") {
     @autoreleasepool {
         const auto slot = GENERATE(0UZ, 1UZ);
@@ -257,6 +244,19 @@ TEST_CASE("Function constant order leaves output unchanged while values and pres
         const auto result = harness.compile(std::array{progression(std::array{addend, zero_stride}, 0U, false)});
         REQUIRE_FALSE(result.has_value());
         CHECK(result.error().kind == Compute_failure::binding);
+    }
+}
+
+TEST_CASE("An unstitched pipeline cannot stand in for an empty stitching graph", "[gpu]") {
+    @autoreleasepool {
+        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto word = checked(harness.upload(std::array{1}));
+        const Dispatch plain{.entry = "compute_probe", .grid = MTLSizeMake(1, 1, 1), .buffers = {{.index = 2, .buffer = word}, {.index = 5, .buffer = word}, {.index = 7, .buffer = word}}};
+        auto stitched = plain;
+        stitched.stitched.emplace();
+        const auto result = harness.compile(std::array<Step, 2>{plain, stitched});
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.error().kind == Compute_failure::pipeline);
     }
 }
 

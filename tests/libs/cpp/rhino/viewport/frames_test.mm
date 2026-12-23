@@ -33,16 +33,14 @@
 
 namespace {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Save_result : std::uint8_t { accepted, unavailable, failed };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr float canary = -31.0F;
 constexpr std::int32_t edge = std::numeric_limits<std::int32_t>::max();
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+enum class Save_result : std::uint8_t { accepted, unavailable, failed };
 
 struct Buffers {
     static constexpr int width = 4;
@@ -77,8 +75,6 @@ struct Frame_state {
     bool saves_back = true;
     bool restores_depth = true;
 };
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Frame_engine final : public CRhinoDisplayEngine_GDI {
 public:

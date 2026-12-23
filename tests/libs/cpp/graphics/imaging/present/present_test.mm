@@ -26,9 +26,9 @@ extern "C" {
 
 namespace imaging {
 
-namespace {
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
 
 auto presented(const Image& image, test::metal::Render_draw draw, std::optional<test::metal::Depth_attachment> depth = {}, std::source_location source = std::source_location::current())
     -> std::vector<std::array<float, 4>> {

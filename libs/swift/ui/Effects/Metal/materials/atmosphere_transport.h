@@ -3,7 +3,7 @@
 #include "graphics/effects/atmosphere.h"
 #include "graphics/shading/primitives.h"
 
-// --- [GEOMETRY] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Ray_interval {
     float first;
@@ -11,6 +11,23 @@ struct Ray_interval {
 
     auto length() const -> float { return last > first ? last - first : 0.0F; }
 };
+
+struct Optical_sample {
+    float3 rayleigh;
+    float aerosol;
+    float3 extinction;
+};
+
+struct Radiance {
+    float3 light;
+    float3 transmission;
+
+    auto then(const Radiance next) const -> Radiance { return {light + transmission * next.light, transmission * next.transmission}; }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [GEOMETRY]
 
 static inline auto difference_of_squares(const float greater, const float lesser) -> float { return (greater - lesser) * (greater + lesser); }
 
@@ -49,20 +66,7 @@ static inline auto sky_direction(const float2 uv, const float horizon) -> float3
     return float3(horizontal * metal::fast::sinpi(uv.x), metal::fast::sin(elevation), horizontal * metal::fast::cospi(uv.x));
 }
 
-// --- [TRANSPORT] -----------------------------------------------------------------------
-
-struct Optical_sample {
-    float3 rayleigh;
-    float aerosol;
-    float3 extinction;
-};
-
-struct Radiance {
-    float3 light;
-    float3 transmission;
-
-    auto then(const Radiance next) const -> Radiance { return {light + transmission * next.light, transmission * next.transmission}; }
-};
+// --- [TRANSPORT]
 
 static inline auto optical_sample(const float altitude, const shader_sky_medium medium) -> Optical_sample {
     const float height = metal::max(0.0F, altitude);
@@ -113,7 +117,7 @@ static inline auto integrate_air(const Ray_interval bounds, const float projecti
     return bounds.length() > 0.0F ? traverse() : identity;
 }
 
-// --- [LOOKUPS] -------------------------------------------------------------------------
+// --- [LOOKUPS]
 
 static inline auto endpoints(const uint2 pixel, const float2 extent) -> float2 { return float2(pixel) / metal::max(extent - 1.0F, 1.0F); }
 

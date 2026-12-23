@@ -37,14 +37,19 @@ namespace test::metal {
 template <typename T>
 concept Readback = std::is_trivially_copyable_v<T> && std::default_initializable<T> && std::same_as<T, std::remove_cv_t<T>> && (!std::same_as<T, bool>) && (!std::is_array_v<T>);
 
-enum class Commit_mode : std::uint8_t { unmeasured, pass_timestamps, stage_timestamps_precise };
-
 template <typename... Arms>
 struct Overloaded : Arms... {
     using Arms::operator()...;
 };
 
-// --- [MODELS] --------------------------------------------------------------------------
+enum class Compute_failure : std::uint8_t { device, queue, library, function, pipeline, buffer, texture, grid, binding, command, timestamp, readback, feature, cancelled };
+
+struct Compute_error {
+    Compute_failure kind;
+    std::string detail;
+};
+
+// --- [DISPATCHES]
 
 struct Buffer_binding {
     NSUInteger index{};
@@ -111,6 +116,8 @@ struct Dispatch {
     std::vector<Function_table> function_tables{};
 };
 
+// --- [RENDERING]
+
 struct Render_attachment {
     id<MTLTexture> _Nonnull texture;
     MTLClearColor clear{};
@@ -168,6 +175,8 @@ struct Render_pass {
     std::optional<Depth_attachment> depth{};
 };
 
+// --- [COMMANDS]
+
 struct Kernel {
     id<MTLComputePipelineState> _Nonnull pipeline;
     MTLSize group{};
@@ -212,6 +221,10 @@ struct Step : std::variant<Dispatch, Fill, Copy, Render_pass> {
     using variant::variant;
 };
 
+// --- [COMMITS]
+
+enum class Commit_mode : std::uint8_t { unmeasured, pass_timestamps, stage_timestamps_precise };
+
 struct Gpu_interval {
     double start;
     double end;
@@ -237,13 +250,54 @@ struct Residency_metrics {
     NSUInteger allocation_count;
 };
 
-// --- [ERRORS] --------------------------------------------------------------------------
+class Residency_scope {
+public:
+    auto metrics() const noexcept -> Residency_metrics { return metrics_; }
 
-enum class Compute_failure : std::uint8_t { device, queue, library, function, pipeline, buffer, texture, grid, binding, command, timestamp, readback, feature, cancelled };
+private:
+    friend class Compute_harness;
 
-struct Compute_error {
-    Compute_failure kind;
-    std::string detail;
+    struct Membership {
+        id<MTL4CommandQueue> _Nonnull queue;
+        id<MTLResidencySet> _Nonnull set;
+        NSArray<id<MTLAllocation>>* _Nonnull allocations;
+
+        Membership(id<MTL4CommandQueue> _Nonnull owner, id<MTLResidencySet> _Nonnull resources, NSArray<id<MTLAllocation>>* _Nonnull members) noexcept
+            : queue{owner}, set{resources}, allocations{members} {
+            [set requestResidency];
+        }
+
+        Membership(Membership&&) = delete;
+        auto operator=(Membership&&) -> Membership& = delete;
+
+        ~Membership() {
+            [set endResidency];
+            [set removeAllAllocations];
+            [set commit];
+        }
+    };
+
+    Residency_scope(std::shared_ptr<Membership> membership, Residency_metrics metrics) noexcept
+        : membership_{std::move(membership)}, metrics_{metrics} {}
+
+    std::shared_ptr<Membership> membership_;
+    Residency_metrics metrics_;
+};
+
+class Gpu_commit {
+public:
+    auto wait(std::stop_token stop = {}) const -> std::expected<Commit_timing, Compute_error>;
+
+private:
+    friend class Compute_harness;
+    struct Report;
+
+    Gpu_commit(std::shared_ptr<Report> report, double encode_ns, std::function<std::chrono::steady_clock::time_point()> clock) noexcept
+        : report_{std::move(report)}, encode_ns_{encode_ns}, clock_{std::move(clock)} {}
+
+    std::shared_ptr<Report> report_;
+    double encode_ns_;
+    std::function<std::chrono::steady_clock::time_point()> clock_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -314,62 +368,8 @@ auto compile_pipeline(id<MTL4Compiler> _Nonnull compiler, MTL4ComputePipelineDes
 auto compile_pipeline(id<MTL4Compiler> _Nonnull compiler, MTL4RenderPipelineDescriptor* _Nonnull descriptor, MTL4CompilerTaskOptions* _Nullable options = nil)
     -> std::expected<id<MTLRenderPipelineState>, Compute_error>;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-class Residency_scope {
-public:
-    auto metrics() const noexcept -> Residency_metrics { return metrics_; }
-
-private:
-    friend class Compute_harness;
-
-    struct Membership {
-        id<MTL4CommandQueue> _Nonnull queue;
-        id<MTLResidencySet> _Nonnull set;
-        NSArray<id<MTLAllocation>>* _Nonnull allocations;
-
-        Membership(id<MTL4CommandQueue> _Nonnull owner, id<MTLResidencySet> _Nonnull resources, NSArray<id<MTLAllocation>>* _Nonnull members) noexcept
-            : queue{owner}, set{resources}, allocations{members} {
-            [set requestResidency];
-        }
-
-        Membership(Membership&&) = delete;
-        auto operator=(Membership&&) -> Membership& = delete;
-
-        ~Membership() {
-            [set endResidency];
-            [set removeAllAllocations];
-            [set commit];
-        }
-    };
-
-    Residency_scope(std::shared_ptr<Membership> membership, Residency_metrics metrics) noexcept
-        : membership_{std::move(membership)}, metrics_{metrics} {}
-
-    std::shared_ptr<Membership> membership_;
-    Residency_metrics metrics_;
-};
-
-class Gpu_commit {
-public:
-    auto wait(std::stop_token stop = {}) const -> std::expected<Commit_timing, Compute_error>;
-
-private:
-    friend class Compute_harness;
-    struct Report;
-
-    Gpu_commit(std::shared_ptr<Report> report, double encode_ns, std::function<std::chrono::steady_clock::time_point()> clock) noexcept
-        : report_{std::move(report)}, encode_ns_{encode_ns}, clock_{std::move(clock)} {}
-
-    std::shared_ptr<Report> report_;
-    double encode_ns_;
-    std::function<std::chrono::steady_clock::time_point()> clock_;
-};
-
 class Compute_harness {
 public:
-    // --- [LIFECYCLE]
-
     static auto open(const std::filesystem::path& library_path, id<MTLDevice> _Nullable owner = nil) -> std::expected<Compute_harness, Compute_error>;
 
     auto device() const noexcept -> id<MTLDevice> _Nonnull;

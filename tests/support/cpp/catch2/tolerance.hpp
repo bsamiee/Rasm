@@ -7,6 +7,8 @@
 
 namespace test {
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 struct Tolerance {
     double absolute{};
     double relative{};

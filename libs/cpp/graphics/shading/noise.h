@@ -36,8 +36,6 @@ typedef enum metal_wave_type_code { metal_wave_type_code_bands, metal_wave_type_
 
 typedef enum metal_wave_profile_code { metal_wave_profile_code_sine, metal_wave_profile_code_saw, metal_wave_profile_code_triangle, metal_wave_profile_code_square } metal_wave_profile_code;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 typedef struct metal_octaves_parameters {
     float detail;
     float roughness;
@@ -145,76 +143,6 @@ static inline auto period_response(const float span) -> float {
     return metal::isinf(span) ? 0.0F : span > FLT_EPSILON ? M_1_PI_F * (metal::sinpi(span) / span) : 1.0F;
 }
 
-// --- [GABOR]
-
-static inline auto gabor(const Noise_point point, const metal_gabor_parameters wavelet, const uint field, const float footprint = 0.0F) -> float2 {
-    constexpr uint impulses = 8U;
-    const int rank = metal::max(2, point.rank);
-    const float isotropy = 1.0F - wavelet.anisotropy;
-    const float visibility = noise_visibility(footprint);
-    const auto oriented = [&](const float4 draw) -> float4 {
-        const float azimuth = rank == 3 ? (draw.y - 0.5F) * math_tau : (rank == 2 ? draw.x - 0.5F : draw.y) * M_PI_F;
-        const float2 turn = bearing(coordinate_remainder(wavelet.orientation, math_tau) + azimuth * isotropy);
-        const float tilt = rank == 3 ? metal::asin(2.0F * draw.x - 1.0F) * isotropy : rank == 4 ? metal::asin(metal::sqrt(draw.x)) * isotropy : 0.0F;
-        const float2 orbit = bearing(tilt);
-        return float4(orbit.x * turn, orbit.y * (rank == 4 ? bearing(math_tau * draw.z) : float2(1.0F, 0.0F)));
-    };
-    const auto filtered = [&] {
-        const Lattice_point lattice = lattice_split(point);
-        const auto summed = [&](const uint impulse, const float2 phasor) {
-            const uint2 fields(branch(field, 2U * impulse), branch(field, 2U * impulse + 1U));
-            const auto packet = [&](const float2 held, const float4 neighbor) {
-                const float4 relative = lattice.local - neighbor;
-                const int4 cell = lattice_neighbor(lattice.cell, neighbor);
-                const auto sampled = [&] {
-                    const float4 center = unit_draws(cell, fields.x);
-                    const float4 delta = relative - ranked(center, rank);
-                    const float squared = metal::length_squared(delta);
-                    const auto wave = [&] {
-                        const float4 draw = unit_draws(cell, fields.y);
-                        const float4 direction = oriented(draw);
-                        const float2 span = footprint > 0.0F ? metal::abs(wavelet.frequency * direction.xy) * footprint : float2(0.0F);
-                        const float response = period_response(span.x) * (point.rank > 1 ? period_response(span.y) : 1.0F);
-                        const float window = metal::cospi(0.5F * squared);
-                        const float magnitude = metal::exp(-M_PI_F * squared) * window * window;
-                        const float phase = 2.0F * period_product(wavelet.frequency, metal::dot(delta, direction));
-                        return held + metal::copysign(magnitude, (rank == 4 ? draw.w : center.w) - 0.5F) * response * float2(metal::cospi(phase), metal::sinpi(phase));
-                    };
-                    return squared < 1.0F ? wave() : held;
-                };
-                return metal::length_squared(relative - metal::saturate(relative)) < 1.0F ? sampled() : held;
-            };
-            return lattice_fold<3>(phasor, rank, packet);
-        };
-        const float normalization = 6.0F * metal::sqrt(float(impulses) * 0.5F * metal::exp2(-1.0F - 0.5F * float(rank)));
-        return fold(0U, impulses, 1U, float2(0.0F), summed) * (visibility / normalization);
-    };
-    return visibility > 0.0F ? filtered() : float2(0.0F);
-}
-
-// --- [MAGIC]
-
-static inline auto magic_sample(const float3 point, const uint depth, const float distortion, const float footprint = 0.0F) -> float3 {
-    constexpr uint4 negated = uint4(0b0100111100U, 0b1100000111U, 0b0010001110U, 0b1100111001U);
-    constexpr uint3 written = uint3(0b0101001010U, 0b1000110001U, 0b0010000100U);
-    constexpr uint sine = 0b1010010100U;
-    constexpr float period = math_tau / 5.0F;
-    const float3 phase = 2.0F * (metal::precise::fmod(point, float3(period)) / period);
-    const float3 seed(metal::sinpi(phase.x + phase.y + phase.z), metal::cospi(-phase.x + phase.y - phase.z), -metal::cospi(-phase.x - phase.y + phase.z));
-    const float response = depth == 0U ? period_response(footprint / period) : 1.0F;
-    const auto turned = [&](const uint index, const float3 held) {
-        const float4 signs = 1.0F - 2.0F * float4((negated >> index) & 1U);
-        const float3 phases = distortion * held;
-        const float angle = metal::dot(signs.xyz, metal::abs(distortion) <= FLT_MAX / 3.0F ? phases : metal::precise::fmod(phases, float3(math_tau)));
-        const float wave = ((sine >> index) & 1U) != 0U ? metal::sin(angle) : metal::cos(angle);
-        return metal::select(held, float3(signs.w * wave), bool3((written >> index) & 1U));
-    };
-    const uint turns = metal::min(depth, uint(metal::numeric_limits<uint>::digits) - metal::clz(written.x | written.y | written.z));
-    const auto swirled = [&] { return 0.5F - 0.5F * fold(0U, turns, 1U, seed, turned); };
-    const float3 carrier = (response * response) * seed;
-    return depth == 0U ? 0.5F - (distortion == 0.0F ? carrier : (0.5F * carrier) / distortion) : distortion == 0.0F ? float3(0.5F) : swirled();
-}
-
 // --- [FRACTALS]
 
 template <typename T, typename Place, typename Step>
@@ -293,7 +221,7 @@ static inline auto fbm(const Noise_point point, const metal_octaves_parameters o
     return fractal(point, octaves, {metal_fractal_code_fbm, 0.0F, 0.0F}, field, footprint);
 }
 
-// --- [VORONOI]
+// --- [BASES]
 
 static inline auto voronoi_sample(const Noise_point point, const metal_octaves_parameters octaves, const metal_voronoi_parameters cells, const uint field, const float footprint = 0.0F)
     -> Noise_sample {
@@ -346,7 +274,71 @@ static inline auto voronoi_sample(const Noise_point point, const metal_octaves_p
     return radius ? sampled(point) : folded();
 }
 
-// --- [WAVES]
+static inline auto gabor(const Noise_point point, const metal_gabor_parameters wavelet, const uint field, const float footprint = 0.0F) -> float2 {
+    constexpr uint impulses = 8U;
+    const int rank = metal::max(2, point.rank);
+    const float isotropy = 1.0F - wavelet.anisotropy;
+    const float visibility = noise_visibility(footprint);
+    const auto oriented = [&](const float4 draw) -> float4 {
+        const float azimuth = rank == 3 ? (draw.y - 0.5F) * math_tau : (rank == 2 ? draw.x - 0.5F : draw.y) * M_PI_F;
+        const float2 turn = bearing(coordinate_remainder(wavelet.orientation, math_tau) + azimuth * isotropy);
+        const float tilt = rank == 3 ? metal::asin(2.0F * draw.x - 1.0F) * isotropy : rank == 4 ? metal::asin(metal::sqrt(draw.x)) * isotropy : 0.0F;
+        const float2 orbit = bearing(tilt);
+        return float4(orbit.x * turn, orbit.y * (rank == 4 ? bearing(math_tau * draw.z) : float2(1.0F, 0.0F)));
+    };
+    const auto filtered = [&] {
+        const Lattice_point lattice = lattice_split(point);
+        const auto summed = [&](const uint impulse, const float2 phasor) {
+            const uint2 fields(branch(field, 2U * impulse), branch(field, 2U * impulse + 1U));
+            const auto packet = [&](const float2 held, const float4 neighbor) {
+                const float4 relative = lattice.local - neighbor;
+                const int4 cell = lattice_neighbor(lattice.cell, neighbor);
+                const auto sampled = [&] {
+                    const float4 center = unit_draws(cell, fields.x);
+                    const float4 delta = relative - ranked(center, rank);
+                    const float squared = metal::length_squared(delta);
+                    const auto wave = [&] {
+                        const float4 draw = unit_draws(cell, fields.y);
+                        const float4 direction = oriented(draw);
+                        const float2 span = footprint > 0.0F ? metal::abs(wavelet.frequency * direction.xy) * footprint : float2(0.0F);
+                        const float response = period_response(span.x) * (point.rank > 1 ? period_response(span.y) : 1.0F);
+                        const float window = metal::cospi(0.5F * squared);
+                        const float magnitude = metal::exp(-M_PI_F * squared) * window * window;
+                        const float phase = 2.0F * period_product(wavelet.frequency, metal::dot(delta, direction));
+                        return held + metal::copysign(magnitude, (rank == 4 ? draw.w : center.w) - 0.5F) * response * float2(metal::cospi(phase), metal::sinpi(phase));
+                    };
+                    return squared < 1.0F ? wave() : held;
+                };
+                return metal::length_squared(relative - metal::saturate(relative)) < 1.0F ? sampled() : held;
+            };
+            return lattice_fold<3>(phasor, rank, packet);
+        };
+        const float normalization = 6.0F * metal::sqrt(float(impulses) * 0.5F * metal::exp2(-1.0F - 0.5F * float(rank)));
+        return fold(0U, impulses, 1U, float2(0.0F), summed) * (visibility / normalization);
+    };
+    return visibility > 0.0F ? filtered() : float2(0.0F);
+}
+
+static inline auto magic_sample(const float3 point, const uint depth, const float distortion, const float footprint = 0.0F) -> float3 {
+    constexpr uint4 negated = uint4(0b0100111100U, 0b1100000111U, 0b0010001110U, 0b1100111001U);
+    constexpr uint3 written = uint3(0b0101001010U, 0b1000110001U, 0b0010000100U);
+    constexpr uint sine = 0b1010010100U;
+    constexpr float period = math_tau / 5.0F;
+    const float3 phase = 2.0F * (metal::precise::fmod(point, float3(period)) / period);
+    const float3 seed(metal::sinpi(phase.x + phase.y + phase.z), metal::cospi(-phase.x + phase.y - phase.z), -metal::cospi(-phase.x - phase.y + phase.z));
+    const float response = depth == 0U ? period_response(footprint / period) : 1.0F;
+    const auto turned = [&](const uint index, const float3 held) {
+        const float4 signs = 1.0F - 2.0F * float4((negated >> index) & 1U);
+        const float3 phases = distortion * held;
+        const float angle = metal::dot(signs.xyz, metal::abs(distortion) <= FLT_MAX / 3.0F ? phases : metal::precise::fmod(phases, float3(math_tau)));
+        const float wave = ((sine >> index) & 1U) != 0U ? metal::sin(angle) : metal::cos(angle);
+        return metal::select(held, float3(signs.w * wave), bool3((written >> index) & 1U));
+    };
+    const uint turns = metal::min(depth, uint(metal::numeric_limits<uint>::digits) - metal::clz(written.x | written.y | written.z));
+    const auto swirled = [&] { return 0.5F - 0.5F * fold(0U, turns, 1U, seed, turned); };
+    const float3 carrier = (response * response) * seed;
+    return depth == 0U ? 0.5F - (distortion == 0.0F ? carrier : (0.5F * carrier) / distortion) : distortion == 0.0F ? float3(0.5F) : swirled();
+}
 
 static inline auto wave_level(const metal_wave_profile_code profile, const float periods, const float span = 0.0F) -> float {
 #pragma METAL fp math_mode(safe)
@@ -413,6 +405,25 @@ static inline auto wave_sample(const metal_noise_source_parameters source, const
     return source.distortion != 0.0F ? bent() : wave_level(source.wave.profile, periods, footprint);
 }
 
+static inline auto white(const Noise_point point, const uint field) -> float4 { return unit_draws(lattice_split(point).cell, field); }
+
+static inline auto white_filtered(const Noise_point point, const uint field, const float span) -> float {
+#pragma METAL fp math_mode(safe)
+    const auto box = [&] {
+        const Lattice_point lattice = lattice_split(point);
+        const float half_span = 0.5F * span;
+        const auto integrate = [&](const float held, const float4 shift) {
+            const float2 left = shift.xy - lattice.local.xy;
+            const float2 right = (shift.xy + 1.0F) - lattice.local.xy;
+            const float2 covered = metal::max(metal::min(half_span, right) - metal::max(-half_span, left), 0.0F) / span;
+            const float share = covered.x * (point.rank > 1 ? covered.y : 1.0F);
+            return share > 0.0F ? metal::fma(share, unit_draws(lattice_neighbor(lattice.cell, shift), field).x, held) : held;
+        };
+        return metal::mix(0.5F, lattice_fold<3>(0.0F, metal::min(point.rank, 2), integrate), noise_visibility(half_span));
+    };
+    return span >= 2.0F ? 0.5F : span > FLT_MIN ? box() : white(point, field).x;
+}
+
 // --- [SOURCES]
 
 static inline auto noise_warp(const Noise_point point, const float distortion, const uint field, const float footprint) -> Noise_domain {
@@ -433,25 +444,6 @@ static inline auto noise_warp(const Noise_point point, const float distortion, c
         return Noise_domain{{point.at, point.rank, domain.offset}, footprint * (1.0F + metal::abs(distortion * visibility) * metal::sqrt(domain.slope_squared))};
     };
     return distortion != 0.0F && visibility > 0.0F ? warped() : Noise_domain{point, footprint};
-}
-
-static inline auto white(const Noise_point point, const uint field) -> float4 { return unit_draws(lattice_split(point).cell, field); }
-
-static inline auto white_filtered(const Noise_point point, const uint field, const float span) -> float {
-#pragma METAL fp math_mode(safe)
-    const auto box = [&] {
-        const Lattice_point lattice = lattice_split(point);
-        const float half_span = 0.5F * span;
-        const auto integrate = [&](const float held, const float4 shift) {
-            const float2 left = shift.xy - lattice.local.xy;
-            const float2 right = (shift.xy + 1.0F) - lattice.local.xy;
-            const float2 covered = metal::max(metal::min(half_span, right) - metal::max(-half_span, left), 0.0F) / span;
-            const float share = covered.x * (point.rank > 1 ? covered.y : 1.0F);
-            return share > 0.0F ? metal::fma(share, unit_draws(lattice_neighbor(lattice.cell, shift), field).x, held) : held;
-        };
-        return metal::mix(0.5F, lattice_fold<3>(0.0F, metal::min(point.rank, 2), integrate), noise_visibility(half_span));
-    };
-    return span >= 2.0F ? 0.5F : span > FLT_MIN ? box() : white(point, field).x;
 }
 
 static inline auto basis_sample(const metal_noise_source_parameters source, const float4 point, const uint field, const float footprint = 0.0F) -> Noise_sample {

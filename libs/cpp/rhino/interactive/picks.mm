@@ -33,7 +33,7 @@ namespace rhino::interactive::picks {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr values::Correspondence answers{
     values::Row{.encoded = rhino_choice_kind_one, .decoded = 1},
@@ -42,7 +42,7 @@ constexpr values::Correspondence answers{
     values::Row{.encoded = rhino_choice_kind_other_selection, .decoded = 5}
 };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Pick_rule {
     std::unique_ptr<CRhinoGetObject> attributes;
@@ -51,82 +51,9 @@ struct Pick_rule {
     ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher> ids;
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [FILTERS]
-
 constexpr auto style_bit(std::uint32_t style) noexcept -> std::uint32_t { return style <= std::uint32_t{CRhinoPickContext::crossing_pick} ? 1U << style : 0U; }
 
-auto decode_styles(std::span<const rhino_pick_style> styles) -> std::expected<std::uint32_t, values::Rhino_error> {
-    return values::require(std::ranges::all_of(styles, style_bit), values::Rhino_error::invalid).transform([&] {
-        return std::ranges::fold_left(styles | std::views::transform(style_bit), 0U, std::bit_or{});
-    });
 }
-
-auto decode_rule(const rhino_pick_filter& description) -> std::expected<Pick_rule, values::Rhino_error> {
-    using enum CRhinoGetObject::GEOMETRY_ATTRIBUTE_FILTER;
-    constexpr std::uint32_t parent_attributes = wire_curve
-                                                | closed_curve
-                                                | open_curve
-                                                | closed_surface
-                                                | open_surface
-                                                | trimmed_surface
-                                                | untrimmed_surface
-                                                | top_surface
-                                                | manifold_polysrf
-                                                | nonmanifold_polysrf
-                                                | closed_polysrf
-                                                | open_polysrf
-                                                | closed_mesh
-                                                | open_mesh;
-    const std::uint32_t attributes = description.attributes == accept_all_attributes ? 0U : description.attributes;
-    return values::build_from(
-        [&](std::span<const rhino_uuid> ids, std::uint32_t styles) {
-            auto getter = attributes == 0U ? nullptr : std::make_unique<CRhinoGetObject>();
-            std::ranges::for_each(values::borrowed(getter.get()), [&](CRhinoGetObject& target) { target.SetGeometryAttributeFilter(attributes); });
-            return Pick_rule{
-                .attributes = std::move(getter),
-                .types = description.types,
-                .styles = styles,
-                .ids = ids | std::views::transform(&std::bit_cast<ON_UUID, rhino_uuid>) | std::ranges::to<ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher>>()
-            };
-        },
-        values::require((attributes & ~parent_attributes) == 0U, values::Rhino_error::invalid).and_then([&] { return values::elements_of(description.ids, description.id_count); }),
-        values::elements_of(description.styles, description.style_count).and_then(decode_styles));
-}
-
-// --- [CHOICES]
-
-auto choose(const rhino_choice_request& request) -> std::expected<rhino_choice, values::Rhino_error> {
-    return values::require_main_thread().and_then([&] { return values::view_of(request.view); }).and_then([&](CRhinoView& view) {
-        const auto count = static_cast<int>(request.count);
-        const auto contains = [count](int index) { return index >= 0 && index < count; };
-        const auto candidate = [document = view.DocumentRuntimeSerialNumber()](const rhino_object_component& row) {
-            return values::require(row.object.document == document, values::Rhino_error::mismatched)
-                .and_then([&] { return values::reference_of(row); })
-                .and_then([](std::optional<CRhinoObjRef> named) static { return values::present(std::move(named), values::Rhino_error::invalid); });
-        };
-        return values::require(request.count != 0U && std::in_range<int>(request.count), values::Rhino_error::invalid)
-            .and_then([&] { return values::elements_of(request.candidates, request.count); })
-            .and_then([&](auto inputs) { return values::traverse(inputs, candidate); })
-            .and_then([&](const std::vector<CRhinoObjRef>& candidates) {
-                int selected = -1;
-                const int answer = RhinoChooseOneObject(
-                    &view, POINT{.x = request.at.x, .y = request.at.y}, count, candidates.data(), &selected, contains(request.preferred) ? request.preferred : -1, nullptr, request.offers_all);
-                return values::present(answers.encode(answer), values::Rhino_error::declined).and_then([&](rhino_choice_kind kind) {
-                    const bool selected_one = kind == rhino_choice_kind_one || kind == rhino_choice_kind_only;
-                    const bool indexed = contains(selected);
-                    return values::require(!selected_one || indexed, values::Rhino_error::failed).transform([&] {
-                        return rhino_choice{.kind = kind, .index = indexed && kind != rhino_choice_kind_all ? selected : -1};
-                    });
-                });
-            });
-    });
-}
-
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Defined_pick_filter final : public values::Protected_region::Retire_node {
 public:
@@ -232,14 +159,54 @@ private:
     std::atomic<bool> attached_{};
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [FILTERS]
+
+auto decode_styles(std::span<const rhino_pick_style> styles) -> std::expected<std::uint32_t, values::Rhino_error> {
+    return values::require(std::ranges::all_of(styles, style_bit), values::Rhino_error::invalid).transform([&] {
+        return std::ranges::fold_left(styles | std::views::transform(style_bit), 0U, std::bit_or{});
+    });
+}
+
+auto decode_rule(const rhino_pick_filter& description) -> std::expected<Pick_rule, values::Rhino_error> {
+    using enum CRhinoGetObject::GEOMETRY_ATTRIBUTE_FILTER;
+    constexpr std::uint32_t parent_attributes = wire_curve
+                                                | closed_curve
+                                                | open_curve
+                                                | closed_surface
+                                                | open_surface
+                                                | trimmed_surface
+                                                | untrimmed_surface
+                                                | top_surface
+                                                | manifold_polysrf
+                                                | nonmanifold_polysrf
+                                                | closed_polysrf
+                                                | open_polysrf
+                                                | closed_mesh
+                                                | open_mesh;
+    const std::uint32_t attributes = description.attributes == accept_all_attributes ? 0U : description.attributes;
+    return values::build_from(
+        [&](std::span<const rhino_uuid> ids, std::uint32_t styles) {
+            auto getter = attributes == 0U ? nullptr : std::make_unique<CRhinoGetObject>();
+            std::ranges::for_each(values::borrowed(getter.get()), [&](CRhinoGetObject& target) { target.SetGeometryAttributeFilter(attributes); });
+            return Pick_rule{
+                .attributes = std::move(getter),
+                .types = description.types,
+                .styles = styles,
+                .ids = ids | std::views::transform(&std::bit_cast<ON_UUID, rhino_uuid>) | std::ranges::to<ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher>>()
+            };
+        },
+        values::require((attributes & ~parent_attributes) == 0U, values::Rhino_error::invalid).and_then([&] { return values::elements_of(description.ids, description.id_count); }),
+        values::elements_of(description.styles, description.style_count).and_then(decode_styles));
+}
+
 auto dispatcher() -> Pick_dispatcher& {
     [[clang::no_destroy]] static Pick_dispatcher installed;
     return installed;
 }
 
 }
-
-// --- [LIFETIME]
 
 Pick_filters::Pick_filters(std::uint32_t serial)
     : open_{std::make_shared<std::atomic<bool>>(true)}, filters_{serial} {}
@@ -278,7 +245,38 @@ auto set_clipping(CRhinoPickContext& context, const CRhinoViewport& viewport) ->
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [CHOICES]
+
+namespace {
+
+auto choose(const rhino_choice_request& request) -> std::expected<rhino_choice, values::Rhino_error> {
+    return values::require_main_thread().and_then([&] { return values::view_of(request.view); }).and_then([&](CRhinoView& view) {
+        const auto count = static_cast<int>(request.count);
+        const auto contains = [count](int index) { return index >= 0 && index < count; };
+        const auto candidate = [document = view.DocumentRuntimeSerialNumber()](const rhino_object_component& row) {
+            return values::require(row.object.document == document, values::Rhino_error::mismatched)
+                .and_then([&] { return values::reference_of(row); })
+                .and_then([](std::optional<CRhinoObjRef> named) static { return values::present(std::move(named), values::Rhino_error::invalid); });
+        };
+        return values::require(request.count != 0U && std::in_range<int>(request.count), values::Rhino_error::invalid)
+            .and_then([&] { return values::elements_of(request.candidates, request.count); })
+            .and_then([&](auto inputs) { return values::traverse(inputs, candidate); })
+            .and_then([&](const std::vector<CRhinoObjRef>& candidates) {
+                int selected = -1;
+                const int answer = RhinoChooseOneObject(
+                    &view, POINT{.x = request.at.x, .y = request.at.y}, count, candidates.data(), &selected, contains(request.preferred) ? request.preferred : -1, nullptr, request.offers_all);
+                return values::present(answers.encode(answer), values::Rhino_error::declined).and_then([&](rhino_choice_kind kind) {
+                    const bool selected_one = kind == rhino_choice_kind_one || kind == rhino_choice_kind_only;
+                    const bool indexed = contains(selected);
+                    return values::require(!selected_one || indexed, values::Rhino_error::failed).transform([&] {
+                        return rhino_choice{.kind = kind, .index = indexed && kind != rhino_choice_kind_all ? selected : -1};
+                    });
+                });
+            });
+    });
+}
+
+}
 
 extern "C" rhino_status rhino_object_choose(const rhino_choice_request* request, rhino_choice* choice) noexcept {
     return values::boundary(values::borrowed(choice), choose, values::borrowed(request));

@@ -23,9 +23,9 @@
 
 namespace bench::interactive {
 
-namespace {
+// --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [MODELS] --------------------------------------------------------------------------
+namespace {
 
 struct Attract_probe {
     std::array<double, 2> trial;
@@ -35,7 +35,7 @@ struct Attract_probe {
 
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [[gnu::aligned(128)]] auto attract(benchmark::State& state, Drag_coupling coupling) -> void {
     constexpr std::size_t samples = 64UZ;

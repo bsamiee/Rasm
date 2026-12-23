@@ -8,7 +8,7 @@
 #include "graphics/shading/noise.h"
 #endif
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Phosphor_mask_parameters {
     float gap;

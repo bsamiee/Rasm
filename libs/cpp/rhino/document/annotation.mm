@@ -42,9 +42,9 @@
 
 namespace rhino::document {
 
-namespace {
+// --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [MODELS] --------------------------------------------------------------------------
+namespace {
 
 struct Missing_fonts {
     unsigned int count;
@@ -88,9 +88,13 @@ struct Mesh_totals {
     rhino_glyph_mesh_metrics metrics;
 };
 
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [FONTS]
+
+namespace {
 
 auto resolve_font(const rhino_typeface& stated) -> std::expected<std::reference_wrapper<const ON_Font>, values::Rhino_error> {
     return values::build_from(
@@ -144,7 +148,22 @@ auto font_metrics_of(const ON_Font& face, values::Text_rows& texts) -> std::expe
         texts.try_view(values::borrowed(substitute), font_name));
 }
 
+}
+
+extern "C" rhino_status rhino_font_metrics_read(const void* font, rhino_rows metrics) noexcept {
+    return values::boundary(
+        [font](const rhino_rows& receiver) {
+            return values::present(static_cast<const ON_Font*>(font), values::Rhino_error::invalid).and_then([&receiver](const ON_Font& face) {
+                values::Text_rows texts;
+                return font_metrics_of(face, texts).transform([&receiver](const auto& row) { values::deliver(receiver, std::views::single(row)); });
+            });
+        },
+        values::receiver_of(metrics));
+}
+
 // --- [SHAPING]
+
+namespace {
 
 template <typename Reference>
     requires std::is_pointer_v<Reference>
@@ -196,7 +215,24 @@ auto attributed_text(CFStringRef text, CTFontRef font, bool kerning, double trac
     return owned_cf(CFAttributedStringCreate(kCFAllocatorDefault, text, attributes.get()));
 }
 
+}
+
+auto shape_line(const ON_Font& font, std::wstring_view text, double em_size, bool kerning, double tracking, bool tabular) -> std::expected<std::shared_ptr<const __CTLine>, values::Rhino_error> {
+    return values::all(values::positive(em_size), values::valid(tracking)).and_then([&] {
+        return values::build_from(
+            [&](const auto& string, const auto& face) {
+                const auto attributed = attributed_text(string.get(), face.get(), kerning, tracking);
+                auto line = owned_cf(CTLineCreateWithAttributedString(attributed.get()));
+                return values::require(static_cast<bool>(line), values::Rhino_error::declined).transform([&] { return std::shared_ptr<const __CTLine>{std::move(line)}; });
+            },
+            text_string(std::as_bytes(std::span{text}), NSUTF32LittleEndianStringEncoding),
+            core_font(font, em_size, tabular));
+    });
+}
+
 // --- [MESHES]
+
+namespace {
 
 auto triangulate(const ON_Outline& outline, double scale, double tolerance, bool outlined, unsigned int outline_errors = 0U) -> std::expected<Glyph_shape, values::Rhino_error> {
     Glyph_shape shape;
@@ -263,8 +299,6 @@ auto write_mesh(ON_Mesh& out, std::span<const Placed_glyph> placed) -> std::expe
     });
 }
 
-// --- [CODE_POINTS]
-
 auto render_glyph(const ON_FontGlyph& original) -> std::expected<Text_glyph, values::Rhino_error> {
     return values::present(original.IsEndOfLineCodePoint() ? &original : original.RenderGlyph(true), values::Rhino_error::missing).transform([&original](const ON_FontGlyph& rendered) {
         return Text_glyph{.code_point = original.CodePoint(), .rendered = std::cref(rendered)};
@@ -328,15 +362,11 @@ auto code_point_mesh(const ON_Font& font, const ON_wString& source, const rhino_
                 const auto end = glyph_line.end() - (line_end(glyph_line.back()) ? 1 : 0);
                 const std::span line{glyph_line.begin(), end};
                 ON_2dPoint pen{0.0, -line_space * static_cast<double>(row)};
-                return values::each(line | std::views::chunk_by(same_face), [&](const auto& run) {
-                    return code_point_run(std::span<const Text_glyph>{run}, pen, parameters, cache, placed);
-                });
+                return values::each(line | std::views::chunk_by(same_face), [&](const auto& run) { return code_point_run(std::span<const Text_glyph>{run}, pen, parameters, cache, placed); });
             });
         })
         .and_then([&] { return write_mesh(out, placed); });
 }
-
-// --- [SHAPED_OUTLINES]
 
 auto append_element(ON_OutlineAccumulator& accumulator, const CGPathElement& element) -> bool {
     const auto coordinates = [&element](std::ptrdiff_t count) {
@@ -387,11 +417,9 @@ auto run_font(std::list<Glyph_run_font>& cached, CTFontRef font, CGAffineTransfo
     const auto resolve = [&] -> Glyph_run_font& {
         auto variation = owned_cf(CTFontCopyVariation(font));
         const auto matching = std::ranges::find_if(cached, [&](const Glyph_run_font& held) {
-            return same_matrix(held) && CFEqual(held.font.get(), font)
-                   && (held.variation.get() == variation.get() || (held.variation && variation && CFEqual(held.variation.get(), variation.get())));
+            return same_matrix(held) && CFEqual(held.font.get(), font) && (held.variation.get() == variation.get() || (held.variation && variation && CFEqual(held.variation.get(), variation.get())));
         });
-        return matching == cached.end() ? cached.emplace_back(owned_cf(static_cast<CTFontRef>(CFRetain(font))), std::move(variation), matrix, std::unordered_map<CGGlyph, Glyph_shape>{})
-                                        : *matching;
+        return matching == cached.end() ? cached.emplace_back(owned_cf(static_cast<CTFontRef>(CFRetain(font))), std::move(variation), matrix, std::unordered_map<CGGlyph, Glyph_shape>{}) : *matching;
     };
     return direct == cached.end() ? resolve() : *direct;
 }
@@ -507,140 +535,50 @@ auto text_mesh(rhino_text text, const rhino_text_mesh_parameters& parameters, ON
     });
 }
 
-// --- [MISSING_FONTS]
+}
+
+extern "C" rhino_status rhino_text_mesh_create(const rhino_typeface* font, rhino_text text, double height, double tolerance, void* mesh, rhino_glyph_mesh_metrics* metrics) noexcept {
+    return values::boundary(
+        values::borrowed(metrics),
+        [=](const rhino_typeface& stated, ON_Mesh& out) {
+            const rhino_text_mesh_parameters parameters{
+                .height = height,
+                .tolerance = tolerance,
+                .line_space_scale = stated.line_space_scale == 0.0 ? 1.0 : stated.line_space_scale,
+                .layout = rhino_text_layout_code_points,
+                .managed_font_serial = stated.managed_font_serial,
+                .kerning = stated.kerning,
+                .reserved = {}
+            };
+            return text_mesh(text, parameters, out, [&stated] { return resolve_font(stated); });
+        },
+        values::borrowed(font),
+        values::borrowed(static_cast<ON_Mesh*>(mesh)));
+}
+
+extern "C" rhino_status rhino_font_mesh_create(const void* font, rhino_text text, const rhino_text_mesh_parameters* parameters, void* mesh, rhino_glyph_mesh_metrics* metrics) noexcept {
+    return values::boundary(
+        values::borrowed(metrics),
+        [text](const ON_Font& face, const rhino_text_mesh_parameters& stated, ON_Mesh& out) {
+            return text_mesh(text, stated, out, [&] {
+                const auto* const selected = stated.managed_font_serial == 0U ? nullptr : ON_Font::GetManagedFontFromSerialNumber(stated.managed_font_serial);
+                return values::present(selected == nullptr ? &face : selected, values::Rhino_error::missing);
+            });
+        },
+        values::borrowed(static_cast<const ON_Font*>(font)),
+        values::borrowed(parameters),
+        values::borrowed(static_cast<ON_Mesh*>(mesh)));
+}
+
+// --- [TEXT_CONTENT]
+
+namespace {
 
 auto text_runs_of(const ON_Annotation& annotation [[clang::lifetimebound]]) {
     const auto runs =
         values::borrowed(annotation.Text()).and_then([](const ON_TextContent& text) static { return values::borrowed(text.HasDimensionTemplate() ? text.DimensionTemplate() : text.TextRuns(true)); });
     return std::views::indices(runs ? runs->Count() : 0) | std::views::transform([runs](int index) { return values::borrowed((*runs)[index]); }) | std::views::join;
 }
-
-auto installed_face(const std::wstring& face) -> bool {
-    const auto& fonts = ON_Font::InstalledFontList();
-    ON_Font description;
-    return fonts.FromFamilyName(face.c_str(), nullptr) != nullptr || fonts.FromWindowsLogfontName(face.c_str()) != nullptr || fonts.FromPostScriptName(face.c_str()) != nullptr
-           || (description.SetFromFontDescription(face.c_str()) && description.InstalledFont(false) != nullptr);
-}
-
-auto missing_face(const ON_Font& font) -> std::optional<std::wstring> { return font.IsInstalledFont() ? std::nullopt : std::optional{font_name(font)}; }
-
-auto missing_faces(const CRhinoDoc& doc, const ON_Annotation& annotation) -> std::vector<std::wstring> {
-    const auto* const parent = CRhinoDimStyle::ParentDimstyle(&doc, annotation.DimensionStyleId());
-    const auto base = annotation.FontSubstituted(parent) ? std::optional{font_name(annotation.FontCharacteristics(parent))} : missing_face(annotation.Font(parent));
-    const auto faces = std::views::transform([](const ON_TextRun& run) static {
-        const auto& stack = run.m_stacked_text == nullptr ? ON_StackedText::Empty : *run.m_stacked_text;
-        return std::array<const ON_TextRun*, 3>{&run, stack.m_top_run, stack.m_bottom_run};
-    })
-                       | std::views::join
-                       | std::views::transform([](const ON_TextRun* run) static { return values::borrowed(run == nullptr ? nullptr : run->Font()).and_then(missing_face); })
-                       | std::views::join;
-    return std::views::concat(base, text_runs_of(annotation) | faces) | std::ranges::to<std::vector>();
-}
-
-auto missing_census(CRhinoDoc& doc) -> Missing_fonts {
-    const auto style_faces = std::views::transform([](const CRhinoDimStyle& style) static {
-        return style.FontSubstituted() ? std::optional{font_name(style.FontCharacteristics())} : missing_face(style.Font());
-    }) | std::views::join;
-    CRhinoObjectIterator objects{doc, CRhinoObjectIterator::undeleted_and_idef_objects, CRhinoObjectIterator::active_and_reference_objects};
-    objects.SetObjectFilter(static_cast<unsigned>(ON::annotation_object) | static_cast<unsigned>(ON::text_dot));
-    const auto object_faces = std::views::transform([&doc](const CRhinoObject& object) {
-        const auto annotation = values::borrowed(ON_Annotation::Cast(object.Geometry()));
-        return annotation ? missing_faces(doc, *annotation)
-                          : values::borrowed(ON_TextDot::Cast(object.Geometry()))
-                                    .and_then([](const ON_TextDot& dot) static { return values::borrowed(dot.FontFace()); })
-                                    .transform([](const wchar_t& face) static { return std::wstring{&face}; })
-                                | std::views::filter(std::not_fn(installed_face))
-                                | std::ranges::to<std::vector>();
-    }) | std::views::join;
-    return Missing_fonts{
-        .count = doc.DocumentMissingFontTest(false, 0U, 0U),
-        .names = std::views::concat(values::live_rows<&CRhinoDimStyleTable::DimStyleCount>(doc.m_dimstyle_table) | style_faces, values::objects_in(objects) | object_faces)
-                 | std::views::filter([](const std::wstring& name) static { return !name.empty(); })
-                 | std::ranges::to<std::flat_set<std::wstring>>()
-    };
-}
-
-// --- [DIMENSIONS]
-
-auto dimension_layer_of(const CRhinoDoc& document, const ON_UUID& layer) -> std::expected<ON_UUID, values::Rhino_error> {
-    const int index = document.m_layer_table.FindLayerFromId(layer, false, false, ON_UNSET_INT_INDEX);
-    return index == ON_UNSET_INT_INDEX                   ? std::unexpected{values::Rhino_error::missing}
-           : document.m_layer_table[index].IsReference() ? std::unexpected{values::Rhino_error::invalid}
-                                                         : std::expected<ON_UUID, values::Rhino_error>{layer};
-}
-
-auto line_record(const ON_Line& line) -> rhino_line { return {.from = std::bit_cast<rhino_point>(line.from), .to = std::bit_cast<rhino_point>(line.to)}; }
-
-auto arc_record(const ON_Arc& arc) -> rhino_arc { return {.plane = values::plane_record(arc.plane), .radius = arc.radius, .angle = std::bit_cast<rhino_interval>(arc.DomainRadians())}; }
-
-auto angular_display(const ON_DimAngular& dimension, const ON_DimStyle& style, double scale) -> std::expected<rhino_angular_display, values::Rhino_error> {
-    std::array<ON_3dPoint, 4> rect{};
-    static_cast<void>(dimension.GetTextRect(rect.data()));
-    std::array<ON_Line, 2> lines{};
-    std::array<bool, 2> has_line{};
-    std::array<ON_Arc, 2> arcs{};
-    std::array<bool, 2> has_arc{};
-    return values::require(dimension.GetDisplayLines(nullptr, &style, scale, rect.data(), lines.data(), has_line.data(), arcs.data(), has_arc.data(), 2, 2), values::Rhino_error::declined)
-        .transform([&] {
-            return rhino_angular_display{
-                .lines = {line_record(lines[0]), line_record(lines[1])},
-                .arcs = {arc_record(arcs[0]), arc_record(arcs[1])},
-                .has_line = {has_line[0], has_line[1]},
-                .has_arc = {has_arc[0], has_arc[1]},
-                .reserved = {}
-            };
-        });
-}
-
-auto text_corners(const ON_Annotation& annotation) -> std::expected<rhino_text_corners, values::Rhino_error> {
-    std::array<ON_3dPoint, 4> corners{};
-    return values::require(annotation.GetText3dCorners(corners.data()), values::Rhino_error::declined).transform([&corners] { return std::bit_cast<rhino_text_corners>(corners); });
-}
-
-// --- [LINETYPES]
-
-auto set_linetype_taper(ON_Linetype& target, std::span<const rhino_point2d> points) -> std::expected<void, values::Rhino_error> {
-    const auto remove = [&target] -> std::expected<void, values::Rhino_error> {
-        target.RemoveTaper();
-        return {};
-    };
-    const auto apply = [&target, points] {
-        return values::simple_array_of(points, [](const rhino_point2d& point) static { return ON_2dPoint{point.x, point.y}; }).and_then([&target](const ON_SimpleArray<ON_2dPoint>& taper) {
-            return values::require(std::ranges::all_of(taper, &ON_2dPoint::IsValid), values::Rhino_error::invalid)
-                .and_then([&] { return values::require(target.SetTaper(taper), values::Rhino_error::declined); });
-        });
-    };
-    return points.empty() ? remove() : apply();
-}
-
-template <values::One_of<rhino_rows, rhino_owned_rows> Receiver>
-auto read_linetype_shapes(const ON_Linetype& target, const Receiver& receiver) -> std::expected<void, values::Rhino_error> {
-    ON_SimpleArray<const ON_LinetypeShape*> found;
-    const auto count = static_cast<std::size_t>(std::max(0, target.GetLinetypeShapes(found)));
-    std::vector<rhino_linetype_shape> rows;
-    std::vector<std::unique_ptr<ON_Geometry>> copies;
-    rows.reserve(count);
-    copies.reserve(count);
-    return values::each(found, [&](const auto& slot) {
-        return values::present(slot, values::Rhino_error::failed).and_then([&](const ON_LinetypeShape& shape) {
-            return values::present(shape.Geometry(), values::Rhino_error::failed)
-                .and_then([](const ON_Geometry& geometry) static { return values::adopt(std::unique_ptr<ON_Geometry>{geometry.Duplicate()}, values::Rhino_error::out_of_memory); })
-                .transform([&](std::unique_ptr<ON_Geometry> copy) {
-                    rows.push_back({.geometry = std::same_as<Receiver, rhino_rows> ? copy.get() : nullptr, .local_offset = shape.LocalOffset()});
-                    copies.push_back(std::move(copy));
-                });
-        });
-    }).and_then([&] { return values::deliver_owned(receiver, rows, std::span{copies}); });
-}
-
-auto linetype_shapes(std::optional<const ON_Object&> linetype, const values::One_of<rhino_rows, rhino_owned_rows> auto& shapes) noexcept -> rhino_status {
-    return values::boundary(
-        [](const ON_Object& object, const auto& receiver) { return values::as<ON_Linetype>(object).and_then([&receiver](const ON_Linetype& target) { return read_linetype_shapes(target, receiver); }); },
-        linetype,
-        values::receiver_of(shapes));
-}
-
-// --- [TEXT_RUNS]
 
 auto text_run_record(const ON_TextRun& run, values::Text_rows& texts) -> std::expected<rhino_text_run, values::Rhino_error> {
     const auto color = run.Color();
@@ -794,54 +732,83 @@ auto write_runs(ON_Annotation& target, std::span<const rhino_text_run> rows) -> 
     return rows.empty() ? clear() : write();
 }
 
+auto text_corners(const ON_Annotation& annotation) -> std::expected<rhino_text_corners, values::Rhino_error> {
+    std::array<ON_3dPoint, 4> corners{};
+    return values::require(annotation.GetText3dCorners(corners.data()), values::Rhino_error::declined).transform([&corners] { return std::bit_cast<rhino_text_corners>(corners); });
 }
 
-auto shape_line(const ON_Font& font, std::wstring_view text, double em_size, bool kerning, double tracking, bool tabular) -> std::expected<std::shared_ptr<const __CTLine>, values::Rhino_error> {
-    return values::all(values::positive(em_size), values::valid(tracking)).and_then([&] {
-        return values::build_from(
-            [&](const auto& string, const auto& face) {
-                const auto attributed = attributed_text(string.get(), face.get(), kerning, tracking);
-                auto line = owned_cf(CTLineCreateWithAttributedString(attributed.get()));
-                return values::require(static_cast<bool>(line), values::Rhino_error::declined).transform([&] { return std::shared_ptr<const __CTLine>{std::move(line)}; });
-            },
-            text_string(std::as_bytes(std::span{text}), NSUTF32LittleEndianStringEncoding),
-            core_font(font, em_size, tabular));
-    });
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-extern "C" rhino_status rhino_text_mesh_create(const rhino_typeface* font, rhino_text text, double height, double tolerance, void* mesh, rhino_glyph_mesh_metrics* metrics) noexcept {
+extern "C" rhino_status rhino_annotation_runs_read(const void* annotation, rhino_rows runs) noexcept {
     return values::boundary(
-        values::borrowed(metrics),
-        [=](const rhino_typeface& stated, ON_Mesh& out) {
-            const rhino_text_mesh_parameters parameters{
-                .height = height,
-                .tolerance = tolerance,
-                .line_space_scale = stated.line_space_scale == 0.0 ? 1.0 : stated.line_space_scale,
-                .layout = rhino_text_layout_code_points,
-                .managed_font_serial = stated.managed_font_serial,
-                .kerning = stated.kerning,
-                .reserved = {}
-            };
-            return text_mesh(text, parameters, out, [&stated] { return resolve_font(stated); });
-        },
-        values::borrowed(font),
-        values::borrowed(static_cast<ON_Mesh*>(mesh)));
-}
-
-extern "C" rhino_status rhino_font_mesh_create(const void* font, rhino_text text, const rhino_text_mesh_parameters* parameters, void* mesh, rhino_glyph_mesh_metrics* metrics) noexcept {
-    return values::boundary(
-        values::borrowed(metrics),
-        [text](const ON_Font& face, const rhino_text_mesh_parameters& stated, ON_Mesh& out) {
-            return text_mesh(text, stated, out, [&] {
-                const auto* const selected = stated.managed_font_serial == 0U ? nullptr : ON_Font::GetManagedFontFromSerialNumber(stated.managed_font_serial);
-                return values::present(selected == nullptr ? &face : selected, values::Rhino_error::missing);
+        [annotation](const rhino_rows& receiver) {
+            return values::as<ON_Annotation>(annotation).and_then([&receiver](const ON_Annotation& held) {
+                values::Text_rows texts;
+                return values::traverse(text_runs_of(held), [&texts](const ON_TextRun& run) { return text_run_record(run, texts); }).transform([&receiver](const auto& rows) {
+                    values::deliver(receiver, rows);
+                });
             });
         },
-        values::borrowed(static_cast<const ON_Font*>(font)),
-        values::borrowed(parameters),
-        values::borrowed(static_cast<ON_Mesh*>(mesh)));
+        values::receiver_of(runs));
+}
+
+extern "C" rhino_status rhino_annotation_runs_write(void* annotation, const rhino_text_run* _Nullable runs, size_t count) noexcept {
+    return values::boundary([annotation, runs, count] { return values::build_from(write_runs, as_mutable<ON_Annotation>(annotation), values::elements_of(runs, count)); });
+}
+
+extern "C" rhino_status rhino_annotation_text_corners_read(const void* annotation, rhino_text_corners* corners) noexcept {
+    return values::boundary(values::borrowed(corners), [annotation] { return values::as<ON_Annotation>(annotation).and_then(text_corners); });
+}
+
+// --- [MISSING_FONTS]
+
+namespace {
+
+auto installed_face(const std::wstring& face) -> bool {
+    const auto& fonts = ON_Font::InstalledFontList();
+    ON_Font description;
+    return fonts.FromFamilyName(face.c_str(), nullptr) != nullptr || fonts.FromWindowsLogfontName(face.c_str()) != nullptr || fonts.FromPostScriptName(face.c_str()) != nullptr
+           || (description.SetFromFontDescription(face.c_str()) && description.InstalledFont(false) != nullptr);
+}
+
+auto missing_face(const ON_Font& font) -> std::optional<std::wstring> { return font.IsInstalledFont() ? std::nullopt : std::optional{font_name(font)}; }
+
+auto missing_faces(const CRhinoDoc& doc, const ON_Annotation& annotation) -> std::vector<std::wstring> {
+    const auto* const parent = CRhinoDimStyle::ParentDimstyle(&doc, annotation.DimensionStyleId());
+    const auto base = annotation.FontSubstituted(parent) ? std::optional{font_name(annotation.FontCharacteristics(parent))} : missing_face(annotation.Font(parent));
+    const auto faces = std::views::transform([](const ON_TextRun& run) static {
+        const auto& stack = run.m_stacked_text == nullptr ? ON_StackedText::Empty : *run.m_stacked_text;
+        return std::array<const ON_TextRun*, 3>{&run, stack.m_top_run, stack.m_bottom_run};
+    })
+                       | std::views::join
+                       | std::views::transform([](const ON_TextRun* run) static { return values::borrowed(run == nullptr ? nullptr : run->Font()).and_then(missing_face); })
+                       | std::views::join;
+    return std::views::concat(base, text_runs_of(annotation) | faces) | std::ranges::to<std::vector>();
+}
+
+auto missing_census(CRhinoDoc& doc) -> Missing_fonts {
+    const auto style_faces = std::views::transform([](const CRhinoDimStyle& style) static {
+        return style.FontSubstituted() ? std::optional{font_name(style.FontCharacteristics())} : missing_face(style.Font());
+    }) | std::views::join;
+    CRhinoObjectIterator objects{doc, CRhinoObjectIterator::undeleted_and_idef_objects, CRhinoObjectIterator::active_and_reference_objects};
+    objects.SetObjectFilter(static_cast<unsigned>(ON::annotation_object) | static_cast<unsigned>(ON::text_dot));
+    const auto object_faces = std::views::transform([&doc](const CRhinoObject& object) {
+        const auto annotation = values::borrowed(ON_Annotation::Cast(object.Geometry()));
+        return annotation ? missing_faces(doc, *annotation)
+                          : values::borrowed(ON_TextDot::Cast(object.Geometry()))
+                                    .and_then([](const ON_TextDot& dot) static { return values::borrowed(dot.FontFace()); })
+                                    .transform([](const wchar_t& face) static { return std::wstring{&face}; })
+                                | std::views::filter(std::not_fn(installed_face))
+                                | std::ranges::to<std::vector>();
+    }) | std::views::join;
+    return Missing_fonts{
+        .count = doc.DocumentMissingFontTest(false, 0U, 0U),
+        .names = std::views::concat(values::live_rows<&CRhinoDimStyleTable::DimStyleCount>(doc.m_dimstyle_table) | style_faces, values::objects_in(objects) | object_faces)
+                 | std::views::filter([](const std::wstring& name) static { return !name.empty(); })
+                 | std::ranges::to<std::flat_set<std::wstring>>()
+    };
+}
+
 }
 
 extern "C" rhino_status rhino_missing_fonts_read(uint32_t document, uint32_t* missing, rhino_rows names) noexcept {
@@ -858,6 +825,42 @@ extern "C" rhino_status rhino_missing_fonts_read(uint32_t document, uint32_t* mi
             });
         },
         values::receiver_of(names));
+}
+
+// --- [DIMENSIONS]
+
+namespace {
+
+auto dimension_layer_of(const CRhinoDoc& document, const ON_UUID& layer) -> std::expected<ON_UUID, values::Rhino_error> {
+    const int index = document.m_layer_table.FindLayerFromId(layer, false, false, ON_UNSET_INT_INDEX);
+    return index == ON_UNSET_INT_INDEX                   ? std::unexpected{values::Rhino_error::missing}
+           : document.m_layer_table[index].IsReference() ? std::unexpected{values::Rhino_error::invalid}
+                                                         : std::expected<ON_UUID, values::Rhino_error>{layer};
+}
+
+auto line_record(const ON_Line& line) -> rhino_line { return {.from = std::bit_cast<rhino_point>(line.from), .to = std::bit_cast<rhino_point>(line.to)}; }
+
+auto arc_record(const ON_Arc& arc) -> rhino_arc { return {.plane = values::plane_record(arc.plane), .radius = arc.radius, .angle = std::bit_cast<rhino_interval>(arc.DomainRadians())}; }
+
+auto angular_display(const ON_DimAngular& dimension, const ON_DimStyle& style, double scale) -> std::expected<rhino_angular_display, values::Rhino_error> {
+    std::array<ON_3dPoint, 4> rect{};
+    static_cast<void>(dimension.GetTextRect(rect.data()));
+    std::array<ON_Line, 2> lines{};
+    std::array<bool, 2> has_line{};
+    std::array<ON_Arc, 2> arcs{};
+    std::array<bool, 2> has_arc{};
+    return values::require(dimension.GetDisplayLines(nullptr, &style, scale, rect.data(), lines.data(), has_line.data(), arcs.data(), has_arc.data(), 2, 2), values::Rhino_error::declined)
+        .transform([&] {
+            return rhino_angular_display{
+                .lines = {line_record(lines[0]), line_record(lines[1])},
+                .arcs = {arc_record(arcs[0]), arc_record(arcs[1])},
+                .has_line = {has_line[0], has_line[1]},
+                .has_arc = {has_arc[0], has_arc[1]},
+                .reserved = {}
+            };
+        });
+}
+
 }
 
 extern "C" rhino_status rhino_dimension_layer_read(uint32_t document, rhino_uuid* layer) noexcept {
@@ -881,15 +884,57 @@ extern "C" rhino_status rhino_dimension_layer_set(uint32_t document, rhino_uuid 
     });
 }
 
-extern "C" rhino_status rhino_font_metrics_read(const void* font, rhino_rows metrics) noexcept {
-    return values::boundary(
-        [font](const rhino_rows& receiver) {
-            return values::present(static_cast<const ON_Font*>(font), values::Rhino_error::invalid).and_then([&receiver](const ON_Font& face) {
-                values::Text_rows texts;
-                return font_metrics_of(face, texts).transform([&receiver](const auto& row) { values::deliver(receiver, std::views::single(row)); });
+extern "C" rhino_status rhino_dim_angular_display_lines_read(const void* dimension, const void* style, double scale, rhino_angular_display* display) noexcept {
+    return values::boundary(values::borrowed(display),
+        [dimension, style, scale] { return values::build_from(angular_display, values::as<ON_DimAngular>(dimension), values::as<ON_DimStyle>(style), values::positive(scale)); });
+}
+
+// --- [LINETYPES]
+
+namespace {
+
+auto set_linetype_taper(ON_Linetype& target, std::span<const rhino_point2d> points) -> std::expected<void, values::Rhino_error> {
+    const auto remove = [&target] -> std::expected<void, values::Rhino_error> {
+        target.RemoveTaper();
+        return {};
+    };
+    const auto apply = [&target, points] {
+        return values::simple_array_of(points, [](const rhino_point2d& point) static { return ON_2dPoint{point.x, point.y}; }).and_then([&target](const ON_SimpleArray<ON_2dPoint>& taper) {
+            return values::require(std::ranges::all_of(taper, &ON_2dPoint::IsValid), values::Rhino_error::invalid).and_then([&] {
+                return values::require(target.SetTaper(taper), values::Rhino_error::declined);
             });
-        },
-        values::receiver_of(metrics));
+        });
+    };
+    return points.empty() ? remove() : apply();
+}
+
+template <values::One_of<rhino_rows, rhino_owned_rows> Receiver>
+auto read_linetype_shapes(const ON_Linetype& target, const Receiver& receiver) -> std::expected<void, values::Rhino_error> {
+    ON_SimpleArray<const ON_LinetypeShape*> found;
+    const auto count = static_cast<std::size_t>(std::max(0, target.GetLinetypeShapes(found)));
+    std::vector<rhino_linetype_shape> rows;
+    std::vector<std::unique_ptr<ON_Geometry>> copies;
+    rows.reserve(count);
+    copies.reserve(count);
+    return values::each(found, [&](const auto& slot) {
+        return values::present(slot, values::Rhino_error::failed).and_then([&](const ON_LinetypeShape& shape) {
+            return values::present(shape.Geometry(), values::Rhino_error::failed)
+                .and_then([](const ON_Geometry& geometry) static { return values::adopt(std::unique_ptr<ON_Geometry>{geometry.Duplicate()}, values::Rhino_error::out_of_memory); })
+                .transform([&](std::unique_ptr<ON_Geometry> copy) {
+                    rows.push_back({.geometry = std::same_as<Receiver, rhino_rows> ? copy.get() : nullptr, .local_offset = shape.LocalOffset()});
+                    copies.push_back(std::move(copy));
+                });
+        });
+    }).and_then([&] { return values::deliver_owned(receiver, rows, std::span{copies}); });
+}
+
+auto linetype_shapes(std::optional<const ON_Object&> linetype, const values::One_of<rhino_rows, rhino_owned_rows> auto& shapes) noexcept -> rhino_status {
+    return values::boundary([](const ON_Object& object,
+                                const auto& receiver) { return values::as<ON_Linetype>(object).and_then([&receiver](const ON_Linetype& target) { return read_linetype_shapes(target, receiver); }); },
+        linetype,
+        values::receiver_of(shapes));
+}
+
 }
 
 extern "C" rhino_status rhino_linetype_taper_set(void* linetype, const rhino_point2d* _Nullable points, size_t count) noexcept {
@@ -898,32 +943,8 @@ extern "C" rhino_status rhino_linetype_taper_set(void* linetype, const rhino_poi
 
 extern "C" rhino_status rhino_linetype_shapes_read(const void* linetype, rhino_rows shapes) noexcept { return linetype_shapes(values::borrowed(static_cast<const ON_Object*>(linetype)), shapes); }
 
-extern "C" rhino_status rhino_linetype_shapes_read_owned(const void* linetype, rhino_owned_rows shapes) noexcept { return linetype_shapes(values::borrowed(static_cast<const ON_Object*>(linetype)), shapes); }
-
-extern "C" rhino_status rhino_annotation_runs_read(const void* annotation, rhino_rows runs) noexcept {
-    return values::boundary(
-        [annotation](const rhino_rows& receiver) {
-            return values::as<ON_Annotation>(annotation).and_then([&receiver](const ON_Annotation& held) {
-                values::Text_rows texts;
-                return values::traverse(text_runs_of(held), [&texts](const ON_TextRun& run) { return text_run_record(run, texts); }).transform([&receiver](const auto& rows) {
-                    values::deliver(receiver, rows);
-                });
-            });
-        },
-        values::receiver_of(runs));
-}
-
-extern "C" rhino_status rhino_annotation_runs_write(void* annotation, const rhino_text_run* _Nullable runs, size_t count) noexcept {
-    return values::boundary([annotation, runs, count] { return values::build_from(write_runs, as_mutable<ON_Annotation>(annotation), values::elements_of(runs, count)); });
-}
-
-extern "C" rhino_status rhino_dim_angular_display_lines_read(const void* dimension, const void* style, double scale, rhino_angular_display* display) noexcept {
-    return values::boundary(values::borrowed(display),
-        [dimension, style, scale] { return values::build_from(angular_display, values::as<ON_DimAngular>(dimension), values::as<ON_DimStyle>(style), values::positive(scale)); });
-}
-
-extern "C" rhino_status rhino_annotation_text_corners_read(const void* annotation, rhino_text_corners* corners) noexcept {
-    return values::boundary(values::borrowed(corners), [annotation] { return values::as<ON_Annotation>(annotation).and_then(text_corners); });
+extern "C" rhino_status rhino_linetype_shapes_read_owned(const void* linetype, rhino_owned_rows shapes) noexcept {
+    return linetype_shapes(values::borrowed(static_cast<const ON_Object*>(linetype)), shapes);
 }
 
 }

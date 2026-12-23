@@ -9,17 +9,15 @@
 
 namespace enhancement {
 
-// --- [TYPES] ----------------------------------------------------------------------------
-
-enum class Pyramid_reduction : uint { average, minimum, maximum };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr metal::sampler pixel_sampler(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [FOOTPRINT]
+enum class Pyramid_reduction : uint { average, minimum, maximum };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Value, typename Step>
 static inline auto footprint_axis(const uint pixel, const uint length, const uint2 sizes, const Value initial, const Step step) -> Value {
@@ -135,7 +133,7 @@ static inline auto guided_reconstruction(const metal::texture2d<float> fitted,
     return channels == 1U ? float4(channel(0U), 0.0F, 0.0F, 1.0F) : color();
 }
 
-// --- [DEHAZE]
+// --- [DEHAZING]
 
 template <typename Level>
 [[gnu::always_inline]] static inline auto darkest(const int stride, const Level level) -> float {
@@ -160,7 +158,7 @@ static inline auto dehazed(const float4 source, const float haze, const float3 a
     return source.a > 0.0F && veil > 0.0F && minimum_transmission < 1.0F ? recovered() : source;
 }
 
-// --- [DETAIL_PYRAMID]
+// --- [PYRAMIDS]
 
 static inline auto pyramid_reduced(const metal::texture2d<float, metal::access::read> source, const uint2 target, const uint2 position, const Pyramid_reduction reduction) -> float4 {
     const uint2 dimensions = texture_extent(source);

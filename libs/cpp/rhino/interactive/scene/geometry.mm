@@ -26,9 +26,11 @@
 
 namespace rhino::interactive::scene {
 
-namespace {
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [GEOMETRIES]
+
+namespace {
 
 template <typename... Class>
 auto adopt(const ON_Geometry& source, std::type_identity<std::variant<std::shared_ptr<const Class>...>>) -> std::expected<Geometry, values::Rhino_error> {
@@ -62,7 +64,21 @@ auto adopt(const ON_Geometry& source) -> std::expected<Geometry, values::Rhino_e
     return beam ? converted(*beam) : adopt(source, std::type_identity<Geometry::variant>{});
 }
 
-// --- [PROJECTION]
+}
+
+auto geometries_of(const rhino_display_list& list, std::span<const Geometry> prior) -> std::expected<std::vector<Geometry>, Refusal> {
+    return pool_of<rhino_display_pool_geometries, const void*>(list).transform_error(refused_in(rhino_display_pool_geometries)).and_then([prior](std::span<const void* const> pointers) {
+        return values::traverse(indices_of(pointers), [&](std::uint32_t index) {
+            const auto pointer = values::borrowed(static_cast<const ON_Geometry*>(pointers[index]));
+            const auto inherited = [&] { return index < prior.size() ? std::expected<Geometry, values::Rhino_error>{prior[index]} : std::unexpected{values::Rhino_error::out_of_range}; };
+            return (pointer ? adopt(*pointer) : inherited()).transform_error(refused_in(rhino_display_pool_geometries, index));
+        });
+    });
+}
+
+// --- [APERTURES]
+
+namespace {
 
 auto barycentric(const ON_Triangle& triangle, ON_2dPoint pointer) -> std::optional<std::array<double, 3>> {
     double along{};
@@ -86,8 +102,6 @@ auto source_at(const Aperture_map& map, const std::array<double, 3>& weights) ->
 
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 auto Aperture_map::at(ON_2dPoint local_device) const -> std::optional<ON_2dPoint> {
     return barycentric(device, local_device)
         .and_then([this](const std::array<double, 3>& linear) { return perspective_weights(*this, linear); })
@@ -110,8 +124,8 @@ auto aperture_sample(const rhino_display_aperture& row, std::span<const rhino_di
         const auto linear = barycentric(map.device, pointer);
         const auto coordinate = [&](const std::array<double, 3>& weights) -> std::optional<Hit> {
             const auto contact = [&] {
-                const auto points = std::views::zip_transform(
-                    [](const rhino_display_aperture_vertex& value, double weight) static { return weight * std::bit_cast<ON_3dVector>(value.world); }, triangle, weights);
+                const auto points =
+                    std::views::zip_transform([](const rhino_display_aperture_vertex& value, double weight) static { return weight * std::bit_cast<ON_3dVector>(value.world); }, triangle, weights);
                 return valid(ON_3dPoint{std::ranges::fold_left(points, ON_3dVector::ZeroVector, std::plus{})});
             };
             const auto point = world ? contact() : std::nullopt;
@@ -144,18 +158,6 @@ auto aperture_sample(const rhino_display_aperture& row, std::span<const rhino_di
     auto samples = polygon | std::views::drop(1U) | std::views::pairwise_transform(triangle_at) | std::views::join;
     const auto sample = samples.begin();
     return sample == samples.end() ? std::nullopt : std::optional{*sample};
-}
-
-auto geometries_of(const rhino_display_list& list, std::span<const Geometry> prior) -> std::expected<std::vector<Geometry>, Refusal> {
-    return pool_of<rhino_display_pool_geometries, const void*>(list).transform_error(refused_in(rhino_display_pool_geometries)).and_then([prior](std::span<const void* const> pointers) {
-        return values::traverse(indices_of(pointers), [&](std::uint32_t index) {
-            const auto pointer = values::borrowed(static_cast<const ON_Geometry*>(pointers[index]));
-            const auto inherited = [&] {
-                return index < prior.size() ? std::expected<Geometry, values::Rhino_error>{prior[index]} : std::unexpected{values::Rhino_error::out_of_range};
-            };
-            return (pointer ? adopt(*pointer) : inherited()).transform_error(refused_in(rhino_display_pool_geometries, index));
-        });
-    });
 }
 
 }

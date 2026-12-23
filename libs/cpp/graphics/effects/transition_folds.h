@@ -11,7 +11,7 @@
 #include "transition_wipes.h"
 #include "transitions.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Hinge_sample {
     float along;
@@ -20,13 +20,6 @@ struct Hinge_sample {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto unfold_hinge(const float along, const float facing, const float perspective) -> Hinge_sample {
-    const float divisor = facing - perspective * along;
-    const float inverse = divisor > 0.0F ? 1.0F / divisor : 0.0F;
-    const float scale = facing * inverse;
-    return {along * inverse, scale, scale * inverse};
-}
 
 template <typename Sources>
 static inline auto paired(const shader_container_morph morph, const Pair_location location, const float progress, const Sources sources) -> float4 {
@@ -83,6 +76,13 @@ static inline auto paired(const shader_page_curl page, const Pair_location locat
     const float4 sheet = visible ? sources.from(back ? back_uv : front_uv) : float4(0.0F);
     const float4 paper = back ? float4(metal::mix(sheet.rgb, page.back.rgb * sheet.a, page.back.a), sheet.a) : sheet;
     return blend_normal_premul(under, cover * folded_material(page.material, paper, normal, back ? fraction : -fraction, metal::fast::cos(turn), fraction));
+}
+
+static inline auto unfold_hinge(const float along, const float facing, const float perspective) -> Hinge_sample {
+    const float divisor = facing - perspective * along;
+    const float inverse = divisor > 0.0F ? 1.0F / divisor : 0.0F;
+    const float scale = facing * inverse;
+    return {along * inverse, scale, scale * inverse};
 }
 
 template <typename Sources>

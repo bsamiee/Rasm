@@ -3,7 +3,7 @@
 #include "../../shading/primitives.h"
 #include "../../shading/scatter.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Glitch_offsets {
     metal_scatter_parameters blocks;
@@ -25,10 +25,9 @@ typedef struct Glitch_corruption {
 static_assert(sizeof(Glitch_offsets) == 144U && alignof(Glitch_offsets) == 8U);
 static_assert(sizeof(Glitch_corruption) == 136U && alignof(Glitch_corruption) == 8U);
 
-#ifdef __METAL_VERSION__
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#ifdef __METAL_VERSION__
 template <typename Read>
 inline auto glitch_block(const metal_scatter_parameters blocks, const float2 point, const Read read, const float2 footprint = float2(0.0F)) -> float4 {
     const float2 half_pixel = footprint * 0.5F;

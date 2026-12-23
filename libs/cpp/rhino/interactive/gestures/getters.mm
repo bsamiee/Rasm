@@ -27,6 +27,8 @@
 
 namespace rhino::interactive::gestures {
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 // --- [POINTERS]
 
 namespace {
@@ -50,8 +52,14 @@ auto mark_of(const CRhinoSnapEvent& event) -> std::optional<Snap_mark> {
     return Snap_mark::observed(event) && event.m_snap___point.IsValid() ? std::optional{Snap_mark{.point = event.m_snap___point, .mode = event.m_snap_mode, .source = source}} : std::nullopt;
 }
 
-auto pointer_from(ON_2dPoint screen, const ON_3dPoint& point, const ON_Line& ray, std::optional<const CRhinoGetPoint&> getter, NSEvent* event, scene::Clock::time_point now,
-    std::optional<ON_2dPoint> device, std::optional<double> dpi) -> Pointer {
+auto pointer_from(ON_2dPoint screen,
+    const ON_3dPoint& point,
+    const ON_Line& ray,
+    std::optional<const CRhinoGetPoint&> getter,
+    NSEvent* event,
+    scene::Clock::time_point now,
+    std::optional<ON_2dPoint> device,
+    std::optional<double> dpi) -> Pointer {
     double number = ON_UNSET_VALUE;
     const bool typed = getter && getter->NumberPreview(&number) && ON_IsValid(number);
     const NSEventType type = event.type;
@@ -69,18 +77,7 @@ auto pointer_from(ON_2dPoint screen, const ON_3dPoint& point, const ON_Line& ray
     };
 }
 
-auto dpi_at(const CRhinoViewport& viewport) -> std::optional<double> {
-    return values::borrowed(viewport.DisplayPipeline()).transform(scene::dpi_of);
-}
-
-auto owns_input(const Subject& subject) -> bool {
-    const auto authority = subject.authority();
-    return authority == nullptr || authority->active();
-}
-
-auto valid_movement(const std::optional<Movement>& moved) -> bool {
-    return !moved || (moved->xform.IsValid() && (!moved->grip_scales || std::ranges::all_of(*moved->grip_scales, [](double scale) static { return ON_IsValid(scale); })));
-}
+auto dpi_at(const CRhinoViewport& viewport) -> std::optional<double> { return values::borrowed(viewport.DisplayPipeline()).transform(scene::dpi_of); }
 
 }
 
@@ -102,8 +99,7 @@ auto pointer_at(const CRhinoViewport& viewport, const ON_3dPoint& point, std::op
     const ON_2dPoint screen = device.or_else(projected).value_or(ON_2dPoint::UnsetPoint);
     const ON_Line ray = device.and_then([&](ON_2dPoint at) { return ray_at(viewport, at); }).value_or(ON_Line{});
     Pointer pointer = pointer_from(screen, point, ray, getter, NSApp.currentEvent, now, device, dpi_at(viewport));
-    return values::require((!has_window || device.has_value()) && (point.IsValid() || pointer.typed.has_value()), values::Rhino_error::declined)
-        .transform([&] { return pointer; });
+    return values::require((!has_window || device.has_value()) && (point.IsValid() || pointer.typed.has_value()), values::Rhino_error::declined).transform([&] { return pointer; });
 }
 
 auto pointer_over(const CRhinoViewport& viewport, NSEvent* event, scene::Clock::time_point now) -> std::expected<Pointer, values::Rhino_error> {
@@ -141,76 +137,23 @@ auto past_grip_threshold(const ON_2dPoint& origin, const CRhinoViewport& viewpor
 
 namespace {
 
-auto snap_near(const Settings& settings, const Snap_exclusions& exclusions, CRhinoViewport& viewport, const ON_Line& sight, ON_2dPoint screen) -> std::optional<Snap_mark> {
-    const auto& aids = RhinoApp().AppSettings();
-    const bool objects = settings.sets(rhino_drag_flags_object_snap) && aids.EnableOsnaps();
-    const auto native = [&] -> std::optional<Snap_mark> {
-        CRhinoView* const view = viewport.ParentView();
-        const ON_3dPoint probe = sight.ClosestPointTo(settings.anchor.value_or(viewport.VP().TargetPoint()));
-        ON_3dPoint resolved;
-        CRhinoSnapEvent snap;
-        return view != nullptr && &view->ActiveViewport() == &viewport && probe.IsValid() && RhinoGetSnapPoint(*view, probe, resolved, &snap) && exclusions.allows(snap) ? mark_of(snap) : std::nullopt;
-    };
-    const auto authored = [&] -> std::optional<Snap_mark> {
-        ON_Xform projection;
-        const auto marks = [](std::span<const ON_3dPoint> points, Snap_source source) {
-            return points | std::views::transform([source](const ON_3dPoint& point) { return Snap_mark{.point = point, .mode = CRhinoAppSettings::os_point, .source = source}; });
-        };
-        const auto added = objects && aids.OsnapMode(CRhinoAppSettings::os_point) ? std::span{settings.snap_points} : std::span<const ON_3dPoint>{};
-        const auto candidates = std::views::concat(marks(settings.construction_points, Snap_source::construction_point), marks(added, Snap_source::added_point));
-        const double dpi = values::borrowed(viewport.DisplayPipeline()).transform(scene::dpi_of).value_or(1.0);
-        const double aperture = RhinoOsnapPickboxRadius() * dpi;
-        const auto distance = [&](const Snap_mark& candidate) {
-            double along{};
-            return sight.ClosestPointTo(candidate.point, &along) && along >= 0.0 ? screen.DistanceTo(ON_2dPoint{projection * candidate.point}) : std::numeric_limits<double>::infinity();
-        };
-        const auto nearest = [&] {
-            const auto found = std::ranges::min_element(candidates, {}, distance);
-            return found != candidates.end() && distance(*found) <= aperture ? std::optional{*found} : std::nullopt;
-        };
-        return !candidates.empty() && viewport.VP().GetXform(ON::world_cs, ON::screen_cs, projection) ? nearest() : std::nullopt;
-    };
-    return authored().or_else([&] { return objects ? native() : std::nullopt; });
+auto owns_input(const Subject& subject) -> bool {
+    const auto authority = subject.authority();
+    return authority == nullptr || authority->active();
+}
+
+auto valid_movement(const std::optional<Movement>& moved) -> bool {
+    return !moved || (moved->xform.IsValid() && (!moved->grip_scales || std::ranges::all_of(*moved->grip_scales, [](double scale) static { return ON_IsValid(scale); })));
 }
 
 }
-
-Resolver::Resolver(const Settings& settings, std::uint32_t document)
-    : exclusions_{settings}, settings_{settings}, document_{document} {
-    configured_ = (settings.sets(rhino_drag_flags_scrub) ? std::expected<void, values::Rhino_error>{} : direct_constraint(settings)).transform([&] {
-        add_previews(settings, previews_);
-        previews_.EnableDisplayFeedback(true);
-    });
-}
-
-Resolver::~Resolver() { previews_.EnableDisplayFeedback(false); }
-
-auto Resolver::at(const CRhinoMouseEventArgs& mouse, ON_2dVector offset, scene::Clock::time_point now) -> std::expected<Pointer, values::Rhino_error> {
-    return configured_.and_then([&] { return values::present(mouse.Viewport(), values::Rhino_error::missing); }).and_then([&](CRhinoViewport& viewport) {
-        return values::require(viewport.DocumentRuntimeSerialNumber() == document_, values::Rhino_error::mismatched).and_then([&] {
-            const ON_2dPoint screen = ON_2dPoint{mouse.MousePositionDP()} + offset;
-            const ON_Line event_ray = mouse.MouseFrustumLine();
-            const auto ray = offset.IsZero() && event_ray.IsValid() ? std::optional{event_ray} : ray_at(viewport, screen);
-            return values::present(ray, values::Rhino_error::declined).and_then([&](const ON_Line& sight) {
-                const auto snap = snap_near(settings_, exclusions_, viewport, sight, screen);
-                return projected_point(settings_, viewport, sight, snap.transform(&Snap_mark::point)).transform([&](const ON_3dPoint& world) {
-                    Pointer pointer = pointer_from(screen, world, sight, std::nullopt, NSApp.currentEvent, now, ON_2dPoint{mouse.MousePositionDP()}, mouse.DpiScale());
-                    pointer.snap = snap;
-                    return pointer;
-                });
-            });
-        });
-    });
-}
-
-auto Resolver::preview(const ON_Xform& xform) -> void { previews_.UpdateDisplayFeedbackXform(xform); }
-
-Subject::~Subject() = default;
 
 auto Pane::show() const -> void {
     distance ? RhinoApp().SetStatusBarDistancePane(value) : RhinoApp().SetStatusBarNumberPane(value);
     drawn ? RhinoApp().SetCursorToolTipPane(CRhinoApp::number_pane, ON_wString::EmptyString) : RhinoApp().SetCursorToolTipNumberPane(value, distance);
 }
+
+Subject::~Subject() = default;
 
 auto Defined_drag::run(Subject& subject, std::uint32_t document, std::optional<const Settings&> pressed) -> std::expected<Drag_result, values::Rhino_error> {
     Defined_drag getter{subject};
@@ -308,15 +251,15 @@ auto Defined_drag::resolve(CRhinoViewport& viewport, Sampled& sample) -> const s
     const auto solve = [&] {
         resolving_ = true;
         const auto restore = boost::scope::make_scope_exit([this] noexcept { resolving_ = false; });
-        return values::require(owns_input(subject_), values::Rhino_error::declined).and_then([&] {
-            return values::contain(std::unexpected{values::Rhino_error::failed}, [&] { return subject_.on_move(viewport, sample.pointer); });
-        }).and_then([&](std::optional<Movement> moved) {
-            const bool valid = owns_input(subject_) && valid_movement(moved);
-            return values::require(valid, values::Rhino_error::declined).transform([&] {
-                accepted_ = moved.or_else([this] { return accepted_; });
-                return moved;
+        return values::require(owns_input(subject_), values::Rhino_error::declined)
+            .and_then([&] { return values::contain(std::unexpected{values::Rhino_error::failed}, [&] { return subject_.on_move(viewport, sample.pointer); }); })
+            .and_then([&](std::optional<Movement> moved) {
+                const bool valid = owns_input(subject_) && valid_movement(moved);
+                return values::require(valid, values::Rhino_error::declined).transform([&] {
+                    accepted_ = moved.or_else([this] { return accepted_; });
+                    return moved;
+                });
             });
-        });
     };
     return sample.motion ? *sample.motion : sample.motion.emplace(solve());
 }
@@ -387,5 +330,71 @@ auto Defined_drag::DynamicDraw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint
         }
     });
 }
+
+namespace {
+
+auto snap_near(const Settings& settings, const Snap_exclusions& exclusions, CRhinoViewport& viewport, const ON_Line& sight, ON_2dPoint screen) -> std::optional<Snap_mark> {
+    const auto& aids = RhinoApp().AppSettings();
+    const bool objects = settings.sets(rhino_drag_flags_object_snap) && aids.EnableOsnaps();
+    const auto native = [&] -> std::optional<Snap_mark> {
+        CRhinoView* const view = viewport.ParentView();
+        const ON_3dPoint probe = sight.ClosestPointTo(settings.anchor.value_or(viewport.VP().TargetPoint()));
+        ON_3dPoint resolved;
+        CRhinoSnapEvent snap;
+        return view != nullptr && &view->ActiveViewport() == &viewport && probe.IsValid() && RhinoGetSnapPoint(*view, probe, resolved, &snap) && exclusions.allows(snap) ? mark_of(snap) : std::nullopt;
+    };
+    const auto authored = [&] -> std::optional<Snap_mark> {
+        ON_Xform projection;
+        const auto marks = [](std::span<const ON_3dPoint> points, Snap_source source) {
+            return points | std::views::transform([source](const ON_3dPoint& point) { return Snap_mark{.point = point, .mode = CRhinoAppSettings::os_point, .source = source}; });
+        };
+        const auto added = objects && aids.OsnapMode(CRhinoAppSettings::os_point) ? std::span{settings.snap_points} : std::span<const ON_3dPoint>{};
+        const auto candidates = std::views::concat(marks(settings.construction_points, Snap_source::construction_point), marks(added, Snap_source::added_point));
+        const double dpi = values::borrowed(viewport.DisplayPipeline()).transform(scene::dpi_of).value_or(1.0);
+        const double aperture = RhinoOsnapPickboxRadius() * dpi;
+        const auto distance = [&](const Snap_mark& candidate) {
+            double along{};
+            return sight.ClosestPointTo(candidate.point, &along) && along >= 0.0 ? screen.DistanceTo(ON_2dPoint{projection * candidate.point}) : std::numeric_limits<double>::infinity();
+        };
+        const auto nearest = [&] {
+            const auto found = std::ranges::min_element(candidates, {}, distance);
+            return found != candidates.end() && distance(*found) <= aperture ? std::optional{*found} : std::nullopt;
+        };
+        return !candidates.empty() && viewport.VP().GetXform(ON::world_cs, ON::screen_cs, projection) ? nearest() : std::nullopt;
+    };
+    return authored().or_else([&] { return objects ? native() : std::nullopt; });
+}
+
+}
+
+Resolver::Resolver(const Settings& settings, std::uint32_t document)
+    : exclusions_{settings}, settings_{settings}, document_{document} {
+    configured_ = (settings.sets(rhino_drag_flags_scrub) ? std::expected<void, values::Rhino_error>{} : direct_constraint(settings)).transform([&] {
+        add_previews(settings, previews_);
+        previews_.EnableDisplayFeedback(true);
+    });
+}
+
+Resolver::~Resolver() { previews_.EnableDisplayFeedback(false); }
+
+auto Resolver::at(const CRhinoMouseEventArgs& mouse, ON_2dVector offset, scene::Clock::time_point now) -> std::expected<Pointer, values::Rhino_error> {
+    return configured_.and_then([&] { return values::present(mouse.Viewport(), values::Rhino_error::missing); }).and_then([&](CRhinoViewport& viewport) {
+        return values::require(viewport.DocumentRuntimeSerialNumber() == document_, values::Rhino_error::mismatched).and_then([&] {
+            const ON_2dPoint screen = ON_2dPoint{mouse.MousePositionDP()} + offset;
+            const ON_Line event_ray = mouse.MouseFrustumLine();
+            const auto ray = offset.IsZero() && event_ray.IsValid() ? std::optional{event_ray} : ray_at(viewport, screen);
+            return values::present(ray, values::Rhino_error::declined).and_then([&](const ON_Line& sight) {
+                const auto snap = snap_near(settings_, exclusions_, viewport, sight, screen);
+                return projected_point(settings_, viewport, sight, snap.transform(&Snap_mark::point)).transform([&](const ON_3dPoint& world) {
+                    Pointer pointer = pointer_from(screen, world, sight, std::nullopt, NSApp.currentEvent, now, ON_2dPoint{mouse.MousePositionDP()}, mouse.DpiScale());
+                    pointer.snap = snap;
+                    return pointer;
+                });
+            });
+        });
+    });
+}
+
+auto Resolver::preview(const ON_Xform& xform) -> void { previews_.UpdateDisplayFeedbackXform(xform); }
 
 }

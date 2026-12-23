@@ -6,7 +6,7 @@
 #include "graphics/shading/color.h"
 #endif
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Guided_moments {
     packed_float3 luminance;
@@ -64,9 +64,9 @@ static_assert(sizeof(Remove_haze) == 20U && alignof(Remove_haze) == 4U);
 static_assert(sizeof(Detail_pyramid) == 28U && alignof(Detail_pyramid) == 4U);
 static_assert(sizeof(Detail_level) == 16U && alignof(Detail_level) == 8U);
 
-#ifdef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#ifdef __METAL_VERSION__
 namespace enhancement {
 
 static inline auto guide_level(const float4 color, const packed_float3 coefficients) -> float { return metal::dot(float3(coefficients), unpremultiply_translucent(color).rgb); }

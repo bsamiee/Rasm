@@ -15,9 +15,12 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
+#pragma clang diagnostic push
+#pragma clang diagnostic error "-Wpadded"
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [HOST_VALUES]
+// --- [ALIASES]
 
 typedef int32_t rhino_arrow_type;
 
@@ -75,272 +78,6 @@ typedef enum rhino_operation_kind : uint32_t {
     rhino_operation_kind_state_weight
 } rhino_operation_kind;
 
-typedef enum __attribute__((flag_enum)) rhino_component_flags : uint32_t {
-    rhino_component_flags_none = 0U,
-    rhino_component_flags_adaptive = 1U << 0U,
-    rhino_component_flags_locked = 1U << 1U,
-    rhino_component_flags_mirrored = 1U << 2U
-} rhino_component_flags;
-
-typedef enum rhino_scale_curve_kind : uint32_t {
-    rhino_scale_curve_kind_linear,
-    rhino_scale_curve_kind_logarithmic,
-    rhino_scale_curve_kind_symmetric_logarithmic,
-    rhino_scale_curve_kind_power,
-    rhino_scale_curve_kind_periodic
-} rhino_scale_curve_kind;
-
-// --- [FORMATS]
-
-typedef enum rhino_format_kind : uint32_t { rhino_format_kind_length, rhino_format_kind_angle, rhino_format_kind_number, rhino_format_kind_split, rhino_format_kind_item } rhino_format_kind;
-
-// --- [MOTIONS]
-
-typedef enum rhino_motion_kind : uint32_t { rhino_motion_kind_translate, rhino_motion_kind_rotate, rhino_motion_kind_scale, rhino_motion_kind_along, rhino_motion_kind_outward } rhino_motion_kind;
-
-typedef enum __attribute__((flag_enum)) rhino_rail_flags : uint32_t { rhino_rail_flags_none = 0U, rhino_rail_flags_by_length = 1U << 0U } rhino_rail_flags;
-
-typedef enum __attribute__((flag_enum)) rhino_motion_flags : uint32_t {
-    rhino_motion_flags_none = 0U,
-    rhino_motion_flags_follows_tangent = 1U << 0U,
-    rhino_motion_flags_grip_frame = 1U << 1U
-} rhino_motion_flags;
-
-typedef enum rhino_constraint_kind : uint32_t {
-    rhino_constraint_kind_none,
-    rhino_constraint_kind_line,
-    rhino_constraint_kind_arc,
-    rhino_constraint_kind_circle,
-    rhino_constraint_kind_plane,
-    rhino_constraint_kind_sphere,
-    rhino_constraint_kind_cylinder,
-    rhino_constraint_kind_geometry,
-    rhino_constraint_kind_construction_plane,
-    rhino_constraint_kind_target_plane,
-    rhino_constraint_kind_virtual_plane
-} rhino_constraint_kind;
-
-typedef enum rhino_input_kind : uint32_t {
-    rhino_input_kind_passive,
-    rhino_input_kind_press,
-    rhino_input_kind_choose,
-    rhino_input_kind_hold,
-    rhino_input_kind_enclose,
-    rhino_input_kind_carry
-} rhino_input_kind;
-
-typedef enum __attribute__((flag_enum)) rhino_drag_flags : uint32_t {
-    rhino_drag_flags_none = 0U,
-    rhino_drag_flags_object_snap = 1U << 0U,
-    rhino_drag_flags_ortho = 1U << 1U,
-    rhino_drag_flags_tracking_line = 1U << 2U,
-    rhino_drag_flags_from = 1U << 3U,
-    rhino_drag_flags_tab = 1U << 4U,
-    rhino_drag_flags_curve_marks = 1U << 5U,
-    rhino_drag_flags_through_base = 1U << 6U,
-    rhino_drag_flags_projects_snaps = 1U << 7U,
-    rhino_drag_flags_off_object = 1U << 8U,
-    rhino_drag_flags_draw_bounds = 1U << 9U,
-    rhino_drag_flags_shaded_meshes = 1U << 10U,
-    rhino_drag_flags_scrub = 1U << 11U,
-    rhino_drag_flags_grid_snap = 1U << 12U,
-    rhino_drag_flags_ruler_snap = 1U << 13U,
-    rhino_drag_flags_free_ruler = 1U << 14U,
-    rhino_drag_flags_portable = 1U << 15U
-} rhino_drag_flags;
-
-typedef enum rhino_snap_curve_extent : uint32_t { rhino_snap_curve_extent_segment, rhino_snap_curve_extent_infinite, rhino_snap_curve_extent_ray } rhino_snap_curve_extent;
-
-typedef enum __attribute__((flag_enum)) rhino_snap_curve_flags : uint32_t {
-    rhino_snap_curve_flags_none = 0U,
-    rhino_snap_curve_flags_near = 1U << 0U,
-    rhino_snap_curve_flags_tangent = 1U << 1U,
-    rhino_snap_curve_flags_perpendicular = 1U << 2U,
-    rhino_snap_curve_flags_quadrant = 1U << 3U,
-    rhino_snap_curve_flags_drawn = 1U << 4U
-} rhino_snap_curve_flags;
-
-typedef enum __attribute__((flag_enum)) rhino_inference_flags : uint32_t {
-    rhino_inference_flags_none = 0U,
-    rhino_inference_flags_ortho = 1U << 0U,
-    rhino_inference_flags_tangent = 1U << 1U,
-    rhino_inference_flags_perpendicular = 1U << 2U,
-    rhino_inference_flags_tangent_parallel = 1U << 3U,
-    rhino_inference_flags_perpendicular_parallel = 1U << 4U,
-    rhino_inference_flags_guide = 1U << 5U,
-    rhino_inference_flags_constraint = 1U << 6U
-} rhino_inference_flags;
-
-// --- [STYLES]
-
-typedef enum rhino_style_state : uint32_t {
-    rhino_style_state_idle,
-    rhino_style_state_hover,
-    rhino_style_state_pressed,
-    rhino_style_state_selected,
-    rhino_style_state_focused,
-    rhino_style_state_disabled,
-    rhino_style_state_faulted
-} rhino_style_state;
-
-typedef enum __attribute__((flag_enum)) rhino_style_flags : uint32_t {
-    rhino_style_flags_none = 0U,
-    rhino_style_flags_uppercase = 1U << 0U,
-    rhino_style_flags_taper = 1U << 1U,
-    rhino_style_flags_add = 1U << 2U,
-    rhino_style_flags_visible = 1U << 3U,
-    rhino_style_flags_xray = 1U << 4U,
-    rhino_style_flags_overlay = 1U << 5U
-} rhino_style_flags;
-
-typedef enum rhino_easing : uint32_t {
-    rhino_easing_bezier,
-    rhino_easing_linear,
-    rhino_easing_ease_in,
-    rhino_easing_ease_out,
-    rhino_easing_ease_in_out,
-    rhino_easing_spring,
-    rhino_easing_decay
-} rhino_easing;
-
-typedef enum rhino_reveal : uint32_t { rhino_reveal_always, rhino_reveal_engaged, rhino_reveal_held, rhino_reveal_near } rhino_reveal;
-
-// --- [PRIMITIVES]
-
-typedef enum __attribute__((flag_enum)) rhino_ruler_flags : uint32_t {
-    rhino_ruler_flags_none = 0U,
-    rhino_ruler_flags_labels = 1U << 0U,
-    rhino_ruler_flags_left = 1U << 1U,
-    rhino_ruler_flags_right = 1U << 2U,
-    rhino_ruler_flags_faces_normal = 1U << 3U,
-    rhino_ruler_flags_faces_plane = 1U << 4U,
-    rhino_ruler_flags_aligned_labels = 1U << 5U,
-    rhino_ruler_flags_snaps = 1U << 6U,
-    rhino_ruler_flags_open = 1U << 7U,
-    rhino_ruler_flags_cells = 1U << 8U,
-    rhino_ruler_flags_grid = 1U << 9U
-} rhino_ruler_flags;
-
-typedef enum rhino_primitive_kind : uint32_t {
-    rhino_primitive_kind_geometry,
-    rhino_primitive_kind_point,
-    rhino_primitive_kind_sector,
-    rhino_primitive_kind_path,
-    rhino_primitive_kind_ruler,
-    rhino_primitive_kind_shape,
-    rhino_primitive_kind_label,
-    rhino_primitive_kind_image,
-    rhino_primitive_kind_object,
-    rhino_primitive_kind_field,
-    rhino_primitive_kind_burst,
-    rhino_primitive_kind_inset,
-    rhino_primitive_kind_aperture
-} rhino_primitive_kind;
-
-typedef enum __attribute__((flag_enum)) rhino_label_flags : uint32_t { rhino_label_flags_none = 0U, rhino_label_flags_leads = 1U << 0U } rhino_label_flags;
-
-typedef enum rhino_readout_kind : uint16_t { rhino_readout_kind_text, rhino_readout_kind_value, rhino_readout_kind_displacement } rhino_readout_kind;
-
-typedef enum rhino_shape_kind : uint32_t { rhino_shape_kind_box, rhino_shape_kind_plane, rhino_shape_kind_ellipsoid, rhino_shape_kind_cylinder } rhino_shape_kind;
-
-typedef enum __attribute__((flag_enum)) rhino_shape_flags : uint32_t {
-    rhino_shape_flags_none = 0U,
-    rhino_shape_flags_capped = 1U << 0U,
-    rhino_shape_flags_normal_forward = 1U << 1U,
-    rhino_shape_flags_normal_backward = 1U << 2U
-} rhino_shape_flags;
-
-typedef enum __attribute__((flag_enum)) rhino_path_flags : uint32_t {
-    rhino_path_flags_none = 0U,
-    rhino_path_flags_interpolated = 1U << 0U,
-    rhino_path_flags_closed = 1U << 1U,
-    rhino_path_flags_screen_rectangle = 1U << 2U
-} rhino_path_flags;
-
-// --- [POOLS]
-
-typedef enum rhino_frame_kind : uint32_t { rhino_frame_kind_model, rhino_frame_kind_sized, rhino_frame_kind_facing } rhino_frame_kind;
-
-typedef enum __attribute__((flag_enum)) rhino_part_flags : uint32_t {
-    rhino_part_flags_none = 0U,
-    rhino_part_flags_disabled = 1U << 0U,
-    rhino_part_flags_menu = 1U << 1U,
-    rhino_part_flags_transverse = 1U << 2U,
-    rhino_part_flags_output = 1U << 3U
-} rhino_part_flags;
-
-typedef enum __attribute__((flag_enum)) rhino_presence_flags : uint32_t {
-    rhino_presence_flags_none = 0U,
-    rhino_presence_flags_hidden = 1U << 0U,
-    rhino_presence_flags_disabled = 1U << 1U,
-    rhino_presence_flags_follows = 1U << 2U,
-    rhino_presence_flags_dark = 1U << 3U,
-    rhino_presence_flags_output = 1U << 4U,
-    rhino_presence_flags_waits = 1U << 5U,
-    rhino_presence_flags_observe = 1U << 6U,
-    rhino_presence_flags_keyframed = 1U << 7U
-} rhino_presence_flags;
-
-typedef enum rhino_display_pool : uint32_t {
-    rhino_display_pool_components,
-    rhino_display_pool_landmarks,
-    rhino_display_pool_values,
-    rhino_display_pool_operations,
-    rhino_display_pool_scalars,
-    rhino_display_pool_pieces,
-    rhino_display_pool_formats,
-    rhino_display_pool_graduations,
-    rhino_display_pool_stops,
-    rhino_display_pool_gradients,
-    rhino_display_pool_styles,
-    rhino_display_pool_fonts,
-    rhino_display_pool_readout_runs,
-    rhino_display_pool_label_places,
-    rhino_display_pool_rails,
-    rhino_display_pool_motions,
-    rhino_display_pool_joins,
-    rhino_display_pool_snap_curves,
-    rhino_display_pool_drags,
-    rhino_display_pool_primitives,
-    rhino_display_pool_parts,
-    rhino_display_pool_objects,
-    rhino_display_pool_texts,
-    rhino_display_pool_characters,
-    rhino_display_pool_geometries,
-    rhino_display_pool_inset_layers,
-    rhino_display_pool_inset_geometry,
-    rhino_display_pool_dashes,
-    rhino_display_pool_rail_maps
-} rhino_display_pool;
-
-typedef enum rhino_display_event_kind : uint32_t {
-    rhino_display_event_kind_moved,
-    rhino_display_event_kind_dropped,
-    rhino_display_event_kind_ran,
-    rhino_display_event_kind_canceled,
-    rhino_display_event_kind_transformed,
-    rhino_display_event_kind_removed,
-    rhino_display_event_kind_detached,
-    rhino_display_event_kind_transforming,
-    rhino_display_event_kind_grips_deleted,
-    rhino_display_event_kind_scrub,
-    rhino_display_event_kind_hovered,
-    rhino_display_event_kind_adopted,
-    rhino_display_event_kind_grip_replacement_finished,
-    rhino_display_event_kind_resolving,
-    rhino_display_event_kind_acquired,
-    rhino_display_event_kind_field_opened,
-    rhino_display_event_kind_field_closed,
-    rhino_display_event_kind_focused
-} rhino_display_event_kind;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-#pragma clang diagnostic push
-#pragma clang diagnostic error "-Wpadded"
-
-// --- [PARAMETERS]
-
 typedef struct rhino_operation {
     double constant;
     double ordinate;
@@ -361,6 +98,14 @@ typedef struct rhino_place {
     rhino_scalar z;
 } rhino_place;
 
+typedef enum rhino_scale_curve_kind : uint32_t {
+    rhino_scale_curve_kind_linear,
+    rhino_scale_curve_kind_logarithmic,
+    rhino_scale_curve_kind_symmetric_logarithmic,
+    rhino_scale_curve_kind_power,
+    rhino_scale_curve_kind_periodic
+} rhino_scale_curve_kind;
+
 typedef struct rhino_scale_curve {
     double parameter;
     rhino_scale_curve_kind kind;
@@ -371,6 +116,13 @@ typedef struct rhino_landmark {
     double at;
     rhino_range name;
 } rhino_landmark;
+
+typedef enum __attribute__((flag_enum)) rhino_component_flags : uint32_t {
+    rhino_component_flags_none = 0U,
+    rhino_component_flags_adaptive = 1U << 0U,
+    rhino_component_flags_locked = 1U << 1U,
+    rhino_component_flags_mirrored = 1U << 2U
+} rhino_component_flags;
 
 typedef struct rhino_component {
     rhino_scale_curve curve;
@@ -396,6 +148,8 @@ typedef struct rhino_join {
 
 // --- [FORMATS]
 
+typedef enum rhino_format_kind : uint32_t { rhino_format_kind_length, rhino_format_kind_angle, rhino_format_kind_number, rhino_format_kind_split, rhino_format_kind_item } rhino_format_kind;
+
 typedef struct rhino_piece {
     double radix;
     rhino_range separator;
@@ -418,6 +172,15 @@ typedef struct rhino_format {
 
 // --- [MOTIONS]
 
+typedef enum __attribute__((flag_enum)) rhino_rail_flags : uint32_t { rhino_rail_flags_none = 0U, rhino_rail_flags_by_length = 1U << 0U } rhino_rail_flags;
+
+typedef enum __attribute__((flag_enum)) rhino_path_flags : uint32_t {
+    rhino_path_flags_none = 0U,
+    rhino_path_flags_interpolated = 1U << 0U,
+    rhino_path_flags_closed = 1U << 1U,
+    rhino_path_flags_screen_rectangle = 1U << 2U
+} rhino_path_flags;
+
 typedef struct rhino_rail_map {
     rhino_scale_curve curve;
     rhino_interval domain;
@@ -437,6 +200,14 @@ typedef struct rhino_rail {
     rhino_range mappings;
 } rhino_rail;
 
+typedef enum rhino_motion_kind : uint32_t { rhino_motion_kind_translate, rhino_motion_kind_rotate, rhino_motion_kind_scale, rhino_motion_kind_along, rhino_motion_kind_outward } rhino_motion_kind;
+
+typedef enum __attribute__((flag_enum)) rhino_motion_flags : uint32_t {
+    rhino_motion_flags_none = 0U,
+    rhino_motion_flags_follows_tangent = 1U << 0U,
+    rhino_motion_flags_grip_frame = 1U << 1U
+} rhino_motion_flags;
+
 typedef struct rhino_motion {
     rhino_plane plane;
     rhino_place origin;
@@ -447,6 +218,20 @@ typedef struct rhino_motion {
     rhino_motion_kind kind;
     rhino_motion_flags flags;
 } rhino_motion;
+
+typedef enum rhino_constraint_kind : uint32_t {
+    rhino_constraint_kind_none,
+    rhino_constraint_kind_line,
+    rhino_constraint_kind_arc,
+    rhino_constraint_kind_circle,
+    rhino_constraint_kind_plane,
+    rhino_constraint_kind_sphere,
+    rhino_constraint_kind_cylinder,
+    rhino_constraint_kind_geometry,
+    rhino_constraint_kind_construction_plane,
+    rhino_constraint_kind_target_plane,
+    rhino_constraint_kind_virtual_plane
+} rhino_constraint_kind;
 
 typedef union rhino_constraint_data {
     rhino_line line;
@@ -467,12 +252,54 @@ typedef struct rhino_constraint {
     uint32_t reserved;
 } rhino_constraint;
 
+typedef enum rhino_snap_curve_extent : uint32_t { rhino_snap_curve_extent_segment, rhino_snap_curve_extent_infinite, rhino_snap_curve_extent_ray } rhino_snap_curve_extent;
+
+typedef enum __attribute__((flag_enum)) rhino_snap_curve_flags : uint32_t {
+    rhino_snap_curve_flags_none = 0U,
+    rhino_snap_curve_flags_near = 1U << 0U,
+    rhino_snap_curve_flags_tangent = 1U << 1U,
+    rhino_snap_curve_flags_perpendicular = 1U << 2U,
+    rhino_snap_curve_flags_quadrant = 1U << 3U,
+    rhino_snap_curve_flags_drawn = 1U << 4U
+} rhino_snap_curve_flags;
+
+typedef enum __attribute__((flag_enum)) rhino_inference_flags : uint32_t {
+    rhino_inference_flags_none = 0U,
+    rhino_inference_flags_ortho = 1U << 0U,
+    rhino_inference_flags_tangent = 1U << 1U,
+    rhino_inference_flags_perpendicular = 1U << 2U,
+    rhino_inference_flags_tangent_parallel = 1U << 3U,
+    rhino_inference_flags_perpendicular_parallel = 1U << 4U,
+    rhino_inference_flags_guide = 1U << 5U,
+    rhino_inference_flags_constraint = 1U << 6U
+} rhino_inference_flags;
+
 typedef struct rhino_snap_curve {
     uint32_t rail;
     rhino_snap_curve_extent extent;
     rhino_snap_curve_flags flags;
     rhino_inference_flags inference;
 } rhino_snap_curve;
+
+typedef enum __attribute__((flag_enum)) rhino_drag_flags : uint32_t {
+    rhino_drag_flags_none = 0U,
+    rhino_drag_flags_object_snap = 1U << 0U,
+    rhino_drag_flags_ortho = 1U << 1U,
+    rhino_drag_flags_tracking_line = 1U << 2U,
+    rhino_drag_flags_from = 1U << 3U,
+    rhino_drag_flags_tab = 1U << 4U,
+    rhino_drag_flags_curve_marks = 1U << 5U,
+    rhino_drag_flags_through_base = 1U << 6U,
+    rhino_drag_flags_projects_snaps = 1U << 7U,
+    rhino_drag_flags_off_object = 1U << 8U,
+    rhino_drag_flags_draw_bounds = 1U << 9U,
+    rhino_drag_flags_shaded_meshes = 1U << 10U,
+    rhino_drag_flags_scrub = 1U << 11U,
+    rhino_drag_flags_grid_snap = 1U << 12U,
+    rhino_drag_flags_ruler_snap = 1U << 13U,
+    rhino_drag_flags_free_ruler = 1U << 14U,
+    rhino_drag_flags_portable = 1U << 15U
+} rhino_drag_flags;
 
 typedef struct rhino_drag {
     rhino_constraint constraint;
@@ -491,6 +318,15 @@ typedef struct rhino_drag {
     rhino_drag_flags flags;
     rhino_object excluded;
 } rhino_drag;
+
+typedef enum rhino_input_kind : uint32_t {
+    rhino_input_kind_passive,
+    rhino_input_kind_press,
+    rhino_input_kind_choose,
+    rhino_input_kind_hold,
+    rhino_input_kind_enclose,
+    rhino_input_kind_carry
+} rhino_input_kind;
 
 typedef struct rhino_input {
     double choice;
@@ -520,6 +356,16 @@ typedef struct rhino_paint {
     rhino_color color;
     uint32_t reserved;
 } rhino_paint;
+
+typedef enum rhino_easing : uint32_t {
+    rhino_easing_bezier,
+    rhino_easing_linear,
+    rhino_easing_ease_in,
+    rhino_easing_ease_out,
+    rhino_easing_ease_in_out,
+    rhino_easing_spring,
+    rhino_easing_decay
+} rhino_easing;
 
 typedef struct rhino_transition {
     double seconds;
@@ -558,6 +404,28 @@ typedef struct rhino_shadow {
     rhino_handle image;
     uint32_t reserved;
 } rhino_shadow;
+
+typedef enum rhino_style_state : uint32_t {
+    rhino_style_state_idle,
+    rhino_style_state_hover,
+    rhino_style_state_pressed,
+    rhino_style_state_selected,
+    rhino_style_state_focused,
+    rhino_style_state_disabled,
+    rhino_style_state_faulted
+} rhino_style_state;
+
+typedef enum __attribute__((flag_enum)) rhino_style_flags : uint32_t {
+    rhino_style_flags_none = 0U,
+    rhino_style_flags_uppercase = 1U << 0U,
+    rhino_style_flags_taper = 1U << 1U,
+    rhino_style_flags_add = 1U << 2U,
+    rhino_style_flags_visible = 1U << 3U,
+    rhino_style_flags_xray = 1U << 4U,
+    rhino_style_flags_overlay = 1U << 5U
+} rhino_style_flags;
+
+typedef enum rhino_reveal : uint32_t { rhino_reveal_always, rhino_reveal_engaged, rhino_reveal_held, rhino_reveal_near } rhino_reveal;
 
 typedef struct rhino_style {
     rhino_state_style states[rhino_style_state_faulted + 1];
@@ -612,6 +480,20 @@ typedef struct rhino_graduation {
     uint32_t reserved;
 } rhino_graduation;
 
+typedef enum __attribute__((flag_enum)) rhino_ruler_flags : uint32_t {
+    rhino_ruler_flags_none = 0U,
+    rhino_ruler_flags_labels = 1U << 0U,
+    rhino_ruler_flags_left = 1U << 1U,
+    rhino_ruler_flags_right = 1U << 2U,
+    rhino_ruler_flags_faces_normal = 1U << 3U,
+    rhino_ruler_flags_faces_plane = 1U << 4U,
+    rhino_ruler_flags_aligned_labels = 1U << 5U,
+    rhino_ruler_flags_snaps = 1U << 6U,
+    rhino_ruler_flags_open = 1U << 7U,
+    rhino_ruler_flags_cells = 1U << 8U,
+    rhino_ruler_flags_grid = 1U << 9U
+} rhino_ruler_flags;
+
 typedef struct rhino_ruler {
     rhino_plane plane;
     rhino_scalar drawn_from;
@@ -636,6 +518,8 @@ typedef struct rhino_ruler {
     uint32_t reserved;
 } rhino_ruler;
 
+typedef enum rhino_readout_kind : uint16_t { rhino_readout_kind_text, rhino_readout_kind_value, rhino_readout_kind_displacement } rhino_readout_kind;
+
 typedef struct rhino_readout_run {
     rhino_scalar value;
     rhino_scalar unless;
@@ -649,15 +533,6 @@ typedef struct rhino_readout_run {
     rhino_readout_kind kind;
     uint16_t accelerator;
 } rhino_readout_run;
-
-typedef struct rhino_sweep {
-    rhino_interval horizontal;
-    rhino_interval vertical;
-    int32_t latitudes;
-    int32_t longitudes;
-    int32_t latitude_highlight;
-    int32_t longitude_highlight;
-} rhino_sweep;
 
 typedef enum rhino_geometry_display : uint32_t {
     rhino_geometry_display_default,
@@ -707,6 +582,24 @@ typedef struct rhino_path {
     rhino_path_flags flags;
 } rhino_path;
 
+typedef struct rhino_sweep {
+    rhino_interval horizontal;
+    rhino_interval vertical;
+    int32_t latitudes;
+    int32_t longitudes;
+    int32_t latitude_highlight;
+    int32_t longitude_highlight;
+} rhino_sweep;
+
+typedef enum rhino_shape_kind : uint32_t { rhino_shape_kind_box, rhino_shape_kind_plane, rhino_shape_kind_ellipsoid, rhino_shape_kind_cylinder } rhino_shape_kind;
+
+typedef enum __attribute__((flag_enum)) rhino_shape_flags : uint32_t {
+    rhino_shape_flags_none = 0U,
+    rhino_shape_flags_capped = 1U << 0U,
+    rhino_shape_flags_normal_forward = 1U << 1U,
+    rhino_shape_flags_normal_backward = 1U << 2U
+} rhino_shape_flags;
+
 typedef struct rhino_shape {
     rhino_xform unit;
     rhino_sweep sweep;
@@ -721,6 +614,8 @@ typedef struct rhino_label_place {
     rhino_text_vertical_alignment vertical;
     uint8_t reserved[6];
 } rhino_label_place;
+
+typedef enum __attribute__((flag_enum)) rhino_label_flags : uint32_t { rhino_label_flags_none = 0U, rhino_label_flags_leads = 1U << 0U } rhino_label_flags;
 
 typedef struct rhino_label {
     rhino_place at;
@@ -797,6 +692,22 @@ typedef struct rhino_inset {
     rhino_range anchor;
 } rhino_inset;
 
+typedef enum rhino_primitive_kind : uint32_t {
+    rhino_primitive_kind_geometry,
+    rhino_primitive_kind_point,
+    rhino_primitive_kind_sector,
+    rhino_primitive_kind_path,
+    rhino_primitive_kind_ruler,
+    rhino_primitive_kind_shape,
+    rhino_primitive_kind_label,
+    rhino_primitive_kind_image,
+    rhino_primitive_kind_object,
+    rhino_primitive_kind_field,
+    rhino_primitive_kind_burst,
+    rhino_primitive_kind_inset,
+    rhino_primitive_kind_aperture
+} rhino_primitive_kind;
+
 typedef union rhino_primitive_data {
     rhino_geometry_primitive geometry;
     rhino_place point;
@@ -822,7 +733,17 @@ typedef struct rhino_primitive {
     uint32_t reserved;
 } rhino_primitive;
 
-// --- [POOLS]
+// --- [LISTS]
+
+typedef enum rhino_frame_kind : uint32_t { rhino_frame_kind_model, rhino_frame_kind_sized, rhino_frame_kind_facing } rhino_frame_kind;
+
+typedef enum __attribute__((flag_enum)) rhino_part_flags : uint32_t {
+    rhino_part_flags_none = 0U,
+    rhino_part_flags_disabled = 1U << 0U,
+    rhino_part_flags_menu = 1U << 1U,
+    rhino_part_flags_transverse = 1U << 2U,
+    rhino_part_flags_output = 1U << 3U
+} rhino_part_flags;
 
 typedef struct rhino_part {
     rhino_plane frame;
@@ -852,6 +773,50 @@ typedef struct rhino_part {
     uint64_t id;
 } rhino_part;
 
+typedef enum __attribute__((flag_enum)) rhino_presence_flags : uint32_t {
+    rhino_presence_flags_none = 0U,
+    rhino_presence_flags_hidden = 1U << 0U,
+    rhino_presence_flags_disabled = 1U << 1U,
+    rhino_presence_flags_follows = 1U << 2U,
+    rhino_presence_flags_dark = 1U << 3U,
+    rhino_presence_flags_output = 1U << 4U,
+    rhino_presence_flags_waits = 1U << 5U,
+    rhino_presence_flags_observe = 1U << 6U,
+    rhino_presence_flags_keyframed = 1U << 7U
+} rhino_presence_flags;
+
+typedef enum rhino_display_pool : uint32_t {
+    rhino_display_pool_components,
+    rhino_display_pool_landmarks,
+    rhino_display_pool_values,
+    rhino_display_pool_operations,
+    rhino_display_pool_scalars,
+    rhino_display_pool_pieces,
+    rhino_display_pool_formats,
+    rhino_display_pool_graduations,
+    rhino_display_pool_stops,
+    rhino_display_pool_gradients,
+    rhino_display_pool_styles,
+    rhino_display_pool_fonts,
+    rhino_display_pool_readout_runs,
+    rhino_display_pool_label_places,
+    rhino_display_pool_rails,
+    rhino_display_pool_motions,
+    rhino_display_pool_joins,
+    rhino_display_pool_snap_curves,
+    rhino_display_pool_drags,
+    rhino_display_pool_primitives,
+    rhino_display_pool_parts,
+    rhino_display_pool_objects,
+    rhino_display_pool_texts,
+    rhino_display_pool_characters,
+    rhino_display_pool_geometries,
+    rhino_display_pool_inset_layers,
+    rhino_display_pool_inset_geometry,
+    rhino_display_pool_dashes,
+    rhino_display_pool_rail_maps
+} rhino_display_pool;
+
 typedef struct rhino_span {
     const void* _Nullable data;
     size_t count;
@@ -867,6 +832,12 @@ typedef struct rhino_display_list {
     uint32_t alternate;
 } rhino_display_list;
 
+typedef struct rhino_refused_row {
+    rhino_status status;
+    rhino_display_pool pool;
+    uint32_t row;
+} rhino_refused_row;
+
 typedef enum rhino_value_sample_kind : uint32_t { rhino_value_sample_kind_initial, rhino_value_sample_kind_requested, rhino_value_sample_kind_released } rhino_value_sample_kind;
 
 typedef struct rhino_value_sample {
@@ -880,11 +851,41 @@ typedef struct rhino_value_samples {
     rhino_value_sample_kind kind;
 } rhino_value_samples;
 
-typedef struct rhino_refused_row {
-    rhino_status status;
-    rhino_display_pool pool;
-    uint32_t row;
-} rhino_refused_row;
+typedef enum __attribute__((flag_enum)) rhino_display_presentation_flags : uint32_t {
+    rhino_display_presentation_flags_none = 0U,
+    rhino_display_presentation_flags_attached = 1U << 0U,
+    rhino_display_presentation_flags_live = 1U << 1U,
+    rhino_display_presentation_flags_staged = 1U << 2U
+} rhino_display_presentation_flags;
+
+typedef struct rhino_display_presentation {
+    uint64_t definition;
+    uint32_t viewport_serial;
+    rhino_display_presentation_flags flags;
+} rhino_display_presentation;
+
+// --- [EVENTS]
+
+typedef enum rhino_display_event_kind : uint32_t {
+    rhino_display_event_kind_moved,
+    rhino_display_event_kind_dropped,
+    rhino_display_event_kind_ran,
+    rhino_display_event_kind_canceled,
+    rhino_display_event_kind_transformed,
+    rhino_display_event_kind_removed,
+    rhino_display_event_kind_detached,
+    rhino_display_event_kind_transforming,
+    rhino_display_event_kind_grips_deleted,
+    rhino_display_event_kind_scrub,
+    rhino_display_event_kind_hovered,
+    rhino_display_event_kind_adopted,
+    rhino_display_event_kind_grip_replacement_finished,
+    rhino_display_event_kind_resolving,
+    rhino_display_event_kind_acquired,
+    rhino_display_event_kind_field_opened,
+    rhino_display_event_kind_field_closed,
+    rhino_display_event_kind_focused
+} rhino_display_event_kind;
 
 typedef struct rhino_grip_replacement {
     uint64_t request;
@@ -940,7 +941,9 @@ typedef struct rhino_display_contact {
 } rhino_display_contact;
 
 #ifdef __cplusplus
-#define RHINO_EVENT_DEFAULT {}
+#define RHINO_EVENT_DEFAULT \
+    { \
+    }
 #else
 #define RHINO_EVENT_DEFAULT
 #endif
@@ -977,18 +980,7 @@ typedef struct rhino_display_callbacks {
 
 #undef RHINO_EVENT_DEFAULT
 
-typedef enum __attribute__((flag_enum)) rhino_display_presentation_flags : uint32_t {
-    rhino_display_presentation_flags_none = 0U,
-    rhino_display_presentation_flags_attached = 1U << 0U,
-    rhino_display_presentation_flags_live = 1U << 1U,
-    rhino_display_presentation_flags_staged = 1U << 2U
-} rhino_display_presentation_flags;
-
-typedef struct rhino_display_presentation {
-    uint64_t definition;
-    uint32_t viewport_serial;
-    rhino_display_presentation_flags flags;
-} rhino_display_presentation;
+// --- [APERTURES]
 
 typedef enum __attribute__((flag_enum)) rhino_display_aperture_flags : uint32_t {
     rhino_display_aperture_flags_none = 0U,

@@ -2,7 +2,7 @@
 
 #include "../../shading/primitives.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Gamut_compression_parameters {
     packed_float3 threshold;

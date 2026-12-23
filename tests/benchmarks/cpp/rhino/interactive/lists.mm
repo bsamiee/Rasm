@@ -29,13 +29,13 @@ namespace bench::interactive {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr double lift = 12.5;
 constexpr double value_shift = 1.25;
 constexpr std::uint32_t shared_program_count = 16U;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Bounds_pair {
     ON_BoundingBox updated;
@@ -109,6 +109,8 @@ auto bounds_of(rhino_session& session, rhino_handle list) -> ON_BoundingBox {
     return rhino_display_list_bounds_read(&session, list, &bounds) == rhino_status_done ? std::bit_cast<ON_BoundingBox>(bounds) : ON_BoundingBox::EmptyBoundingBox;
 }
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 auto value_changes(Display_list fixture, std::invocable<std::span<const double>> auto extents) -> Values_case {
     auto targets = fixture.values | std::views::transform([](double value) static { return value + value_shift; }) | std::ranges::to<std::vector>();
     const auto updated = std::invoke(extents, std::span<const double>{targets});
@@ -157,7 +159,7 @@ auto values_case_of(std::uint32_t count, Program_kind kind, Deterministic_lcg& l
 
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [[gnu::aligned(128)]] auto display_list_define(benchmark::State& state) -> void {
     const auto count = static_cast<std::uint32_t>(state.range(0));

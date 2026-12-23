@@ -19,7 +19,7 @@
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Mesh_boolean_result {
     test::Geometry_batch<ON_Mesh> meshes;
@@ -28,10 +28,6 @@ struct Mesh_boolean_result {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto overlapping_boxes() -> std::array<ON_BoundingBox, 2> {
-    return {ON_BoundingBox{ON_3dPoint::Origin, ON_3dPoint{4.0, 5.0, 6.0}}, ON_BoundingBox{ON_3dPoint{1.25, 2.0, 3.0}, ON_3dPoint{6.25, 6.0, 8.0}}};
-}
 
 auto box_mesh(const ON_BoundingBox& box) -> std::unique_ptr<ON_Mesh> {
     auto corners = test::box_corners(box);
@@ -53,6 +49,12 @@ auto combine(const ON_BoundingBox& lower, const ON_BoundingBox& upper, rhino_mes
     Mesh_boolean_result result;
     result.status = rhino_mesh_boolean_create(&first, &second, &request, &result.meshes.pieces, test::counting_rows(result.publications));
     return result;
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+auto overlapping_boxes() -> std::array<ON_BoundingBox, 2> {
+    return {ON_BoundingBox{ON_3dPoint::Origin, ON_3dPoint{4.0, 5.0, 6.0}}, ON_BoundingBox{ON_3dPoint{1.25, 2.0, 3.0}, ON_3dPoint{6.25, 6.0, 8.0}}};
 }
 
 }

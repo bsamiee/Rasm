@@ -6,11 +6,7 @@
 #include "../../shading/color.h"
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-typedef enum Lower_segment_code : uint32_t { lower_segment_code_logarithmic, lower_segment_code_power } Lower_segment_code;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
 constexpr constant float st2084_m1 = 2610.0F / 16384.0F;
@@ -24,7 +20,9 @@ constexpr constant float hlg_b = 1.0F - 4.0F * hlg_a;
 constexpr constant float hlg_c = 0.55991073F;
 #endif
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum Lower_segment_code : uint32_t { lower_segment_code_logarithmic, lower_segment_code_power } Lower_segment_code;
 
 typedef struct Log_curve_parameters {
     packed_float3 log2_slope;

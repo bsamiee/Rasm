@@ -15,7 +15,7 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct rhino_typeface {
     rhino_text family;

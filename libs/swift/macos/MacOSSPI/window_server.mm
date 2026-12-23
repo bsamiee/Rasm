@@ -135,13 +135,37 @@ auto contain(const std::invoke_result_t<Operation> fallback, Operation&& operati
                 os_log_fault(OS_LOG_DEFAULT, "%{public}@", exception);
             }
         } catch (const std::exception& exception) {
-            os_log_fault(OS_LOG_DEFAULT, "%{public}s", exception.what());
+            os_log_fault(OS_LOG_DEFAULT, "%{public}@", [NSString stringWithUTF8String:exception.what()]);
         } catch (...) {
             os_log_fault(OS_LOG_DEFAULT, "Unknown window server exception");
         }
         return fallback;
     }
 }
+
+}
+
+// --- [EVENTS]
+
+extern "C" bool skylight_event_authenticate(const CGEventRef event, const pid_t pid, const std::uint32_t version) noexcept {
+    return contain(false, [&] {
+        [[clang::no_destroy]] static const Class issuer =
+            &sl_event_record_pointer != nullptr && &SLEventSetAuthenticationMessage != nullptr && [SLSEventAuthenticationMessage respondsToSelector:@selector(messageWithEventRecord:pid:version:)]
+                ? SLSEventAuthenticationMessage.class
+                : Nil;
+        const void* const record = issuer != Nil ? sl_event_record_pointer(event) : nullptr;
+        const auto authenticate = [event](SLSEventAuthenticationMessage* message) {
+            SLEventSetAuthenticationMessage(event, message);
+            return true;
+        };
+        SLSEventAuthenticationMessage* const message = record != nullptr ? [issuer messageWithEventRecord:record pid:pid version:version] : nil;
+        return message != nil && authenticate(message);
+    });
+}
+
+// --- [SPACES]
+
+namespace {
 
 #pragma clang unsafe_buffer_usage begin
 
@@ -314,26 +338,6 @@ auto available_spaces(const std::int32_t connection, const bool needs_recovery) 
 }
 
 }
-
-// --- [EVENTS]
-
-extern "C" bool skylight_event_authenticate(const CGEventRef event, const pid_t pid, const std::uint32_t version) noexcept {
-    return contain(false, [&] {
-        [[clang::no_destroy]] static const Class issuer =
-            &sl_event_record_pointer != nullptr && &SLEventSetAuthenticationMessage != nullptr && [SLSEventAuthenticationMessage respondsToSelector:@selector(messageWithEventRecord:pid:version:)]
-                ? SLSEventAuthenticationMessage.class
-                : Nil;
-        const void* const record = issuer != Nil ? sl_event_record_pointer(event) : nullptr;
-        const auto authenticate = [event](SLSEventAuthenticationMessage* message) {
-            SLEventSetAuthenticationMessage(event, message);
-            return true;
-        };
-        SLSEventAuthenticationMessage* const message = record != nullptr ? [issuer messageWithEventRecord:record pid:pid version:version] : nil;
-        return message != nil && authenticate(message);
-    });
-}
-
-// --- [SPACES]
 
 extern "C" bool skylight_unmanaged_space_is_available(const std::int32_t connection) noexcept {
     return connection > 0 && contain(false, [&] { return available_spaces(connection, false).has_value(); });

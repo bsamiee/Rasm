@@ -36,20 +36,7 @@ namespace rhino::interactive::scene {
 
 namespace {
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto library_of(id<MTLDevice> device) -> id<MTLLibrary> {
-    static constexpr auto archive = std::to_array<std::uint8_t>({
-#embed EFFECTS_METALLIB
-    });
-    const dispatch_data_t data = dispatch_data_create(archive.data(), archive.size(), nullptr, ^{});
-    NSError* error = nil;
-    const id<MTLLibrary> library = data != nil ? [device newLibraryWithData:data error:&error] : nil;
-    if (library == nil) {
-        os_log_error(OS_LOG_DEFAULT, "viewport Metal library: %{public}@", error);
-    }
-    return library;
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 template <typename Stage>
 auto functions_of(id<MTLLibrary> library) {
@@ -79,8 +66,6 @@ auto depth_state_of(id<MTLDevice> device, Occlusion occlusion) -> id<MTLDepthSte
 }
 
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 struct Shaders {
     enum class Vertex : std::uint8_t { project, stroke, scatter };
@@ -146,6 +131,10 @@ auto Shaders::program(Vertex vertex, id<MTLFunction> fragment, const Render_pass
     return found != pipelines.end() && (found->state != nil || found->attempted == serial) ? found->state : build();
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PASSES]
+
 Render_pass::Render_pass(std::shared_ptr<Shaders> owner, const rhino_frame& active, const rhino_frame_pass& pass)
     : shaders{std::move(owner)},
       encoder{(__bridge id<MTLRenderCommandEncoder>)active.render_encoder},
@@ -193,7 +182,22 @@ auto Render_pass::bound(std::variant<Fragment, id<MTLFunction>> source, Occlusio
     return program != nil ? activate() : std::nullopt;
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+namespace {
+
+auto library_of(id<MTLDevice> device) -> id<MTLLibrary> {
+    static constexpr auto archive = std::to_array<std::uint8_t>({
+#embed EFFECTS_METALLIB
+    });
+    const dispatch_data_t data = dispatch_data_create(archive.data(), archive.size(), nullptr, ^{});
+    NSError* error = nil;
+    const id<MTLLibrary> library = data != nil ? [device newLibraryWithData:data error:&error] : nil;
+    if (library == nil) {
+        os_log_error(OS_LOG_DEFAULT, "viewport Metal library: %{public}@", error);
+    }
+    return library;
+}
+
+}
 
 auto draw_in_pass(Scene& state, CRhinoDisplayPipeline& pipeline, const std::function<bool(const Render_pass&)>& draw) -> bool {
     struct Drawing {
@@ -217,6 +221,8 @@ auto draw_in_pass(Scene& state, CRhinoDisplayPipeline& pipeline, const std::func
     };
     return rhino_frame_draw(&pipeline, ON_ZERO_TOLERANCE, {.on = encode, .context = &drawing}) == rhino_status_done;
 }
+
+// --- [ENCODING]
 
 auto bind_rows(id<MTLRenderCommandEncoder> encoder, std::span<const std::byte> bytes, NSUInteger index) -> std::optional<id<MTLRenderCommandEncoder>> {
     const bool inlined = bytes.size() <= inline_buffer_limit;

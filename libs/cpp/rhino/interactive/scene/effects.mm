@@ -44,8 +44,6 @@ auto clipped_field(std::span<const ON_2dPoint> outline, const ON_Xform& model, c
 
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 auto draw_effect(Scene& state, const Reader& reader, const rhino_field& field, const Look& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> bool {
     const ON_Plane plane = *values::plane_of(field.plane);
     const ON_Xform model = pipeline.ModelTransform();

@@ -8,7 +8,7 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum rhino_status : uint32_t {
     rhino_status_done,

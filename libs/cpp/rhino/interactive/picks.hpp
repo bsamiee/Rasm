@@ -15,7 +15,7 @@ class CRhinoViewport;
 
 namespace rhino::interactive::picks {
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Defined_pick_filter;
 

@@ -7,7 +7,7 @@
 #include "graphics/shading/lines.h"
 #endif
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Surface_print {
     packed_float4 style;

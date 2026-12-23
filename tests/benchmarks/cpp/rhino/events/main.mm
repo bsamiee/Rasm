@@ -21,11 +21,11 @@ namespace bench {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint64_t selection_changes = 256U;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Selection_tally {
     std::uint32_t object;
@@ -47,7 +47,7 @@ struct Selection_tally {
     }
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [[gnu::aligned(128)]] auto deliver_to(benchmark::State& state) -> void {
     constexpr auto mask = rhino::events::bit_for(rhino_event_kind_change_object_select_state);

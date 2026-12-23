@@ -5,7 +5,7 @@
 #include "../../shading/primitives.h"
 #include "../../shading/scatter.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Particle_layer {
     metal_noise_source_parameters wind;

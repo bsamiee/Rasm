@@ -25,7 +25,9 @@
 
 namespace rhino::interactive::gestures {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [POINTERS]
 
 enum class Snap_source : std::uint8_t { geometry, added_point, construction_point, inference };
 
@@ -54,35 +56,10 @@ struct Pointer {
     std::uint32_t modifiers{};
 
     auto same_input(const Pointer& other) const -> bool {
-        return point == other.point && screen == other.screen && ray == other.ray && snap == other.snap && typed == other.typed && pressure == other.pressure
-               && device == other.device && dpi == other.dpi && modifiers == other.modifiers;
+        return point == other.point && screen == other.screen && ray == other.ray && snap == other.snap && typed == other.typed && pressure == other.pressure && device == other.device
+               && dpi == other.dpi && modifiers == other.modifiers;
     }
 };
-
-struct Pane {
-    double value;
-    bool distance;
-    bool drawn;
-
-    auto show() const -> void;
-};
-
-struct Movement {
-    ON_Xform xform;
-    std::optional<std::array<double, scene::coordinates>> grip_scales{};
-};
-
-struct Drag_result {
-    CRhinoGet::result result;
-    CRhinoCommand::result command;
-    std::optional<ON_Xform> transform{};
-    std::optional<double> number{};
-    std::optional<CRhinoView&> view{};
-    std::optional<ON_Xform> last_transform{};
-    unsigned int viewport{};
-};
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 // --- [LOWERING]
 
@@ -114,6 +91,29 @@ private:
 };
 
 // --- [GETTERS]
+
+struct Pane {
+    double value;
+    bool distance;
+    bool drawn;
+
+    auto show() const -> void;
+};
+
+struct Movement {
+    ON_Xform xform;
+    std::optional<std::array<double, scene::coordinates>> grip_scales{};
+};
+
+struct Drag_result {
+    CRhinoGet::result result;
+    CRhinoCommand::result command;
+    std::optional<ON_Xform> transform{};
+    std::optional<double> number{};
+    std::optional<CRhinoView&> view{};
+    std::optional<ON_Xform> last_transform{};
+    unsigned int viewport{};
+};
 
 struct Unbind_getter {
     std::shared_ptr<Authority> authority;
@@ -161,13 +161,13 @@ public:
     auto DynamicDraw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point) -> void override;
 
 private:
-    static thread_local const Defined_drag* active;
-
     struct Sampled {
         Pointer pointer;
         unsigned int viewport;
         std::optional<std::expected<std::optional<Movement>, values::Rhino_error>> motion{};
     };
+
+    static thread_local const Defined_drag* active;
 
     explicit Defined_drag(Subject& subject);
 
@@ -211,6 +211,10 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto format_of(const scene::List& list [[clang::lifetimebound]], std::uint32_t component) -> const rhino_format&;
+
+auto step_of(const scene::List& list, std::uint32_t part) -> std::optional<std::uint32_t>;
+
 // --- [POINTERS]
 
 auto modifiers() -> std::uint32_t;
@@ -227,13 +231,7 @@ auto context_at(const CRhinoViewport& viewport, ON_2dPoint screen, std::optional
 
 auto past_grip_threshold(const ON_2dPoint& origin, const CRhinoViewport& viewport, const Pointer& pointer) -> bool;
 
-// --- [SUBJECTS]
-
-auto format_of(const scene::List& list [[clang::lifetimebound]], std::uint32_t component) -> const rhino_format&;
-
-auto step_of(const scene::List& list, std::uint32_t part) -> std::optional<std::uint32_t>;
-
-// --- [ROUTES]
+// --- [GETTERS]
 
 template <typename Step>
     requires std::invocable<Step&>
@@ -253,7 +251,6 @@ auto drag(scene::Scene& state,
     const CRhinoDoc& document,
     const CRhinoMouseEventArgs& mouse,
     scene::Clock::time_point now,
-    const std::shared_ptr<Authority>& authority = {})
-    -> std::optional<CRhinoCommand::result>;
+    const std::shared_ptr<Authority>& authority = {}) -> std::optional<CRhinoCommand::result>;
 
 }

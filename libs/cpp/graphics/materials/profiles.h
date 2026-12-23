@@ -5,13 +5,7 @@
 #include "graphics/materials/footprint.h"
 #include "graphics/shading/fields.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto box_sinc(const float2 turns) -> float2 { return safe_div(M_1_PI_F * metal::sinpi(turns), turns, float2(1.0F)); }
-
-static inline auto phase_detail(const float2 turns) -> float2 { return 1.0F - metal::smoothstep(float2(0.25F), float2(0.5F), metal::abs(turns)); }
-
-static inline auto detail_sinc(const float2 turns) -> float2 { return phase_detail(turns) * box_sinc(metal::min(metal::abs(turns), 0.5F)); }
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Phase_window {
     float wide;
@@ -30,6 +24,30 @@ struct Phase_window {
                                                          : (difference(1.0F) + difference(-1.0F)) / (wide * narrow);
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [FILTERS]
+
+static inline auto box_sinc(const float2 turns) -> float2 { return safe_div(M_1_PI_F * metal::sinpi(turns), turns, float2(1.0F)); }
+
+static inline auto phase_detail(const float2 turns) -> float2 { return 1.0F - metal::smoothstep(float2(0.25F), float2(0.5F), metal::abs(turns)); }
+
+static inline auto detail_sinc(const float2 turns) -> float2 { return phase_detail(turns) * box_sinc(metal::min(metal::abs(turns), 0.5F)); }
+
+static inline auto box_positive(const float z, const float2 steps) -> float3 {
+    const auto [wide, narrow] = Phase_window(steps);
+    const float edge = metal::abs(z);
+    const float strip = metal::fdim(0.5F * wide, edge);
+    const float cap = metal::max((0.5F * wide - edge) + 0.5F * narrow, 0.0F);
+    const float variance = narrow * narrow / 12.0F;
+    const float3 full(1.0F, z, z * z + wide * wide / 12.0F + variance);
+    const float3 tail = cap < narrow ? (0.5F * (cap / wide) * (cap / narrow)) * float3(1.0F, cap / 3.0F, cap * cap / 6.0F)
+                                     : safe_div(float3(strip, 0.5F * (strip * strip + variance), strip * (strip * strip / 3.0F + variance)), float3(wide));
+    return z >= 0.0F ? full + float3(-1.0F, 1.0F, -1.0F) * tail : tail;
+}
+
+// --- [BANDS]
 
 struct Band_profile {
     float radius;
@@ -83,18 +101,6 @@ struct Band_profile {
     auto isolated(const float distance, const float2 steps) const -> float4 { return (*this)(distance, steps, false); }
 };
 
-static inline auto box_positive(const float z, const float2 steps) -> float3 {
-    const auto [wide, narrow] = Phase_window(steps);
-    const float edge = metal::abs(z);
-    const float strip = metal::fdim(0.5F * wide, edge);
-    const float cap = metal::max((0.5F * wide - edge) + 0.5F * narrow, 0.0F);
-    const float variance = narrow * narrow / 12.0F;
-    const float3 full(1.0F, z, z * z + wide * wide / 12.0F + variance);
-    const float3 tail = cap < narrow ? (0.5F * (cap / wide) * (cap / narrow)) * float3(1.0F, cap / 3.0F, cap * cap / 6.0F)
-                                     : safe_div(float3(strip, 0.5F * (strip * strip + variance), strip * (strip * strip / 3.0F + variance)), float3(wide));
-    return z >= 0.0F ? full + float3(-1.0F, 1.0F, -1.0F) * tail : tail;
-}
-
 static inline auto linear_band(const float distance, const float2 steps, const float2 radius) -> float4 {
 #pragma METAL fp math_mode(safe)
     const float side = metal::select(1.0F, -1.0F, distance < 0.0F && metal::any(steps != 0.0F));
@@ -106,6 +112,8 @@ static inline auto linear_band(const float distance, const float2 steps, const f
     const float coverage = metal::saturate(outer.x - opposite.x);
     return float4(coverage, metal::clamp(right.y - left.y, 0.0F, coverage * (radius.x - radius.y)), side * (left.x - right.x), left.x + right.x);
 }
+
+// --- [WAVES]
 
 static inline auto box_loss(const float2 steps) -> float {
     const float2 radians = M_PI_F * steps;
@@ -124,8 +132,6 @@ struct Wave_moments {
     float slope;
     float variance;
     float loss = 1.0F;
-
-    auto response() const -> float { return 1.0F - loss; }
 
     static auto sampled(const float phase, const float2 steps, const float visible = 1.0F) -> Wave_moments {
         const float angle = 2.0F * metal::fract(phase);
@@ -162,6 +168,8 @@ struct Wave_moments {
         const float3 profile = filter.reach().x <= 0.5F ? sampled() : integrated();
         return {metal::clamp(profile.x, -1.0F, 1.0F), profile.y / math_tau, metal::max(profile.z, 0.0F) / (math_tau * math_tau), box_loss(steps)};
     }
+
+    auto response() const -> float { return 1.0F - loss; }
 };
 
 static inline auto sine_covariance(const float2 phase, const float2 first, const float2 second, const Wave_moments a, const Wave_moments b) -> float {

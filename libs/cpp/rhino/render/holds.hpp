@@ -15,7 +15,7 @@
 
 namespace rhino::render {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 inline constexpr auto content_kinds = values::Correspondence{
     values::Row{.encoded = rhino_content_kind_unset, .decoded = CRhRdkContent::Kinds::Unset},
@@ -24,11 +24,9 @@ inline constexpr auto content_kinds = values::Correspondence{
     values::Row{.encoded = rhino_content_kind_texture, .decoded = CRhRdkContent::Kinds::Texture}
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 inline auto require_rdk(values::Rhino_error refusal) noexcept -> std::expected<void, values::Rhino_error> { return values::require(RhRdkIsAvailable(), refusal); }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Holds {
 public:

@@ -31,9 +31,7 @@ extern "C" auto CRhino2dDisplayPath_Delete(CRhino2dDisplayPath* _Nonnull path) n
 
 namespace rhino::viewport {
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-// --- [DRAWINGS]
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Bitmap {
     std::vector<std::byte> pixels;
@@ -87,8 +85,6 @@ struct Drawing : std::variant<Bitmap, Path> {
     }
 };
 
-// --- [REGISTRATIONS]
-
 struct Display_registration : values::Protected_region::Retire_node {
     std::atomic_bool live{};
 
@@ -98,14 +94,9 @@ struct Display_registration : values::Protected_region::Retire_node {
     }
 };
 
-// --- [REALTIME_MODES]
-
 class Realtime_engine;
 
 struct Realtime_mode final : Display_registration {
-    Realtime_mode(values::Registration<rhino_realtime_callbacks> held, rhino_realtime_hud_flags shown, bool fast, bool captured) noexcept
-        : callbacks{std::move(held)}, hud{shown}, fast_draw{fast}, capture_progress{captured} {}
-
     values::Registration<rhino_realtime_callbacks> callbacks;
     rhino_realtime_hud_flags hud;
     bool fast_draw;
@@ -113,18 +104,22 @@ struct Realtime_mode final : Display_registration {
     values::Unfair_lock gate{};
     std::flat_map<std::uint32_t, std::weak_ptr<Realtime_engine>> engines{};
     std::uint64_t next{};
-};
 
-// --- [VIEWPORT_SETTINGS]
+    Realtime_mode(values::Registration<rhino_realtime_callbacks> held, rhino_realtime_hud_flags shown, bool fast, bool captured) noexcept
+        : callbacks{std::move(held)}, hud{shown}, fast_draw{fast}, capture_progress{captured} {}
+};
 
 struct Settings;
 
 auto restore_settings(const std::shared_ptr<Settings>& held) noexcept -> std::expected<void, values::Rhino_error>;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 struct Displays {
     static constexpr std::uint32_t pool_count{4U};
+
+    data::handles::Slot_map<std::shared_ptr<Drawing>, rhino_handle, values::Rhino_error> drawings;
+    data::handles::Slot_map<std::shared_ptr<Display_registration>, rhino_handle, values::Rhino_error> registrations;
+    data::handles::Slot_map<std::shared_ptr<Realtime_mode>, rhino_handle, values::Rhino_error> modes;
+    data::handles::Slot_map<std::shared_ptr<Settings>, rhino_handle, values::Rhino_error> settings;
 
     explicit Displays(std::uint32_t first_pool) noexcept
         : drawings{first_pool}, registrations{first_pool + 1U}, modes{first_pool + 2U}, settings{first_pool + 3U} {}
@@ -135,11 +130,6 @@ struct Displays {
                : handle.pool == modes.serial()         ? modes.take(handle).transform(Display_registration::retire)
                                                        : settings.take(handle).and_then(restore_settings);
     }
-
-    data::handles::Slot_map<std::shared_ptr<Drawing>, rhino_handle, values::Rhino_error> drawings;
-    data::handles::Slot_map<std::shared_ptr<Display_registration>, rhino_handle, values::Rhino_error> registrations;
-    data::handles::Slot_map<std::shared_ptr<Realtime_mode>, rhino_handle, values::Rhino_error> modes;
-    data::handles::Slot_map<std::shared_ptr<Settings>, rhino_handle, values::Rhino_error> settings;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -168,19 +158,15 @@ auto draw(Drawing& drawing, CRhinoDisplayPipeline& pipeline, const rhino_region&
 
 auto draw_framed(Drawing& drawing, CRhinoDisplayPipeline& pipeline, const rhino_region& destination, int border) -> std::expected<void, values::Rhino_error>;
 
-// --- [PIPELINES]
+// --- [REGISTRATIONS]
 
 auto register_pipeline(Displays& displays, const rhino_pipeline& pipeline, rhino_pipeline_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
 
 auto add_frame_start(Displays& displays, rhino_frame_start_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
 
-// --- [REALTIME_MODES]
-
 auto register_mode(Displays& displays, const rhino_realtime_mode& mode, rhino_realtime_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
 
 auto set_mode_state(Displays& displays, rhino_handle mode, std::uint32_t instance, const rhino_realtime_state& stated) -> std::expected<void, values::Rhino_error>;
-
-// --- [VIEWPORT_SETTINGS]
 
 auto apply_settings(Displays& displays, const rhino_viewport_settings& settings) -> std::expected<rhino_handle, values::Rhino_error>;
 

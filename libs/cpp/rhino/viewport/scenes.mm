@@ -25,7 +25,7 @@
 #include "rhino/values/geometry.hpp"
 #include "rhino/viewport/depth.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct rhino_depth_scene {
     struct Rows {
@@ -78,11 +78,7 @@ namespace rhino::viewport {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
 constexpr rhino_depth_scene::Rows unbounded{.low = -std::numeric_limits<double>::infinity(), .high = std::numeric_limits<double>::infinity()};
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 struct Band {
     std::uint32_t lower{};
@@ -108,8 +104,7 @@ struct Band {
                 const auto output = values::borrowed(ids.empty() ? nullptr : &ids[pixel]);
                 ON__UINT_PTR id{};
                 double depth = erased;
-                const bool hit = image.GetPixel(left + column, upper - row, output ? &id : nullptr, &depth)
-                                 && depth > -ON_DBL_MAX && depth < ON_DBL_MAX && ON_CompareDouble(depth, erased) != 0;
+                const bool hit = image.GetPixel(left + column, upper - row, output ? &id : nullptr, &depth) && depth > -ON_DBL_MAX && depth < ON_DBL_MAX && ON_CompareDouble(depth, erased) != 0;
                 depths[pixel] = hit ? depth : std::numeric_limits<double>::infinity();
                 std::ranges::fill(output, hit ? static_cast<std::uint32_t>(id) : 0U);
             });
@@ -247,7 +242,29 @@ auto capture_scene(std::uint32_t width, std::uint32_t height, const ON_Viewport&
         });
 }
 
-// --- [DRAWING]
+}
+
+extern "C" rhino_status rhino_depth_scene_create(const void* projection,
+    uint32_t width,
+    uint32_t height,
+    const rhino_depth_object* _Nullable objects,
+    size_t object_count,
+    const rhino_depth_region* _Nullable clipping,
+    size_t clipping_count,
+    rhino_depth_scene* _Nullable* _Nonnull scene) noexcept {
+    return values::boundary(values::borrowed(scene), [=] {
+        return values::build_from(std::bind_front(capture_scene, width, height),
+            values::as<ON_Viewport>(projection),
+            values::elements_of(objects, object_count),
+            values::elements_of(clipping, clipping_count).and_then(clipping_of));
+    });
+}
+
+extern "C" void rhino_depth_scene_destroy(rhino_depth_scene* _Nullable scene) noexcept { const std::unique_ptr<rhino_depth_scene> owned{scene}; }
+
+// --- [RENDERING]
+
+namespace {
 
 auto depth_test(rhino_depth_comparison comparison) noexcept -> ON_DepthImage::DEPTH_TEST {
     using enum ON_DepthImage::DEPTH_TEST;
@@ -348,28 +365,6 @@ auto render_band(const rhino_depth_scene& scene, const rhino_depth_band& request
 }
 
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-// --- [SCENES]
-
-extern "C" rhino_status rhino_depth_scene_create(const void* projection,
-    uint32_t width,
-    uint32_t height,
-    const rhino_depth_object* _Nullable objects,
-    size_t object_count,
-    const rhino_depth_region* _Nullable clipping,
-    size_t clipping_count,
-    rhino_depth_scene* _Nullable* _Nonnull scene) noexcept {
-    return values::boundary(values::borrowed(scene), [=] {
-        return values::build_from(std::bind_front(capture_scene, width, height),
-            values::as<ON_Viewport>(projection),
-            values::elements_of(objects, object_count),
-            values::elements_of(clipping, clipping_count).and_then(clipping_of));
-    });
-}
-
-extern "C" void rhino_depth_scene_destroy(rhino_depth_scene* _Nullable scene) noexcept { const std::unique_ptr<rhino_depth_scene> owned{scene}; }
 
 extern "C" rhino_status rhino_depth_scene_render(const rhino_depth_scene* scene, uint32_t top, uint32_t rows, double* depths, uint32_t* ids, size_t pixel_count) noexcept {
     return rhino_depth_scene_render_interruptible(scene, top, rows, depths, ids, pixel_count, {});

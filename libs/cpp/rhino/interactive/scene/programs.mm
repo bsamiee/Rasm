@@ -24,7 +24,7 @@ namespace rhino::interactive::scene {
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Operand : std::uint8_t { leaf, component, placed, part, binary };
 
@@ -209,15 +209,7 @@ auto operand_of(rhino_operation_kind kind) noexcept -> Operand { return steps[st
 
 auto addresses_part(Operand operand) noexcept -> bool { return operand == Operand::placed || operand == Operand::part; }
 
-auto run(const Reader& reader, rhino_range program) noexcept [[clang::nonallocating]] -> double {
-    const std::span<double> stack{reader.evaluation().stack};
-    const std::size_t depth = std::ranges::fold_left(slice(reader.rows().operations, program), std::size_t{0}, [&reader, stack](std::size_t top, const rhino_operation& operation) noexcept {
-        return steps[std::to_underlying(operation.kind)].run(reader, stack, top, operation);
-    });
-    return stack[depth - 1U];
-}
-
-// --- [MEASURING]
+// --- [PROGRAMS]
 
 auto advance(const Rows& rows, const rhino_operation& operation, Stack stack) -> std::expected<Stack, values::Rhino_error> {
     return values::require(std::to_underlying(operation.kind) < steps.size(), values::Rhino_error::invalid).and_then([&] {
@@ -264,8 +256,6 @@ auto words_of(const Rows& rows, const Step& step, const rhino_operation& operati
 }
 
 }
-
-// --- [PROGRAMS]
 
 auto same_program(const Rows& before, rhino_range left, const Rows& after, rhino_range right) -> bool {
     const auto words = [](const Rows& rows, rhino_range range) static {
@@ -346,7 +336,19 @@ auto measure_programs(Rows& rows) -> std::expected<Programs, Refusal> {
     });
 }
 
-// --- [READING]
+// --- [EVALUATION]
+
+namespace {
+
+auto run(const Reader& reader, rhino_range program) noexcept [[clang::nonallocating]] -> double {
+    const std::span<double> stack{reader.evaluation().stack};
+    const std::size_t depth = std::ranges::fold_left(slice(reader.rows().operations, program), std::size_t{0}, [&reader, stack](std::size_t top, const rhino_operation& operation) noexcept {
+        return steps[std::to_underlying(operation.kind)].run(reader, stack, top, operation);
+    });
+    return stack[depth - 1U];
+}
+
+}
 
 auto evaluate(const Reader& reader, const rhino_scalar& scalar) noexcept [[clang::nonallocating]] -> double {
     const auto& programs = reader.rows().programs;

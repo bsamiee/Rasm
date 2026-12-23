@@ -22,13 +22,13 @@
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr unsigned width = 12U;
 constexpr unsigned height = 9U;
 constexpr std::size_t pixels = std::size_t{width} * height;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 struct Sample {
     unsigned column;
@@ -59,8 +59,6 @@ struct Image {
     auto check_sample(const Sample& sample, double eye) const -> void { check_pixel(std::size_t{sample.row} * width + sample.column, sample.id, eye - sample.elevation); }
 };
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 struct Captured_scene {
     std::unique_ptr<rhino_depth_scene, std::constant_wrapper<rhino_depth_scene_destroy>> scene{};
     rhino_status status;
@@ -80,8 +78,6 @@ struct Captured_scene {
                                                  : rhino_depth_scene_render_interruptible(scene.get(), top, rows, depths.data(), ids.data(), count, cancellation);
     }
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto projection(double eye) -> ON_Viewport {
     ON::Begin();

@@ -36,7 +36,33 @@
 #include "background.h"
 #import "background_spi.h"
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
+
+auto begin_legacy_sheet(NSApplication* app, NSWindow* sheet, NSWindow* parent, id delegate, SEL completion, std::optional<char&> context) -> void {
+    std::bit_cast<void (*)(NSApplication*, SEL, NSWindow*, NSWindow*, id, SEL, void*)> (&objc_msgSend)(
+        app, @selector(beginSheet:modalForWindow:modalDelegate:didEndSelector:contextInfo:), sheet, parent, delegate, completion, context ? &*context : nullptr);
+}
+
+auto begin_legacy_sheet(NSAlert* alert, NSWindow* parent, id delegate, SEL completion, std::optional<char&> context) -> void {
+    std::bit_cast<void (*)(NSAlert*, SEL, NSWindow*, id, SEL, void*)> (&objc_msgSend)(
+        alert, @selector(beginSheetModalForWindow:modalDelegate:didEndSelector:contextInfo:), parent, delegate, completion, context ? &*context : nullptr);
+}
+
+auto drain_main_queue() -> bool {
+    __block bool reached = false;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        reached = true;
+        CFRunLoopStop(CFRunLoopGetMain());
+    });
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 2.0, 0U);
+    return reached;
+}
+
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 namespace {
 
@@ -112,29 +138,11 @@ struct Profile {
 
 auto make_window() -> NSWindow* { return [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 64, 48) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES]; }
 
-auto begin_legacy_sheet(NSApplication* app, NSWindow* sheet, NSWindow* parent, id delegate, SEL completion, std::optional<char&> context) -> void {
-    std::bit_cast<void (*)(NSApplication*, SEL, NSWindow*, NSWindow*, id, SEL, void*)> (&objc_msgSend)(
-        app, @selector(beginSheet:modalForWindow:modalDelegate:didEndSelector:contextInfo:), sheet, parent, delegate, completion, context ? &*context : nullptr);
-}
-
-auto begin_legacy_sheet(NSAlert* alert, NSWindow* parent, id delegate, SEL completion, std::optional<char&> context) -> void {
-    std::bit_cast<void (*)(NSAlert*, SEL, NSWindow*, id, SEL, void*)> (&objc_msgSend)(
-        alert, @selector(beginSheetModalForWindow:modalDelegate:didEndSelector:contextInfo:), parent, delegate, completion, context ? &*context : nullptr);
-}
-
-auto drain_main_queue() -> bool {
-    __block bool reached = false;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        reached = true;
-        CFRunLoopStop(CFRunLoopGetMain());
-    });
-    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 2.0, 0U);
-    return reached;
-}
-
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [PREFERENCES]
 
 TEST_CASE("Malformed profile arguments leave the first installation available", "[host]") {
     @autoreleasepool {
@@ -302,6 +310,8 @@ TEST_CASE("Adding a preference suite to the host makes it searchable only throug
         CHECK([foreign.domain isEqual:CFBridgingRelease(CFPreferencesCopyAppValue(key, suite))]);
     }
 }
+
+// --- [REFUSALS]
 
 TEST_CASE("A multiline alert cannot split a refusal or overwrite its predecessor", "[host]") {
     @autoreleasepool {

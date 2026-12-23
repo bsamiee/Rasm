@@ -7,7 +7,7 @@
 #include "graphics/materials/particles.h"
 #include "graphics/shading/fields.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Surface_moments {
     float4 pigment;
@@ -40,28 +40,6 @@ struct Surface_moments {
 };
 
 struct Aggregate_stock {
-    float2 sizes;
-    float pitch;
-    float loading;
-    float angularity;
-    float cover;
-    float2 clustering;
-    uint seed;
-    uint priority;
-
-    static auto intensity(const float fraction) -> float {
-#pragma METAL fp math_mode(safe)
-        const float clear = metal::max(1.0F - fraction, 0.5F * FLT_EPSILON);
-        return clear < 1.0F ? -metal::log(clear) * (fraction / (1.0F - clear)) : fraction;
-    }
-
-    static auto graded(const float2 sizes, const float density, const float pitch_limit, const float angularity, const float cover, const float2 clustering, const uint seed, const uint priority)
-        -> Aggregate_stock {
-        const float volume = Aggregate_particle::volume(sizes / sizes.y, angularity);
-        const float pitch = metal::min(pitch_limit / sizes.y, metal::powr(volume, 1.0F / 3.0F));
-        return {sizes, sizes.y * pitch, density * (pitch * pitch * pitch / volume), angularity, cover, clustering, seed, priority};
-    }
-
     struct Hit {
         float4 point;
         float4 normal_height;
@@ -99,6 +77,28 @@ struct Aggregate_stock {
             return {nearest, top, runner.wider(alternate) ? runner : alternate};
         }
     };
+
+    float2 sizes;
+    float pitch;
+    float loading;
+    float angularity;
+    float cover;
+    float2 clustering;
+    uint seed;
+    uint priority;
+
+    static auto intensity(const float fraction) -> float {
+#pragma METAL fp math_mode(safe)
+        const float clear = metal::max(1.0F - fraction, 0.5F * FLT_EPSILON);
+        return clear < 1.0F ? -metal::log(clear) * (fraction / (1.0F - clear)) : fraction;
+    }
+
+    static auto graded(const float2 sizes, const float density, const float pitch_limit, const float angularity, const float cover, const float2 clustering, const uint seed, const uint priority)
+        -> Aggregate_stock {
+        const float volume = Aggregate_particle::volume(sizes / sizes.y, angularity);
+        const float pitch = metal::min(pitch_limit / sizes.y, metal::powr(volume, 1.0F / 3.0F));
+        return {sizes, sizes.y * pitch, density * (pitch * pitch * pitch / volume), angularity, cover, clustering, seed, priority};
+    }
 
     auto concentration(const float3 point, const float width) const -> float {
         const float patch = clustering.y > 0.0F ? filtered_gradient(point / clustering.x, width / clustering.x, branch(seed, 5U)) : 0.0F;
@@ -235,6 +235,8 @@ struct Aggregate_stock {
         return {solid * pigment, float3(solid * float(grade == 0U), solid * float(grade != 0U), reach - solid), float2(0.0F), height, energy};
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <size_t Grades, typename Color, typename Mean>
 static inline auto aggregate_section(const metal::array<Aggregate_stock, Grades> stocks, const Surface_location at, const float2 treatment, const float relief, const Color color, const Mean pigment)

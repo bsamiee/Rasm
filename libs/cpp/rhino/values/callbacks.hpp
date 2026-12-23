@@ -16,7 +16,7 @@
 
 namespace rhino::values {
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Unfair_lock {
     constexpr Unfair_lock() noexcept = default;

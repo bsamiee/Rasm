@@ -36,12 +36,12 @@ using test::metal::Compute_error;
 using test::metal::Compute_harness;
 using test::metal::Texture_binding;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::array<std::int64_t, 2> palette_sizes{16, 64};
 constexpr std::array<std::int64_t, 2> jpeg_generations{1, 4};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto threshold_tile_of(const Compute_harness& harness) -> std::expected<id<MTLTexture>, Compute_error> {
     constexpr std::uint32_t side = 8U;
@@ -56,6 +56,8 @@ auto threshold_tile_of(const Compute_harness& harness) -> std::expected<id<MTLTe
     }();
     return texels_of(harness, MTLSizeMake(side, side, 1U), entries);
 }
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 auto wavefront_of(const Compute_harness& harness, Extent extent, id<MTLTexture> _Nonnull weights, id<MTLTexture> _Nullable palette) -> std::expected<Gpu_workload, Compute_error> {
     const Dither_parameters dither{.thresholds = {}, .weights = table_handle(weights), .offset = static_cast<std::int32_t>(weights.width / 2U), .period = 0U};

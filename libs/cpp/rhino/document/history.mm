@@ -38,17 +38,7 @@ namespace rhino::document {
 
 namespace {
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [COPIES]
-
-auto geometry_copies(std::span<const ON_Geometry* const> sources) {
-    return values::traverse(sources, [](const ON_Geometry* source) static {
-        return values::present(source, values::Rhino_error::invalid).and_then([](const ON_Geometry& held) static { return values::adopt(std::unique_ptr<ON_Geometry>{held.Duplicate()}); });
-    });
-}
-
-// --- [READS]
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Value_slot {
     std::reference_wrapper<const CRhinoHistoryRecord> record;
@@ -57,20 +47,6 @@ struct Value_slot {
 
     auto document() const -> std::uint32_t { return record.get().Document().RuntimeSerialNumber(); }
 };
-
-auto record_at(std::int32_t index, const CRhinoDoc& doc) -> std::expected<std::reference_wrapper<const CRhinoHistoryRecord>, values::Rhino_error> {
-    const auto& table = doc.m_history_record_table;
-    return values::require(index >= 0 && index < table.HistoryRecordCount(), values::Rhino_error::out_of_range).and_then([&table, index] {
-        return values::present(table[index], values::Rhino_error::missing);
-    });
-}
-
-auto record_of(const ON_UUID& id, const CRhinoDoc& doc) -> std::expected<std::reference_wrapper<const CRhinoHistoryRecord>, values::Rhino_error> {
-    const auto& table = doc.m_history_record_table;
-    auto records = std::views::indices(std::max(0, table.HistoryRecordCount())) | std::views::transform([&table](int index) { return values::borrowed(table[index]); }) | std::views::join;
-    const auto found = std::ranges::find(records, id, &CRhinoHistoryRecord::HistoryRecordId);
-    return values::present(found == records.end() ? nullptr : &*found, values::Rhino_error::missing);
-}
 
 class Slot_report final : public ON_TextLog {
 public:
@@ -99,6 +75,27 @@ private:
     std::optional<values::Rhino_error> error_{values::Rhino_error::missing};
     bool awaiting_label_{};
 };
+
+struct Value_kind {
+    std::string_view label;
+    std::expected<void, values::Rhino_error> (*read)(const Value_slot&, const rhino_rows&);
+    std::expected<void, values::Rhino_error> (*write)(CRhinoHistory&, int, const void* _Nullable, std::size_t);
+    bool on_main_thread;
+};
+
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
+
+auto geometry_copies(std::span<const ON_Geometry* const> sources) {
+    return values::traverse(sources, [](const ON_Geometry* source) static {
+        return values::present(source, values::Rhino_error::invalid).and_then([](const ON_Geometry& held) static { return values::adopt(std::unique_ptr<ON_Geometry>{held.Duplicate()}); });
+    });
+}
+
+// --- [READS]
 
 template <typename Source, typename Found>
 auto values_at(const Value_slot& slot, int (Source::*get)(int, Found&) const) -> std::expected<Found, values::Rhino_error> {
@@ -310,14 +307,21 @@ auto write_obj_refs(CRhinoHistory& history, int slot, std::span<const rhino_obje
     }).and_then([&](const std::vector<CRhinoObjRef>& references) { return write_values<CRhinoObjRef, &CRhinoHistory::SetObjRefValues>(history, slot, references); });
 }
 
-// --- [KINDS]
+// --- [RECORDS]
 
-struct Value_kind {
-    std::string_view label;
-    std::expected<void, values::Rhino_error> (*read)(const Value_slot&, const rhino_rows&);
-    std::expected<void, values::Rhino_error> (*write)(CRhinoHistory&, int, const void* _Nullable, std::size_t);
-    bool on_main_thread;
-};
+auto record_at(std::int32_t index, const CRhinoDoc& doc) -> std::expected<std::reference_wrapper<const CRhinoHistoryRecord>, values::Rhino_error> {
+    const auto& table = doc.m_history_record_table;
+    return values::require(index >= 0 && index < table.HistoryRecordCount(), values::Rhino_error::out_of_range).and_then([&table, index] {
+        return values::present(table[index], values::Rhino_error::missing);
+    });
+}
+
+auto record_of(const ON_UUID& id, const CRhinoDoc& doc) -> std::expected<std::reference_wrapper<const CRhinoHistoryRecord>, values::Rhino_error> {
+    const auto& table = doc.m_history_record_table;
+    auto records = std::views::indices(std::max(0, table.HistoryRecordCount())) | std::views::transform([&table](int index) { return values::borrowed(table[index]); }) | std::views::join;
+    const auto found = std::ranges::find(records, id, &CRhinoHistoryRecord::HistoryRecordId);
+    return values::present(found == records.end() ? nullptr : &*found, values::Rhino_error::missing);
+}
 
 template <typename Element,
     std::expected<void, values::Rhino_error> (*Read)(const Value_slot&, const rhino_rows&),
@@ -367,58 +371,7 @@ auto read_slot(std::uint32_t document, auto lookup, rhino_history_value_kind kin
         values::receiver_of(rows));
 }
 
-// --- [RESULTS]
-
-constexpr auto set_dimension = [](auto& object, const auto& source, std::optional<const CRhinoObject&>) static {
-    object.SetDimension(&source);
-    return object.GetDimension() != nullptr;
-};
-
-template <typename Object, std::derived_from<ON_Geometry> Geometry, auto Set>
-    requires std::predicate<decltype(Set), Object&, const Geometry&, std::optional<const CRhinoObject&>>
-auto replacement_of(const ON_Geometry& geometry, std::optional<const CRhinoObject&> original, std::optional<const ON_3dmObjectAttributes&> attributes)
-    -> std::optional<std::expected<std::unique_ptr<CRhinoObject>, values::Rhino_error>> {
-    return values::borrowed(Geometry::Cast(&geometry)).transform([&](const Geometry& source) {
-        auto object = attributes ? std::make_unique<Object>(*attributes) : std::make_unique<Object>();
-        return values::require(std::invoke(Set, *object, source, original), values::Rhino_error::invalid).transform([&object] { return std::unique_ptr<CRhinoObject>{std::move(object)}; });
-    });
 }
-
-constexpr std::array replacements{
-    &replacement_of<CRhinoClippingPlaneObject,
-        ON_ClippingPlaneSurface,
-        [](CRhinoClippingPlaneObject& object, const ON_ClippingPlaneSurface& source, std::optional<const CRhinoObject&>) static { return object.SetClippingPlaneSurface(source); }>,
-    &replacement_of<CRhinoDetailViewObject,
-        ON_DetailView,
-        [](CRhinoDetailViewObject& object, const ON_DetailView& source, std::optional<const CRhinoObject&>) static { return object.SetDetailView(source); }>,
-    &replacement_of<CRhinoMorphControl,
-        ON_MorphControl,
-        [](CRhinoMorphControl& object, const ON_MorphControl& source, std::optional<const CRhinoObject&> original) static {
-            const auto held =
-                original.and_then([](const CRhinoObject& prior) static { return values::borrowed(CRhinoMorphControl::Cast(&prior)); }).and_then([](const CRhinoMorphControl& control) static {
-                    return values::borrowed(control.Control());
-                });
-            return object.SetControl(replacement_control(source, held));
-        }>,
-    &replacement_of<CRhinoCageObject, ON_NurbsCage, [](CRhinoCageObject& object, const ON_NurbsCage& source, std::optional<const CRhinoObject&>) static { return object.SetCage(source); }>,
-    &replacement_of<CRhinoCentermark, ON_Centermark, set_dimension>,
-    &replacement_of<CRhinoDimOrdinate, ON_DimOrdinate, set_dimension>
-};
-
-auto replace_result(CRhinoObjectPair& result, const ON_Geometry& geometry, std::optional<const ON_3dmObjectAttributes&> attributes) -> std::expected<void, values::Rhino_error> {
-    const std::optional<const CRhinoObject&> original = values::borrowed(result.m_object[0]);
-    const auto effective = attributes.or_else([original] {
-        return original.transform([](const CRhinoObject& source) static -> const ON_3dmObjectAttributes& { return source.Attributes(); });
-    });
-    auto staged = replacements | std::views::transform([&](auto replace) { return replace(geometry, original, effective); }) | std::views::join;
-    const auto first = staged.begin();
-    return (first == staged.end() ? std::unexpected{ON_Light::Cast(&geometry) != nullptr ? values::Rhino_error::unsupported : values::Rhino_error::mismatched} : std::move(*first))
-        .transform([&result](std::unique_ptr<CRhinoObject> replacement) { const std::unique_ptr<CRhinoObject> replaced{std::exchange(result.m_object[1], replacement.release())}; });
-}
-
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" rhino_status rhino_history_record_find(uint32_t document, rhino_uuid record, int32_t* table_index) noexcept {
     return values::boundary(values::borrowed(table_index),
@@ -490,6 +443,57 @@ extern "C" rhino_status rhino_history_record_purge(uint32_t document, rhino_uuid
     return values::boundary([document, id = std::bit_cast<ON_UUID>(record)] {
         return document_at(document).and_then([&id](CRhinoDoc& found) { return values::require(found.m_history_record_table.PurgeHistoryRecord(id) > 0, values::Rhino_error::missing); });
     });
+}
+
+// --- [REPLAY]
+
+namespace {
+
+constexpr auto set_dimension = [](auto& object, const auto& source, std::optional<const CRhinoObject&>) static {
+    object.SetDimension(&source);
+    return object.GetDimension() != nullptr;
+};
+
+template <typename Object, std::derived_from<ON_Geometry> Geometry, auto Set>
+    requires std::predicate<decltype(Set), Object&, const Geometry&, std::optional<const CRhinoObject&>>
+auto replacement_of(const ON_Geometry& geometry, std::optional<const CRhinoObject&> original, std::optional<const ON_3dmObjectAttributes&> attributes)
+    -> std::optional<std::expected<std::unique_ptr<CRhinoObject>, values::Rhino_error>> {
+    return values::borrowed(Geometry::Cast(&geometry)).transform([&](const Geometry& source) {
+        auto object = attributes ? std::make_unique<Object>(*attributes) : std::make_unique<Object>();
+        return values::require(std::invoke(Set, *object, source, original), values::Rhino_error::invalid).transform([&object] { return std::unique_ptr<CRhinoObject>{std::move(object)}; });
+    });
+}
+
+constexpr std::array replacements{
+    &replacement_of<CRhinoClippingPlaneObject,
+        ON_ClippingPlaneSurface,
+        [](CRhinoClippingPlaneObject& object, const ON_ClippingPlaneSurface& source, std::optional<const CRhinoObject&>) static { return object.SetClippingPlaneSurface(source); }>,
+    &replacement_of<CRhinoDetailViewObject,
+        ON_DetailView,
+        [](CRhinoDetailViewObject& object, const ON_DetailView& source, std::optional<const CRhinoObject&>) static { return object.SetDetailView(source); }>,
+    &replacement_of<CRhinoMorphControl,
+        ON_MorphControl,
+        [](CRhinoMorphControl& object, const ON_MorphControl& source, std::optional<const CRhinoObject&> original) static {
+            const auto held =
+                original.and_then([](const CRhinoObject& prior) static { return values::borrowed(CRhinoMorphControl::Cast(&prior)); }).and_then([](const CRhinoMorphControl& control) static {
+                    return values::borrowed(control.Control());
+                });
+            return object.SetControl(replacement_control(source, held));
+        }>,
+    &replacement_of<CRhinoCageObject, ON_NurbsCage, [](CRhinoCageObject& object, const ON_NurbsCage& source, std::optional<const CRhinoObject&>) static { return object.SetCage(source); }>,
+    &replacement_of<CRhinoCentermark, ON_Centermark, set_dimension>,
+    &replacement_of<CRhinoDimOrdinate, ON_DimOrdinate, set_dimension>
+};
+
+auto replace_result(CRhinoObjectPair& result, const ON_Geometry& geometry, std::optional<const ON_3dmObjectAttributes&> attributes) -> std::expected<void, values::Rhino_error> {
+    const std::optional<const CRhinoObject&> original = values::borrowed(result.m_object[0]);
+    const auto effective = attributes.or_else([original] { return original.transform([](const CRhinoObject& source) static -> const ON_3dmObjectAttributes& { return source.Attributes(); }); });
+    auto staged = replacements | std::views::transform([&](auto replace) { return replace(geometry, original, effective); }) | std::views::join;
+    const auto first = staged.begin();
+    return (first == staged.end() ? std::unexpected{ON_Light::Cast(&geometry) != nullptr ? values::Rhino_error::unsupported : values::Rhino_error::mismatched} : std::move(*first))
+        .transform([&result](std::unique_ptr<CRhinoObject> replacement) { const std::unique_ptr<CRhinoObject> replaced{std::exchange(result.m_object[1], replacement.release())}; });
+}
+
 }
 
 extern "C" rhino_status rhino_history_breaks_count(rhino_broken_count disposition, int32_t* count) noexcept {

@@ -26,13 +26,13 @@ namespace rhino::interactive::scene {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::size_t window_margin = 3UZ;
 
 constexpr std::size_t window_segments = inline_buffer_limit / sizeof(Stroke_point) - window_margin;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Stroke_path {
     std::vector<Piece> pieces;

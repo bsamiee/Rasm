@@ -8,7 +8,7 @@
 #include "../../shading/color.h"
 #endif
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct metal_noise_window {
     packed_float2 start;
@@ -47,10 +47,10 @@ typedef struct Grain_parameters {
 static_assert(sizeof(metal_noise_window) == 12U && alignof(metal_noise_window) == 4U);
 static_assert(sizeof(Photon_noise_parameters) == 216U && alignof(Photon_noise_parameters) == 8U);
 static_assert(sizeof(Grain_parameters) == 96U && alignof(Grain_parameters) == 8U);
-#ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#ifdef __METAL_VERSION__
 static inline auto noise_window(const metal_noise_window window, const uint2 extent) -> metal_noise_window {
     return window.short_side > 0.0F ? window : metal_noise_window{packed_float2(-0.5F * float2(extent)), float(metal::min(extent.x, extent.y))};
 }

@@ -26,36 +26,13 @@ namespace {
 
 using Catch::Matchers::WithinAbs;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr float inf = std::numeric_limits<float>::infinity();
 constexpr std::array<float, 4> noise_point{3.625F, -7.3125F, 12.1875F, -0.6875F};
 constexpr metal_octaves_parameters single_octave{.detail = 0, .roughness = 0.5F, .lacunarity = 2};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-constexpr auto noise_input =
-    [](int rank, metal_noise_basis_code basis, metal_octaves_parameters octaves, metal_perlin_parameters perlin, metal_voronoi_parameters voronoi, std::array<float, 4> point) static {
-        return shading_noise_input{
-            .source =
-                {.scale_x = 1,
-                    .scale_y = 1,
-                    .drift_x = 0,
-                    .drift_y = 0,
-                    .evolution = 0,
-                    .octaves = octaves,
-                    .distortion = 0,
-                    .dimensions = rank,
-                    .basis = basis,
-                    .perlin = perlin,
-                    .voronoi = voronoi,
-                    .gabor = {.frequency = 2.25F, .anisotropy = 0.25F, .orientation = 0.6F},
-                    .magic = {.depth = 1},
-                    .wave = {.type = metal_wave_type_code_bands, .profile = metal_wave_profile_code_sine, .phase = 0, .detail_scale = 1}},
-            .point = std::bit_cast<packed_float4>(point),
-            .field = 0x9E3779B9U
-        };
-    };
 
 auto unjittered_voronoi(const shading_noise_input& item) -> double {
     constexpr std::array places{1UZ, 3UZ, 9UZ, 27UZ, 81UZ};
@@ -84,6 +61,31 @@ auto unjittered_voronoi(const shading_noise_input& item) -> double {
         return 0.5;
     }
 }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+constexpr auto noise_input =
+    [](int rank, metal_noise_basis_code basis, metal_octaves_parameters octaves, metal_perlin_parameters perlin, metal_voronoi_parameters voronoi, std::array<float, 4> point) static {
+        return shading_noise_input{
+            .source =
+                {.scale_x = 1,
+                    .scale_y = 1,
+                    .drift_x = 0,
+                    .drift_y = 0,
+                    .evolution = 0,
+                    .octaves = octaves,
+                    .distortion = 0,
+                    .dimensions = rank,
+                    .basis = basis,
+                    .perlin = perlin,
+                    .voronoi = voronoi,
+                    .gabor = {.frequency = 2.25F, .anisotropy = 0.25F, .orientation = 0.6F},
+                    .magic = {.depth = 1},
+                    .wave = {.type = metal_wave_type_code_bands, .profile = metal_wave_profile_code_sine, .phase = 0, .detail_scale = 1}},
+            .point = std::bit_cast<packed_float4>(point),
+            .field = 0x9E3779B9U
+        };
+    };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -37,11 +37,11 @@ namespace rhino::viewport {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::size_t slot_count{16U};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Pipeline final : Display_registration {
     Pipeline(rhino_pipeline_callbacks held, rhino_pipeline_stage_flags replaces, rhino_pipeline_stage_flags observes)
@@ -69,6 +69,40 @@ public:
     values::Registration<rhino_frame_start_callbacks> registration;
 };
 
+Frame_start::Frame_start(rhino_frame_start_callbacks callbacks)
+    : CRhinoDisplayConduit{CSupportChannels::SC_INITFRAMEBUFFER}, registration{callbacks} {}
+
+Frame_start::~Frame_start() {
+    values::contain([this] { Disable(); });
+}
+
+auto Frame_start::ExecConduit(CRhinoDisplayPipeline& pipeline, UINT, bool&) -> bool {
+    const values::Protected_region region;
+    values::contain([&] {
+        const auto channel = values::borrowed(m_pChannelAttrs);
+        const auto fill_of = [&](const CRhinoViewport& shown) {
+            rhino_frame_fill fill{};
+            const rhino_frame_start frame{
+                .viewport = std::bit_cast<rhino_uuid>(shown.ViewportId()),
+                .fill = &fill,
+                .document = shown.DocumentRuntimeSerialNumber(),
+                .page_space = shown.View().m_view_type == ON::page_view_type,
+                .reserved = {}
+            };
+            return registration.ask(frame) && fill.set && live.load(std::memory_order_acquire) && m_pChannelAttrs == &*channel ? std::optional{fill} : std::nullopt;
+        };
+        const auto viewport = channel && live.load(std::memory_order_acquire) ? active_viewport_of(pipeline) : std::nullopt;
+        std::ranges::for_each(viewport.and_then(fill_of), [&channel](const rhino_frame_fill& fill) {
+            channel->m_eFrameBufferFillMode = FBFM_GRADIENT_4_COLOR;
+            channel->m_GradTopLeft = values::color_of(fill.top_left);
+            channel->m_GradBotLeft = values::color_of(fill.bottom_left);
+            channel->m_GradTopRight = values::color_of(fill.top_right);
+            channel->m_GradBotRight = values::color_of(fill.bottom_right);
+        });
+    });
+    return true;
+}
+
 struct Slot {
     values::Unfair_lock gate{};
     std::optional<ON_ClassId> identity{};
@@ -76,8 +110,6 @@ struct Slot {
 
     [[clang::no_destroy]] static constinit std::array<Slot, slot_count> table;
 };
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 constinit std::array<Slot, slot_count> Slot::table{};
 
@@ -87,8 +119,6 @@ public:
         : identity_{*slot.identity}, registration_{slot.gate.run([&slot] { return slot.registered; })} {}
 
     auto ClassId() const -> const ON_ClassId* override { return &identity_.get(); }
-
-    // --- [STAGES]
 
     auto InitFrameBuffer() -> bool override {
         return staged(rhino_pipeline_stage_flags_frame_buffer, std::nullopt, [this] { return CRhinoDisplayPipeline_OGL::InitFrameBuffer(); });
@@ -167,8 +197,6 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [REGISTRATIONS]
-
 template <std::size_t Index>
 auto create() noexcept -> ON_Object* _Nullable {
     return values::contain(nullptr, [] static -> ON_Object* { return std::make_unique<Staged_pipeline>(Slot::table[Index]).release(); });
@@ -193,42 +221,6 @@ auto identity_of(Slot& slot, std::size_t index, const ON_UUID& id) -> const ON_C
     return slot.identity ? *slot.identity : claim();
 }
 
-// --- [REGISTRATIONS]
-
-Frame_start::Frame_start(rhino_frame_start_callbacks callbacks)
-    : CRhinoDisplayConduit{CSupportChannels::SC_INITFRAMEBUFFER}, registration{callbacks} {}
-
-Frame_start::~Frame_start() {
-    values::contain([this] { Disable(); });
-}
-
-auto Frame_start::ExecConduit(CRhinoDisplayPipeline& pipeline, UINT, bool&) -> bool {
-    const values::Protected_region region;
-    values::contain([&] {
-        const auto channel = values::borrowed(m_pChannelAttrs);
-        const auto fill_of = [&](const CRhinoViewport& shown) {
-            rhino_frame_fill fill{};
-            const rhino_frame_start frame{
-                .viewport = std::bit_cast<rhino_uuid>(shown.ViewportId()),
-                .fill = &fill,
-                .document = shown.DocumentRuntimeSerialNumber(),
-                .page_space = shown.View().m_view_type == ON::page_view_type,
-                .reserved = {}
-            };
-            return registration.ask(frame) && fill.set && live.load(std::memory_order_acquire) && m_pChannelAttrs == &*channel ? std::optional{fill} : std::nullopt;
-        };
-        const auto viewport = channel && live.load(std::memory_order_acquire) ? active_viewport_of(pipeline) : std::nullopt;
-        std::ranges::for_each(viewport.and_then(fill_of), [&channel](const rhino_frame_fill& fill) {
-            channel->m_eFrameBufferFillMode = FBFM_GRADIENT_4_COLOR;
-            channel->m_GradTopLeft = values::color_of(fill.top_left);
-            channel->m_GradBotLeft = values::color_of(fill.bottom_left);
-            channel->m_GradTopRight = values::color_of(fill.top_right);
-            channel->m_GradBotRight = values::color_of(fill.bottom_right);
-        });
-    });
-    return true;
-}
-
 Pipeline::~Pipeline() {
     values::contain([this] {
         std::ranges::for_each(values::borrowed(identity), [](const ON_ClassId& registered) static {
@@ -238,22 +230,6 @@ Pipeline::~Pipeline() {
     });
 }
 
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto add_frame_start(Displays& displays, rhino_frame_start_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
-    return values::require_callbacks(callbacks).and_then([&] {
-        return displays.registrations.add([&] {
-            auto conduit = std::make_shared<Frame_start>(callbacks);
-            conduit->Enable();
-            return values::require(conduit->IsEnabled(), values::Rhino_error::declined).transform([&] {
-                conduit->registration.adopt();
-                conduit->live.store(true, std::memory_order_release);
-                return std::move(conduit);
-            });
-        });
-    });
 }
 
 auto register_pipeline(Displays& displays, const rhino_pipeline& pipeline, rhino_pipeline_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
@@ -285,7 +261,19 @@ auto register_pipeline(Displays& displays, const rhino_pipeline& pipeline, rhino
         values::flag_set_of(pipeline.observed));
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+auto add_frame_start(Displays& displays, rhino_frame_start_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
+    return values::require_callbacks(callbacks).and_then([&] {
+        return displays.registrations.add([&] {
+            auto conduit = std::make_shared<Frame_start>(callbacks);
+            conduit->Enable();
+            return values::require(conduit->IsEnabled(), values::Rhino_error::declined).transform([&] {
+                conduit->registration.adopt();
+                conduit->live.store(true, std::memory_order_release);
+                return std::move(conduit);
+            });
+        });
+    });
+}
 
 extern "C" rhino_status rhino_display_pipeline_require(rhino_uuid pipeline) noexcept {
     return values::boundary([pipeline] {

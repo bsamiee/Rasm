@@ -24,7 +24,7 @@
 
 namespace rhino::interactive::gestures {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Motion_start;
 
@@ -108,8 +108,6 @@ auto constraint_of(const rhino_constraint& stated, std::invocable auto geometry)
 
 auto bounds_of(std::optional<const rhino_bounding_box&> stated) -> std::expected<std::optional<ON_BoundingBox>, values::Rhino_error>;
 
-// --- [SHAPES]
-
 auto settings_of(const scene::Reader& reader, std::span<const Motion_start> starts, const ON_Xform& motions, const ON_3dPoint& start, std::uint32_t document)
     -> std::expected<Settings, values::Rhino_error>;
 
@@ -120,6 +118,8 @@ auto aid(const Settings& settings [[clang::lifetime_capture_by(getter)]], CRhino
 auto apply(const Settings& settings [[clang::lifetime_capture_by(getter)]], CRhinoGetPoint& getter) -> std::expected<void, values::Rhino_error>;
 
 auto add_previews(const Settings& settings, CRhinoXformObjectList& previews) -> void;
+
+// --- [DIRECT_INPUT]
 
 auto direct_constraint(const Settings& settings) -> std::expected<void, values::Rhino_error>;
 

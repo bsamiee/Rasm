@@ -7,7 +7,7 @@
 #include "../../shading/stars.h"
 #include "../../shading/varying.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Fog_layer {
     metal_varying_parameters density;

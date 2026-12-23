@@ -5,9 +5,11 @@
 #include "graphics/materials/field.h"
 #include "graphics/materials/profiles.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Machining : uint { linear, circular, crossed };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <Machining Direction>
 struct Machined {

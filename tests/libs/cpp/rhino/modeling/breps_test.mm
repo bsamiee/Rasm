@@ -15,9 +15,9 @@
 #include "geometry.hpp"
 #include "rhino/modeling/breps.h"
 
-namespace {
+// --- [VALUES] --------------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+namespace {
 
 constexpr double tolerance = 1.0e-6;
 

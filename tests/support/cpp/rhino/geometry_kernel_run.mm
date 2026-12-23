@@ -10,9 +10,9 @@
 
 #include "rhino/geometry_kernel.hpp"
 
-namespace {
+// --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [SERVICES] ------------------------------------------------------------------------
+namespace {
 
 class Geometry_kernel_run final : public Catch::EventListenerBase {
 public:

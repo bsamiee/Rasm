@@ -33,7 +33,7 @@ namespace rhino::interactive::scene {
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Sight {
     ON_Interval range;
@@ -89,24 +89,10 @@ struct Ruler_context {
 
 // --- [TRACKS]
 
-template <typename Item>
-auto first_turn_of(const Ruler_context& context, std::vector<Item> items) -> std::vector<Item> {
-    std::ranges::sort(items, {}, &Item::value);
-    const Track& track = context.track;
-    const auto offset = [&](const Item& item) {
-        return track.fraction_of(item.value).transform([&](double at) { return std::abs(at - context.fractions[0]); });
-    };
-    const bool seam = track.closed && std::abs(context.fractions.Length()) >= 1.0 - ON_SQRT_EPSILON
-                      && std::ranges::any_of(items, [&](const Item& item) { return offset(item).value_or(1.0) <= ON_SQRT_EPSILON; });
-    std::erase_if(items, [&](const Item& item) { return !offset(item).transform([seam](double at) { return !seam || at < 1.0 - ON_SQRT_EPSILON; }).value_or(false); });
-    return items;
-}
-
 auto fractions_of(const Track& track, const ON_Interval& drawn) -> std::optional<ON_Interval> {
     return track.fraction_of(drawn[0]).and_then([&](double first) {
-        return track.fraction_of(drawn[1]).transform([&](double last) {
-            return track.closed ? ON_Interval{first, std::clamp(last, first - 1.0, first + 1.0)} : ON_Interval{std::clamp(first, 0.0, 1.0), std::clamp(last, 0.0, 1.0)};
-        });
+        return track.fraction_of(drawn[1]).transform(
+            [&](double last) { return track.closed ? ON_Interval{first, std::clamp(last, first - 1.0, first + 1.0)} : ON_Interval{std::clamp(first, 0.0, 1.0), std::clamp(last, 0.0, 1.0)}; });
     });
 }
 
@@ -152,7 +138,62 @@ auto parameters_of(const Track& track, std::ranges::forward_range auto values) -
 
 auto point_at(const ON_Curve& curve, double parameter) -> ON_3dPoint { return ON_IsValid(parameter) ? curve.PointAt(parameter) : ON_3dPoint::UnsetPoint; }
 
+}
+
+auto track_of(const Reader& reader [[clang::lifetimebound]], std::uint32_t index) -> std::optional<const Track&> {
+    const rhino_rail& rail = reader.rows().rails[index];
+    const auto built = [&](const Track_key&) {
+        auto curve = curve_of(reader, rail);
+        const bool closed = curve && curve->IsClosed();
+        return curve ? std::optional{Track{
+                           .curve = std::move(curve),
+                           .scale = {.range = ON_Interval{evaluate(reader, rail.from), evaluate(reader, rail.to)}, .curve = rail.curve},
+                           .maps = station_maps(reader, rail),
+                           .by_length = magic_enum::enum_flags_test(rail.flags, rhino_rail_flags_by_length),
+                           .closed = closed
+                       }}
+                     : std::nullopt;
+    };
+    const Rail_track& held = current(reader.evaluation().tracks[index][std::to_underlying(reader.source())], Track_key{.defined = reader.list().defined, .values = digest_of(reader, rail)}, built);
+    return held.track ? std::optional<const Track&>{*held.track} : std::nullopt;
+}
+
+auto sample(const Reader& reader, std::uint32_t rail, std::span<const double> values, std::span<ON_3dPoint> points, std::span<ON_3dVector> tangents) -> void {
+    const std::optional<const Track&> track = track_of(reader, rail);
+    const auto batch = track && values.size() > 1U ? parameters_of(*track, values) : std::vector<double>{};
+    std::ranges::for_each(std::views::zip(std::views::indices(values.size()), points, tangents), [&](const auto& entry) {
+        auto [index, point, tangent] = entry;
+        const double parameter = !track ? ON_UNSET_VALUE : batch.empty() ? parameter_of(*track, values[index]) : batch[index];
+        const bool evaluated = ON_IsValid(parameter) && track->curve->EvTangent(parameter, point, tangent);
+        point = evaluated ? point : ON_3dPoint::UnsetPoint;
+        tangent = evaluated ? tangent : ON_3dVector::ZeroVector;
+    });
+}
+
+auto point_of(const Track& track, double value) -> std::optional<ON_3dPoint> { return valid(point_at(*track.curve, parameter_of(track, value))); }
+
+auto ruler_curve_of(const Reader& reader, const rhino_ruler& ruler, const Track& track) -> std::unique_ptr<ON_Curve> {
+    const ON_Interval authored{evaluate(reader, ruler.drawn_from), evaluate(reader, ruler.drawn_to)};
+    const auto fractions = fractions_of(track, authored);
+    if (!fractions || !fractions->IsInterval()) {
+        return nullptr;
+    }
+    std::unique_ptr<ON_Curve> curve{track.curve->DuplicateCurve()};
+    const double start = parameter_at(track, position_of(track, fractions->Min()));
+    const bool whole = track.closed && std::abs(fractions->Length()) >= 1.0 - ON_SQRT_EPSILON;
+    const auto trim = [&] {
+        const double end = parameter_at(track, position_of(track, fractions->Max()));
+        const bool wraps = track.closed && end < start;
+        const ON_Interval kept{start, wraps ? end + curve->Domain().Length() : end};
+        return ON_IsValid(end) && kept.IsIncreasing() && (!wraps || curve->ChangeClosedCurveSeam(start)) && curve->Trim(kept);
+    };
+    const auto turn = [&] { return equal(start, curve->Domain().Min()) || curve->ChangeClosedCurveSeam(start); };
+    return curve && ON_IsValid(start) && (whole ? turn() : trim()) ? std::move(curve) : nullptr;
+}
+
 // --- [VIEWS]
+
+namespace {
 
 auto across_of(const ON_Curve& curve, const rhino_ruler& ruler, const View& view, double parameter, std::span<const ON_PlaneEquation> clipping = {}) -> std::optional<Ruler_frame> {
     ON_3dPoint point;
@@ -230,9 +271,9 @@ auto sight_of(const Track& track, const ON_Curve& curve, const ON_Interval& draw
             double distance = 0.0;
             const bool endpoint = at <= 0.0 || at >= 1.0;
             return endpoint && track.fraction_of(authored) == mapped[end]             ? std::optional{authored}
-                   : !track.by_length || endpoint                                      ? track.station_at(mapped.ParameterAt(at))
+                   : !track.by_length || endpoint                                     ? track.station_at(mapped.ParameterAt(at))
                    : measured && curve.GetLength(&distance, ON_SQRT_EPSILON, &walked) ? track.station_at(mapped.ClampedParameterAt(distance / length))
-                                                                                       : std::nullopt;
+                                                                                      : std::nullopt;
         };
         const auto from = station(0);
         const auto to = station(1);
@@ -241,7 +282,28 @@ auto sight_of(const Track& track, const ON_Curve& curve, const ON_Interval& draw
     return sight.length > 0.0 ? value_range() : std::nullopt;
 }
 
+}
+
+auto screen_rate(const ON_Xform& device, const ON_3dPoint& point, const ON_3dPoint& screen, const ON_3dVector& direction) -> ON_2dVector {
+    const ON_4dPoint delta = device * ON_4dPoint{direction.x, direction.y, direction.z, 0.0};
+    const ON_4dPoint origin = device * ON_4dPoint{point};
+    return ON_2dVector{delta.x - screen.x * delta.w, delta.y - screen.y * delta.w} / origin.w;
+}
+
 // --- [RANKS]
+
+namespace {
+
+template <typename Item>
+auto first_turn_of(const Ruler_context& context, std::vector<Item> items) -> std::vector<Item> {
+    std::ranges::sort(items, {}, &Item::value);
+    const Track& track = context.track;
+    const auto offset = [&](const Item& item) { return track.fraction_of(item.value).transform([&](double at) { return std::abs(at - context.fractions[0]); }); };
+    const bool seam =
+        track.closed && std::abs(context.fractions.Length()) >= 1.0 - ON_SQRT_EPSILON && std::ranges::any_of(items, [&](const Item& item) { return offset(item).value_or(1.0) <= ON_SQRT_EPSILON; });
+    std::erase_if(items, [&](const Item& item) { return !offset(item).transform([seam](double at) { return !seam || at < 1.0 - ON_SQRT_EPSILON; }).value_or(false); });
+    return items;
+}
 
 auto inside(const ON_4iRect& port, const std::optional<Ruler_frame>& frame) noexcept -> bool {
     const auto [left, right] = std::minmax(port.left, port.right);
@@ -356,22 +418,10 @@ auto tick_end(const Ruler_context& context, const Ruler_frame& across, double si
     const View& view = context.view;
     return reach_of(view, across, side, length).and_then([&](const ON_3dPoint& end) {
         const ON_Line line{across.point, end};
-        const auto span = view.projection.clip.transform([&](const ON_Xform& clip) { return clip_interval(clip, line, context.clipping); })
-                              .value_or(std::optional{ON_Interval::ZeroToOne});
+        const auto span = view.projection.clip.transform([&](const ON_Xform& clip) { return clip_interval(clip, line, context.clipping); }).value_or(std::optional{ON_Interval::ZeroToOne});
         return span.transform([&](const ON_Interval& kept) { return line.PointAt(kept.Max()); });
     });
 }
-
-auto label_side_of(const rhino_ruler& ruler) noexcept -> double { return ticks_on(ruler, -1.0) && !ticks_on(ruler, 1.0) ? 1.0 : -1.0; }
-
-auto label_direction_of(const rhino_ruler& ruler, const View& view, const Ruler_frame& across) -> ON_2dVector {
-    const double side = label_side_of(ruler);
-    const ON_2dVector flat = across.left * side;
-    ON_2dVector toward = screen_rate(view.device, across.point, across.screen, across.facing * side);
-    return toward.Unitize() ? toward : flat;
-}
-
-auto outward_of(const Ruler_frame& across, const ON_2dVector& direction) -> ON_2dVector { return across.left * std::copysign(1.0, across.left * direction); }
 
 auto length_of(const Ruler_context& context, const Ruler_frame& across, double length) -> double {
     const rhino_ruler& ruler = context.ruler;
@@ -382,32 +432,6 @@ auto length_of(const Ruler_context& context, const Ruler_frame& across, double l
                                    })
                                    .value_or(length)
                              : length;
-}
-
-auto mark_of(const Ruler_context& context, const Rank& rank, std::size_t major, double fade, const Ruler_frame& across) -> Mark {
-    const Run& run = *rank.majors[major].run;
-    const rhino_ruler& ruler = context.ruler;
-    const rhino_style& lettering = context.lettering;
-    const View& view = context.view;
-    const double side = label_side_of(ruler);
-    const double tick = ticks_on(ruler, side) ? tick_end(context, across, side, length_of(context, across, ruler.major * context.dpi))
-                                                    .and_then([&](const ON_3dPoint& end) { return projected(view.device, end); })
-                                                    .transform([&across](const ON_3dPoint& end) { return ON_2dPoint{end}.DistanceTo(across.screen); })
-                                                    .value_or(0.0)
-                                              : 0.0;
-    const ON_2dVector normal = label_direction_of(ruler, view, across);
-    const bool rotated = magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_aligned_labels) && across.aligned;
-    const double angle = rotated ? std::remainder(std::atan2(-across.along.y, across.along.x), std::numbers::pi) : 0.0;
-    const ON_BoundingBox plate = plate_of(run, lettering, context.dpi);
-    const ON_2dVector horizontal{shifted(ON_2dPoint::Origin, angle, ON_2dVector::XAxis)};
-    const ON_2dVector vertical{shifted(ON_2dPoint::Origin, angle, ON_2dVector::YAxis)};
-    const ON_3dVector support{horizontal * normal, vertical * normal, 0.0};
-    const double extent = ON_PlaneEquation::CreateFromPointAndNormal(plate.Center(), support).MaximumValueAt(plate);
-    const ON_2dPoint on{across.screen};
-    const Anchor anchor = anchor_of(run, shifted(on + (normal * (tick + (lettering.gap * context.dpi) + extent)), angle, -ON_2dVector{plate.Center()}), angle, lettering, context.dpi);
-    return Mark{
-        .anchor = anchor, .reach = ON_PlaneEquation::CreateFromPointAndNormal(on, outward_of(across, normal)).MaximumValueAt(anchor.box), .fade = fade, .graduation = rank.index, .major = major
-    };
 }
 
 auto ticks_of(const Ruler_context& context, const Ranking& ranking) -> std::vector<Tick> {
@@ -474,8 +498,7 @@ auto rule_ticks(const Ruler_context& context, const Ranking& ranking, Marks& mar
             };
             const auto line_on = [&](double side) {
                 return grid ? clipped(ON_Line{crossing.point + ruler.across.t0 * crossing.facing, crossing.point + ruler.across.t1 * crossing.facing})
-                            : tick_end(context, crossing, side, length_of(context, crossing, tick.length))
-                                  .and_then([&](const ON_3dPoint& end) { return clipped(ON_Line{crossing.point, end}); });
+                            : tick_end(context, crossing, side, length_of(context, crossing, tick.length)).and_then([&](const ON_3dPoint& end) { return clipped(ON_Line{crossing.point, end}); });
             };
             auto lines = sides | std::views::filter([&](double side) { return grid ? side > 0.0 : ticks_on(ruler, side); }) | std::views::transform(line_on) | std::views::join;
             const std::size_t before = marks.lines.size();
@@ -489,6 +512,65 @@ auto rule_ticks(const Ruler_context& context, const Ranking& ranking, Marks& mar
             }
         });
     });
+}
+
+}
+
+auto rung_of(const Reader& reader, const rhino_ruler& ruler, const rhino_graduation& graduation) -> std::function<std::optional<double>(double)> {
+    return [marks = slice(reader.rows().scalars, graduation.marks) | std::views::transform([&reader](const rhino_scalar& mark) { return evaluate(reader, mark); }) | std::ranges::to<std::vector>(),
+               step = graduation.step,
+               start = track_of(reader, ruler.rail).and_then([](const Track& track) { return track.station_at(0.0); })](double value) {
+        const auto marked = [&] {
+            const auto found = std::ranges::find_if(marks, [value](double mark) { return equal(mark, value); });
+            return found == marks.end() ? std::nullopt : std::optional{static_cast<double>(found - marks.begin())};
+        };
+        const auto regular = [&] {
+            const double nearest = step * std::round(value / step);
+            return equal(value, nearest) ? start.transform([&](double origin) { return std::round((nearest - origin) / step); }) : std::nullopt;
+        };
+        return marks.empty() ? regular() : marked();
+    };
+}
+
+// --- [LABELS]
+
+namespace {
+
+auto label_side_of(const rhino_ruler& ruler) noexcept -> double { return ticks_on(ruler, -1.0) && !ticks_on(ruler, 1.0) ? 1.0 : -1.0; }
+
+auto label_direction_of(const rhino_ruler& ruler, const View& view, const Ruler_frame& across) -> ON_2dVector {
+    const double side = label_side_of(ruler);
+    const ON_2dVector flat = across.left * side;
+    ON_2dVector toward = screen_rate(view.device, across.point, across.screen, across.facing * side);
+    return toward.Unitize() ? toward : flat;
+}
+
+auto outward_of(const Ruler_frame& across, const ON_2dVector& direction) -> ON_2dVector { return across.left * std::copysign(1.0, across.left * direction); }
+
+auto mark_of(const Ruler_context& context, const Rank& rank, std::size_t major, double fade, const Ruler_frame& across) -> Mark {
+    const Run& run = *rank.majors[major].run;
+    const rhino_ruler& ruler = context.ruler;
+    const rhino_style& lettering = context.lettering;
+    const View& view = context.view;
+    const double side = label_side_of(ruler);
+    const double tick = ticks_on(ruler, side) ? tick_end(context, across, side, length_of(context, across, ruler.major * context.dpi))
+                                                    .and_then([&](const ON_3dPoint& end) { return projected(view.device, end); })
+                                                    .transform([&across](const ON_3dPoint& end) { return ON_2dPoint{end}.DistanceTo(across.screen); })
+                                                    .value_or(0.0)
+                                              : 0.0;
+    const ON_2dVector normal = label_direction_of(ruler, view, across);
+    const bool rotated = magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_aligned_labels) && across.aligned;
+    const double angle = rotated ? std::remainder(std::atan2(-across.along.y, across.along.x), std::numbers::pi) : 0.0;
+    const ON_BoundingBox plate = plate_of(run, lettering, context.dpi);
+    const ON_2dVector horizontal{shifted(ON_2dPoint::Origin, angle, ON_2dVector::XAxis)};
+    const ON_2dVector vertical{shifted(ON_2dPoint::Origin, angle, ON_2dVector::YAxis)};
+    const ON_3dVector support{horizontal * normal, vertical * normal, 0.0};
+    const double extent = ON_PlaneEquation::CreateFromPointAndNormal(plate.Center(), support).MaximumValueAt(plate);
+    const ON_2dPoint on{across.screen};
+    const Anchor anchor = anchor_of(run, shifted(on + (normal * (tick + (lettering.gap * context.dpi) + extent)), angle, -ON_2dVector{plate.Center()}), angle, lettering, context.dpi);
+    return Mark{
+        .anchor = anchor, .reach = ON_PlaneEquation::CreateFromPointAndNormal(on, outward_of(across, normal)).MaximumValueAt(anchor.box), .fade = fade, .graduation = rank.index, .major = major
+    };
 }
 
 auto rule_labels(const Ruler_context& context, const Rank& rank, std::span<const Major> covered, Marks& marks) -> void {
@@ -505,11 +587,13 @@ auto rule_labels(const Ruler_context& context, const Rank& rank, std::span<const
     });
 }
 
+// --- [MARKS]
+
 auto rule(const Reader& reader, const rhino_ruler& ruler, const View& view, const Marks_key& key, Primitive_cache& built) -> void {
     const ON_Interval drawn{evaluate(reader, ruler.drawn_from), evaluate(reader, ruler.drawn_to)};
     const auto sighted = track_of(reader, ruler.rail).and_then([&](const Track& track) {
         return fractions_of(track, drawn).and_then([&](const ON_Interval& fractions) {
-            const auto visible = drawn.IsSingleton() ? std::optional{Sight{.range = drawn, .length = 0.0}}
+            const auto visible = drawn.IsSingleton()     ? std::optional{Sight{.range = drawn, .length = 0.0}}
                                  : built.strokes.empty() ? std::nullopt
                                                          : sight_of(track, *built.strokes.front().curve, drawn, fractions, view, key.sections);
             return visible.transform([&](const Sight& sight) {
@@ -556,81 +640,6 @@ auto rule(const Reader& reader, const rhino_ruler& ruler, const View& view, cons
     });
 }
 
-}
-
-// --- [RULERS]
-
-auto screen_rate(const ON_Xform& device, const ON_3dPoint& point, const ON_3dPoint& screen, const ON_3dVector& direction) -> ON_2dVector {
-    const ON_4dPoint delta = device * ON_4dPoint{direction.x, direction.y, direction.z, 0.0};
-    const ON_4dPoint origin = device * ON_4dPoint{point};
-    return ON_2dVector{delta.x - screen.x * delta.w, delta.y - screen.y * delta.w} / origin.w;
-}
-
-auto rung_of(const Reader& reader, const rhino_ruler& ruler, const rhino_graduation& graduation) -> std::function<std::optional<double>(double)> {
-    return [marks = slice(reader.rows().scalars, graduation.marks) | std::views::transform([&reader](const rhino_scalar& mark) { return evaluate(reader, mark); }) | std::ranges::to<std::vector>(),
-               step = graduation.step,
-               start = track_of(reader, ruler.rail).and_then([](const Track& track) { return track.station_at(0.0); })](double value) {
-        const auto marked = [&] {
-            const auto found = std::ranges::find_if(marks, [value](double mark) { return equal(mark, value); });
-            return found == marks.end() ? std::nullopt : std::optional{static_cast<double>(found - marks.begin())};
-        };
-        const auto regular = [&] {
-            const double nearest = step * std::round(value / step);
-            return equal(value, nearest) ? start.transform([&](double origin) { return std::round((nearest - origin) / step); }) : std::nullopt;
-        };
-        return marks.empty() ? regular() : marked();
-    };
-}
-
-auto track_of(const Reader& reader [[clang::lifetimebound]], std::uint32_t index) -> std::optional<const Track&> {
-    const rhino_rail& rail = reader.rows().rails[index];
-    const auto built = [&](const Track_key&) {
-        auto curve = curve_of(reader, rail);
-        const bool closed = curve && curve->IsClosed();
-        return curve ? std::optional{Track{
-                           .curve = std::move(curve),
-                           .scale = {.range = ON_Interval{evaluate(reader, rail.from), evaluate(reader, rail.to)}, .curve = rail.curve},
-                           .maps = station_maps(reader, rail),
-                           .by_length = magic_enum::enum_flags_test(rail.flags, rhino_rail_flags_by_length),
-                           .closed = closed
-                       }}
-                     : std::nullopt;
-    };
-    const Rail_track& held = current(reader.evaluation().tracks[index][std::to_underlying(reader.source())], Track_key{.defined = reader.list().defined, .values = digest_of(reader, rail)}, built);
-    return held.track ? std::optional<const Track&>{*held.track} : std::nullopt;
-}
-
-auto sample(const Reader& reader, std::uint32_t rail, std::span<const double> values, std::span<ON_3dPoint> points, std::span<ON_3dVector> tangents) -> void {
-    const std::optional<const Track&> track = track_of(reader, rail);
-    const auto batch = track && values.size() > 1U ? parameters_of(*track, values) : std::vector<double>{};
-    std::ranges::for_each(std::views::zip(std::views::indices(values.size()), points, tangents), [&](const auto& entry) {
-        auto [index, point, tangent] = entry;
-        const double parameter = !track ? ON_UNSET_VALUE : batch.empty() ? parameter_of(*track, values[index]) : batch[index];
-        const bool evaluated = ON_IsValid(parameter) && track->curve->EvTangent(parameter, point, tangent);
-        point = evaluated ? point : ON_3dPoint::UnsetPoint;
-        tangent = evaluated ? tangent : ON_3dVector::ZeroVector;
-    });
-}
-
-auto point_of(const Track& track, double value) -> std::optional<ON_3dPoint> { return valid(point_at(*track.curve, parameter_of(track, value))); }
-
-auto ruler_curve_of(const Reader& reader, const rhino_ruler& ruler, const Track& track) -> std::unique_ptr<ON_Curve> {
-    const ON_Interval authored{evaluate(reader, ruler.drawn_from), evaluate(reader, ruler.drawn_to)};
-    const auto fractions = fractions_of(track, authored);
-    if (!fractions || !fractions->IsInterval()) {
-        return nullptr;
-    }
-    std::unique_ptr<ON_Curve> curve{track.curve->DuplicateCurve()};
-    const double start = parameter_at(track, position_of(track, fractions->Min()));
-    const bool whole = track.closed && std::abs(fractions->Length()) >= 1.0 - ON_SQRT_EPSILON;
-    const auto trim = [&] {
-        const double end = parameter_at(track, position_of(track, fractions->Max()));
-        const bool wraps = track.closed && end < start;
-        const ON_Interval kept{start, wraps ? end + curve->Domain().Length() : end};
-        return ON_IsValid(end) && kept.IsIncreasing() && (!wraps || curve->ChangeClosedCurveSeam(start)) && curve->Trim(kept);
-    };
-    const auto turn = [&] { return equal(start, curve->Domain().Min()) || curve->ChangeClosedCurveSeam(start); };
-    return curve && ON_IsValid(start) && (whole ? turn() : trim()) ? std::move(curve) : nullptr;
 }
 
 auto marks_of(const Reader& reader [[clang::lifetimebound]], std::uint32_t primitive, const View& view, const CRhinoDisplayPipeline& pipeline) -> const Marks& {

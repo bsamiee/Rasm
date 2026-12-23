@@ -7,9 +7,7 @@
 #include <stdint.h>
 #endif
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-// --- [REGIONS]
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct shader_region {
     simd_float4 rectangle;
@@ -32,18 +30,6 @@ typedef struct shader_control_merge {
     uint32_t regions;
 } shader_control_merge;
 
-typedef struct shader_spotlight {
-    simd_float4 dim;
-    simd_float4 rim_color;
-    float feather;
-    float rim;
-    float desaturation;
-    float falloff;
-    uint32_t regions;
-} shader_spotlight;
-
-// --- [CONTROLS]
-
 typedef struct shader_pointer_light {
     simd_float4 color;
     simd_float4 radii;
@@ -65,6 +51,16 @@ typedef struct shader_contrast_veil {
     float history;
     float center;
 } shader_contrast_veil;
+
+typedef struct shader_spotlight {
+    simd_float4 dim;
+    simd_float4 rim_color;
+    float feather;
+    float rim;
+    float desaturation;
+    float falloff;
+    uint32_t regions;
+} shader_spotlight;
 
 typedef struct shader_selection_ants {
     simd_float4 first;
@@ -147,9 +143,9 @@ typedef struct shader_scan_reveal {
 static_assert(sizeof(shader_region) == 32U && alignof(shader_region) == 16U);
 static_assert(sizeof(shader_merge_region) == 48U && alignof(shader_merge_region) == 16U);
 static_assert(sizeof(shader_control_merge) == 48U && alignof(shader_control_merge) == 16U);
-static_assert(sizeof(shader_spotlight) == 64U && alignof(shader_spotlight) == 16U);
 static_assert(sizeof(shader_pointer_light) == 64U && alignof(shader_pointer_light) == 16U);
 static_assert(sizeof(shader_contrast_veil) == 32U && alignof(shader_contrast_veil) == 4U);
+static_assert(sizeof(shader_spotlight) == 64U && alignof(shader_spotlight) == 16U);
 static_assert(sizeof(shader_selection_ants) == 48U && alignof(shader_selection_ants) == 16U);
 static_assert(sizeof(shader_voice_orb) == 128U && alignof(shader_voice_orb) == 16U);
 static_assert(sizeof(shader_pixel_loupe) == 96U && alignof(shader_pixel_loupe) == 16U);
@@ -160,7 +156,7 @@ static_assert(sizeof(shader_scan_reveal) == 64U && alignof(shader_scan_reveal) =
 #ifdef __METAL_VERSION__
 #include "../shading/fields.h"
 
-// --- [REGIONS] -------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto region_contour(const float2 point, const shader_region region) -> Field_contour {
     const float2 half_size = 0.5F * region.rectangle.zw;

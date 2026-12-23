@@ -44,16 +44,16 @@ static inline auto surface_of(const Sample sample) -> Surface_material {
     return sample.surface;
 }
 
-template <typename Pattern>
-static inline auto pattern_color(const Pattern pattern, const Surface_material surface, const Surface_relief relief, const Illuminated_field field, const Surface_location at, const Surface_location)
-    -> float3 {
-    return finish_color(surface, relief, field, material_orientation(pattern, surface.orientation, surface_chart(at)));
-}
-
 template <typename First, typename Second>
 static inline auto mixture_color(const float2 coverage, const First first, const Second second) -> float3 {
     const auto term = [](const float share, const auto illuminate) { return share > 0.0F ? share * illuminate() : float3(0.0F); };
     return safe_div(term(coverage.x, first) + term(coverage.y, second), float3(coverage.x + coverage.y));
+}
+
+template <typename Pattern>
+static inline auto pattern_color(const Pattern pattern, const Surface_material surface, const Surface_relief relief, const Illuminated_field field, const Surface_location at, const Surface_location)
+    -> float3 {
+    return finish_color(surface, relief, field, material_orientation(pattern, surface.orientation, surface_chart(at)));
 }
 
 static inline auto pattern_color(

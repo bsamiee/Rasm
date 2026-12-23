@@ -11,7 +11,7 @@
 
 namespace rhino::modeling {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 template <std::derived_from<ON_Geometry> Geometry>
 struct Geometry_output {

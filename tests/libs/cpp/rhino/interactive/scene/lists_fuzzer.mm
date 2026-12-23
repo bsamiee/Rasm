@@ -32,7 +32,7 @@ namespace rhino::interactive::scene {
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Postfix {
     std::size_t pending;
@@ -115,7 +115,7 @@ auto replay_list(std::span<const std::uint8_t> bytes) -> std::expected<bool, Mis
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t*, std::size_t);
 

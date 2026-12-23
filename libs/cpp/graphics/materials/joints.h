@@ -6,7 +6,7 @@
 #include "graphics/materials/grains.h"
 #include "graphics/materials/profiles.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Rectangular_patch {
     float2 local;
@@ -94,6 +94,8 @@ struct Arris {
         return size > 0.0F && metal::any(inset - 0.5F * patch.span < size / 0.65F) ? eroded() : float4(0.0F);
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Sample, typename Average>
 static inline auto periodic_cells(const float center, const float span, const float offset, const float step, const Sample sample, const Average average) {

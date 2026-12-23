@@ -5,7 +5,7 @@
 #include "primitives.h"
 #endif
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct metal_lens_distortion_parameters {
     float k1;
@@ -19,6 +19,12 @@ typedef struct metal_lens_distortion_parameters {
 static_assert(sizeof(metal_lens_distortion_parameters) == 24U && alignof(metal_lens_distortion_parameters) == 4U);
 
 #ifdef __METAL_VERSION__
+
+struct Lens_mapping {
+    float2 point;
+    float2 diagonal;
+    float mixed;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -78,12 +84,6 @@ static inline auto brushed(const float2 point, const float2 center, const float2
 }
 
 // --- [LENSES]
-
-struct Lens_mapping {
-    float2 point;
-    float2 diagonal;
-    float mixed;
-};
 
 static inline auto lens_mapping(const metal_lens_distortion_parameters lens, const float2 point, const float squared) -> Lens_mapping {
     const float2 tangential(lens.p2, lens.p1);

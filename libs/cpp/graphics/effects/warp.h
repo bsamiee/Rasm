@@ -14,23 +14,13 @@
 #include "../shading/projections.h"
 #include "coverage.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 enum { shader_sort_line_limit = 1U << 15U };
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 typedef enum shader_sort_metric : uint32_t { shader_sort_metric_luma, shader_sort_metric_hue, shader_sort_metric_saturation } shader_sort_metric;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-typedef struct shader_ripple_wave {
-    simd_float2 origin;
-    float elapsed;
-    float crest;
-    float amplitude;
-    float frequency;
-    float speed;
-    float decay;
-} shader_ripple_wave;
 
 typedef struct shader_heat_haze {
     shader_varying amplitude;
@@ -73,6 +63,16 @@ typedef struct shader_mesh_warp {
     float twist;
 } shader_mesh_warp;
 
+typedef struct shader_ripple_wave {
+    simd_float2 origin;
+    float elapsed;
+    float crest;
+    float amplitude;
+    float frequency;
+    float speed;
+    float decay;
+} shader_ripple_wave;
+
 typedef struct shader_displacement {
     shader_coverage map;
     simd_float2 strength;
@@ -99,13 +99,13 @@ typedef struct shader_pixel_sort {
     shader_sort_metric metric;
 } shader_pixel_sort;
 
-static_assert(sizeof(shader_ripple_wave) == 32U && alignof(shader_ripple_wave) == 8U);
 static_assert(sizeof(shader_heat_haze) == 192U && alignof(shader_heat_haze) == 16U);
 static_assert(sizeof(shader_lens_warp) == 44U && alignof(shader_lens_warp) == 4U);
 static_assert(sizeof(shader_panorama) == 192U && alignof(shader_panorama) == 4U);
 static_assert(sizeof(shader_edge_curl) == 12U && alignof(shader_edge_curl) == 4U);
 static_assert(sizeof(shader_liquify) == 32U && alignof(shader_liquify) == 8U);
 static_assert(sizeof(shader_mesh_warp) == 16U && alignof(shader_mesh_warp) == 8U);
+static_assert(sizeof(shader_ripple_wave) == 32U && alignof(shader_ripple_wave) == 8U);
 static_assert(sizeof(shader_displacement) == 64U && alignof(shader_displacement) == 16U);
 static_assert(sizeof(shader_emboss) == 24U && alignof(shader_emboss) == 8U);
 static_assert(sizeof(shader_pixel_sort) == 40U && alignof(shader_pixel_sort) == 4U);

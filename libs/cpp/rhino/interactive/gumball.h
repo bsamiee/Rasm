@@ -21,47 +21,7 @@ typedef int32_t rhino_gumball_scale_mode;
 
 typedef int32_t rhino_gumball_mode;
 
-typedef enum __attribute__((flag_enum)) rhino_gumball_control_flags : uint32_t {
-    rhino_gumball_control_flags_none = 0U,
-    rhino_gumball_control_flags_relocate = 1U << 0U,
-    rhino_gumball_control_flags_menu = 1U << 1U,
-    rhino_gumball_control_flags_translate_x = 1U << 2U,
-    rhino_gumball_control_flags_translate_y = 1U << 3U,
-    rhino_gumball_control_flags_translate_z = 1U << 4U,
-    rhino_gumball_control_flags_translate_xy = 1U << 5U,
-    rhino_gumball_control_flags_translate_yz = 1U << 6U,
-    rhino_gumball_control_flags_translate_zx = 1U << 7U,
-    rhino_gumball_control_flags_rotate_x = 1U << 8U,
-    rhino_gumball_control_flags_rotate_y = 1U << 9U,
-    rhino_gumball_control_flags_rotate_z = 1U << 10U,
-    rhino_gumball_control_flags_scale_x = 1U << 11U,
-    rhino_gumball_control_flags_scale_y = 1U << 12U,
-    rhino_gumball_control_flags_scale_z = 1U << 13U,
-    rhino_gumball_control_flags_extrude_x = 1U << 14U,
-    rhino_gumball_control_flags_extrude_y = 1U << 15U,
-    rhino_gumball_control_flags_extrude_z = 1U << 16U
-} rhino_gumball_control_flags;
-
-typedef enum __attribute__((flag_enum)) rhino_gumball_menu_flags : uint32_t {
-    rhino_gumball_menu_flags_none = 0U,
-    rhino_gumball_menu_flags_relocate = 1U << 0U,
-    rhino_gumball_menu_flags_snappy_on = 1U << 3U,
-    rhino_gumball_menu_flags_snappy_off = 1U << 4U,
-    rhino_gumball_menu_flags_reset = 1U << 6U,
-    rhino_gumball_menu_flags_align_object = 1U << 8U,
-    rhino_gumball_menu_flags_align_cplane = 1U << 9U,
-    rhino_gumball_menu_flags_align_world = 1U << 10U,
-    rhino_gumball_menu_flags_drag_strength = 1U << 11U,
-    rhino_gumball_menu_flags_drag_strength_popup = 1U << 12U,
-    rhino_gumball_menu_flags_auto_reset = 1U << 13U,
-    rhino_gumball_menu_flags_align_view = 1U << 15U
-} rhino_gumball_menu_flags;
-
-typedef enum rhino_gumball_drag_kind : uint32_t { rhino_gumball_drag_kind_stepped, rhino_gumball_drag_kind_whole } rhino_gumball_drag_kind;
-
-typedef enum rhino_gumball_object_snap : uint32_t { rhino_gumball_object_snap_host, rhino_gumball_object_snap_off, rhino_gumball_object_snap_on } rhino_gumball_object_snap;
-
-typedef enum rhino_gumball_drag_style : uint32_t { rhino_gumball_drag_style_host, rhino_gumball_drag_style_smooth, rhino_gumball_drag_style_snappy } rhino_gumball_drag_style;
+// --- [FRAMES]
 
 typedef enum rhino_gumball_basis : uint32_t {
     rhino_gumball_basis_object,
@@ -70,33 +30,6 @@ typedef enum rhino_gumball_basis : uint32_t {
     rhino_gumball_basis_construction,
     rhino_gumball_basis_view
 } rhino_gumball_basis;
-
-typedef enum rhino_gumball_action : uint32_t {
-    rhino_gumball_action_rest,
-    rhino_gumball_action_translate,
-    rhino_gumball_action_rotate,
-    rhino_gumball_action_scale,
-    rhino_gumball_action_extrude,
-    rhino_gumball_action_cut,
-    rhino_gumball_action_extend,
-    rhino_gumball_action_loft
-} rhino_gumball_action;
-
-typedef enum __attribute__((flag_enum)) rhino_gumball_edit_flags : uint32_t {
-    rhino_gumball_edit_flags_none = 0U,
-    rhino_gumball_edit_flags_copy = 1U << 0U,
-    rhino_gumball_edit_flags_separate = 1U << 1U,
-    rhino_gumball_edit_flags_open = 1U << 2U,
-    rhino_gumball_edit_flags_both_sides = 1U << 3U,
-    rhino_gumball_edit_flags_boss = 1U << 4U,
-    rhino_gumball_edit_flags_split = 1U << 5U
-} rhino_gumball_edit_flags;
-
-typedef enum rhino_gumball_direction_kind : uint32_t { rhino_gumball_direction_kind_none, rhino_gumball_direction_kind_compass, rhino_gumball_direction_kind_edge } rhino_gumball_direction_kind;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-// --- [FRAMES]
 
 typedef struct rhino_gumball_frame {
     rhino_plane plane;
@@ -142,7 +75,28 @@ typedef struct rhino_gumball_directions {
     int32_t active_edge;
 } rhino_gumball_directions;
 
-// --- [DRAGS]
+// --- [APPEARANCE]
+
+typedef enum __attribute__((flag_enum)) rhino_gumball_control_flags : uint32_t {
+    rhino_gumball_control_flags_none = 0U,
+    rhino_gumball_control_flags_relocate = 1U << 0U,
+    rhino_gumball_control_flags_menu = 1U << 1U,
+    rhino_gumball_control_flags_translate_x = 1U << 2U,
+    rhino_gumball_control_flags_translate_y = 1U << 3U,
+    rhino_gumball_control_flags_translate_z = 1U << 4U,
+    rhino_gumball_control_flags_translate_xy = 1U << 5U,
+    rhino_gumball_control_flags_translate_yz = 1U << 6U,
+    rhino_gumball_control_flags_translate_zx = 1U << 7U,
+    rhino_gumball_control_flags_rotate_x = 1U << 8U,
+    rhino_gumball_control_flags_rotate_y = 1U << 9U,
+    rhino_gumball_control_flags_rotate_z = 1U << 10U,
+    rhino_gumball_control_flags_scale_x = 1U << 11U,
+    rhino_gumball_control_flags_scale_y = 1U << 12U,
+    rhino_gumball_control_flags_scale_z = 1U << 13U,
+    rhino_gumball_control_flags_extrude_x = 1U << 14U,
+    rhino_gumball_control_flags_extrude_y = 1U << 15U,
+    rhino_gumball_control_flags_extrude_z = 1U << 16U
+} rhino_gumball_control_flags;
 
 typedef struct rhino_gumball_sizes {
     int32_t radius;
@@ -171,6 +125,52 @@ typedef struct rhino_gumball_appearance {
     uint32_t cut_axes;
     uint32_t extend_axes;
 } rhino_gumball_appearance;
+
+// --- [DRAGS]
+
+typedef enum __attribute__((flag_enum)) rhino_gumball_menu_flags : uint32_t {
+    rhino_gumball_menu_flags_none = 0U,
+    rhino_gumball_menu_flags_relocate = 1U << 0U,
+    rhino_gumball_menu_flags_snappy_on = 1U << 3U,
+    rhino_gumball_menu_flags_snappy_off = 1U << 4U,
+    rhino_gumball_menu_flags_reset = 1U << 6U,
+    rhino_gumball_menu_flags_align_object = 1U << 8U,
+    rhino_gumball_menu_flags_align_cplane = 1U << 9U,
+    rhino_gumball_menu_flags_align_world = 1U << 10U,
+    rhino_gumball_menu_flags_drag_strength = 1U << 11U,
+    rhino_gumball_menu_flags_drag_strength_popup = 1U << 12U,
+    rhino_gumball_menu_flags_auto_reset = 1U << 13U,
+    rhino_gumball_menu_flags_align_view = 1U << 15U
+} rhino_gumball_menu_flags;
+
+typedef enum rhino_gumball_drag_kind : uint32_t { rhino_gumball_drag_kind_stepped, rhino_gumball_drag_kind_whole } rhino_gumball_drag_kind;
+
+typedef enum rhino_gumball_object_snap : uint32_t { rhino_gumball_object_snap_host, rhino_gumball_object_snap_off, rhino_gumball_object_snap_on } rhino_gumball_object_snap;
+
+typedef enum rhino_gumball_drag_style : uint32_t { rhino_gumball_drag_style_host, rhino_gumball_drag_style_smooth, rhino_gumball_drag_style_snappy } rhino_gumball_drag_style;
+
+typedef enum rhino_gumball_action : uint32_t {
+    rhino_gumball_action_rest,
+    rhino_gumball_action_translate,
+    rhino_gumball_action_rotate,
+    rhino_gumball_action_scale,
+    rhino_gumball_action_extrude,
+    rhino_gumball_action_cut,
+    rhino_gumball_action_extend,
+    rhino_gumball_action_loft
+} rhino_gumball_action;
+
+typedef enum __attribute__((flag_enum)) rhino_gumball_edit_flags : uint32_t {
+    rhino_gumball_edit_flags_none = 0U,
+    rhino_gumball_edit_flags_copy = 1U << 0U,
+    rhino_gumball_edit_flags_separate = 1U << 1U,
+    rhino_gumball_edit_flags_open = 1U << 2U,
+    rhino_gumball_edit_flags_both_sides = 1U << 3U,
+    rhino_gumball_edit_flags_boss = 1U << 4U,
+    rhino_gumball_edit_flags_split = 1U << 5U
+} rhino_gumball_edit_flags;
+
+typedef enum rhino_gumball_direction_kind : uint32_t { rhino_gumball_direction_kind_none, rhino_gumball_direction_kind_compass, rhino_gumball_direction_kind_edge } rhino_gumball_direction_kind;
 
 typedef struct rhino_gumball_drag {
     rhino_gumball_frame frame;

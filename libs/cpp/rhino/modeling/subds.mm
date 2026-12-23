@@ -38,7 +38,7 @@ namespace rhino::modeling {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto symmetry_kinds = values::Correspondence{
     values::Row{.encoded = rhino_subd_symmetry_kind_reflect, .decoded = ON_Symmetry::Type::Reflect},
@@ -46,7 +46,7 @@ constexpr auto symmetry_kinds = values::Correspondence{
     values::Row{.encoded = rhino_subd_symmetry_kind_reflect_and_rotate, .decoded = ON_Symmetry::Type::ReflectAndRotate}
 };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Edit_report {
     std::vector<rhino_subd_change> changes{};
@@ -75,16 +75,14 @@ struct Component_set {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [SERIALIZATION]
-
 auto subd_lock_for(const ON_SubD& subd) -> std::mutex& {
     [[clang::no_destroy]] static std::vector<std::mutex> locks(std::max(1U, std::thread::hardware_concurrency()));
     return locks[subd.RuntimeSerialNumber() % locks.size()];
 }
 
-// --- [COMPONENTS]
-
 auto component_record(const ON_COMPONENT_INDEX& index) noexcept -> rhino_component_index { return std::bit_cast<rhino_component_index>(index); }
+
+// --- [EDITS]
 
 constexpr auto change_of(rhino_component_index target, std::optional<rhino_component_index> source = std::nullopt, bool added = true) noexcept -> rhino_subd_change {
     return {.source = source.value_or(rhino_component_index{}), .target = target, .added = added, .paired = source.has_value(), .reserved = {}};
@@ -135,8 +133,6 @@ auto boundary_of(const auto& edges) -> Component_set {
     });
     return boundary;
 }
-
-// --- [PATCHES]
 
 auto patch_report(const ON_SubD& subd, const auto& boundary) -> Edit_report {
     Edit_report report;
@@ -198,8 +194,6 @@ auto edges_of(std::span<const ON_SubDComponentPtr> components) -> std::expected<
         !components.empty() && std::ranges::all_of(components, [](ON_SubDComponentPtr component) static { return component.EdgePtr().IsNotNull(); }), values::Rhino_error::mismatched)
         .and_then([&] { return values::simple_array_of(components, &ON_SubDComponentPtr::EdgePtr); });
 }
-
-// --- [EDITS]
 
 auto boundary_edge(ON_SubDComponentPtr component) -> bool {
     const auto* const edge = component.Edge();
@@ -286,8 +280,9 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
     const auto chains = [&](std::size_t count, std::uint8_t tag, auto join) {
         const auto apply = [&](const ON_SimpleArray<ON_SubDEdgePtr>& first, const ON_SimpleArray<ON_SubDEdgePtr>& second, ON_SubDEdgeTag edge_tag) {
             const auto left = first | std::views::transform(&ON_SubDEdgePtr::EdgeId) | std::ranges::to<ankerl::unordered_dense::set<unsigned>>();
-            return values::require(std::ranges::none_of(second, [&](ON_SubDEdgePtr edge) { return left.contains(edge.EdgeId()); }), values::Rhino_error::invalid)
-                .and_then([&] { return std::invoke(join, first, second, edge_tag); });
+            return values::require(std::ranges::none_of(second, [&](ON_SubDEdgePtr edge) { return left.contains(edge.EdgeId()); }), values::Rhino_error::invalid).and_then([&] {
+                return std::invoke(join, first, second, edge_tag);
+            });
         };
         return values::require(count > 0U && count <= rows.size() && rows.size() - count == count, values::Rhino_error::mismatched)
             .and_then([&] { return values::require(std::ranges::all_of(rows, boundary_edge), values::Rhino_error::invalid); })
@@ -330,12 +325,10 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
             [&](magic_enum::enum_constant<rhino_subd_edit_kind_bridge>) {
                 const auto& [count, tag, _] = params.bridge;
                 return chains(count, tag, [&](const ON_SimpleArray<ON_SubDEdgePtr>& first, const ON_SimpleArray<ON_SubDEdgePtr>& second, ON_SubDEdgeTag edge_tag) {
-                    return values::require(ON_SubDEdgeChain::IsValidEdgeChain(first, true) && ON_SubDEdgeChain::IsValidEdgeChain(second, true), values::Rhino_error::invalid)
-                        .and_then([&] {
-                            subd.ClearFaceMarks();
-                            return counted(subd.AutoBridge(edge_tag, first.Array(), second.Array(), first.UnsignedCount(), report),
-                                [&] { return patch_report(subd, std::views::concat(first, second)); });
-                        });
+                    return values::require(ON_SubDEdgeChain::IsValidEdgeChain(first, true) && ON_SubDEdgeChain::IsValidEdgeChain(second, true), values::Rhino_error::invalid).and_then([&] {
+                        subd.ClearFaceMarks();
+                        return counted(subd.AutoBridge(edge_tag, first.Array(), second.Array(), first.UnsignedCount(), report), [&] { return patch_report(subd, std::views::concat(first, second)); });
+                    });
                 });
             },
             [&](magic_enum::enum_constant<rhino_subd_edit_kind_extrude>) {
@@ -497,7 +490,74 @@ auto apply_edit(std::optional<ON_Object&> staged, std::optional<const rhino_subd
         edit);
 }
 
+auto show_subd(const CRhinoSubDObject& target, std::optional<std::reference_wrapper<const ON_SubD>> geometry) -> void {
+    const auto preview = geometry.transform([](const ON_SubD& subd) static {
+        const std::scoped_lock serialized{subd_lock_for(subd)};
+        ON_SubDRef held;
+        held.CopySubD(subd);
+        return held;
+    });
+    preview ? target.SetDynamicDisplayForExperts(*preview) : target.ClearDynamicDisplayForExperts();
+}
+
+}
+
+extern "C" rhino_status rhino_subd_edit_apply(void* staged, const rhino_subd_edit* edit, rhino_rows added) noexcept {
+    return apply_edit(values::borrowed(static_cast<ON_Object*>(staged)), values::borrowed(edit), added, std::nullopt, [](const rhino_rows& receiver, const auto& changes) static {
+        values::deliver(receiver, changes | std::views::filter(&rhino_subd_change::added) | std::views::transform(&rhino_subd_change::target) | std::ranges::to<std::vector>());
+    });
+}
+
+extern "C" rhino_status rhino_subd_edit_apply_tracked(void* staged, const rhino_subd_edit* edit, rhino_rows changes, rhino_subd_correspondence_kind* _Nullable correspondence) noexcept {
+    return apply_edit(values::borrowed(static_cast<ON_Object*>(staged)), values::borrowed(edit), changes, values::borrowed(correspondence), [](const rhino_rows& receiver, const auto& entries) static {
+        values::deliver(receiver, entries);
+    });
+}
+
+extern "C" rhino_status rhino_subd_edit_create(
+    const void* subd, const rhino_subd_edit* edit, const rhino_rows* _Nullable changes, rhino_subd_edit_report* _Nullable report, void* _Nullable* _Nonnull result) noexcept {
+    const auto diagnosis = values::borrowed(report);
+    std::ranges::for_each(
+        diagnosis, [](rhino_subd_edit_report& out) static { out = {.correspondence = rhino_subd_correspondence_kind_unknown, .affected = 0U, .has_affected_count = false, .reserved = {}}; });
+    return values::boundary(
+        values::borrowed(result),
+        [=](const ON_SubD& source, const rhino_subd_edit& request) {
+            const auto receiver = values::borrowed(changes).and_then([](const rhino_rows& rows) static { return values::receiver_of(rows); });
+            return values::elements_of(request.components, request.count).and_then([&](std::span<const rhino_subd_component> selected) {
+                const auto copy = [&] {
+                    const std::scoped_lock serialized{subd_lock_for(source)};
+                    return std::make_unique<ON_SubD>(source);
+                };
+                auto staged = copy();
+                return edit_topology(*staged, request, selected, receiver.has_value() || diagnosis.has_value()).transform([&](const Edit_report& edited) {
+                    std::ranges::for_each(receiver, [&](const rhino_rows& out) { values::deliver(out, edited.changes); });
+                    std::ranges::for_each(diagnosis, [&](rhino_subd_edit_report& out) {
+                        out = {.correspondence = edited.correspondence, .affected = edited.affected.value_or(0U), .has_affected_count = edited.affected.has_value(), .reserved = {}};
+                    });
+                    return std::move(staged);
+                });
+            });
+        },
+        values::borrowed(static_cast<const ON_Object*>(subd)).and_then([](const ON_Object& geometry) static { return values::borrowed(ON_SubD::Cast(&geometry)); }),
+        values::borrowed(edit));
+}
+
+extern "C" rhino_status rhino_subd_preview_set(rhino_object object, const void* _Nullable staged) noexcept {
+    return values::boundary([=] {
+        return values::require_main_thread().and_then([=] {
+            return values::document_of(object.document).and_then([=](CRhinoDoc& doc) {
+                return values::build_from(show_subd,
+                    values::object_of(object).and_then([](const CRhinoObject& found) static { return values::as<CRhinoSubDObject>(found); }),
+                    values::decode_optional(values::borrowed(static_cast<const ON_Object*>(staged)), [](const ON_Object& lent) static { return values::as<ON_SubD>(lent); }))
+                    .transform([&doc] { doc.Regen(); });
+            });
+        });
+    });
+}
+
 // --- [SYMMETRY]
+
+namespace {
 
 auto symmetry_state_of(const ON_SubD& subd) -> std::expected<rhino_subd_symmetry_state, values::Rhino_error> {
     const std::scoped_lock serialized{subd_lock_for(subd)};
@@ -532,19 +592,25 @@ auto symmetry_sets_of(const ON_SubD& subd, std::span<const rhino_component_index
     });
 }
 
-// --- [PREVIEWS]
+}
 
-auto show_subd(const CRhinoSubDObject& target, std::optional<std::reference_wrapper<const ON_SubD>> geometry) -> void {
-    const auto preview = geometry.transform([](const ON_SubD& subd) static {
-        const std::scoped_lock serialized{subd_lock_for(subd)};
-        ON_SubDRef held;
-        held.CopySubD(subd);
-        return held;
-    });
-    preview ? target.SetDynamicDisplayForExperts(*preview) : target.ClearDynamicDisplayForExperts();
+extern "C" rhino_status rhino_subd_symmetry_read(const void* subd, rhino_subd_symmetry_state* state) noexcept {
+    return values::boundary(values::borrowed(state), [=] { return values::as<ON_SubD>(subd).and_then(symmetry_state_of); });
+}
+
+extern "C" rhino_status rhino_subd_symmetry_sets_read(const void* subd, const rhino_component_index* _Nullable components, size_t count, rhino_rows sets) noexcept {
+    return values::boundary(
+        [=](const rhino_rows& receiver) {
+            return values::build_from(symmetry_sets_of, values::as<ON_SubD>(subd), values::elements_of(components, count)).transform([&receiver](const std::vector<rhino_component_index>& listed) {
+                values::deliver(receiver, listed);
+            });
+        },
+        values::receiver_of(sets));
 }
 
 // --- [PATCHES]
+
+namespace {
 
 auto read_patches(const ON_SubD& subd, ON_SubD::NurbsSurfaceType kind, auto publish) -> std::expected<void, values::Rhino_error> {
     ON_SimpleArray<ON_SubDFaceRegionAndNurbs> patches;
@@ -616,81 +682,6 @@ auto patch_kind_of(std::uint8_t kind) -> std::expected<ON_SubD::NurbsSurfaceType
 }
 
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-// --- [EDITS]
-
-extern "C" rhino_status rhino_subd_edit_apply(void* staged, const rhino_subd_edit* edit, rhino_rows added) noexcept {
-    return apply_edit(values::borrowed(static_cast<ON_Object*>(staged)), values::borrowed(edit), added, std::nullopt, [](const rhino_rows& receiver, const auto& changes) static {
-        values::deliver(receiver, changes | std::views::filter(&rhino_subd_change::added) | std::views::transform(&rhino_subd_change::target) | std::ranges::to<std::vector>());
-    });
-}
-
-extern "C" rhino_status rhino_subd_edit_apply_tracked(void* staged, const rhino_subd_edit* edit, rhino_rows changes, rhino_subd_correspondence_kind* _Nullable correspondence) noexcept {
-    return apply_edit(values::borrowed(static_cast<ON_Object*>(staged)), values::borrowed(edit), changes, values::borrowed(correspondence), [](const rhino_rows& receiver, const auto& entries) static {
-        values::deliver(receiver, entries);
-    });
-}
-
-extern "C" rhino_status rhino_subd_edit_create(
-    const void* subd, const rhino_subd_edit* edit, const rhino_rows* _Nullable changes, rhino_subd_edit_report* _Nullable report, void* _Nullable* _Nonnull result) noexcept {
-    const auto diagnosis = values::borrowed(report);
-    std::ranges::for_each(
-        diagnosis, [](rhino_subd_edit_report& out) static { out = {.correspondence = rhino_subd_correspondence_kind_unknown, .affected = 0U, .has_affected_count = false, .reserved = {}}; });
-    return values::boundary(
-        values::borrowed(result),
-        [=](const ON_SubD& source, const rhino_subd_edit& request) {
-            const auto receiver = values::borrowed(changes).and_then([](const rhino_rows& rows) static { return values::receiver_of(rows); });
-            return values::elements_of(request.components, request.count).and_then([&](std::span<const rhino_subd_component> selected) {
-                const auto copy = [&] {
-                    const std::scoped_lock serialized{subd_lock_for(source)};
-                    return std::make_unique<ON_SubD>(source);
-                };
-                auto staged = copy();
-                return edit_topology(*staged, request, selected, receiver.has_value() || diagnosis.has_value()).transform([&](const Edit_report& edited) {
-                    std::ranges::for_each(receiver, [&](const rhino_rows& out) { values::deliver(out, edited.changes); });
-                    std::ranges::for_each(diagnosis, [&](rhino_subd_edit_report& out) {
-                        out = {.correspondence = edited.correspondence, .affected = edited.affected.value_or(0U), .has_affected_count = edited.affected.has_value(), .reserved = {}};
-                    });
-                    return std::move(staged);
-                });
-            });
-        },
-        values::borrowed(static_cast<const ON_Object*>(subd)).and_then([](const ON_Object& geometry) static { return values::borrowed(ON_SubD::Cast(&geometry)); }),
-        values::borrowed(edit));
-}
-
-extern "C" rhino_status rhino_subd_preview_set(rhino_object object, const void* _Nullable staged) noexcept {
-    return values::boundary([=] {
-        return values::require_main_thread().and_then([=] {
-            return values::document_of(object.document).and_then([=](CRhinoDoc& doc) {
-                return values::build_from(show_subd,
-                    values::object_of(object).and_then([](const CRhinoObject& found) static { return values::as<CRhinoSubDObject>(found); }),
-                    values::decode_optional(values::borrowed(static_cast<const ON_Object*>(staged)), [](const ON_Object& lent) static { return values::as<ON_SubD>(lent); }))
-                    .transform([&doc] { doc.Regen(); });
-            });
-        });
-    });
-}
-
-// --- [SYMMETRY]
-
-extern "C" rhino_status rhino_subd_symmetry_read(const void* subd, rhino_subd_symmetry_state* state) noexcept {
-    return values::boundary(values::borrowed(state), [=] { return values::as<ON_SubD>(subd).and_then(symmetry_state_of); });
-}
-
-extern "C" rhino_status rhino_subd_symmetry_sets_read(const void* subd, const rhino_component_index* _Nullable components, size_t count, rhino_rows sets) noexcept {
-    return values::boundary(
-        [=](const rhino_rows& receiver) {
-            return values::build_from(symmetry_sets_of, values::as<ON_SubD>(subd), values::elements_of(components, count)).transform([&receiver](const std::vector<rhino_component_index>& listed) {
-                values::deliver(receiver, listed);
-            });
-        },
-        values::receiver_of(sets));
-}
-
-// --- [PATCHES]
 
 extern "C" rhino_status rhino_subd_patches_read(const void* subd, uint8_t size, void* regions, void* surfaces) noexcept {
     return values::boundary(

@@ -31,15 +31,7 @@ namespace rhino::interactive::hosts {
 class Overlay;
 struct Overlays;
 
-enum class Stage : std::uint8_t { idle, commanded, held };
-
-enum class Direction : std::uint8_t { backward, forward };
-
-enum class Key_delivery : std::uint8_t { character, key_down, editing };
-
-enum class Scroll_phase : std::uint8_t { unphased, began, changed, ended, cancelled };
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [PARTS]
 
 struct Part {
     rhino_handle list;
@@ -57,29 +49,12 @@ struct Part_reference {
 
     auto index_in(const scene::List& list) const noexcept -> std::optional<std::uint32_t> {
         const auto& rows = list.rows;
-        return at.list != list.handle || !rows ? std::nullopt
-               : defined < list.defined       ? rows->part_index(id)
-               : list.current(defined) && at.part < rows->parts.size() && rows->parts[at.part].id == id ? std::optional{at.part} : std::nullopt;
+        return at.list != list.handle || !rows                                                          ? std::nullopt
+               : defined < list.defined                                                                 ? rows->part_index(id)
+               : list.current(defined) && at.part < rows->parts.size() && rows->parts[at.part].id == id ? std::optional{at.part}
+                                                                                                        : std::nullopt;
     }
 };
-
-struct Pointer_hit {
-    Part_reference target;
-    ON_3dPoint station;
-    std::optional<ON_2dPoint> surface{};
-    std::optional<ON_2dPoint> source{};
-    std::optional<ON_3dPoint> world{};
-    std::optional<scene::Aperture_map> aperture{};
-
-    auto part() const noexcept -> Part { return target.at; }
-
-    auto point() const -> ON_3dPoint { return source ? ON_3dPoint{*source} : surface ? ON_3dPoint{*surface} : station; }
-};
-
-inline auto is_primary(const CRhinoMouseEventArgs& mouse) -> bool {
-    const auto button = mouse.MouseButton();
-    return button == CRhinoMouseCallback::left_mouse_button || button == CRhinoMouseCallback::no_mouse_button;
-}
 
 struct Held_part {
     std::shared_ptr<scene::List> list;
@@ -95,6 +70,66 @@ struct Held_part {
 
     static auto at(const std::shared_ptr<scene::List>& list, std::uint32_t index) noexcept -> std::optional<Held_part> {
         return list && list->rows && index < list->rows->parts.size() ? std::optional<Held_part>{std::in_place, list, list->rows, index, list->defined} : std::nullopt;
+    }
+};
+
+// --- [INPUT]
+
+enum class Direction : std::uint8_t { backward, forward };
+
+enum class Key_delivery : std::uint8_t { character, key_down, editing };
+
+struct Cancel {};
+
+enum class Activation : std::uint8_t { invoke, edit };
+
+struct Adjust {
+    double steps;
+    Direction direction;
+};
+
+struct Key : std::variant<Cancel, Direction, Activation, Adjust> {
+    using variant::variant;
+};
+
+struct Key_stroke {
+    NSEvent* _Nullable event;
+    std::optional<wchar_t> typed;
+    std::optional<Key> navigation;
+};
+
+enum class Scroll_phase : std::uint8_t { unphased, began, changed, ended, cancelled };
+
+struct Scroll {
+    double distance;
+    bool precise;
+    Scroll_phase phase;
+};
+
+// --- [POINTERS]
+
+struct Pointer_hit {
+    Part_reference target;
+    ON_3dPoint station;
+    std::optional<ON_2dPoint> surface{};
+    std::optional<ON_2dPoint> source{};
+    std::optional<ON_3dPoint> world{};
+    std::optional<scene::Aperture_map> aperture{};
+
+    auto part() const noexcept -> Part { return target.at; }
+
+    auto point() const -> ON_3dPoint { return source ? ON_3dPoint{*source} : surface ? ON_3dPoint{*surface} : station; }
+};
+
+struct Pointer_position {
+    unsigned int viewport;
+    ON_2fPoint at;
+    ON_2fPoint device;
+
+    auto operator==(const Pointer_position&) const -> bool = default;
+
+    static auto of(const CRhinoViewport& viewport, const CRhinoMouseEventArgs& mouse) -> Pointer_position {
+        return {.viewport = viewport.RuntimeSerialNumber(), .at = mouse.MousePositionLP(), .device = mouse.MousePositionDP()};
     }
 };
 
@@ -118,19 +153,9 @@ struct Hover_state {
     std::optional<Hover> appearance;
 };
 
-struct Pointer_position {
-    unsigned int viewport;
-    ON_2fPoint at;
-    ON_2fPoint device;
-
-    auto operator==(const Pointer_position&) const -> bool = default;
-
-    static auto of(const CRhinoViewport& viewport, const CRhinoMouseEventArgs& mouse) -> Pointer_position {
-        return {.viewport = viewport.RuntimeSerialNumber(), .at = mouse.MousePositionLP(), .device = mouse.MousePositionDP()};
-    }
-};
-
 // --- [GESTURES]
+
+enum class Stage : std::uint8_t { idle, commanded, held };
 
 struct Waiting {
     Held_part target;
@@ -213,43 +238,15 @@ struct Gesture : std::variant<std::monostate, Waiting, Running, Pressing, Solvin
     auto authority() const -> std::shared_ptr<gestures::Authority>;
 };
 
-struct Scroll {
-    double distance;
-    bool precise;
-    Scroll_phase phase;
-};
-
-// --- [KEYS]
-
-struct Cancel {};
-
-enum class Activation : std::uint8_t { invoke, edit };
-
-struct Adjust {
-    double steps;
-    Direction direction;
-};
-
-struct Key : std::variant<Cancel, Direction, Activation, Adjust> {
-    using variant::variant;
-};
-
-struct Key_stroke {
-    NSEvent* _Nullable event;
-    std::optional<wchar_t> typed;
-    std::optional<Key> navigation;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [LISTS]
+// --- [PARTS]
 
 auto stops_of(const Overlay& overlay, const ON_UUID& viewport) -> std::vector<Part>;
 
 template <std::ranges::bidirectional_range Stops, typename Projection = std::identity>
     requires std::ranges::common_range<Stops>
-auto next_of(
-    Stops&& source, std::optional<std::iter_value_t<std::projected<std::ranges::iterator_t<Stops>, Projection>>> current, Direction direction, Projection projection = {}, bool wrap = false) {
+auto next_of(Stops&& source, std::optional<std::iter_value_t<std::projected<std::ranges::iterator_t<Stops>, Projection>>> current, Direction direction, Projection projection = {}, bool wrap = false) {
     auto stops = std::views::all(std::forward<Stops>(source));
     const auto first = std::ranges::begin(stops);
     const auto last = std::ranges::end(stops);
@@ -259,29 +256,22 @@ auto next_of(
     return selected == last ? std::nullopt : std::optional<std::ranges::range_value_t<Stops>>{*selected};
 }
 
-// --- [KEYS]
+// --- [INPUT]
 
 auto key_stroke_of(Key_delivery delivery, unsigned int received, unsigned int flags, NSEvent* _Nullable event) -> Key_stroke;
 
 auto scroll_phase_of(NSEvent* _Nullable event) -> std::optional<Scroll_phase>;
 
-// --- [GESTURES]
+// --- [POINTERS]
+
+inline auto is_primary(const CRhinoMouseEventArgs& mouse) -> bool {
+    const auto button = mouse.MouseButton();
+    return button == CRhinoMouseCallback::left_mouse_button || button == CRhinoMouseCallback::no_mouse_button;
+}
 
 auto viewport_for(const Overlay& overlay, unsigned int document) -> std::optional<CRhinoViewport&>;
 
 auto mouse_at(const Overlay& overlay, unsigned int document) -> std::optional<CRhinoMouseEventArgs>;
-
-auto commit(const Overlay& overlay, gestures::Hold held, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
-
-auto stage_of(const Gesture& gesture) -> Stage;
-
-auto held_of(const Gesture& gesture) -> std::optional<Part>;
-
-auto abandon(Overlay& overlay, scene::Clock::time_point now, bool interrupted = true) -> void;
-
-auto interrupt(const Overlays& overlays, const std::shared_ptr<scene::List>& list, std::uint64_t hold, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
-
-auto waits(const Overlay& overlay, const scene::List& list, const CRhinoViewport& viewport) -> bool;
 
 auto locate_in(const Overlay& overlay, const CRhinoViewport& viewport, ON_2dPoint pixel, scene::Clock::time_point now) -> std::optional<Pointer_hit>;
 
@@ -289,12 +279,21 @@ auto approach(const Overlay& overlay, const Pointer_position& pointer, scene::Cl
 
 auto hover_in(Overlay& overlay, Hover_state& hovered, std::optional<Pointer_hit> hit, scene::Clock::time_point now) -> std::optional<Hover>;
 
-auto take_focus(Overlay& overlay,
-    CRhinoDoc& document,
-    Part part,
-    CRhinoUserInterfaceObject::FocusReason reason,
-    scene::Clock::time_point now,
-    unsigned int viewport = 0U) -> void;
+// --- [GESTURES]
+
+auto stage_of(const Gesture& gesture) -> Stage;
+
+auto held_of(const Gesture& gesture) -> std::optional<Part>;
+
+auto waits(const Overlay& overlay, const scene::List& list, const CRhinoViewport& viewport) -> bool;
+
+auto commit(const Overlay& overlay, gestures::Hold held, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+
+auto abandon(Overlay& overlay, scene::Clock::time_point now, bool interrupted = true) -> void;
+
+auto interrupt(const Overlays& overlays, const std::shared_ptr<scene::List>& list, std::uint64_t hold, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+
+auto take_focus(Overlay& overlay, CRhinoDoc& document, Part part, CRhinoUserInterfaceObject::FocusReason reason, scene::Clock::time_point now, unsigned int viewport = 0U) -> void;
 
 auto handle_mouse_down(Overlay& overlay,
     const CRhinoDoc& source,

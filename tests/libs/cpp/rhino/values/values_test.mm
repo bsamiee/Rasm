@@ -27,9 +27,9 @@
 #include "rhino/values/host.hpp"
 #include "rhino/values/pixels.h"
 
-namespace {
+// --- [VALUES] --------------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+namespace {
 
 constexpr double tolerance = 1e-12;
 constexpr rhino_plane displaced{

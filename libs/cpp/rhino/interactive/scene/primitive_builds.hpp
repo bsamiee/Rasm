@@ -6,6 +6,8 @@
 
 namespace rhino::interactive::scene {
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 auto ramp_of(const Primitive_cache& built [[clang::lifetimebound]], const Look& look) -> std::optional<const Primitive_cache::Gradient&>;
 
 auto panel_box_of(const rhino_path& path, const Primitive_cache& built, const Look& look, const ON_Xform& device) -> std::optional<ON_BoundingBox>;

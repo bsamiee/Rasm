@@ -14,7 +14,7 @@
 
 namespace rhino::events {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 extern "C" {
 extern const ON_UUID RHINO_UI_FILE_OPEN_EVENT;
@@ -24,9 +24,9 @@ extern const ON_UUID RHINO_UI_FILE_MACRO_DELETE_EVENT;
 extern const ON_UUID RHINO_UI_FILE_MACRO_MODIFIED_EVENT;
 }
 
-namespace {
+// --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+namespace {
 
 auto encode(const CRhinoOnChangeObjectSelectState::CParameters& parameters) -> Event {
     const auto objects = [](const CRhinoObject* const* list, int count) static {
@@ -68,9 +68,7 @@ auto encode(const CRhinoOnBeforePostReadViewUpdate::CParameters& parameters) -> 
     return encode_file(options, options.transform(&CRhinoFileReadOptions::DestinationDocumentSerialNumber).value_or(CRhinoDoc::NullRuntimeSerialNumber));
 }
 
-auto encode(const CRhinoOnAfterPostReadViewUpdate::CParameters& parameters, unsigned int document) -> Event {
-    return encode_file(values::borrowed(parameters.m_fro), document);
-}
+auto encode(const CRhinoOnAfterPostReadViewUpdate::CParameters& parameters, unsigned int document) -> Event { return encode_file(values::borrowed(parameters.m_fro), document); }
 
 auto encode(const CRhinoModelessUserInterfaceDocChanged::CParameters& parameters) -> Event {
     const auto current = CRhinoDoc::ModelessUserInterfaceDocSerialNumber();
@@ -85,8 +83,6 @@ auto encode(const CRhinoTargetDocChanged::CParameters& parameters) -> Event {
 auto encode(const CRhinoUiFileEvent::CParameters& parameters) -> Event {
     return {.rows = Event_objects{.ids = {std::bit_cast<rhino_uuid>(parameters.ItemId())}}, .id = std::bit_cast<rhino_uuid>(parameters.FileId())};
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 template <typename Notification, rhino_event_kind Kind, const ON_UUID* Identity = nullptr, typename... Prefix>
 class Notification_watcher final : public Sdk_watcher<Notification> {
@@ -108,14 +104,17 @@ public:
     }
 };
 
-// --- [TABLES] --------------------------------------------------------------------------
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+namespace {
 
 template <typename Notification, rhino_event_kind Kind, const ON_UUID* Identity = nullptr, typename... Prefix>
 constexpr auto notification() -> Watch_source {
-    return {
-        .kinds = bit_for(Kind),
-        .start = [](const ON_UUID& product) static -> std::shared_ptr<Watcher> { return Watcher::shared<Notification_watcher<Notification, Kind, Identity, Prefix...>>(product); }
-    };
+    return {.kinds = bit_for(Kind), .start = [](const ON_UUID& product) static -> std::shared_ptr<Watcher> {
+                return Watcher::shared<Notification_watcher<Notification, Kind, Identity, Prefix...>>(product);
+            }};
 }
 
 }

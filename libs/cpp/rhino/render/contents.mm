@@ -1,6 +1,5 @@
 #include "rhino/render/contents.h"
 
-
 #include <algorithm>
 #include <bit>
 #include <cstddef>
@@ -30,14 +29,12 @@ namespace rhino::render {
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Data_key {
     ON_UUID plugin;
     ON_UUID id;
 };
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Content_data final : public CRhRdkContent::ICustomUserData {
 public:
@@ -89,89 +86,7 @@ auto with_data(const CRhRdkContent& target, const rhino_content_data_key& key, a
     });
 }
 
-// --- [SELECTION]
-
-auto with_selector(std::uint32_t document, rhino_content_kind kind, auto operate) -> std::expected<void, values::Rhino_error> {
-    return values::require_main_thread().and_then([&] {
-        return values::build_from(
-            [&](const CRhinoDoc& doc, CRhRdkContent::Kinds selected) {
-                return values::require(selected != CRhRdkContent::Kinds::Unset, values::Rhino_error::invalid).and_then([] static { return require_rdk(values::Rhino_error::declined); }).and_then([&] {
-                    return std::invoke(operate, CRhRdkSdkContentSelector{doc, selected});
-                });
-            },
-            values::document_of(document),
-            content_kinds.decode(kind));
-    });
 }
-
-// --- [BAKING]
-
-auto ancestry_of(const CRhinoObject& object, std::span<const std::uint32_t> serials) -> std::expected<CRhRdkObjectAncestry, values::Rhino_error> {
-    const auto ancestors = values::traverse(serials, [document = object.DocumentRuntimeSerialNumber()](std::uint32_t serial) {
-        return values::present(CRhinoInstanceObject::Cast(CRhinoObject::FromRuntimeSerialNumber(document, serial)), values::Rhino_error::missing).and_then([](auto found) static {
-            return values::filled(found, values::Rhino_error::missing, [](const CRhinoInstanceObject& instance) static { return !instance.IsDeleted(); });
-        });
-    });
-    return ancestors.and_then([&object](const auto& instances) {
-        const auto contains_next = [&](std::size_t index) {
-            const CRhinoObject& child = index + 1U == instances.size() ? object : instances[index + 1U].get();
-            const auto definition = values::borrowed(instances[index].get().InstanceDefinition());
-            return child.IsInstanceDefinitionGeometry() && definition && !definition->IsDeleted() && definition->IsInstanceGeometryId(child.ModelObjectId());
-        };
-        const bool valid = instances.empty() ? !object.IsInstanceDefinitionGeometry()
-                                             : !instances.front().get().IsInstanceDefinitionGeometry() && std::ranges::all_of(std::views::indices(instances.size()), contains_next);
-        return values::require(valid, values::Rhino_error::mismatched)
-            .and_then([&] { return values::simple_array_of(instances, [](const CRhinoInstanceObject& instance) static { return &instance; }); })
-            .transform([](const auto& parents) static { return CRhRdkObjectAncestry{parents}; });
-    });
-}
-
-auto with_surface(const rhino_bake_surface& surface, auto operate) {
-    return values::require_main_thread()
-        .and_then([&] { return values::present(CRhinoObject::FromRuntimeSerialNumber(surface.document, surface.object), values::Rhino_error::missing); })
-        .and_then([&](const CRhinoObject& object) {
-            const auto document = object.DocumentRuntimeSerialNumber();
-            return values::all(values::require(!object.IsDeleted() && document != 0U, values::Rhino_error::missing),
-                values::require(surface.document == 0U || surface.document == document, values::Rhino_error::mismatched))
-                .and_then([] static { return require_rdk(values::Rhino_error::declined); })
-                .and_then([&] { return values::elements_of(surface.ancestors, surface.ancestor_count); })
-                .and_then(std::bind_front(ancestry_of, std::cref(object)))
-                .and_then([&](const CRhRdkObjectAncestry& ancestry) {
-                    const auto material = values::borrowed(RhRdkContentAsMaterial(static_cast<const CRhRdkContent*>(surface.material)));
-                    return values::require(surface.material == nullptr || material, values::Rhino_error::mismatched).and_then([&] {
-                        return std::invoke(operate, object, ancestry, material ? &*material : nullptr);
-                    });
-                });
-        });
-}
-
-auto bake_texture(const rhino_bake_request& request, const rhino_rows& filename) -> std::expected<rhino_bake_state, values::Rhino_error> {
-    const auto channel = ON_Texture::TypeFromUnsigned(request.channel);
-    return values::require(channel != ON_Texture::TYPE::no_texture_type && request.width > 0 && request.height > 0, values::Rhino_error::invalid).and_then([&] {
-        return with_surface(
-            request.surface, [&](const CRhinoObject& object, const CRhRdkObjectAncestry& ancestry, const CRhRdkMaterial* material) -> std::expected<rhino_bake_state, values::Rhino_error> {
-                ON_wString name;
-                bool canceled{};
-                const bool baked = RhRdkBakeTextureCancellable(
-                    &object, ancestry.CompleteTransform(), channel, request.front, {request.width, request.height}, name, request.asynchronous, request.allow_cancel, canceled, &ancestry, material);
-                const auto state = canceled ? rhino_bake_state_canceled : request.asynchronous ? rhino_bake_state_submitted : rhino_bake_state_written;
-                return values::require(canceled || (baked && (state != rhino_bake_state_written || !name.IsEmpty())), values::Rhino_error::declined).and_then([&] {
-                    values::Text_rows texts;
-                    return values::decode_optional(values::borrowed(state == rhino_bake_state_written ? &name : nullptr), [&texts](const ON_wString& label) { return texts.try_view(label); })
-                        .transform([&](const auto& rows) {
-                            values::deliver(filename, rows);
-                            return state;
-                        });
-                });
-            });
-    });
-}
-
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-// --- [DATA]
 
 extern "C" rhino_status rhino_content_data_register(rhino_content_data_key key) noexcept {
     return values::boundary([&key] {
@@ -233,6 +148,23 @@ extern "C" rhino_status rhino_content_serializer_read(rhino_text extension, bool
 
 // --- [SELECTION]
 
+namespace {
+
+auto with_selector(std::uint32_t document, rhino_content_kind kind, auto operate) -> std::expected<void, values::Rhino_error> {
+    return values::require_main_thread().and_then([&] {
+        return values::build_from(
+            [&](const CRhinoDoc& doc, CRhRdkContent::Kinds selected) {
+                return values::require(selected != CRhRdkContent::Kinds::Unset, values::Rhino_error::invalid).and_then([] static { return require_rdk(values::Rhino_error::declined); }).and_then([&] {
+                    return std::invoke(operate, CRhRdkSdkContentSelector{doc, selected});
+                });
+            },
+            values::document_of(document),
+            content_kinds.decode(kind));
+    });
+}
+
+}
+
 extern "C" rhino_status rhino_content_selection_read(uint32_t document, rhino_content_kind kind, rhino_rows ids) noexcept {
     return values::boundary(
         [=](const rhino_rows& receiver) {
@@ -258,6 +190,72 @@ extern "C" rhino_status rhino_content_selection_set(uint32_t document, rhino_con
 }
 
 // --- [BAKING]
+
+namespace {
+
+auto ancestry_of(const CRhinoObject& object, std::span<const std::uint32_t> serials) -> std::expected<CRhRdkObjectAncestry, values::Rhino_error> {
+    const auto ancestors = values::traverse(serials, [document = object.DocumentRuntimeSerialNumber()](std::uint32_t serial) {
+        return values::present(CRhinoInstanceObject::Cast(CRhinoObject::FromRuntimeSerialNumber(document, serial)), values::Rhino_error::missing).and_then([](auto found) static {
+            return values::filled(found, values::Rhino_error::missing, [](const CRhinoInstanceObject& instance) static { return !instance.IsDeleted(); });
+        });
+    });
+    return ancestors.and_then([&object](const auto& instances) {
+        const auto contains_next = [&](std::size_t index) {
+            const CRhinoObject& child = index + 1U == instances.size() ? object : instances[index + 1U].get();
+            const auto definition = values::borrowed(instances[index].get().InstanceDefinition());
+            return child.IsInstanceDefinitionGeometry() && definition && !definition->IsDeleted() && definition->IsInstanceGeometryId(child.ModelObjectId());
+        };
+        const bool valid = instances.empty() ? !object.IsInstanceDefinitionGeometry()
+                                             : !instances.front().get().IsInstanceDefinitionGeometry() && std::ranges::all_of(std::views::indices(instances.size()), contains_next);
+        return values::require(valid, values::Rhino_error::mismatched)
+            .and_then([&] { return values::simple_array_of(instances, [](const CRhinoInstanceObject& instance) static { return &instance; }); })
+            .transform([](const auto& parents) static { return CRhRdkObjectAncestry{parents}; });
+    });
+}
+
+auto with_surface(const rhino_bake_surface& surface, auto operate) {
+    return values::require_main_thread()
+        .and_then([&] { return values::present(CRhinoObject::FromRuntimeSerialNumber(surface.document, surface.object), values::Rhino_error::missing); })
+        .and_then([&](const CRhinoObject& object) {
+            const auto document = object.DocumentRuntimeSerialNumber();
+            return values::all(values::require(!object.IsDeleted() && document != 0U, values::Rhino_error::missing),
+                values::require(surface.document == 0U || surface.document == document, values::Rhino_error::mismatched))
+                .and_then([] static { return require_rdk(values::Rhino_error::declined); })
+                .and_then([&] { return values::elements_of(surface.ancestors, surface.ancestor_count); })
+                .and_then(std::bind_front(ancestry_of, std::cref(object)))
+                .and_then([&](const CRhRdkObjectAncestry& ancestry) {
+                    const auto material = values::borrowed(RhRdkContentAsMaterial(static_cast<const CRhRdkContent*>(surface.material)));
+                    return values::require(surface.material == nullptr || material, values::Rhino_error::mismatched).and_then([&] {
+                        return std::invoke(operate, object, ancestry, material ? &*material : nullptr);
+                    });
+                });
+        });
+}
+
+auto bake_texture(const rhino_bake_request& request, const rhino_rows& filename) -> std::expected<rhino_bake_state, values::Rhino_error> {
+    const auto channel = ON_Texture::TypeFromUnsigned(request.channel);
+    return values::require(channel != ON_Texture::TYPE::no_texture_type && request.width > 0 && request.height > 0, values::Rhino_error::invalid).and_then([&] {
+        return with_surface(
+            request.surface, [&](const CRhinoObject& object, const CRhRdkObjectAncestry& ancestry, const CRhRdkMaterial* material) -> std::expected<rhino_bake_state, values::Rhino_error> {
+                ON_wString name;
+                bool canceled{};
+                const bool baked = RhRdkBakeTextureCancellable(
+                    &object, ancestry.CompleteTransform(), channel, request.front, {request.width, request.height}, name, request.asynchronous, request.allow_cancel, canceled, &ancestry, material);
+                const auto state = canceled ? rhino_bake_state_canceled : request.asynchronous ? rhino_bake_state_submitted : rhino_bake_state_written;
+                return values::require(canceled || (baked && (state != rhino_bake_state_written || !name.IsEmpty())), values::Rhino_error::declined).and_then([&] {
+                    values::Text_rows texts;
+                    return values::decode_optional(values::borrowed(state == rhino_bake_state_written ? &name : nullptr), [&texts](const ON_wString& label) {
+                        return texts.try_view(label);
+                    }).transform([&](const auto& rows) {
+                        values::deliver(filename, rows);
+                        return state;
+                    });
+                });
+            });
+    });
+}
+
+}
 
 extern "C" rhino_status rhino_texture_bake_need_read(const rhino_bake_surface* surface, uint32_t functions, rhino_uuid renderer, rhino_bake_need* need) noexcept {
     return values::boundary(

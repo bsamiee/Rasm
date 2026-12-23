@@ -24,8 +24,6 @@ typedef enum __attribute__((flag_enum)) metal_denoise_flags : uint32_t {
     metal_denoise_flags_ldr_linear = 1U << 3U
 } metal_denoise_flags;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 typedef struct metal_denoise_plane {
     void* _Nullable buffer;
     uint64_t byte_offset;
@@ -53,13 +51,9 @@ static_assert(alignof(metal_denoise_plane) == 8U);
 static_assert(sizeof(metal_denoise_request) == 160U);
 static_assert(alignof(metal_denoise_request) == 8U);
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
 typedef enum metal_status : uint32_t { metal_status_done, metal_status_failed, metal_status_invalid, metal_status_unsupported, metal_status_out_of_memory } metal_status;
 
 typedef struct metal_error metal_error;
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 typedef struct metal_denoiser metal_denoiser;
 

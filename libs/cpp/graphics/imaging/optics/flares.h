@@ -10,7 +10,7 @@
 #include "../../shading/fields.h"
 #endif
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Anchor_parameters {
     metal_camera_parameters camera;
@@ -101,10 +101,9 @@ static_assert(__builtin_offsetof(Flare_layer, iris) == 284U && __builtin_offseto
 static_assert(__builtin_offsetof(Flare_layer, hotspot_gain) == 416U && __builtin_offsetof(Flare_layer, fringe) == 516U);
 static_assert(__builtin_offsetof(Ray_march, reach) == 192U && __builtin_offsetof(Ray_march, gain) == 200U);
 
-#ifdef __METAL_VERSION__
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#ifdef __METAL_VERSION__
 static inline auto anchor_point(const Anchor_parameters anchor) -> float3 {
     const float4 target = float4(anchor.target);
     const Projected source = anchor.projected == 0U ? Projected{float2(anchor.position), INFINITY}

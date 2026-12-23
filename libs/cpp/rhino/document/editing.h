@@ -11,7 +11,7 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct rhino_undo_result {
     size_t remaining_bytes;

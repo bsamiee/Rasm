@@ -82,7 +82,7 @@
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 static_assert(sizeof(void*) == 8 && sizeof(CFIndex) == 8 && sizeof(mach_port_t) == 4 && sizeof(pid_t) == 4, "node:ffi bindings require the scalar widths of 64-bit Darwin");
 
@@ -116,6 +116,11 @@ constexpr auto ffi_arguments<Type> = [] static {
     return std::array{ffi<decltype(fields)>...};
 }();
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+template <typename Type>
+concept Character_array = std::is_bounded_array_v<Type> && std::same_as<std::remove_extent_t<Type>, char>;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto text(const std::string_view value) -> std::string { return std::format("{:?}", value); }
@@ -124,9 +129,6 @@ auto text(const CFStringRef value) -> std::string {
     std::string bytes(static_cast<std::size_t>(CFStringGetMaximumSizeForEncoding(CFStringGetLength(value), kCFStringEncodingUTF8)) + 1, '\0');
     return CFStringGetCString(value, bytes.data(), std::ssize(bytes), kCFStringEncodingUTF8) != 0 ? text(std::string_view{bytes}.substr(0, bytes.find('\0'))) : "null";
 }
-
-template <typename Type>
-concept Character_array = std::is_bounded_array_v<Type> && std::same_as<std::remove_extent_t<Type>, char>;
 
 auto text(const Character_array auto& value) -> std::string { return text(std::string_view{std::data(value), std::size(value) - 1}); }
 
@@ -181,7 +183,7 @@ constexpr auto string = [](std::string_view, const auto& value) static { return 
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 auto main() -> int {
     const auto image = [packaged = loaded_image(darwin_low_power_mode_read)](std::string_view, const auto& symbol) {

@@ -32,6 +32,25 @@
 #include "rhino/values/pixels.h"
 #include "rhino/viewport/displays.hpp"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+namespace rhino::viewport {
+
+namespace {
+
+constexpr auto pixel_formats = values::Correspondence{
+    values::Row{.encoded = rhino_pixel_format_rgba32f, .decoded = CRhinoDisplayEngine::PixelFormat::RGBA32F},
+    values::Row{.encoded = rhino_pixel_format_rgba16f, .decoded = CRhinoDisplayEngine::PixelFormat::RGBA16F},
+    values::Row{.encoded = rhino_pixel_format_rgba8, .decoded = CRhinoDisplayEngine::PixelFormat::RGBA8},
+    values::Row{.encoded = rhino_pixel_format_bgra8, .decoded = CRhinoDisplayEngine::PixelFormat::BGRA8}
+};
+
+}
+
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extern "C" {
 
 auto CRhinoDisplayPen_New(std::int32_t color,
@@ -83,18 +102,9 @@ auto CRhinoDisplayPipeline_Fill2dDisplayPathGradient(CRhinoDisplayPipeline* _Non
 
 namespace rhino::viewport {
 
-namespace {
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 // --- [BITMAPS]
 
-constexpr auto pixel_formats = values::Correspondence{
-    values::Row{.encoded = rhino_pixel_format_rgba32f, .decoded = CRhinoDisplayEngine::PixelFormat::RGBA32F},
-    values::Row{.encoded = rhino_pixel_format_rgba16f, .decoded = CRhinoDisplayEngine::PixelFormat::RGBA16F},
-    values::Row{.encoded = rhino_pixel_format_rgba8, .decoded = CRhinoDisplayEngine::PixelFormat::RGBA8},
-    values::Row{.encoded = rhino_pixel_format_bgra8, .decoded = CRhinoDisplayEngine::PixelFormat::BGRA8}
-};
+namespace {
 
 constexpr auto bytes_per_pixel(CRhinoDisplayEngine::PixelFormat format) noexcept -> std::expected<std::size_t, values::Rhino_error> {
     using enum CRhinoDisplayEngine::PixelFormat;
@@ -177,7 +187,7 @@ auto draw(Bitmap& bitmap, CRhinoDisplayPipeline& pipeline, const rhino_region& d
         });
 }
 
-// --- [OUTLINES]
+// --- [PATHS]
 
 auto outline_of(std::span<const rhino_path_segment> segments) -> std::expected<std::unique_ptr<CRhino2dDisplayPath, std::constant_wrapper<CRhino2dDisplayPath_Delete>>, values::Rhino_error> {
     const auto shaped = [](const rhino_path_segment& segment) static {
@@ -208,8 +218,6 @@ auto outline_of(std::span<const rhino_path_segment> segments) -> std::expected<s
         });
     });
 }
-
-// --- [FILLS]
 
 auto gradient_of(const rhino_path_gradient& gradient) -> std::expected<Path::Fill, values::Rhino_error> {
     return values::require(gradient.count > 0U && std::in_range<int>(gradient.count), values::Rhino_error::invalid).and_then([&gradient] {
@@ -281,8 +289,6 @@ auto fill_of(decltype(Displays::drawings)& drawings, const rhino_path_fill& fill
         });
 }
 
-// --- [PATHS]
-
 auto path_of(decltype(Displays::drawings)& drawings, const rhino_path_drawing& path) -> std::expected<Drawing, values::Rhino_error> {
     return values::require(path.fill.kind != rhino_path_fill_kind_none || path.stroke != nullptr, values::Rhino_error::invalid).and_then([&] {
         return values::build_from(
@@ -309,63 +315,6 @@ auto draw(Path& path, CRhinoDisplayPipeline& pipeline, const rhino_region& desti
             [&](const Path::Texture& texture) { engine.Fill2dDisplayPath(*path.outline, *texture.image, texture.opacity, placed.ToXform() * texture.placement, &placed); }
         });
         std::ranges::for_each(path.stroke, [&](Path::Stroke& stroke) { engine.Draw2dDisplayPath(*path.outline, *stroke.pen, &placed, &stroke.cache); });
-    });
-}
-
-// --- [PREVIEWS]
-
-auto zebra_of(const rhino_zebra_preview& settings) -> CRhinoZebraAnalysisSettings {
-    CRhinoZebraAnalysisSettings zebra = CRhinoZebraAnalysisSettings::Default;
-    zebra.m_stripe_direction = settings.vertical ? BYTE{1} : BYTE{0};
-    zebra.m_show_isoparms = settings.isocurves ? BYTE{1} : BYTE{0};
-    zebra.m_stripe_color = values::color_of(settings.stripe);
-    zebra.m_stripe_thickness = settings.thickness;
-    zebra.Validate();
-    return zebra;
-}
-
-auto curvature_of(const rhino_curvature_preview& settings) -> std::expected<CRhinoCurvatureAnalysisSettings, values::Rhino_error> {
-    CRhinoCurvatureAnalysisSettings curvature = CRhinoCurvatureAnalysisSettings::Default;
-    return values::enumerator_of(static_cast<decltype(curvature.m_style)>(settings.style)).transform([&](auto selected) {
-        curvature.m_style = selected;
-        curvature.m_gauss_range = std::bit_cast<ON_Interval>(settings.gaussian);
-        curvature.m_mean_range = std::bit_cast<ON_Interval>(settings.mean);
-        curvature.m_minradius_range = std::bit_cast<ON_Interval>(settings.minimum_radius);
-        curvature.m_maxradius_range = std::bit_cast<ON_Interval>(settings.maximum_radius);
-        curvature.m_show_isoparms = settings.isocurves;
-        curvature.Validate();
-        return curvature;
-    });
-}
-
-auto draft_angle_of(const rhino_draft_angle_preview& settings) -> CRhinoDraftAngleAnalysisSettings {
-    CRhinoDraftAngleAnalysisSettings draft = CRhinoDraftAngleAnalysisSettings::Default;
-    draft.SetAngleRangeDegrees(std::bit_cast<ON_Interval>(settings.degrees));
-    draft.m_up = std::bit_cast<ON_3dVector>(settings.up);
-    draft.m_show_isoparms = settings.isocurves;
-    draft.Validate();
-    return draft;
-}
-
-auto draw_preview(CRhinoDisplayPipeline& target, const rhino_preview& preview, const auto& analysis) -> std::expected<void, values::Rhino_error> {
-    const ON_Color tint = values::color_of(preview.color);
-    const auto draw = values::Overloaded{
-        [&](const CRhinoZebraAnalysisSettings& settings, const auto& object, const auto&... mesh) { target.DrawZebraPreview(&object, settings, mesh..., tint, nullptr); },
-        [&](const CRhinoCurvatureAnalysisSettings& settings, const auto& object, const auto&... mesh) { target.DrawCurvaturePreview(&object, settings, mesh..., tint, nullptr); },
-        [&](const CRhinoDraftAngleAnalysisSettings& settings, const auto& object, const auto&... mesh) { target.DrawDraftAnglePreview(&object, settings, mesh..., tint, nullptr); }
-    };
-    return values::as<ON_Geometry>(preview.geometry).and_then([&](const ON_Geometry& subject) {
-        return values::present(ON_Mesh::Cast(&subject), values::Rhino_error::unsupported).transform([&](const ON_Mesh& mesh) { draw(analysis, mesh); }).or_else([&](values::Rhino_error) {
-            return values::build_from([&](const ON_Brep& brep, const ON_MeshParameters& meshing) { draw(analysis, brep, meshing); },
-                values::present(ON_Brep::Cast(&subject), values::Rhino_error::unsupported),
-                values::mesh_parameters_of(values::borrowed(preview.mesh_parameters)));
-        });
-    });
-}
-
-auto outlined(const rhino_object& object) -> std::expected<std::reference_wrapper<const CRhinoObject>, values::Rhino_error> {
-    return values::all(values::require_main_thread(), values::require(!ON_UuidIsNil(std::bit_cast<ON_UUID>(object.id)), values::Rhino_error::invalid)).and_then([&object] {
-        return values::object_of(object);
     });
 }
 
@@ -429,7 +378,66 @@ auto draw_framed(Drawing& drawing, CRhinoDisplayPipeline& pipeline, const rhino_
     });
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [PREVIEWS]
+
+namespace {
+
+auto zebra_of(const rhino_zebra_preview& settings) -> CRhinoZebraAnalysisSettings {
+    CRhinoZebraAnalysisSettings zebra = CRhinoZebraAnalysisSettings::Default;
+    zebra.m_stripe_direction = settings.vertical ? BYTE{1} : BYTE{0};
+    zebra.m_show_isoparms = settings.isocurves ? BYTE{1} : BYTE{0};
+    zebra.m_stripe_color = values::color_of(settings.stripe);
+    zebra.m_stripe_thickness = settings.thickness;
+    zebra.Validate();
+    return zebra;
+}
+
+auto curvature_of(const rhino_curvature_preview& settings) -> std::expected<CRhinoCurvatureAnalysisSettings, values::Rhino_error> {
+    CRhinoCurvatureAnalysisSettings curvature = CRhinoCurvatureAnalysisSettings::Default;
+    return values::enumerator_of(static_cast<decltype(curvature.m_style)>(settings.style)).transform([&](auto selected) {
+        curvature.m_style = selected;
+        curvature.m_gauss_range = std::bit_cast<ON_Interval>(settings.gaussian);
+        curvature.m_mean_range = std::bit_cast<ON_Interval>(settings.mean);
+        curvature.m_minradius_range = std::bit_cast<ON_Interval>(settings.minimum_radius);
+        curvature.m_maxradius_range = std::bit_cast<ON_Interval>(settings.maximum_radius);
+        curvature.m_show_isoparms = settings.isocurves;
+        curvature.Validate();
+        return curvature;
+    });
+}
+
+auto draft_angle_of(const rhino_draft_angle_preview& settings) -> CRhinoDraftAngleAnalysisSettings {
+    CRhinoDraftAngleAnalysisSettings draft = CRhinoDraftAngleAnalysisSettings::Default;
+    draft.SetAngleRangeDegrees(std::bit_cast<ON_Interval>(settings.degrees));
+    draft.m_up = std::bit_cast<ON_3dVector>(settings.up);
+    draft.m_show_isoparms = settings.isocurves;
+    draft.Validate();
+    return draft;
+}
+
+auto draw_preview(CRhinoDisplayPipeline& target, const rhino_preview& preview, const auto& analysis) -> std::expected<void, values::Rhino_error> {
+    const ON_Color tint = values::color_of(preview.color);
+    const auto draw = values::Overloaded{
+        [&](const CRhinoZebraAnalysisSettings& settings, const auto& object, const auto&... mesh) { target.DrawZebraPreview(&object, settings, mesh..., tint, nullptr); },
+        [&](const CRhinoCurvatureAnalysisSettings& settings, const auto& object, const auto&... mesh) { target.DrawCurvaturePreview(&object, settings, mesh..., tint, nullptr); },
+        [&](const CRhinoDraftAngleAnalysisSettings& settings, const auto& object, const auto&... mesh) { target.DrawDraftAnglePreview(&object, settings, mesh..., tint, nullptr); }
+    };
+    return values::as<ON_Geometry>(preview.geometry).and_then([&](const ON_Geometry& subject) {
+        return values::present(ON_Mesh::Cast(&subject), values::Rhino_error::unsupported).transform([&](const ON_Mesh& mesh) { draw(analysis, mesh); }).or_else([&](values::Rhino_error) {
+            return values::build_from([&](const ON_Brep& brep, const ON_MeshParameters& meshing) { draw(analysis, brep, meshing); },
+                values::present(ON_Brep::Cast(&subject), values::Rhino_error::unsupported),
+                values::mesh_parameters_of(values::borrowed(preview.mesh_parameters)));
+        });
+    });
+}
+
+auto outlined(const rhino_object& object) -> std::expected<std::reference_wrapper<const CRhinoObject>, values::Rhino_error> {
+    return values::all(values::require_main_thread(), values::require(!ON_UuidIsNil(std::bit_cast<ON_UUID>(object.id)), values::Rhino_error::invalid)).and_then([&object] {
+        return values::object_of(object);
+    });
+}
+
+}
 
 extern "C" rhino_status rhino_preview_draw(void* pipeline, const rhino_preview* preview) noexcept {
     return values::boundary(

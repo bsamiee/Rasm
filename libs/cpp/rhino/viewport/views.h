@@ -16,7 +16,7 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct rhino_world_axes_icon {
     int32_t axis_length;
@@ -25,13 +25,9 @@ typedef struct rhino_world_axes_icon {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [VISIBILITY]
-
 [[gnu::nothrow]] rhino_status rhino_visible_objects_read(uint32_t view, const rhino_region* _Nullable region, rhino_rows ids);
 
 [[gnu::nothrow]] rhino_status rhino_screen_hits_read(uint32_t view, const rhino_screen_point* points, rhino_object_component* hits, size_t count);
-
-// --- [CAMERAS]
 
 [[gnu::nothrow]] rhino_status rhino_perspective_match(uint32_t view, const rhino_point* world, const rhino_screen_point* screen, size_t count, void* viewport);
 
@@ -39,26 +35,16 @@ typedef struct rhino_world_axes_icon {
 
 [[gnu::nothrow]] rhino_status rhino_viewport_state_restore(void* viewport, const void* snapshot);
 
-// --- [CONSTRUCTION_PLANES]
-
 [[gnu::nothrow]] rhino_status rhino_construction_z_axis_set(void* viewport, bool visible);
-
-// --- [CAPTURES]
 
 [[gnu::nothrow]] rhino_status rhino_viewport_capture_image(
     uint32_t document, rhino_uuid viewport, const void* projection, rhino_uuid mode, const void* _Nullable draft, const rhino_frame_mask* _Nullable mask, rhino_rows pixels);
 
-// --- [TILES]
-
 [[gnu::nothrow]] rhino_status rhino_print_tile_draw(const void* print_info, const rhino_uuid* _Nullable mode, rhino_region tile, rhino_rows pixels);
-
-// --- [INDICATORS]
 
 [[gnu::nothrow]] rhino_status rhino_surface_indicators_set(const bool* _Nullable shown, bool* prior);
 
 [[gnu::nothrow]] rhino_status rhino_world_axes_icon_read(rhino_world_axes_icon* icon);
-
-// --- [CONTENT]
 
 [[gnu::nothrow]] rhino_status rhino_view_content_read(uint32_t view, void* _Nullable* _Nonnull content);
 

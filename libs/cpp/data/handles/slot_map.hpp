@@ -24,8 +24,6 @@ namespace data::handles {
 template <typename Word>
 concept Handle_word = std::unsigned_integral<Word> && std::same_as<Word, std::remove_cv_t<Word>> && requires(Word word) { std::bit_width(word); };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 template <Handle_word Word = std::uint32_t>
 struct Handle {
     Word index{};
@@ -35,11 +33,7 @@ struct Handle {
     constexpr auto operator<=>(const Handle&) const noexcept -> std::strong_ordering = default;
 };
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
 enum class Slot_error : std::uint8_t { mismatched, missing, out_of_range };
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 template <typename Value, typename Key = Handle<>, typename Error = Slot_error>
     requires std::same_as<Value, std::decay_t<Value>> && std::destructible<Value> && std::is_trivially_copy_constructible_v<Key> && Handle_word<decltype(Key::index)>

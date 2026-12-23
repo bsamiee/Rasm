@@ -37,7 +37,12 @@ namespace rhino::interactive::hosts {
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr auto bounds_channels = CSupportChannels::SC_CALCBOUNDINGBOX | CSupportChannels::SC_VIEWEXTENTS;
+constexpr auto draw_channels = CSupportChannels::SC_POSTDRAWOBJECTS | CSupportChannels::SC_DRAWFOREGROUND;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Lighting {
     ON_ObjectArray<ON_Light> lights;
@@ -150,6 +155,44 @@ struct Look {
     }
 };
 
+auto fraction(float value) -> std::expected<float, values::Rhino_error> {
+    return values::require(value >= 0.0F && value <= 1.0F, values::Rhino_error::out_of_range).transform([value] { return value; });
+}
+
+auto Look::append(const rhino_look_effect& spec) -> std::expected<void, values::Rhino_error> {
+    const auto& data = spec.data;
+    const auto style = [this](auto value) -> std::expected<void, values::Rhino_error> {
+        attributes.push_back(Attribute{.value = std::move(value)});
+        return {};
+    };
+    return values::visit_enumerator(spec.kind,
+        values::Overloaded{
+            [&](magic_enum::enum_constant<rhino_look_kind_tinted>) { return style(values::color_of(data.tint)); },
+            [&](magic_enum::enum_constant<rhino_look_kind_faded>) {
+                return fraction(data.fade.amount).and_then([&](float amount) { return style(Fade{.color = values::color_of(data.fade.toward), .amount = amount}); });
+            },
+            [&](magic_enum::enum_constant<rhino_look_kind_dithered>) { return fraction(data.dither).and_then(style); },
+            [&](magic_enum::enum_constant<rhino_look_kind_hatched>) {
+                return values::all(fraction(data.hatch.strength), values::positive(static_cast<double>(data.hatch.width))).and_then([&] { return style(data.hatch); });
+            },
+            [&](magic_enum::enum_constant<rhino_look_kind_edged>) { return style(Edges{.edge = values::color_of(data.edges.edge), .silhouette = values::color_of(data.edges.silhouette)}); },
+            [&](magic_enum::enum_constant<rhino_look_kind_placed>) {
+                return values::check(std::bit_cast<ON_Xform>(data.pose)).transform([this](const ON_Xform& motion) { pose = pose.then({.motion = motion}); });
+            },
+            [this](magic_enum::enum_constant<rhino_look_kind_hidden>) -> std::expected<void, values::Rhino_error> {
+                pose.visible = false;
+                return {};
+            },
+            [&](magic_enum::enum_constant<rhino_look_kind_wireframe>) {
+                const auto& wire = data.wireframe;
+                return values::all(fraction(wire.face_opacity),
+                    values::require(wire.width > 0, values::Rhino_error::out_of_range),
+                    values::require(!wire.override_lines || wire.lines == rhino_wireframe_lines_none || magic_enum::enum_flags_contains(wire.lines), values::Rhino_error::invalid))
+                    .and_then([&] { return style(wire); });
+            }
+        });
+}
+
 struct Settings {
     std::vector<Look> looks;
     std::vector<ON_ClippingPlaneInfo> clipping;
@@ -162,11 +205,6 @@ struct Settings {
     auto has(rhino_conduit_flags flag) const -> bool { return magic_enum::enum_flags_test(flags, flag); }
 };
 
-// --- [CHANNELS] ------------------------------------------------------------------------
-
-constexpr auto bounds_channels = CSupportChannels::SC_CALCBOUNDINGBOX | CSupportChannels::SC_VIEWEXTENTS;
-constexpr auto draw_channels = CSupportChannels::SC_POSTDRAWOBJECTS | CSupportChannels::SC_DRAWFOREGROUND;
-
 auto channels_of(const Settings& spec, bool draws) -> UINT {
     const UINT modes = (spec.lighting ? CSupportChannels::SC_SETUPLIGHTING : 0U) | (spec.depth || !spec.clipping.empty() ? CSupportChannels::SC_CALCCLIPPINGPLANES : 0U);
     const bool exclusive = draws && spec.has(rhino_conduit_flags_exclusive);
@@ -176,8 +214,6 @@ auto channels_of(const Settings& spec, bool draws) -> UINT {
 }
 
 constexpr auto invalidate = [](const CRhinoViewport& port) static { std::ranges::for_each(values::borrowed(port.DisplayPipeline()), &CRhinoDisplayPipeline::ForceFrameBufferUpdate); };
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Conduit final : public CRhinoDisplayConduit, public scene::Host {
 public:
@@ -200,13 +236,10 @@ public:
         });
     }
 
-    auto attached(const CRhinoViewport& viewport) const -> bool override {
-        return covers(settings_.document, viewport) && (ConstantBinding() || IsBound(viewport, true));
-    }
+    auto attached(const CRhinoViewport& viewport) const -> bool override { return covers(settings_.document, viewport) && (ConstantBinding() || IsBound(viewport, true)); }
 
     auto shows(const CRhinoViewport& viewport) const -> bool override {
-        return attached(viewport)
-               && (settings_.space == ON::active_space::no_space || settings_.space == CRhinoViewport::ActiveSpaceFromViewType(viewport.View().m_view_type));
+        return attached(viewport) && (settings_.space == ON::active_space::no_space || settings_.space == CRhinoViewport::ActiveSpaceFromViewType(viewport.View().m_view_type));
     }
 
     auto extends(const CRhinoViewport& viewport) const -> bool override { return settings_.has(rhino_conduit_flags_extents) && shows(viewport); }
@@ -315,9 +348,7 @@ private:
         const auto placed = [&](const ON_Xform& motion) -> std::optional<const ON_Xform&> {
             return values::borrowed(attrs.m_bDrawObject && !pipeline.ViewInDynamicDisplay() && motion.IsValid() && !motion.IsIdentity() ? &motion : nullptr);
         };
-        std::ranges::for_each(pose.motion.and_then(placed), [&](const ON_Xform& motion) {
-            return pipeline.MultiplyObjectTransform(attrs.m_nObjectIndex, motion, -1);
-        });
+        std::ranges::for_each(pose.motion.and_then(placed), [&](const ON_Xform& motion) { return pipeline.MultiplyObjectTransform(attrs.m_nObjectIndex, motion, -1); });
     }
 
     // --- [FRAMES]
@@ -395,9 +426,8 @@ public:
         return values::contain(true, [&] {
             const values::Protected_region region;
             const auto owner = state_.lock();
-            std::ranges::for_each(values::borrowed(owner.get()), [&](scene::Scene& state) {
-                return channel == CSupportChannels::SC_DRAWFOREGROUND ? print(state, pipeline, now) : bound(state, pipeline, channel, now);
-            });
+            std::ranges::for_each(values::borrowed(owner.get()),
+                [&](scene::Scene& state) { return channel == CSupportChannels::SC_DRAWFOREGROUND ? print(state, pipeline, now) : bound(state, pipeline, channel, now); });
             return true;
         });
     }
@@ -447,9 +477,7 @@ private:
         ankerl::unordered_dense::set<const scene::List*> visited;
         for_hosts(state, [&](const std::shared_ptr<scene::Host>& host) {
             const auto shown = visible(*host) ? state.lists.find(host->list()) : std::unexpected{values::Rhino_error::missing};
-            const auto fresh = shown.transform([&](const std::shared_ptr<scene::List>& list) {
-                return visited.emplace(list.get()).second ? list : nullptr;
-            }).value_or(nullptr);
+            const auto fresh = shown.transform([&](const std::shared_ptr<scene::List>& list) { return visited.emplace(list.get()).second ? list : nullptr; }).value_or(nullptr);
             std::ranges::for_each(values::borrowed(fresh.get()), work);
         });
     }
@@ -476,7 +504,11 @@ private:
     std::weak_ptr<scene::Scene> state_;
 };
 
-// --- [DECODING] ------------------------------------------------------------------------
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
 
 auto lighting_of(const rhino_conduit& conduit) -> std::expected<std::optional<Lighting>, values::Rhino_error> {
     return values::decode_optional(values::borrowed(static_cast<const ON_SimpleArray<ON_Geometry*>*>(conduit.lights)), [&conduit](const ON_SimpleArray<ON_Geometry*>& lights) {
@@ -494,44 +526,6 @@ auto lighting_of(const rhino_conduit& conduit) -> std::expected<std::optional<Li
 auto space_of(rhino_active_space active_space) -> std::expected<ON::active_space, values::Rhino_error> {
     const ON::active_space space = ON::ActiveSpace(active_space);
     return std::cmp_equal(std::to_underlying(space), active_space) ? std::expected<ON::active_space, values::Rhino_error>{space} : std::unexpected{values::Rhino_error::invalid};
-}
-
-auto fraction(float value) -> std::expected<float, values::Rhino_error> {
-    return values::require(value >= 0.0F && value <= 1.0F, values::Rhino_error::out_of_range).transform([value] { return value; });
-}
-
-auto Look::append(const rhino_look_effect& spec) -> std::expected<void, values::Rhino_error> {
-    const auto& data = spec.data;
-    const auto style = [this](auto value) -> std::expected<void, values::Rhino_error> {
-        attributes.push_back(Attribute{.value = std::move(value)});
-        return {};
-    };
-    return values::visit_enumerator(spec.kind,
-        values::Overloaded{
-            [&](magic_enum::enum_constant<rhino_look_kind_tinted>) { return style(values::color_of(data.tint)); },
-            [&](magic_enum::enum_constant<rhino_look_kind_faded>) {
-                return fraction(data.fade.amount).and_then([&](float amount) { return style(Fade{.color = values::color_of(data.fade.toward), .amount = amount}); });
-            },
-            [&](magic_enum::enum_constant<rhino_look_kind_dithered>) { return fraction(data.dither).and_then(style); },
-            [&](magic_enum::enum_constant<rhino_look_kind_hatched>) {
-                return values::all(fraction(data.hatch.strength), values::positive(static_cast<double>(data.hatch.width))).and_then([&] { return style(data.hatch); });
-            },
-            [&](magic_enum::enum_constant<rhino_look_kind_edged>) { return style(Edges{.edge = values::color_of(data.edges.edge), .silhouette = values::color_of(data.edges.silhouette)}); },
-            [&](magic_enum::enum_constant<rhino_look_kind_placed>) {
-                return values::check(std::bit_cast<ON_Xform>(data.pose)).transform([this](const ON_Xform& motion) { pose = pose.then({.motion = motion}); });
-            },
-            [this](magic_enum::enum_constant<rhino_look_kind_hidden>) -> std::expected<void, values::Rhino_error> {
-                pose.visible = false;
-                return {};
-            },
-            [&](magic_enum::enum_constant<rhino_look_kind_wireframe>) {
-                const auto& wire = data.wireframe;
-                return values::all(fraction(wire.face_opacity),
-                    values::require(wire.width > 0, values::Rhino_error::out_of_range),
-                    values::require(!wire.override_lines || wire.lines == rhino_wireframe_lines_none || magic_enum::enum_flags_contains(wire.lines), values::Rhino_error::invalid))
-                    .and_then([&] { return style(wire); });
-            }
-        });
 }
 
 auto look_of(const rhino_object_look& spec) -> std::expected<Look, values::Rhino_error> {
@@ -577,8 +571,6 @@ auto settings_of(const rhino_conduit& spec) -> std::expected<Settings, values::R
 }
 
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto add_conduit(scene::Scene& display, rhino_handle list, const rhino_conduit& spec) -> std::expected<rhino_handle, values::Rhino_error> {
     const auto lookup = list == rhino_handle{} ? std::expected<void, values::Rhino_error>{} : display.lists.find(list).transform([](const auto&) {});

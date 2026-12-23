@@ -21,24 +21,26 @@
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto whole = test::nul_split_text(1UZ);
 constexpr auto truncated = test::nul_split_text(3UZ);
 
-template <typename Callbacks>
-constexpr Callbacks ignored{.on = [](void*, const auto*) static { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto realtime_mode(rhino_text name) -> rhino_realtime_mode {
-    return {.id = test::new_uuid(), .name = name, .hud = rhino_realtime_hud_flags_none, .fast_draw = false, .capture_progress = false, .reserved = {}};
-}
 
 auto check_refusal(const test::Library_session& library, rhino_status reason, auto entry, const auto& request, const auto&... callbacks) -> void {
     rhino_handle handle{.index = 1U, .generation = 2U, .pool = 3U};
     CHECK(entry(library.ownership.get(), &request, callbacks..., &handle) == reason);
     CHECK(handle == rhino_handle{});
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+template <typename Callbacks>
+constexpr Callbacks ignored{.on = [](void*, const auto*) static { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr};
+
+auto realtime_mode(rhino_text name) -> rhino_realtime_mode {
+    return {.id = test::new_uuid(), .name = name, .hud = rhino_realtime_hud_flags_none, .fast_draw = false, .capture_progress = false, .reserved = {}};
 }
 
 }

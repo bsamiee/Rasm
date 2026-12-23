@@ -7,6 +7,16 @@
 #include "tone.h"
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
+constexpr constant float hsy_knee = 0.15F;
+constexpr constant float hsy_low_gain = 5.0F;
+constexpr constant float hsy_max_luma = 0.01F;
+constexpr constant float hsy_chroma_floor = 0.07F;
+constexpr constant float hsy_minimum_denominator = 1e-6F;
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum Grading_style_code : uint32_t { grading_style_code_log, grading_style_code_linear, grading_style_code_video } Grading_style_code;
@@ -23,18 +33,6 @@ typedef enum Hue_curve_kind_code : uint32_t {
     hue_curve_kind_code_sat_lum,
     hue_curve_kind_code_hue_fx
 } Hue_curve_kind_code;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-#ifdef __METAL_VERSION__
-constexpr constant float hsy_knee = 0.15F;
-constexpr constant float hsy_low_gain = 5.0F;
-constexpr constant float hsy_max_luma = 0.01F;
-constexpr constant float hsy_chroma_floor = 0.07F;
-constexpr constant float hsy_minimum_denominator = 1e-6F;
-#endif
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct Grading_style_parameters {
     float saturation_scale;

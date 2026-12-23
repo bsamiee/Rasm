@@ -38,7 +38,7 @@ namespace rhino::modeling {
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Edge_counts {
     int active{};
@@ -153,7 +153,18 @@ auto perform_edit(const ON_Mesh& mesh, const rhino_mesh_edit& edit) -> std::expe
         });
 }
 
+}
+
+extern "C" rhino_status rhino_mesh_edit_apply(const void* mesh, const rhino_mesh_edit* edit, void* _Nullable* _Nonnull result) noexcept {
+    return values::boundary(
+        values::borrowed(result),
+        [=](const rhino_mesh_edit& request) { return values::as<ON_Mesh>(mesh).and_then([&](const ON_Mesh& source) { return perform_edit(source, request); }); },
+        values::borrowed(edit));
+}
+
 // --- [JOINS]
+
+namespace {
 
 constexpr values::Overloaded fact_of{
     [](rhino_mesh_boolean_fact_kind kind, const ON_3dPoint& end) static noexcept {
@@ -288,7 +299,50 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first,
     })).and_then(publish);
 }
 
+}
+
+extern "C" rhino_status rhino_mesh_join_create(const void* meshes, const rhino_color* _Nullable missing_colors, size_t count, void* _Nullable* _Nonnull result) noexcept {
+    return values::boundary(
+        values::borrowed(result),
+        [=](const ON_SimpleArray<const ON_Mesh*>& sources) {
+            return values::elements_of(missing_colors, count)
+                .and_then([&](std::span<const rhino_color> colors) {
+                    return values::require(colors.size() <= sources.UnsignedCount(), values::Rhino_error::mismatched).and_then([&] { return values::simple_array_of(colors, values::color_of); });
+                })
+                .and_then([&](const ON_SimpleArray<ON_Color>& defaults) {
+                    return values::modify(std::make_unique<ON_Mesh>(),
+                        [&](ON_Mesh& joined) { return RhinoJoinMeshesPreservingVertexAttributes(sources, joined, defaults.Count() == 0 ? nullptr : &defaults) && joined.IsValid(); });
+                });
+        },
+        values::borrowed(static_cast<const ON_SimpleArray<const ON_Mesh*>*>(meshes)));
+}
+
+extern "C" rhino_status rhino_mesh_boolean_create(const void* first, const void* _Nullable second, const rhino_mesh_boolean* boolean, void* meshes, rhino_rows facts) noexcept {
+    rhino_mesh_boolean_outcome outcome{};
+    return values::receiver_of(facts) ? rhino_mesh_boolean_create_reported(first, second, boolean, meshes, &facts, nullptr, &outcome) : rhino_status_invalid;
+}
+
+extern "C" rhino_status rhino_mesh_boolean_create_reported(const void* first,
+    const void* _Nullable second,
+    const rhino_mesh_boolean* boolean,
+    void* meshes,
+    const rhino_rows* _Nullable facts,
+    const rhino_mesh_boolean_observer* _Nullable observer,
+    rhino_mesh_boolean_outcome* outcome) noexcept {
+    return values::boundary(
+        values::borrowed(outcome),
+        [=](const ON_SimpleArray<const ON_Mesh*>& inputs, const rhino_mesh_boolean& request, ON_SimpleArray<ON_Mesh*>& results) {
+            const auto receiver = values::borrowed(facts).and_then([](const rhino_rows& rows) static { return values::receiver_of(rows); });
+            return combine(inputs, values::borrowed(static_cast<const ON_SimpleArray<const ON_Mesh*>*>(second)), request, results, receiver, values::borrowed(observer));
+        },
+        values::borrowed(static_cast<const ON_SimpleArray<const ON_Mesh*>*>(first)),
+        values::borrowed(boolean),
+        values::borrowed(static_cast<ON_SimpleArray<ON_Mesh*>*>(meshes)));
+}
+
 // --- [FIELDS]
+
+namespace {
 
 auto laplacian(const ON_Mesh& mesh, std::span<const double> field) -> std::expected<ON_SimpleArray<double>, values::Rhino_error> {
     return values::require(
@@ -388,60 +442,6 @@ auto field_of(const ON_Mesh& mesh, rhino_mesh_field field, ON_SimpleArray<double
 }
 
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-// --- [EDITS]
-
-extern "C" rhino_status rhino_mesh_edit_apply(const void* mesh, const rhino_mesh_edit* edit, void* _Nullable* _Nonnull result) noexcept {
-    return values::boundary(
-        values::borrowed(result),
-        [=](const rhino_mesh_edit& request) { return values::as<ON_Mesh>(mesh).and_then([&](const ON_Mesh& source) { return perform_edit(source, request); }); },
-        values::borrowed(edit));
-}
-
-// --- [JOINS]
-
-extern "C" rhino_status rhino_mesh_join_create(const void* meshes, const rhino_color* _Nullable missing_colors, size_t count, void* _Nullable* _Nonnull result) noexcept {
-    return values::boundary(
-        values::borrowed(result),
-        [=](const ON_SimpleArray<const ON_Mesh*>& sources) {
-            return values::elements_of(missing_colors, count)
-                .and_then([&](std::span<const rhino_color> colors) {
-                    return values::require(colors.size() <= sources.UnsignedCount(), values::Rhino_error::mismatched).and_then([&] { return values::simple_array_of(colors, values::color_of); });
-                })
-                .and_then([&](const ON_SimpleArray<ON_Color>& defaults) {
-                    return values::modify(std::make_unique<ON_Mesh>(),
-                        [&](ON_Mesh& joined) { return RhinoJoinMeshesPreservingVertexAttributes(sources, joined, defaults.Count() == 0 ? nullptr : &defaults) && joined.IsValid(); });
-                });
-        },
-        values::borrowed(static_cast<const ON_SimpleArray<const ON_Mesh*>*>(meshes)));
-}
-
-extern "C" rhino_status rhino_mesh_boolean_create(const void* first, const void* _Nullable second, const rhino_mesh_boolean* boolean, void* meshes, rhino_rows facts) noexcept {
-    rhino_mesh_boolean_outcome outcome{};
-    return values::receiver_of(facts) ? rhino_mesh_boolean_create_reported(first, second, boolean, meshes, &facts, nullptr, &outcome) : rhino_status_invalid;
-}
-
-extern "C" rhino_status rhino_mesh_boolean_create_reported(const void* first,
-    const void* _Nullable second,
-    const rhino_mesh_boolean* boolean,
-    void* meshes,
-    const rhino_rows* _Nullable facts,
-    const rhino_mesh_boolean_observer* _Nullable observer,
-    rhino_mesh_boolean_outcome* outcome) noexcept {
-    return values::boundary(
-        values::borrowed(outcome),
-        [=](const ON_SimpleArray<const ON_Mesh*>& inputs, const rhino_mesh_boolean& request, ON_SimpleArray<ON_Mesh*>& results) {
-            const auto receiver = values::borrowed(facts).and_then([](const rhino_rows& rows) static { return values::receiver_of(rows); });
-            return combine(inputs, values::borrowed(static_cast<const ON_SimpleArray<const ON_Mesh*>*>(second)), request, results, receiver, values::borrowed(observer));
-        },
-        values::borrowed(static_cast<const ON_SimpleArray<const ON_Mesh*>*>(first)),
-        values::borrowed(boolean),
-        values::borrowed(static_cast<ON_SimpleArray<ON_Mesh*>*>(meshes)));
-}
-
-// --- [FIELDS]
 
 extern "C" rhino_status rhino_mesh_field_read(const void* mesh, rhino_mesh_field field, void* vertex_values, double* total_angle_defect) noexcept {
     return values::boundary(

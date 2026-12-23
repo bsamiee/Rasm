@@ -1,6 +1,22 @@
 #pragma once
 
 #include "primitives.h"
+#ifdef __METAL_VERSION__
+#include "geometry.h"
+#include "optics.h"
+#endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
+namespace shading {
+
+constexpr constant float dielectric_f0 = 0.04F;
+
+}
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
@@ -30,12 +46,7 @@ static_assert(__builtin_offsetof(metal_brdf_parameters, reserved) == 52U);
 #endif
 
 #ifdef __METAL_VERSION__
-#include "geometry.h"
-#include "optics.h"
-
 namespace shading {
-
-constexpr constant float dielectric_f0 = 0.04F;
 
 struct Brdf_lobes {
     metal::float3x3 frame;
@@ -52,6 +63,8 @@ struct Brdf_lobes {
     float coat;
     float coat_width_squared;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto thin_film_reflectance(const float cosine, const float3 optical) -> float3 {
     return film_reflectance(cosine, float2(optical.x, metal::max(optical.y, 1.0F)), metal::max(optical.z, 1.0F), 0.0F, [](const float coated, const float) { return coated; });

@@ -12,7 +12,7 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct rhino_mesh_location {
     rhino_point point;
@@ -28,11 +28,7 @@ typedef struct rhino_mesh_proximity {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [TREES]
-
 [[gnu::nothrow]] rhino_status rhino_search_tree_build(const void* geometry, rhino_cancellation cancellation);
-
-// --- [CLOSEST_POINTS]
 
 [[gnu::nothrow]] rhino_status rhino_closest_points_read(const void* first, const void* second, double limit, bool threaded, rhino_mesh_proximity* pair);
 

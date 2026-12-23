@@ -5,7 +5,7 @@
 #include "../../shading/sampling.h"
 #include "../../shading/varying.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Bokeh_depth_parameters {
     metal_varying_parameters radius_scale;

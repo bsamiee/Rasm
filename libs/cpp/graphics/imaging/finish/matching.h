@@ -4,7 +4,7 @@
 #include "graphics/shading/primitives.h"
 #endif
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Match_apply {
     float strength;
@@ -16,8 +16,8 @@ typedef struct Match_apply {
 
 static_assert(sizeof(Match_apply) == 20U && alignof(Match_apply) == 4U);
 
-#ifdef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#ifdef __METAL_VERSION__
 static inline auto match_strength(const Match_apply settings) -> float2 { return settings.strength * float2(settings.tone, settings.color); }
 #endif

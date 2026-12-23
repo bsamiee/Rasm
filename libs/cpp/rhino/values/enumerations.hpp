@@ -18,7 +18,7 @@
 
 namespace rhino::values {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 template <typename Encoded, typename Decoded>
 struct Row {
@@ -46,8 +46,6 @@ Correspondence(Row<Encoded, Decoded>, Rest...) -> Correspondence<Encoded, Decode
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [ENUMERATIONS]
-
 template <typename Enumeration>
     requires std::is_enum_v<Enumeration>
 constexpr auto enumerator_of(Enumeration value) noexcept -> std::expected<Enumeration, Rhino_error> {
@@ -60,8 +58,6 @@ constexpr auto visit_enumerator(Enumeration value, Cases cases) {
     return magic_enum::enum_switch(cases, value, std::unexpected{Rhino_error::invalid});
 }
 
-// --- [FLAG_SETS]
-
 template <typename Flags>
     requires std::is_enum_v<Flags>
 constexpr auto flag_set_of(Flags mask) noexcept -> std::expected<Flags, Rhino_error> {
@@ -71,10 +67,9 @@ constexpr auto flag_set_of(Flags mask) noexcept -> std::expected<Flags, Rhino_er
 template <std::ranges::input_range Rows, typename Flags = decltype(std::ranges::range_value_t<Rows>::encoded)>
     requires std::is_enum_v<Flags> && std::same_as<std::ranges::range_value_t<Rows>, Row<Flags, bool>>
 constexpr auto held_flags(Rows&& rows) -> Flags {
-    return static_cast<Flags>(std::ranges::fold_left(
-        std::forward<Rows>(rows), std::underlying_type_t<Flags>{}, [](std::underlying_type_t<Flags> held, const Row<Flags, bool>& row) static {
-            return row.decoded ? static_cast<std::underlying_type_t<Flags>>(held | std::to_underlying(row.encoded)) : held;
-        }));
+    return static_cast<Flags>(std::ranges::fold_left(std::forward<Rows>(rows), std::underlying_type_t<Flags>{}, [](std::underlying_type_t<Flags> held, const Row<Flags, bool>& row) static {
+        return row.decoded ? static_cast<std::underlying_type_t<Flags>>(held | std::to_underlying(row.encoded)) : held;
+    }));
 }
 
 }

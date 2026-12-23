@@ -15,6 +15,26 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef enum __attribute__((flag_enum)) rhino_realtime_hud_flags : uint32_t {
+    rhino_realtime_hud_flags_none = 0U,
+    rhino_realtime_hud_flags_shown = 1U << 0U,
+    rhino_realtime_hud_flags_controls = 1U << 1U,
+    rhino_realtime_hud_flags_passes = 1U << 2U,
+    rhino_realtime_hud_flags_maximum_passes = 1U << 3U,
+    rhino_realtime_hud_flags_maximum_passes_edit = 1U << 4U,
+    rhino_realtime_hud_flags_status_text = 1U << 5U,
+    rhino_realtime_hud_flags_post_effects = 1U << 6U
+} rhino_realtime_hud_flags;
+
+typedef struct rhino_realtime_mode {
+    rhino_uuid id;
+    rhino_text name;
+    rhino_realtime_hud_flags hud;
+    bool fast_draw;
+    bool capture_progress;
+    uint8_t reserved[2];
+} rhino_realtime_mode;
+
 typedef enum rhino_realtime_event_kind : uint32_t {
     rhino_realtime_event_kind_start,
     rhino_realtime_event_kind_resize,
@@ -48,28 +68,6 @@ typedef enum rhino_realtime_status_bar_component : uint32_t {
 } rhino_realtime_status_bar_component;
 
 typedef enum rhino_realtime_mouse_click : uint32_t { rhino_realtime_mouse_click_left, rhino_realtime_mouse_click_right, rhino_realtime_mouse_click_double } rhino_realtime_mouse_click;
-
-typedef enum __attribute__((flag_enum)) rhino_realtime_hud_flags : uint32_t {
-    rhino_realtime_hud_flags_none = 0U,
-    rhino_realtime_hud_flags_shown = 1U << 0U,
-    rhino_realtime_hud_flags_controls = 1U << 1U,
-    rhino_realtime_hud_flags_passes = 1U << 2U,
-    rhino_realtime_hud_flags_maximum_passes = 1U << 3U,
-    rhino_realtime_hud_flags_maximum_passes_edit = 1U << 4U,
-    rhino_realtime_hud_flags_status_text = 1U << 5U,
-    rhino_realtime_hud_flags_post_effects = 1U << 6U
-} rhino_realtime_hud_flags;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-typedef struct rhino_realtime_mode {
-    rhino_uuid id;
-    rhino_text name;
-    rhino_realtime_hud_flags hud;
-    bool fast_draw;
-    bool capture_progress;
-    uint8_t reserved[2];
-} rhino_realtime_mode;
 
 typedef struct rhino_realtime_event {
     void* _Nullable pipeline;

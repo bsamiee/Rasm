@@ -42,7 +42,7 @@ using test::metal::checked;
 using test::metal::select_device;
 using test::metal::supporting;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t columns = 61U;
 constexpr std::uint32_t rows = 37U;
@@ -50,7 +50,7 @@ constexpr std::size_t pixels = std::size_t{columns} * rows;
 constexpr std::array albedo_pixel{0.4F, 0.6F, 0.8F, 1.0F};
 constexpr std::array normal_pixel{0.0F, 0.0F, 1.0F, 1.0F};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Request_shape {
     std::uint32_t width{columns};
@@ -71,7 +71,71 @@ struct Refusal {
     std::string_view reason;
 };
 
-// --- [TABLES] --------------------------------------------------------------------------
+struct Outcome {
+    metal_status status{};
+    std::unique_ptr<const metal_error, std::constant_wrapper<metal_error_destroy>> error{};
+
+    auto message() const -> std::string { return metal_error_message_read(error.get()); }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <auto Operation>
+auto call(auto... arguments) -> Outcome {
+    Outcome outcome;
+    outcome.status = Operation(arguments..., std::out_ptr(outcome.error));
+    return outcome;
+}
+
+auto require_done(const Outcome& outcome) -> void {
+    INFO(outcome.message());
+    REQUIRE(outcome.status == metal_status_done);
+    REQUIRE(outcome.error == nullptr);
+}
+
+auto check_refusal(const Outcome& outcome, std::string_view reason) -> void {
+    CHECK(outcome.status == metal_status_invalid);
+    CHECK_THAT(outcome.message(), Catch::Matchers::ContainsSubstring(std::string{reason}));
+}
+
+constexpr auto alpha_bits = [](const auto& pixel) static { return std::bit_cast<std::array<std::byte, sizeof(pixel[3])>>(pixel[3]); };
+
+constexpr auto rgb = [](const auto& pixel) static { return std::array{static_cast<float>(pixel[0]), static_cast<float>(pixel[1]), static_cast<float>(pixel[2])}; };
+
+template <typename Value = std::array<float, 4>>
+auto read_pixels(id<MTLBuffer> buffer) -> std::vector<Value> {
+    const auto bytes = buffer_span<const std::byte>(buffer);
+    std::vector<Value> output(bytes.size() / sizeof(Value));
+    const auto destination = std::as_writable_bytes(std::span{output});
+    std::ranges::copy(bytes.first(destination.size()), destination.begin());
+    return output;
+}
+
+constexpr auto quality_of(metal_denoise_quality quality) noexcept -> oidn::Quality {
+    switch (quality) {
+    case metal_denoise_quality_fast:
+        return oidn::Quality::Fast;
+    case metal_denoise_quality_balanced:
+        return oidn::Quality::Balanced;
+    case metal_denoise_quality_high:
+        return oidn::Quality::High;
+    }
+    __builtin_verbose_trap("Denoiser reference", "unknown filter quality");
+}
+
+template <typename Pixel>
+auto check_output(id<MTLBuffer> buffer, const std::vector<Pixel>& initial, const std::vector<Pixel>& reference, std::size_t width = columns, std::size_t offset = 0U) -> void {
+    const auto stored = read_pixels<Pixel>(buffer);
+    const auto actual = std::span{stored}.subspan(offset);
+    constexpr double tolerance = std::same_as<typename Pixel::value_type, float> ? 1.0e-5 : 1.0e-3;
+    CHECK(std::ranges::equal(actual, initial, {}, alpha_bits, alpha_bits));
+    std::ranges::for_each(std::views::indices(reference.size()), [&](std::size_t index) {
+        CAPTURE(index % width, index / width);
+        CHECK_THAT(rgb(actual[index]), Catch::Matchers::RangeEquals(rgb(reference[index]), test::Tolerance{tolerance, tolerance}));
+    });
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 constexpr auto refusals = std::to_array<Refusal>(
     {{.shape = {.width = 0U}, .reason = "empty image"},
@@ -113,35 +177,15 @@ constexpr auto in_place = std::to_array<Request_shape>(
 constexpr auto out_of_place = std::to_array<Request_shape>(
     {{.format = metal_pixel_format_half4}, {.input_scale = 0.35F, .format = metal_pixel_format_half4}, {.format = metal_pixel_format_half4, .flags = metal_denoise_flags_ldr_srgb}});
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-struct Outcome {
-    metal_status status{};
-    std::unique_ptr<const metal_error, std::constant_wrapper<metal_error_destroy>> error{};
-
-    auto message() const -> std::string { return metal_error_message_read(error.get()); }
+constexpr auto noisy = [](std::size_t index) static -> std::array<float, 4> {
+    const float noise = index % 2U == 0U ? 0.2F : -0.2F;
+    const std::uint32_t alpha = index % 3U == 0U ? 0x80000000U : 0x3F000000U + static_cast<std::uint32_t>(index);
+    return {0.4F + noise, 0.6F - noise, 0.8F, std::bit_cast<float>(alpha)};
 };
 
-template <auto Operation>
-auto call(auto... arguments) -> Outcome {
-    Outcome outcome;
-    outcome.status = Operation(arguments..., std::out_ptr(outcome.error));
-    return outcome;
-}
-
-auto require_done(const Outcome& outcome) -> void {
-    INFO(outcome.message());
-    REQUIRE(outcome.status == metal_status_done);
-    REQUIRE(outcome.error == nullptr);
-}
-
-auto check_refusal(const Outcome& outcome, std::string_view reason) -> void {
-    CHECK(outcome.status == metal_status_invalid);
-    CHECK_THAT(outcome.message(), Catch::Matchers::ContainsSubstring(std::string{reason}));
-}
+constexpr auto image_of = [](std::size_t count, auto sample) static { return std::views::indices(count) | std::views::transform(sample) | std::ranges::to<std::vector>(); };
 
 struct Denoiser {
-    // --- [LIFECYCLE]
 
     id<MTLDevice> device = checked(select_device());
     id<MTLCommandQueue> queue = [device newCommandQueue];
@@ -155,8 +199,6 @@ struct Denoiser {
         require_done(call<metal_denoiser_create>(DENOISING_INTERFACE_DIGEST, (__bridge void*)queue, std::out_ptr(denoiser)));
         REQUIRE(denoiser != nullptr);
     }
-
-    // --- [INPUT]
 
     auto buffer(const std::ranges::contiguous_range auto& input) const -> id<MTLBuffer> {
         const auto bytes = std::as_bytes(std::span{input});
@@ -185,49 +227,10 @@ struct Denoiser {
         };
     }
 
-    // --- [EXECUTION]
-
     auto execute(const metal_denoise_request& request) const -> Outcome { return call<metal_denoiser_execute>(denoiser.get(), &request); }
 
     auto sync() const -> void { require_done(call<metal_denoiser_sync>(denoiser.get())); }
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-constexpr auto noisy = [](std::size_t index) static -> std::array<float, 4> {
-    const float noise = index % 2U == 0U ? 0.2F : -0.2F;
-    const std::uint32_t alpha = index % 3U == 0U ? 0x80000000U : 0x3F000000U + static_cast<std::uint32_t>(index);
-    return {0.4F + noise, 0.6F - noise, 0.8F, std::bit_cast<float>(alpha)};
-};
-
-constexpr auto image_of = [](std::size_t count, auto sample) static { return std::views::indices(count) | std::views::transform(sample) | std::ranges::to<std::vector>(); };
-
-constexpr auto alpha_bits = [](const auto& pixel) static { return std::bit_cast<std::array<std::byte, sizeof(pixel[3])>>(pixel[3]); };
-
-constexpr auto rgb = [](const auto& pixel) static { return std::array{static_cast<float>(pixel[0]), static_cast<float>(pixel[1]), static_cast<float>(pixel[2])}; };
-
-template <typename Value = std::array<float, 4>>
-auto read_pixels(id<MTLBuffer> buffer) -> std::vector<Value> {
-    const auto bytes = buffer_span<const std::byte>(buffer);
-    std::vector<Value> output(bytes.size() / sizeof(Value));
-    const auto destination = std::as_writable_bytes(std::span{output});
-    std::ranges::copy(bytes.first(destination.size()), destination.begin());
-    return output;
-}
-
-// --- [REFERENCE]
-
-constexpr auto quality_of(metal_denoise_quality quality) noexcept -> oidn::Quality {
-    switch (quality) {
-    case metal_denoise_quality_fast:
-        return oidn::Quality::Fast;
-    case metal_denoise_quality_balanced:
-        return oidn::Quality::Balanced;
-    case metal_denoise_quality_high:
-        return oidn::Quality::High;
-    }
-    __builtin_verbose_trap("Denoiser reference", "unknown filter quality");
-}
 
 auto reference_device(const Denoiser& fixture) -> oidn::DeviceRef {
     auto device = oidn::newMetalDevice(fixture.queue);
@@ -295,18 +298,6 @@ auto reference_denoise(oidn::DeviceRef& device, const Denoiser& fixture, const m
     INFO((diagnostic != nullptr ? diagnostic : ""));
     REQUIRE(status == oidn::Error::None);
     return read_pixels<Pixel>(output);
-}
-
-template <typename Pixel>
-auto check_output(id<MTLBuffer> buffer, const std::vector<Pixel>& initial, const std::vector<Pixel>& reference, std::size_t width = columns, std::size_t offset = 0U) -> void {
-    const auto stored = read_pixels<Pixel>(buffer);
-    const auto actual = std::span{stored}.subspan(offset);
-    constexpr double tolerance = std::same_as<typename Pixel::value_type, float> ? 1.0e-5 : 1.0e-3;
-    CHECK(std::ranges::equal(actual, initial, {}, alpha_bits, alpha_bits));
-    std::ranges::for_each(std::views::indices(reference.size()), [&](std::size_t index) {
-        CAPTURE(index % width, index / width);
-        CHECK_THAT(rgb(actual[index]), Catch::Matchers::RangeEquals(rgb(reference[index]), test::Tolerance{tolerance, tolerance}));
-    });
 }
 
 }

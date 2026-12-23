@@ -3,7 +3,7 @@
 #include "../../shading/primitives.h"
 #include "../../shading/projections.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Render_occlusion {
     metal_camera_parameters camera;
@@ -35,8 +35,8 @@ static_assert(sizeof(Render_occlusion) == 184U && alignof(Render_occlusion) == 4
 static_assert(sizeof(Filter_occlusion) == 12U && alignof(Filter_occlusion) == 4U);
 static_assert(sizeof(Render_shadow) == 216U && alignof(Render_shadow) == 4U);
 
-#ifdef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#ifdef __METAL_VERSION__
 static inline auto covered_position(const float4 world) -> bool { return world.w > 0.0F && present(world.xyz); }
 #endif

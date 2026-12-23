@@ -5,7 +5,12 @@
 #include "../../shading/primitives.h"
 #include "../../shading/scatter.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+#ifdef __METAL_VERSION__
+#include "../../shading/color.h"
+#include "../../shading/fields.h"
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Noise_layer {
     metal_noise_source_parameters noise;
@@ -40,13 +45,9 @@ static_assert(__builtin_offsetof(Noise_layer, warp_basis) == 104U && __builtin_o
 static_assert(__builtin_offsetof(Noise_layer, colors) == 244U && __builtin_offsetof(Noise_layer, envelope_reciprocal) == 276U);
 static_assert(__builtin_offsetof(Noise_layer, sparks) == 352U && __builtin_offsetof(Noise_layer, leaks) == 472U);
 
-#ifdef __METAL_VERSION__
-
-#include "../../shading/color.h"
-#include "../../shading/fields.h"
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#ifdef __METAL_VERSION__
 template <typename Read, typename Tint>
 [[gnu::always_inline]] static inline auto light_leak(const metal_scatter_parameters leaks, const float2 point, const float2 half_frame, const float pixel, const Read read, const Tint tint) -> float4 {
     constexpr float bloom_edge = 1.35F;

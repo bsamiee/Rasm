@@ -24,15 +24,14 @@
 
 namespace rhino::interactive::gestures {
 
-namespace {
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
 
 auto calibration_of(const scene::Reader& reader, const rhino_ruler& ruler, std::uint32_t component) -> std::optional<const rhino_motion&> {
     const auto motions = scene::drag_motions(reader.rows(), reader.part());
-    const auto found = std::ranges::find_if(motions, [&](const rhino_motion& motion) {
-        return motion.kind == rhino_motion_kind_along && motion.rail == ruler.rail && scene::contains(motion.components, component);
-    });
+    const auto found =
+        std::ranges::find_if(motions, [&](const rhino_motion& motion) { return motion.kind == rhino_motion_kind_along && motion.rail == ruler.rail && scene::contains(motion.components, component); });
     return found == motions.end() ? std::nullopt : std::optional<const rhino_motion&>{*found};
 }
 
@@ -51,17 +50,15 @@ auto digest_of(std::ranges::input_range auto&& values, std::uint64_t seed) -> st
 
 }
 
-// --- [MAGNETS]
-
 auto name_of(const scene::Reader& reader, const Magnet& magnet, std::optional<const CRhinoDoc&> document) -> ON_wString {
     const scene::Rows& rows = reader.rows();
     const auto space = scene::format_space(reader.evaluation().viewport);
     const auto labelled = magnet.landmark.transform([&rows](std::uint32_t landmark) { return scene::text_of(rows, rows.landmarks[landmark].name); }).or_else([&] {
         return magnet.ruler.and_then([&](std::uint32_t primitive) {
             const rhino_ruler& ruler = *scene::as<rhino_ruler>(rows.primitives[primitive]);
-            const double station = calibration_of(reader, ruler, magnet.component).transform([&](const rhino_motion& motion) {
-                return scene::motion_value_of(reader, motion, magnet.component - motion.components.first, magnet.value);
-            }).value_or(magnet.value);
+            const double station = calibration_of(reader, ruler, magnet.component)
+                                       .transform([&](const rhino_motion& motion) { return scene::motion_value_of(reader, motion, magnet.component - motion.components.first, magnet.value); })
+                                       .value_or(magnet.value);
             return ruler_label(reader.at(rows.owners[primitive]), ruler, station, document, space);
         });
     });

@@ -15,6 +15,8 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [DEFINITIONS]
+
 typedef enum rhino_morph_kind : uint32_t {
     rhino_morph_kind_bend,
     rhino_morph_kind_flow,
@@ -25,17 +27,6 @@ typedef enum rhino_morph_kind : uint32_t {
     rhino_morph_kind_stretch,
     rhino_morph_kind_mesh_cage
 } rhino_morph_kind;
-
-typedef enum rhino_stretch_reach_kind : uint32_t { rhino_stretch_reach_kind_point, rhino_stretch_reach_kind_length } rhino_stretch_reach_kind;
-
-typedef enum rhino_morph_subject_kind : uint32_t {
-    rhino_morph_subject_kind_points,
-    rhino_morph_subject_kind_planes,
-    rhino_morph_subject_kind_geometries,
-    rhino_morph_subject_kind_vectors
-} rhino_morph_subject_kind;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct rhino_morph_bend {
     rhino_line spine;
@@ -60,11 +51,6 @@ typedef struct rhino_morph_flow {
     uint8_t reserved[5];
 } rhino_morph_flow;
 
-typedef struct rhino_morph_sequence {
-    const void* _Nullable const* _Nullable morphs;
-    size_t count;
-} rhino_morph_sequence;
-
 typedef struct rhino_morph_lattice {
     rhino_xform world_to_unit;
     int32_t cv_count[3];
@@ -72,12 +58,19 @@ typedef struct rhino_morph_lattice {
     const rhino_point* _Nullable points;
 } rhino_morph_lattice;
 
+typedef struct rhino_morph_sequence {
+    const void* _Nullable const* _Nullable morphs;
+    size_t count;
+} rhino_morph_sequence;
+
 typedef struct rhino_morph_twist {
     rhino_line axis;
     double angle;
     bool infinite;
     uint8_t reserved[7];
 } rhino_morph_twist;
+
+typedef enum rhino_stretch_reach_kind : uint32_t { rhino_stretch_reach_kind_point, rhino_stretch_reach_kind_length } rhino_stretch_reach_kind;
 
 typedef union rhino_stretch_reach {
     rhino_point point;
@@ -113,12 +106,21 @@ typedef struct rhino_morph_definition {
     rhino_morph_source source;
 } rhino_morph_definition;
 
+// --- [APPLICATION]
+
 typedef struct rhino_morph_settings {
     double tolerance;
     bool preserve_structure;
     bool quick_preview;
     uint8_t reserved[6];
 } rhino_morph_settings;
+
+typedef enum rhino_morph_subject_kind : uint32_t {
+    rhino_morph_subject_kind_points,
+    rhino_morph_subject_kind_planes,
+    rhino_morph_subject_kind_geometries,
+    rhino_morph_subject_kind_vectors
+} rhino_morph_subject_kind;
 
 typedef struct rhino_morph_vector {
     rhino_point tail;

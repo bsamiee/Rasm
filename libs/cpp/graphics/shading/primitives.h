@@ -9,6 +9,13 @@
 #endif
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
+constexpr constant float math_tau = 2.0F * M_PI_F;
+constexpr constant float math_golden_angle = 2.39996323F;
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -96,15 +103,6 @@ typedef enum Pixel_alpha_composition_mode_code : uint32_t {
     pixel_alpha_composition_mode_code_plus
 } Pixel_alpha_composition_mode_code;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-#ifdef __METAL_VERSION__
-constexpr constant float math_tau = 2.0F * M_PI_F;
-constexpr constant float math_golden_angle = 2.39996323F;
-#endif
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 typedef struct metal_packed_float3x2 {
     packed_float2 rows[3];
 } metal_packed_float3x2;
@@ -153,6 +151,9 @@ static_assert(sizeof(metal_step_window) == 8U && alignof(metal_step_window) == 4
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+
+// --- [ARITHMETIC]
+
 template <typename T>
 static inline auto present(const T value, const bool held) -> T {
     return held ? value : T(NAN);
@@ -180,22 +181,6 @@ static inline auto safe_normalize(const T vector, const float minimum_squared = 
     return len_sq > minimum_squared ? (metal::isfinite(len_sq) ? vector * metal::rsqrt(len_sq) : present(vector) ? scaled() : T(0)) : T(0);
 }
 
-static inline auto bearing(const float angle) -> float2 {
-    float cosine;
-    const float sine = metal::sincos(angle, cosine);
-    return float2(cosine, sine);
-}
-
-static inline auto rotation(const float2 turn) -> metal::float2x2 { return metal::float2x2(turn, float2(-turn.y, turn.x)); }
-
-static inline auto rotation(const float angle) -> metal::float2x2 { return rotation(bearing(angle)); }
-
-namespace shading {
-
-static inline auto sample_position(const uint2 position) -> float2 { return float2(position) + 0.5F; }
-
-}
-
 static inline auto coordinate_remainder(const float point, const float period) -> float { return metal::abs(point) < period ? point : metal::precise::fmod(point, period); }
 
 template <typename T, typename Average>
@@ -211,6 +196,41 @@ static inline auto periodic_box_average(const float phase, const float span, con
     };
     return tail > 0.0F ? partial() : span > 0.0F ? mean : average(point, 0.0F);
 }
+
+template <typename T>
+static inline auto smootherstep(const T t) -> T {
+    return t * t * t * (t * (6.0F * t - 15.0F) + 10.0F);
+}
+
+static inline auto smootherstep(const float edge0, const float edge1, const float x) -> float {
+    return edge0 == edge1 ? float(x >= edge0) : smootherstep(metal::saturate((x - edge0) / (edge1 - edge0)));
+}
+
+template <typename Field>
+[[gnu::always_inline]] static inline auto central_difference(const Field field, const float2 at, const float reach) -> float2 {
+    const float2 step = float2(reach, 0.0F);
+    return float2(field(at + step) - field(at - step), field(at + step.yx) - field(at - step.yx));
+}
+
+// --- [GEOMETRY]
+
+static inline auto bearing(const float angle) -> float2 {
+    float cosine;
+    const float sine = metal::sincos(angle, cosine);
+    return float2(cosine, sine);
+}
+
+static inline auto rotation(const float2 turn) -> metal::float2x2 { return metal::float2x2(turn, float2(-turn.y, turn.x)); }
+
+static inline auto rotation(const float angle) -> metal::float2x2 { return rotation(bearing(angle)); }
+
+static inline auto transform(const metal_packed_float4x4 matrix) -> metal::float4x4 {
+    return metal::float4x4(float4(matrix.rows[0]), float4(matrix.rows[1]), float4(matrix.rows[2]), float4(matrix.rows[3]));
+}
+
+static inline auto transform(const metal_packed_float3x2 matrix) -> metal::float3x2 { return metal::float3x2(float2(matrix.rows[0]), float2(matrix.rows[1]), float2(matrix.rows[2])); }
+
+static inline auto transform(const metal_packed_float3x3 matrix) -> metal::float3x3 { return metal::float3x3(float3(matrix.c0), float3(matrix.c1), float3(matrix.c2)); }
 
 static inline auto segment_offset(const float2 point, const float2 start, const float2 end) -> float2 {
     const float2 edge = end - start;
@@ -236,36 +256,17 @@ static inline auto disc_coverage(const T diameter, const float aspect) -> T {
     return metal::all(knee >= reach) ? reach : integrated();
 }
 
-template <typename T>
-static inline auto smootherstep(const T t) -> T {
-    return t * t * t * (t * (6.0F * t - 15.0F) + 10.0F);
+namespace shading {
+
+static inline auto sample_position(const uint2 position) -> float2 { return float2(position) + 0.5F; }
+
 }
-
-static inline auto smootherstep(const float edge0, const float edge1, const float x) -> float {
-    return edge0 == edge1 ? float(x >= edge0) : smootherstep(metal::saturate((x - edge0) / (edge1 - edge0)));
-}
-
-template <typename Field>
-[[gnu::always_inline]] static inline auto central_difference(const Field field, const float2 at, const float reach) -> float2 {
-    const float2 step = float2(reach, 0.0F);
-    return float2(field(at + step) - field(at - step), field(at + step.yx) - field(at - step.yx));
-}
-
-static inline auto transform(const metal_packed_float4x4 matrix) -> metal::float4x4 {
-    return metal::float4x4(float4(matrix.rows[0]), float4(matrix.rows[1]), float4(matrix.rows[2]), float4(matrix.rows[3]));
-}
-
-static inline auto transform(const metal_packed_float3x2 matrix) -> metal::float3x2 { return metal::float3x2(float2(matrix.rows[0]), float2(matrix.rows[1]), float2(matrix.rows[2])); }
-
-static inline auto transform(const metal_packed_float3x3 matrix) -> metal::float3x3 { return metal::float3x3(float3(matrix.c0), float3(matrix.c1), float3(matrix.c2)); }
 
 static inline auto pixel_offset(const uint2 position, const float2 extent) -> float2 { return shading::sample_position(position) - extent / 2.0F; }
 
 static inline auto device_point(const uint2 position, const float2 extent) -> float2 { return pixel_offset(position, extent) * (float2(2.0F, -2.0F) / extent); }
 
-static inline auto table_size(const metal_table_texture table) -> uint { return table.get_width() * table.get_height(); }
-
-static inline auto table_entry(const metal_table_texture table, const uint index) -> float4 { return table.read(uint2(index % table.get_width(), index / table.get_width())); }
+// --- [ITERATION]
 
 template <typename State, typename Step, typename... Continue>
 [[gnu::always_inline]] static inline auto fold(const uint first, const uint limit, const uint stride, State state, const Step step, const Continue... continuing) -> State {
@@ -288,6 +289,12 @@ static inline auto partition_point(const uint first, const uint last, const Pred
     };
     return fold(0U, uint(sizeof(uint) * 8U) - metal::clz(last - first), 1U, uint2(first, last), bisect, [](const uint2 span) { return span.x < span.y; }).x;
 }
+
+// --- [RESOURCES]
+
+static inline auto table_size(const metal_table_texture table) -> uint { return table.get_width() * table.get_height(); }
+
+static inline auto table_entry(const metal_table_texture table, const uint index) -> float4 { return table.read(uint2(index % table.get_width(), index / table.get_width())); }
 
 template <typename Parameters>
 static inline auto parameters_of(const device uchar* const record) -> Parameters {

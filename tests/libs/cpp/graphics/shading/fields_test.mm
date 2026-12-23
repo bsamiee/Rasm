@@ -27,12 +27,12 @@ namespace {
 
 using Catch::Matchers::WithinAbs;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr float inf = std::numeric_limits<float>::infinity();
 constexpr std::array csg_cases{shading_csg_case_inverted, shading_csg_case_union, shading_csg_case_difference, shading_csg_case_intersection, shading_csg_case_morph};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 struct Field_record {
     metal_step_header header;
@@ -41,8 +41,6 @@ struct Field_record {
 };
 
 static_assert(sizeof(Field_record) == 80 && offsetof(Field_record, instruction) == 16 && offsetof(Field_record, reserved) == 76);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto primitive =
     [](metal_distance_field_code code, std::array<float, 4> first = {}, std::array<float, 4> second = {}, std::array<std::array<float, 2>, 3> frame = {{{1, 0}, {0, 1}, {0, 0}}}) static {

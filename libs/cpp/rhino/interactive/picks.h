@@ -30,14 +30,6 @@ typedef enum __attribute__((flag_enum)) rhino_pick_flags : uint32_t {
     rhino_pick_flags_ignore_layer_visibility = 1U << 4U
 } rhino_pick_flags;
 
-// --- [CHOICES]
-
-typedef enum rhino_choice_kind : uint32_t { rhino_choice_kind_one, rhino_choice_kind_only, rhino_choice_kind_all, rhino_choice_kind_other_selection } rhino_choice_kind;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-// --- [FILTERS]
-
 typedef struct rhino_pick_filter_event {
     uint32_t* accepted;
     uint32_t object;
@@ -64,6 +56,8 @@ typedef struct rhino_pick_filter_callbacks {
 } rhino_pick_filter_callbacks;
 
 // --- [CHOICES]
+
+typedef enum rhino_choice_kind : uint32_t { rhino_choice_kind_one, rhino_choice_kind_only, rhino_choice_kind_all, rhino_choice_kind_other_selection } rhino_choice_kind;
 
 typedef struct rhino_choice_request {
     const rhino_object_component* candidates;

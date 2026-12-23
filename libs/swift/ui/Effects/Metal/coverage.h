@@ -11,7 +11,7 @@
 #include "graphics/shading/varying.h"
 #include "surface.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Coverage_place {
     float4 bounds;
@@ -22,6 +22,8 @@ struct Coverage_place {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [COVERAGE]
 
 static inline auto coverage_value(const shader_coverage field, const float value) -> float { return field.inverted != 0U ? 1.0F - metal::saturate(value) : metal::saturate(value); }
 

@@ -4,7 +4,7 @@
 #include "../../shading/primitives.h"
 #include "../../shading/projections.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Present_half_plane {
     packed_float2 start;
@@ -37,19 +37,19 @@ typedef struct Present_projected_uniforms {
     Present_uniforms presentation;
 } Present_projected_uniforms;
 
-typedef struct Depth_meters {
-    float meters;
-} Depth_meters;
-
 typedef struct World_position_parameters {
     metal_camera_parameters camera;
     metal_packed_float4x4 axes;
 } World_position_parameters;
+
+typedef struct Depth_meters {
+    float meters;
+} Depth_meters;
 
 static_assert(sizeof(Present_half_plane) == 16U && alignof(Present_half_plane) == 4U);
 static_assert(sizeof(Present_uniforms) == 44U && alignof(Present_uniforms) == 4U);
 static_assert(sizeof(Present_color) == 24U && alignof(Present_color) == 4U);
 static_assert(sizeof(Present_projected_uniforms) == 280U && alignof(Present_projected_uniforms) == 4U);
 static_assert(__builtin_offsetof(Present_projected_uniforms, presentation) == sizeof(Present_projected_uniforms) - sizeof(Present_uniforms));
-static_assert(sizeof(Depth_meters) == 4U && alignof(Depth_meters) == 4U);
 static_assert(sizeof(World_position_parameters) == 216U && alignof(World_position_parameters) == 4U);
+static_assert(sizeof(Depth_meters) == 4U && alignof(Depth_meters) == 4U);

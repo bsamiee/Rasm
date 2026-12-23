@@ -3,6 +3,16 @@
 #include "distortion.h"
 #include "primitives.h"
 #include "sampling.h"
+#ifdef __METAL_VERSION__
+#include "optics.h"
+#endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
+constexpr constant float depth_background_limit = 1e9F;
+constexpr constant float2 image_to_view_axis(1.0F, -1.0F);
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,8 +31,6 @@ typedef enum metal_projection_code {
     metal_projection_code_stereographic,
     metal_projection_code_panini
 } metal_projection_code;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct metal_projection_parameters {
     metal_projection_code kind;
@@ -62,8 +70,6 @@ static_assert(sizeof(metal_camera_parameters) == 152U && alignof(metal_camera_pa
 #endif
 
 #ifdef __METAL_VERSION__
-#include "optics.h"
-
 struct Window {
     float2 center;
     float2 size;
@@ -89,14 +95,7 @@ struct Funnel_sample {
     float2 scale;
 };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr constant float depth_background_limit = 1e9F;
-constexpr constant float2 image_to_view_axis(1.0F, -1.0F);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto surface_depth(const float distance) -> bool { return distance > 0.0F && distance < depth_background_limit; }
 
 template <typename Profile>
 static inline auto funnel_source(const float2 point, const float2 ends, const float source_center, const Profile profile) -> Funnel_sample {
@@ -106,6 +105,8 @@ static inline auto funnel_source(const float2 point, const float2 ends, const fl
     const float width = metal::max(section.width, 1e-3F);
     return {float2(source_center + (point.x - section.center) / width, along), float2(width, height)};
 }
+
+// --- [WINDOWS]
 
 static inline auto extent_of(const metal_projection_parameters lens) -> float2 { return float2(float(lens.width), float(lens.height)); }
 
@@ -120,8 +121,6 @@ static inline auto from_window(const metal_projection_parameters lens, const Win
     const float2 extent = extent_of(lens);
     return metal::fma(view - window.center, image_to_view_axis * extent / window.size, 0.5F * extent);
 }
-
-static inline auto distorting(const metal_projection_parameters lens) -> bool { return lens.kind == metal_projection_code_rectilinear && lens.has_distortion != 0; }
 
 static inline auto sensor_window(const metal_projection_parameters lens) -> Window { return {float2(0.0F), extent_of(lens) / float(lens.width)}; }
 
@@ -140,11 +139,9 @@ static inline auto lens_window(const metal_projection_parameters lens, const met
     return lens.kind == metal_projection_code_fitted ? fitted() : window_of(lens);
 }
 
-static inline auto rotated(const metal_packed_quaternion turn, const float3 vector) -> float3 {
-    const float3 axis = float4(turn).xyz;
-    const float3 twice = 2.0F * metal::cross(axis, vector);
-    return vector + turn.w * twice + metal::cross(axis, twice);
-}
+// --- [LENSES]
+
+static inline auto distorting(const metal_projection_parameters lens) -> bool { return lens.kind == metal_projection_code_rectilinear && lens.has_distortion != 0; }
 
 static inline auto panini_frame(const metal_projection_parameters lens) -> float4 {
     const float inverse = 1.0F / metal::max(lens.panini.x, 1.0F);
@@ -302,6 +299,12 @@ static inline auto projection_point(const metal_projection_parameters lens, cons
     return traced.origin + traced.direction * (depth / view_depth(lens, traced.direction));
 }
 
+static inline auto rotated(const metal_packed_quaternion turn, const float3 vector) -> float3 {
+    const float3 axis = float4(turn).xyz;
+    const float3 twice = 2.0F * metal::cross(axis, vector);
+    return vector + turn.w * twice + metal::cross(axis, twice);
+}
+
 static inline auto reprojected(
     const metal_projection_parameters output, const Window from, const metal_projection_parameters input, const Window into, const metal_packed_quaternion turn, const float2 pixel) -> float2 {
     return located(input, into, rotated(turn, direction(output, from, pixel)));
@@ -311,6 +314,10 @@ static inline auto illumination(const metal_projection_parameters lens, const fl
     const float3 heading = direction(lens, window_of(lens), pixel);
     return relative_illumination(heading.z * heading.z, metal::length_squared(heading.xy));
 }
+
+// --- [CAMERAS]
+
+static inline auto surface_depth(const float distance) -> bool { return distance > 0.0F && distance < depth_background_limit; }
 
 static inline auto world_point(const metal_camera_parameters camera, const float2 pixel, const float depth) -> float3 {
     return (transform(camera.view_to_world) * float4(projection_point(camera.lens, pixel, depth), 1.0F)).xyz;

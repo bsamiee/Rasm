@@ -21,11 +21,11 @@
 
 namespace rhino::modeling {
 
-namespace {
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [TREES]
+
+namespace {
 
 auto build_tree(const ON_Object& geometry, values::Cancellation& cancellation) -> std::expected<void, values::Rhino_error> {
     const auto stop = cancellation.terminator();
@@ -40,7 +40,20 @@ auto build_tree(const ON_Object& geometry, values::Cancellation& cancellation) -
         .and_then([&](bool built) { return values::require(built && !cancellation.requested(), values::Rhino_error::declined); });
 }
 
+}
+
+extern "C" rhino_status rhino_search_tree_build(const void* geometry, rhino_cancellation cancellation) noexcept {
+    return values::boundary(
+        [=](const ON_Object& lent) {
+            values::Cancellation asked{cancellation};
+            return build_tree(lent, asked);
+        },
+        values::borrowed(static_cast<const ON_Object*>(geometry)));
+}
+
 // --- [CLOSEST_POINTS]
+
+namespace {
 
 auto mesh_location(const ON_Mesh& mesh, const rhino_mesh_location& location) -> std::expected<ON_3dPoint, values::Rhino_error> {
     const std::span weights{location.weights};
@@ -68,11 +81,10 @@ auto closest(const ON_Mesh& first, const ON_Mesh& second, double limit, bool thr
             const auto widest = std::nextafter(ON_UNSET_POSITIVE_VALUE, 0.0);
             const auto bound = unbounded ? first_box.MaximumDistanceTo(second_box) : limit;
             const auto radius = bound < widest ? std::nextafter(bound, widest) : widest;
-            return values::require(unbounded || !first_box.IsFartherThan(radius, second_box), values::Rhino_error::declined)
-                .and_then([&] {
-                    return values::require(ON_GetMeshMeshClosestPoint(first, second, radius, threaded, &found.a.face, std::data(found.a.weights), &found.b.face, std::data(found.b.weights)),
-                        values::Rhino_error::declined);
-                });
+            return values::require(unbounded || !first_box.IsFartherThan(radius, second_box), values::Rhino_error::declined).and_then([&] {
+                return values::require(
+                    ON_GetMeshMeshClosestPoint(first, second, radius, threaded, &found.a.face, std::data(found.a.weights), &found.b.face, std::data(found.b.weights)), values::Rhino_error::declined);
+            });
         })
         .and_then([&] {
             return values::build_from(
@@ -90,21 +102,6 @@ auto closest(const ON_Mesh& first, const ON_Mesh& second, double limit, bool thr
 }
 
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-// --- [TREES]
-
-extern "C" rhino_status rhino_search_tree_build(const void* geometry, rhino_cancellation cancellation) noexcept {
-    return values::boundary(
-        [=](const ON_Object& lent) {
-            values::Cancellation asked{cancellation};
-            return build_tree(lent, asked);
-        },
-        values::borrowed(static_cast<const ON_Object*>(geometry)));
-}
-
-// --- [CLOSEST_POINTS]
 
 extern "C" rhino_status rhino_closest_points_read(const void* first, const void* second, double limit, bool threaded, rhino_mesh_proximity* pair) noexcept {
     return values::boundary(values::borrowed(pair), [=] {

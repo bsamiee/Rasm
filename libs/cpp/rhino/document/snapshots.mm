@@ -30,11 +30,9 @@
 
 namespace rhino::document {
 
-namespace {
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [LOOKUPS]
+namespace {
 
 auto nonempty_text(const rhino_text& text) -> std::expected<ON_wString, values::Rhino_error> {
     return values::require(text.count != 0U, values::Rhino_error::invalid).and_then([&text] { return values::terminated_text(text); });
@@ -75,6 +73,7 @@ auto write_texts(std::uint32_t document, CRhinoDocProperties& properties, const 
         std::optional<const ON_wString&> previous;
         std::optional<const ON_wString&> requested;
     };
+
     ON_ClassArray<ON_UserString> previous;
     properties.SnapshotsGetUserStrings(name, previous);
     const auto by_key = [](const ON_wString& left, const ON_wString& right) static { return left.CompareOrdinal(right, true) < 0; };
@@ -129,7 +128,17 @@ auto change_snapshot(std::uint32_t document, const ON_wString& name, const rhino
         });
 }
 
+}
+
+extern "C" rhino_status rhino_snapshot_change_apply(uint32_t document, const rhino_snapshot_change* change) noexcept {
+    return values::boundary(
+        [document](const rhino_snapshot_change& asked) { return nonempty_text(asked.name).and_then([&](const ON_wString& name) { return change_snapshot(document, name, asked); }); },
+        values::borrowed(change));
+}
+
 // --- [READS]
+
+namespace {
 
 auto client_rows(const CRhinoDocProperties& properties, const ON_wString& name, values::Text_rows& texts) -> std::expected<std::vector<rhino_snapshot_client>, values::Rhino_error> {
     return clients_in(properties, name).and_then([&](const ON_SimpleArray<ON_UUID>& clients) {
@@ -174,14 +183,6 @@ auto view_in(std::uint32_t document, const rhino_text& name) -> std::expected<ON
 
 constexpr auto valid_size(long width, long height) noexcept -> bool { return width > 0 && height > 0 && width <= std::numeric_limits<std::int32_t>::max() / height; }
 
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-extern "C" rhino_status rhino_snapshot_change_apply(uint32_t document, const rhino_snapshot_change* change) noexcept {
-    return values::boundary(
-        [document](const rhino_snapshot_change& asked) { return nonempty_text(asked.name).and_then([&](const ON_wString& name) { return change_snapshot(document, name, asked); }); },
-        values::borrowed(change));
 }
 
 extern "C" rhino_status rhino_snapshot_read(uint32_t document, const rhino_snapshot_request* request, rhino_rows rows) noexcept {

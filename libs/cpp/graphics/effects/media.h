@@ -11,7 +11,7 @@
 #include "../shading/primitives.h"
 #include "coverage.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct shader_film_damage {
     shader_scatter specks;

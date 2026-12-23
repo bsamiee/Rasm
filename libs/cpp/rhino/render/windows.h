@@ -15,6 +15,21 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [WINDOWS]
+
+typedef enum rhino_focal_blur : uint32_t { rhino_focal_blur_none, rhino_focal_blur_automatic, rhino_focal_blur_manual } rhino_focal_blur;
+
+typedef struct rhino_render_view {
+    void* viewport;
+    double blur_distance;
+    double blur_aperture;
+    double blur_jitter;
+    uint32_t blur_samples;
+    rhino_focal_blur blur;
+} rhino_render_view;
+
+typedef enum rhino_render_outcome : uint32_t { rhino_render_outcome_completed, rhino_render_outcome_canceled, rhino_render_outcome_failed } rhino_render_outcome;
+
 typedef enum rhino_render_file_result : uint32_t {
     rhino_render_file_result_success,
     rhino_render_file_result_open_read_fail,
@@ -26,7 +41,19 @@ typedef enum rhino_render_file_result : uint32_t {
     rhino_render_file_result_wrong_renderer
 } rhino_render_file_result;
 
+// --- [CHANNELS]
+
 typedef enum rhino_channel_source_kind : uint32_t { rhino_channel_source_kind_window, rhino_channel_source_kind_channel, rhino_channel_source_kind_effect } rhino_channel_source_kind;
+
+typedef struct rhino_channel_source {
+    void* _Nullable source;
+    rhino_uuid session;
+    rhino_uuid channel;
+    rhino_channel_source_kind kind;
+    uint32_t reserved;
+} rhino_channel_source;
+
+// --- [EFFECTS]
 
 typedef enum __attribute__((flag_enum)) rhino_render_stage_flags : uint32_t {
     rhino_render_stage_flags_none = 0U,
@@ -44,8 +71,6 @@ typedef enum rhino_effect_context : uint32_t {
     rhino_effect_context_hdr
 } rhino_effect_context;
 
-typedef enum rhino_post_effect_stage : uint32_t { rhino_post_effect_stage_early = 1U, rhino_post_effect_stage_tone_mapping, rhino_post_effect_stage_late } rhino_post_effect_stage;
-
 typedef enum __attribute__((flag_enum)) rhino_effect_histogram_flags : uint32_t {
     rhino_effect_histogram_flags_none = 0U,
     rhino_effect_histogram_flags_before_early = 1U << 0U,
@@ -53,6 +78,20 @@ typedef enum __attribute__((flag_enum)) rhino_effect_histogram_flags : uint32_t 
     rhino_effect_histogram_flags_after_tone_mapping = 1U << 2U,
     rhino_effect_histogram_flags_after_late = 1U << 3U
 } rhino_effect_histogram_flags;
+
+typedef struct rhino_effect_run {
+    rhino_uuid showing_channel;
+    rhino_uuid output_channel;
+    rhino_render_stage_flags stages;
+    rhino_effect_context context;
+    rhino_effect_histogram_flags histograms;
+    bool rendering;
+    uint8_t reserved[3];
+} rhino_effect_run;
+
+typedef enum rhino_post_effect_stage : uint32_t { rhino_post_effect_stage_early = 1U, rhino_post_effect_stage_tone_mapping, rhino_post_effect_stage_late } rhino_post_effect_stage;
+
+// --- [OVERLAYS]
 
 typedef enum __attribute__((flag_enum)) rhino_overlay_features_flags : uint32_t {
     rhino_overlay_features_flags_none = 0U,
@@ -69,59 +108,7 @@ typedef enum __attribute__((flag_enum)) rhino_overlay_features_flags : uint32_t 
     rhino_overlay_features_flags_section_boundary = 1U << 10U
 } rhino_overlay_features_flags;
 
-typedef enum rhino_focal_blur : uint32_t { rhino_focal_blur_none, rhino_focal_blur_automatic, rhino_focal_blur_manual } rhino_focal_blur;
-
 typedef enum rhino_overlay_format : uint32_t { rhino_overlay_format_rgba, rhino_overlay_format_coverage, rhino_overlay_format_combined } rhino_overlay_format;
-
-typedef enum rhino_render_region_output : uint32_t { rhino_render_region_output_window, rhino_render_region_output_viewport, rhino_render_region_output_enlarged } rhino_render_region_output;
-
-typedef enum rhino_render_session_status : uint32_t {
-    rhino_render_session_status_quiescent,
-    rhino_render_session_status_initializing,
-    rhino_render_session_status_rendering,
-    rhino_render_session_status_paused,
-    rhino_render_session_status_completed,
-    rhino_render_session_status_canceled,
-    rhino_render_session_status_aborted,
-    rhino_render_session_status_failed,
-    rhino_render_session_status_reusing,
-    rhino_render_session_status_disposed,
-    rhino_render_session_status_deleted,
-    rhino_render_session_status_waiting
-} rhino_render_session_status;
-
-typedef enum rhino_render_session_order : uint32_t { rhino_render_session_order_most_recent, rhino_render_session_order_oldest } rhino_render_session_order;
-
-typedef enum rhino_render_outcome : uint32_t { rhino_render_outcome_completed, rhino_render_outcome_canceled, rhino_render_outcome_failed } rhino_render_outcome;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-typedef struct rhino_render_view {
-    void* viewport;
-    double blur_distance;
-    double blur_aperture;
-    double blur_jitter;
-    uint32_t blur_samples;
-    rhino_focal_blur blur;
-} rhino_render_view;
-
-typedef struct rhino_channel_source {
-    void* _Nullable source;
-    rhino_uuid session;
-    rhino_uuid channel;
-    rhino_channel_source_kind kind;
-    uint32_t reserved;
-} rhino_channel_source;
-
-typedef struct rhino_effect_run {
-    rhino_uuid showing_channel;
-    rhino_uuid output_channel;
-    rhino_render_stage_flags stages;
-    rhino_effect_context context;
-    rhino_effect_histogram_flags histograms;
-    bool rendering;
-    uint8_t reserved[3];
-} rhino_effect_run;
 
 typedef struct rhino_render_overlay {
     rhino_render_view view;
@@ -131,6 +118,10 @@ typedef struct rhino_render_overlay {
     rhino_overlay_format format;
     uint32_t reserved;
 } rhino_render_overlay;
+
+// --- [SESSIONS]
+
+typedef enum rhino_render_region_output : uint32_t { rhino_render_region_output_window, rhino_render_region_output_viewport, rhino_render_region_output_enlarged } rhino_render_region_output;
 
 typedef struct rhino_render_request {
     rhino_uuid renderer;
@@ -147,15 +138,20 @@ typedef struct rhino_render_launch {
     uint32_t command_result;
 } rhino_render_launch;
 
-typedef struct rhino_render_session_request {
-    rhino_uuid id;
-    uint32_t document;
-    rhino_render_session_order order;
-    bool by_renderer;
-    bool quiescent;
-    bool initializing;
-    uint8_t reserved;
-} rhino_render_session_request;
+typedef enum rhino_render_session_status : uint32_t {
+    rhino_render_session_status_quiescent,
+    rhino_render_session_status_initializing,
+    rhino_render_session_status_rendering,
+    rhino_render_session_status_paused,
+    rhino_render_session_status_completed,
+    rhino_render_session_status_canceled,
+    rhino_render_session_status_aborted,
+    rhino_render_session_status_failed,
+    rhino_render_session_status_reusing,
+    rhino_render_session_status_disposed,
+    rhino_render_session_status_deleted,
+    rhino_render_session_status_waiting
+} rhino_render_session_status;
 
 typedef struct rhino_render_session {
     rhino_uuid id;
@@ -169,17 +165,25 @@ typedef struct rhino_render_session {
     uint8_t reserved;
 } rhino_render_session;
 
+typedef enum rhino_render_session_order : uint32_t { rhino_render_session_order_most_recent, rhino_render_session_order_oldest } rhino_render_session_order;
+
+typedef struct rhino_render_session_request {
+    rhino_uuid id;
+    uint32_t document;
+    rhino_render_session_order order;
+    bool by_renderer;
+    bool quiescent;
+    bool initializing;
+    uint8_t reserved;
+} rhino_render_session_request;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [MAIN_THREAD_CREATION]
+// --- [WINDOWS]
 
 [[gnu::nothrow]] rhino_status rhino_render_window_create(uint32_t document, const rhino_render_view* view, int32_t width, int32_t height, rhino_uuid* session);
 
-// --- [MAIN_THREAD_DISPOSAL]
-
 [[gnu::nothrow]] void rhino_render_window_destroy(rhino_uuid session);
-
-// --- [WINDOWS]
 
 [[gnu::nothrow]] rhino_status rhino_render_window_view_read(rhino_uuid session, rhino_render_view* view);
 
@@ -196,7 +200,7 @@ typedef struct rhino_render_session {
 
 [[gnu::nothrow]] rhino_status rhino_render_frame_write(rhino_uuid session, rhino_text filename, rhino_render_file_result* result);
 
-// --- [RENDER_THREAD_TRANSFERS]
+// --- [CHANNELS]
 
 [[gnu::nothrow]] rhino_status rhino_channel_read(const rhino_channel_source* source, const rhino_pixels* pixels);
 
@@ -204,11 +208,11 @@ typedef struct rhino_render_session {
 
 // --- [EFFECTS]
 
-[[gnu::nothrow]] rhino_status rhino_render_effects_run(rhino_uuid session, const rhino_effect_run* run, const rhino_pixels* pixels);
-
 [[gnu::nothrow]] rhino_status rhino_post_effect_parameter_write(void* collection, rhino_post_effect_stage stage, rhino_uuid id, rhino_text name, rhino_text_pair parameter, bool on, bool shown);
 
 [[gnu::nothrow]] rhino_status rhino_post_effect_parameters_restore(void* current, const void* prior, const void* applied, rhino_uuid id);
+
+[[gnu::nothrow]] rhino_status rhino_render_effects_run(rhino_uuid session, const rhino_effect_run* run, const rhino_pixels* pixels);
 
 [[gnu::nothrow]] rhino_status rhino_post_effect_report(void* pipeline, int32_t rows, bool* proceed);
 
@@ -217,11 +221,9 @@ typedef struct rhino_render_session {
 [[gnu::nothrow]] rhino_status rhino_render_overlay_read(const rhino_render_overlay* overlay, const rhino_pixels* pixels);
 [[gnu::nothrow]] rhino_status rhino_render_overlay_crop_read(const rhino_render_overlay* overlay, int32_t width, int32_t height, const rhino_pixels* pixels);
 
-// --- [STARTS]
+// --- [SESSIONS]
 
 [[gnu::nothrow]] rhino_status rhino_render_start(uint32_t document, const rhino_render_request* request, rhino_render_launch* result);
-
-// --- [SESSIONS]
 
 [[gnu::nothrow]] rhino_status rhino_render_session_read(const rhino_render_session_request* request, rhino_render_session* session);
 

@@ -7,14 +7,14 @@
 #include <stdint.h>
 #endif
 
+#include "../shading/color.h"
 #include "atmosphere.h"
-#include "graphics/shading/color.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 enum { shader_ocean_bands = 3, shader_ocean_wave_maps_per_band = 2, shader_ocean_fft_radix = 16 };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct shader_ocean_spectrum {
     simd_float3 sizes;

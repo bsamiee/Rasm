@@ -5,7 +5,7 @@
 #include "graphics/shading/fields.h"
 #include "graphics/shading/sampling.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Visualization_ramp {
     const constant float4* colors;

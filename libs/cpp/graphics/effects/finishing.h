@@ -12,13 +12,13 @@
 
 #include "../shading/fields.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 enum { shader_ink_plate_capacity = 4 };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [INLINE]
+// --- [COLOR]
 
 typedef struct shader_gain_map {
     simd_float3 minimum;
@@ -29,22 +29,16 @@ typedef struct shader_gain_map {
     float weight;
 } shader_gain_map;
 
-typedef struct shader_deband {
-    float radius;
-    float threshold;
-    float dither;
-} shader_deband;
+typedef struct shader_color_match {
+    simd_uint2 samples;
+    uint32_t bins;
+    uint32_t round;
+    uint32_t seed;
+    float adaptation;
+} shader_color_match;
 
-typedef struct shader_edge_antialias {
-    float threshold;
-    uint32_t search;
-} shader_edge_antialias;
-
-typedef struct shader_engraving {
-    simd_float2 angles;
-    float spacing;
-    float bend;
-} shader_engraving;
+static_assert(sizeof(shader_gain_map) == 96U && alignof(shader_gain_map) == 16U);
+static_assert(sizeof(shader_color_match) == 24U && alignof(shader_color_match) == 8U);
 
 // --- [DEPTH]
 
@@ -79,7 +73,23 @@ typedef struct shader_camera_blur {
     uint32_t tile;
 } shader_camera_blur;
 
+static_assert(sizeof(shader_depth_range) == 12U && alignof(shader_depth_range) == 4U);
+static_assert(sizeof(shader_relight) == 28U && alignof(shader_relight) == 4U);
+static_assert(sizeof(shader_relight_source) == 48U && alignof(shader_relight_source) == 16U);
+static_assert(sizeof(shader_camera_blur) == 96U && alignof(shader_camera_blur) == 16U);
+
 // --- [FILTERS]
+
+typedef struct shader_deband {
+    float radius;
+    float threshold;
+    float dither;
+} shader_deband;
+
+typedef struct shader_edge_antialias {
+    float threshold;
+    uint32_t search;
+} shader_edge_antialias;
 
 typedef struct shader_guided_filter {
     uint32_t reach;
@@ -100,7 +110,19 @@ typedef struct shader_detail_tone {
     uint32_t levels;
 } shader_detail_tone;
 
+static_assert(sizeof(shader_deband) == 12U && alignof(shader_deband) == 4U);
+static_assert(sizeof(shader_edge_antialias) == 8U && alignof(shader_edge_antialias) == 4U);
+static_assert(sizeof(shader_guided_filter) == 12U && alignof(shader_guided_filter) == 4U);
+static_assert(sizeof(shader_dehaze) == 32U && alignof(shader_dehaze) == 16U);
+static_assert(sizeof(shader_detail_tone) == 16U && alignof(shader_detail_tone) == 4U);
+
 // --- [PRINT]
+
+typedef struct shader_engraving {
+    simd_float2 angles;
+    float spacing;
+    float bend;
+} shader_engraving;
 
 typedef struct shader_ink_contours {
     simd_float4 ink;
@@ -161,8 +183,6 @@ typedef struct shader_watercolor {
     uint32_t seed;
 } shader_watercolor;
 
-// --- [DISTRIBUTION]
-
 typedef struct shader_stipple {
     simd_float4 ink;
     simd_float4 paper;
@@ -176,25 +196,7 @@ typedef struct shader_stipple {
     float faint_dot_threshold;
 } shader_stipple;
 
-typedef struct shader_color_match {
-    simd_uint2 samples;
-    uint32_t bins;
-    uint32_t round;
-    uint32_t seed;
-    float adaptation;
-} shader_color_match;
-
-static_assert(sizeof(shader_gain_map) == 96U && alignof(shader_gain_map) == 16U);
-static_assert(sizeof(shader_deband) == 12U && alignof(shader_deband) == 4U);
-static_assert(sizeof(shader_edge_antialias) == 8U && alignof(shader_edge_antialias) == 4U);
 static_assert(sizeof(shader_engraving) == 16U && alignof(shader_engraving) == 8U);
-static_assert(sizeof(shader_depth_range) == 12U && alignof(shader_depth_range) == 4U);
-static_assert(sizeof(shader_relight) == 28U && alignof(shader_relight) == 4U);
-static_assert(sizeof(shader_relight_source) == 48U && alignof(shader_relight_source) == 16U);
-static_assert(sizeof(shader_camera_blur) == 96U && alignof(shader_camera_blur) == 16U);
-static_assert(sizeof(shader_guided_filter) == 12U && alignof(shader_guided_filter) == 4U);
-static_assert(sizeof(shader_dehaze) == 32U && alignof(shader_dehaze) == 16U);
-static_assert(sizeof(shader_detail_tone) == 16U && alignof(shader_detail_tone) == 4U);
 static_assert(sizeof(shader_ink_contours) == 48U && alignof(shader_ink_contours) == 16U);
 static_assert(sizeof(shader_image_hatch) == 48U && alignof(shader_image_hatch) == 16U);
 static_assert(sizeof(shader_hatch_layer) == 28U && alignof(shader_hatch_layer) == 4U);
@@ -202,4 +204,3 @@ static_assert(sizeof(shader_ink_plate) == 48U && alignof(shader_ink_plate) == 16
 static_assert(sizeof(shader_spot_ink) == 48U && alignof(shader_spot_ink) == 16U);
 static_assert(sizeof(shader_watercolor) == 40U && alignof(shader_watercolor) == 8U);
 static_assert(sizeof(shader_stipple) == 80U && alignof(shader_stipple) == 16U);
-static_assert(sizeof(shader_color_match) == 24U && alignof(shader_color_match) == 8U);

@@ -21,11 +21,9 @@
 
 namespace rhino::interactive::gestures {
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 namespace {
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [TICKS]
 
 struct Measured_ruler {
     scene::Reader reader;
@@ -39,10 +37,14 @@ struct Measured_ruler {
         return motion.transform([&](const rhino_motion& placed) { return scene::motion_value_of(reader, placed, offset, value); }).value_or(value);
     }
 
-    auto value_at(double station) const -> std::optional<double> {
-        return motion ? motion_input_of(reader, *motion, offset, station) : std::optional{station};
-    }
+    auto value_at(double station) const -> std::optional<double> { return motion ? motion_input_of(reader, *motion, offset, station) : std::optional{station}; }
 };
+
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
 
 auto measured_rulers(const scene::Reader& reader, std::uint32_t component) {
     return rulers_of(reader.rows(), reader.part(), component) | std::views::transform([reader, component](const Located_ruler& item) -> std::optional<Measured_ruler> {
@@ -53,13 +55,14 @@ auto measured_rulers(const scene::Reader& reader, std::uint32_t component) {
             return std::nullopt;
         }
         const auto motions = scene::drag_motions(reader.rows(), reader.part());
-        const auto related = [&](const rhino_motion& motion) {
-            return motion.kind == rhino_motion_kind_along && motion.rail == ruler.rail && scene::contains(motion.components, component);
-        };
+        const auto related = [&](const rhino_motion& motion) { return motion.kind == rhino_motion_kind_along && motion.rail == ruler.rail && scene::contains(motion.components, component); };
         const auto found = std::ranges::find_if(motions, related);
         const auto motion = found == motions.end() ? std::nullopt : std::optional<const rhino_motion&>{*found};
         return Measured_ruler{
-            .reader = reader, .ruler = ruler, .marks = marks, .motion = motion,
+            .reader = reader,
+            .ruler = ruler,
+            .marks = marks,
+            .motion = motion,
             .offset = motion.transform([component](const rhino_motion& placed) { return component - placed.components.first; }).value_or(0U),
             .owner = reader.rows().owners[item.primitive]
         };
@@ -70,48 +73,16 @@ auto logarithmic(const rhino_component& component) noexcept -> bool { return com
 
 }
 
-// --- [INCREMENTS]
-
-auto tick_value_of(const scene::Reader& reader, std::uint32_t component, double value, bool major) -> std::optional<double> {
-    struct Tick {
-        double value;
-        double distance;
-    };
-    const ON_Interval allowed = scene::scale_of(reader.rows().components[component]).side_of(value);
-    const auto closer = [](std::optional<Tick> nearest, const Tick& tick) static {
-        return !nearest || tick.distance < nearest->distance ? std::optional{tick} : nearest;
-    };
-    auto candidates = measured_rulers(reader, component) | std::views::transform([&](const Measured_ruler& measured) -> std::optional<Tick> {
-        const auto ruler = reader.at(measured.owner);
-        return scene::track_of(ruler, measured.ruler.get().rail).and_then([&](const scene::Track& track) {
-            return track.fraction_of(measured.station_of(value)).and_then([&](double sought) {
-                const auto station = [&](const scene::Ruler_station& tick) {
-                    return track.fraction_of(tick.value).and_then([&](double fraction) {
-                        const double winding = track.closed ? std::round(sought - fraction) : 0.0;
-                        const auto authored = winding == 0.0 ? std::optional{tick.value} : track.station_at(fraction + winding);
-                        return authored.and_then([&](double placed) { return measured.value_at(placed); })
-                            .and_then([&](double snapped) -> std::optional<Tick> {
-                                return allowed.Includes(snapped) ? std::optional{Tick{.value = snapped, .distance = std::fabs(sought - fraction - winding)}} : std::nullopt;
-                            });
-                    });
-                };
-                auto eligible = measured.marks.get().stations | std::views::filter([major](const scene::Ruler_station& tick) { return !major || tick.major; })
-                                | std::views::transform(station) | std::views::join;
-                return std::ranges::fold_left(eligible, std::optional<Tick>{}, closer);
-            });
-        });
-    }) | std::views::join;
-    return std::ranges::fold_left(candidates, std::optional<Tick>{}, closer).transform([](const Tick& nearest) { return nearest.value; });
-}
-
 auto tick_of(const scene::Reader& reader, std::uint32_t component, bool major) -> std::optional<double> {
     const double current = reader.list().values[component].current;
     const bool ratio = logarithmic(reader.rows().components[component]);
     auto increments = measured_rulers(reader, component) | std::views::transform([&](const Measured_ruler& measured) {
         const double target = measured.station_of(current);
         const auto distance = [&](const auto& pair) { return std::fabs(target - std::midpoint(std::get<0>(pair), std::get<1>(pair))); };
-        auto pairs = measured.marks.get().stations | std::views::filter([major](const scene::Ruler_station& tick) { return !major || tick.major; })
-                     | std::views::transform(&scene::Ruler_station::value) | std::views::pairwise;
+        auto pairs = measured.marks.get().stations
+                     | std::views::filter([major](const scene::Ruler_station& tick) { return !major || tick.major; })
+                     | std::views::transform(&scene::Ruler_station::value)
+                     | std::views::pairwise;
         const auto nearest = std::ranges::min_element(pairs, {}, distance);
         const auto regular = [&] {
             return measured.marks.get().tick_graduation.and_then([&](std::size_t grade) -> std::optional<std::pair<double, double>> {
@@ -133,6 +104,36 @@ auto tick_of(const scene::Reader& reader, std::uint32_t component, bool major) -
     }) | std::views::join;
     const auto found = increments.begin();
     return found == increments.end() ? std::nullopt : std::optional{*found};
+}
+
+auto tick_value_of(const scene::Reader& reader, std::uint32_t component, double value, bool major) -> std::optional<double> {
+    struct Tick {
+        double value;
+        double distance;
+    };
+
+    const ON_Interval allowed = scene::scale_of(reader.rows().components[component]).side_of(value);
+    const auto closer = [](std::optional<Tick> nearest, const Tick& tick) static { return !nearest || tick.distance < nearest->distance ? std::optional{tick} : nearest; };
+    auto candidates = measured_rulers(reader, component) | std::views::transform([&](const Measured_ruler& measured) -> std::optional<Tick> {
+        const auto ruler = reader.at(measured.owner);
+        return scene::track_of(ruler, measured.ruler.get().rail).and_then([&](const scene::Track& track) {
+            return track.fraction_of(measured.station_of(value)).and_then([&](double sought) {
+                const auto station = [&](const scene::Ruler_station& tick) {
+                    return track.fraction_of(tick.value).and_then([&](double fraction) {
+                        const double winding = track.closed ? std::round(sought - fraction) : 0.0;
+                        const auto authored = winding == 0.0 ? std::optional{tick.value} : track.station_at(fraction + winding);
+                        return authored.and_then([&](double placed) { return measured.value_at(placed); }).and_then([&](double snapped) -> std::optional<Tick> {
+                            return allowed.Includes(snapped) ? std::optional{Tick{.value = snapped, .distance = std::fabs(sought - fraction - winding)}} : std::nullopt;
+                        });
+                    });
+                };
+                auto eligible =
+                    measured.marks.get().stations | std::views::filter([major](const scene::Ruler_station& tick) { return !major || tick.major; }) | std::views::transform(station) | std::views::join;
+                return std::ranges::fold_left(eligible, std::optional<Tick>{}, closer);
+            });
+        });
+    }) | std::views::join;
+    return std::ranges::fold_left(candidates, std::optional<Tick>{}, closer).transform([](const Tick& nearest) { return nearest.value; });
 }
 
 auto increment_of(const scene::Reader& reader, std::uint32_t component) -> double {
@@ -178,8 +179,6 @@ auto crosses_step(const scene::Rows& rows, std::uint32_t component, double from,
     const auto step = [&row](double value) { return std::round(steps_of(row, row.increment, value).value_or(value)); };
     return discrete(rows.formats[row.format]) && std::islessgreater(step(from), step(to));
 }
-
-// --- [VALUES]
 
 auto step_value(const scene::List& list, std::uint32_t component, double value, double steps) -> double {
     const rhino_component& row = list.rows->components[component];

@@ -20,34 +20,6 @@ extern "C" {
 
 typedef enum rhino_curve_edit_kind : uint32_t { rhino_curve_edit_kind_offset_normal, rhino_curve_edit_kind_symmetrize } rhino_curve_edit_kind;
 
-typedef enum rhino_curve_offset_stop : uint32_t {
-    rhino_curve_offset_stop_unavailable,
-    rhino_curve_offset_stop_converged,
-    rhino_curve_offset_stop_cancelled,
-    rhino_curve_offset_stop_refinement_limit,
-    rhino_curve_offset_stop_control_point_limit,
-    rhino_curve_offset_stop_stalled
-} rhino_curve_offset_stop;
-
-// --- [OVERLAPS]
-
-typedef enum rhino_overlap_mode : uint32_t { rhino_overlap_mode_whole_curves, rhino_overlap_mode_segments, rhino_overlap_mode_partial } rhino_overlap_mode;
-
-// --- [DIFFERENTIALS]
-
-typedef enum __attribute__((flag_enum)) rhino_curve_differential_flags : uint32_t {
-    rhino_curve_differential_flags_none = 0U,
-    rhino_curve_differential_flags_tangent = 1U << 0U,
-    rhino_curve_differential_flags_curvature = 1U << 1U,
-    rhino_curve_differential_flags_jerk = 1U << 2U,
-    rhino_curve_differential_flags_yank = 1U << 3U,
-    rhino_curve_differential_flags_torsion = 1U << 4U
-} rhino_curve_differential_flags;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-// --- [EDITS]
-
 typedef struct rhino_height {
     double parameter;
     double distance;
@@ -59,6 +31,15 @@ typedef struct rhino_curve_offset {
     size_t height_count;
     double tolerance;
 } rhino_curve_offset;
+
+typedef enum rhino_curve_offset_stop : uint32_t {
+    rhino_curve_offset_stop_unavailable,
+    rhino_curve_offset_stop_converged,
+    rhino_curve_offset_stop_cancelled,
+    rhino_curve_offset_stop_refinement_limit,
+    rhino_curve_offset_stop_control_point_limit,
+    rhino_curve_offset_stop_stalled
+} rhino_curve_offset_stop;
 
 typedef struct rhino_curve_offset_options {
     size_t max_control_points;
@@ -96,6 +77,8 @@ typedef struct rhino_curve_edit {
 
 // --- [OVERLAPS]
 
+typedef enum rhino_overlap_mode : uint32_t { rhino_overlap_mode_whole_curves, rhino_overlap_mode_segments, rhino_overlap_mode_partial } rhino_overlap_mode;
+
 typedef struct rhino_overlap {
     rhino_plane plane;
     double tolerance;
@@ -116,6 +99,15 @@ typedef struct rhino_overlap_fate {
 } rhino_overlap_fate;
 
 // --- [DIFFERENTIALS]
+
+typedef enum __attribute__((flag_enum)) rhino_curve_differential_flags : uint32_t {
+    rhino_curve_differential_flags_none = 0U,
+    rhino_curve_differential_flags_tangent = 1U << 0U,
+    rhino_curve_differential_flags_curvature = 1U << 1U,
+    rhino_curve_differential_flags_jerk = 1U << 2U,
+    rhino_curve_differential_flags_yank = 1U << 3U,
+    rhino_curve_differential_flags_torsion = 1U << 4U
+} rhino_curve_differential_flags;
 
 typedef struct rhino_curve_differentials {
     rhino_vector tangent;
@@ -152,8 +144,6 @@ typedef struct rhino_surface_anchor {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [EDITS]
-
 [[gnu::nothrow]] rhino_status rhino_curve_edit_apply(const void* curve, const rhino_curve_edit* edit, void* _Nullable* _Nonnull result);
 
 [[gnu::nothrow]] rhino_status rhino_curve_offset_normal(
@@ -164,21 +154,13 @@ typedef struct rhino_surface_anchor {
 
 [[gnu::nothrow]] rhino_status rhino_curve_symmetry_read(const void* curve, double tolerance, double angle_tolerance, rhino_rows planes);
 
-// --- [OVERLAPS]
-
 [[gnu::nothrow]] rhino_status rhino_overlaps_read(const void* geometries, const rhino_overlap* options, rhino_rows fates);
 
 [[gnu::nothrow]] rhino_status rhino_overlaps_read_owned(const void* geometries, const rhino_overlap* options, rhino_owned_rows fates);
 
-// --- [HIDDEN_LINES]
-
 [[gnu::nothrow]] int32_t rhino_hidden_line_perspective_clip_count();
 
-// --- [DIFFERENTIALS]
-
 [[gnu::nothrow]] rhino_status rhino_curve_differentials_read(const rhino_vector* _Nullable derivatives, size_t count, rhino_curve_differentials* result);
-
-// --- [SURFACE_CURVES]
 
 [[gnu::nothrow]] rhino_status rhino_surface_curve_solve(
     const void* surface, const rhino_surface_node* nodes, size_t count, const double* _Nullable tolerances, int32_t levels, bool periodic, rhino_rows solved);

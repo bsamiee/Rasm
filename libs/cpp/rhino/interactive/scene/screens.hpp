@@ -13,7 +13,7 @@
 
 namespace rhino::interactive::scene {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 inline constexpr values::Correspondence point_styles{
     values::Row{.encoded = rhino_point_style{0}, .decoded = RPS_SQUARE},
@@ -41,15 +41,9 @@ inline constexpr values::Correspondence point_styles{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [COORDINATES]
+
 auto view_in(const View& view, const ON_Xform& model) -> View;
-
-auto screen_box_of(const Reader& reader, const ON_Xform& device) -> ON_BoundingBox;
-
-auto declutter(const Scene& state, List& drawing, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline) -> void;
-
-auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> void;
-
-auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi, bool railed = false) -> Run;
 
 inline auto dpi_of(const CRhinoDisplayPipeline& pipeline) -> double { return static_cast<double>(pipeline.DpiScale()); }
 
@@ -59,11 +53,17 @@ auto pixels_of(std::array<double, 4> edges) -> std::optional<ON_4iRect>;
 
 auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect;
 
+auto shifted(ON_2dPoint at, double angle, ON_2dVector shift) -> ON_2dPoint;
+
+// --- [DRAWING]
+
+auto blit(const Rows& rows, const rhino_image& image, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void;
+
+auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi, bool railed = false) -> Run;
+
 auto write(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look) -> void;
 
 auto plate_of(const Run& run, const rhino_style& row, double dpi) -> ON_BoundingBox;
-
-auto shifted(ON_2dPoint at, double angle, ON_2dVector shift) -> ON_2dPoint;
 
 auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rhino_style& row, double dpi) -> Anchor;
 
@@ -71,6 +71,10 @@ auto draw_panel(CRhinoDisplayPipeline& pipeline, const ON_4fRect& box, const Loo
 
 auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused, std::optional<const Rows&> rows) -> void;
 
-auto blit(const Rows& rows, const rhino_image& image, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void;
+auto screen_box_of(const Reader& reader, const ON_Xform& device) -> ON_BoundingBox;
+
+auto declutter(const Scene& state, List& drawing, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline) -> void;
+
+auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> void;
 
 }

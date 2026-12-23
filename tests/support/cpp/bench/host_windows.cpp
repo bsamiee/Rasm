@@ -40,7 +40,7 @@ auto footprint() noexcept -> Reading {
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 auto main(int argc, char** const argv) -> int {
     return bench::run(std::views::counted(argv, argc), {.prepare = bench::prepare_host}, [](std::string_view message) static { std::println(stderr, "{}", message); });

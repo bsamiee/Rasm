@@ -6,6 +6,13 @@
 #include "sampling.h"
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
+constexpr constant float squircle_exponent = 3.2588473F;
+constexpr constant float squircle_extent = 1.52866495F;
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum metal_distance_field_code : uint32_t {
@@ -37,15 +44,6 @@ typedef enum metal_spot_function_code : uint32_t {
     metal_spot_function_code_wavy_line,
     metal_spot_function_code_cross
 } metal_spot_function_code;
-
-#ifdef __METAL_VERSION__
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr constant float squircle_exponent = 3.2588473F;
-constexpr constant float squircle_extent = 1.52866495F;
-#endif
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct metal_field_program_parameters {
     uint32_t count;
@@ -124,12 +122,6 @@ static inline auto superellipse(const float2 point, const float2 extent, const f
     const float interior = metal::min(extent.x, extent.y);
     const float unit = radial ? 1.0F / (largest * root) : sum / (root * metal::length(metal::select(float2(bend), float2(1.0F), direction == largest) * inverse));
     return length > 0.0F ? (norm - 1.0F) * metal::mix(interior, unit, metal::smoothstep(0.0F, 1.0F, norm)) : -interior;
-}
-
-static inline auto smooth_minimum(const float first, const float second, const float smoothing) -> float {
-    const float low = metal::min(first, second);
-    const float overlap = smoothing - metal::abs(first - second);
-    return overlap > 0.0F ? metal::fma(-0.25F * (overlap / smoothing), overlap, low) : low;
 }
 
 static inline auto hexagon_rounded(const float2 axial) -> float2 {
@@ -234,9 +226,58 @@ static inline auto field_capsule(const float2 point, const float2 start, const f
     return tangent.x > 0.0F ? span() : from >= to ? cap(start, from) : cap(end, to);
 }
 
+// --- [CONTOURS]
+
+static inline auto corner_extent(const float2 half_size, const float radius) -> float { return metal::clamp(radius, 0.0F, metal::max(metal::min(half_size.x, half_size.y), 0.0F)); }
+
+static inline auto sdf_rounded_box(const float2 point, const float2 half_size, const float radius) -> float { return rounded_box(point, half_size, corner_extent(half_size, radius)); }
+
+static inline auto squircle_corner(const float2 q, const float extent) -> Field_contour {
+    const bool wide = q.x >= q.y;
+    const float far = metal::max(q.x, q.y);
+    const float ratio = metal::min(q.x, q.y) / far;
+    const float power = metal::fast::powr(ratio, squircle_exponent - 2.0F);
+    const float minor = ratio * power;
+    const float sum = 1.0F + ratio * minor;
+    const float squared = 1.0F + minor * minor;
+    const float root = metal::fast::powr(sum, 1.0F / squircle_exponent);
+    const float norm = far * root;
+    const float outside = norm - extent;
+    const float2 normal = (root / sum) * float2(1.0F, minor);
+    const float correction = sum * metal::rsqrt(squared) / root - 1.0F;
+    const float unit = metal::min(norm, extent) / extent;
+    const float blend = unit * unit * (3.0F - 2.0F * unit);
+    const float scale = 1.0F + blend * correction;
+    const float rise = minor / sum - minor * power / squared;
+    const float turn = ((outside * (unit / far)) * unit) * (3.0F - 2.0F * unit) * (1.0F + correction) * (squircle_exponent - 1.0F) * rise;
+    const float2 slope = normal * (scale + outside * (6.0F * (unit / extent) * (1.0F - unit) * correction)) + turn * float2(-ratio, 1.0F);
+    return {outside * scale, wide ? slope : slope.yx};
+}
+
+static inline auto sdf_shape_contour(const float2 local, const float2 half_size, const float radius, const bool continuous) -> Field_contour {
+    const float extent = corner_extent(half_size, radius * (continuous ? squircle_extent : 1.0F));
+    const float2 q = metal::abs(local) - (half_size - extent);
+    const Field_contour shape = continuous && extent > 0.0F && metal::all(q > 0.0F) ? squircle_corner(q, extent) : box_contour(q, extent);
+    return {shape.distance, metal::select(shape.slope, -shape.slope, local < 0.0F)};
+}
+
+static inline auto sdf_continuous_squircle(const float2 point, const float2 half_size, const float radius) -> float { return sdf_shape_contour(point, half_size, radius, true).distance; }
+
+static inline auto sdf_shape_distance(const float2 local, const float2 half_size, const float4 radii, const bool continuous) -> float {
+    const float2 selected = metal::select(radii.xz, radii.yw, local.x > 0.0F);
+    const float radius = metal::select(selected.x, selected.y, local.y > 0.0F);
+    return sdf_shape_contour(local, half_size, radius, continuous).distance;
+}
+
 // --- [OPERATORS]
 
 static inline auto field_inverted(const Field_sample field) -> Field_sample { return Field_sample{-field.distance, INFINITY}; }
+
+static inline auto smooth_minimum(const float first, const float second, const float smoothing) -> float {
+    const float low = metal::min(first, second);
+    const float overlap = smoothing - metal::abs(first - second);
+    return overlap > 0.0F ? metal::fma(-0.25F * (overlap / smoothing), overlap, low) : low;
+}
 
 static inline auto field_union(const Field_sample first, const Field_sample second, const float smoothing) -> Field_sample {
     return Field_sample{smooth_minimum(first.distance, second.distance, smoothing), metal::max(first.width, second.width)};
@@ -258,6 +299,12 @@ static inline auto field_morph(const Field_sample first, const Field_sample seco
     const float2 finite = metal::fma(float2(progress), metal::select(b, float2(0.0F), metal::isinf(b)), (1.0F - progress) * metal::select(a, float2(0.0F), metal::isinf(a)));
     const float2 result = metal::select(finite, extended, metal::isinf(a) || metal::isinf(b));
     return progress == 0.0F ? first : progress == 1.0F ? second : Field_sample{first.width == 0.0F || second.width == 0.0F ? INFINITY : result.x, result.y};
+}
+
+static inline auto sdf_smin_cubic_blend(const float a, const float b, const float k) -> float2 {
+    const float h = k > 0.0F ? metal::saturate(1.0F - metal::abs(a - b) / k) : 0.0F;
+    const float share = 0.5F * h * h * h;
+    return float2(metal::min(a, b) - k * share / 3.0F, a < b ? share : 1.0F - share);
 }
 
 // --- [PROGRAM]
@@ -342,6 +389,19 @@ static inline auto field_stroke(const float distance, const float width, const f
     return band > 0.0F ? metal::saturate(metal::min(width, overlap) / band) : float(width > 0.0F && overlap >= 0.0F);
 }
 
+static inline auto optical_coverage(const float optical_depth) -> float {
+#pragma METAL fp math_mode(safe)
+#pragma METAL fp contract(off)
+    const float half_depth = optical_depth / 2.0F;
+    return metal::abs(half_depth) < 0.25F ? (2.0F * metal::precise::sinh(half_depth)) * metal::exp(-half_depth) : 1.0F - metal::exp(-optical_depth);
+}
+
+static inline auto sdf_aa_fill(const float distance, const float pixel_width) -> float { return field_coverage(distance, metal::max(pixel_width, 1e-4F)); }
+
+static inline auto sdf_aa_stroke(const float distance, const float stroke_width, const float pixel_width) -> float { return field_stroke(distance, stroke_width, metal::max(pixel_width, 1e-4F)); }
+
+static inline auto sdf_analytic_shadow(const float distance, const float feather) -> float { return normal_survival(distance / metal::max(feather, 0.5F)); }
+
 // --- [SPOTS]
 
 static inline auto spot_threshold(const metal_spot_function_code spot, const float2 at) -> float {
@@ -388,15 +448,6 @@ static inline auto spot_coverage(const metal_spot_function_code spot, const floa
     return tone > 0.0F && tone < 1.0F && resolved > 0.0F ? screened() : tone;
 }
 
-// --- [MEDIA]
-
-static inline auto optical_coverage(const float optical_depth) -> float {
-#pragma METAL fp math_mode(safe)
-#pragma METAL fp contract(off)
-    const float half_depth = optical_depth / 2.0F;
-    return metal::abs(half_depth) < 0.25F ? (2.0F * metal::precise::sinh(half_depth)) * metal::exp(-half_depth) : 1.0F - metal::exp(-optical_depth);
-}
-
 // --- [JUMP_FLOOD]
 
 template <typename Label>
@@ -431,60 +482,5 @@ static inline auto jump_flood_step(const metal::texture2d<Label, metal::access::
     };
     return fold(0U, 8U, 1U, Nearest_seeds{center, seed_distances_squared(own, center)}, flooded).sites;
 }
-
-// --- [SIGNED_DISTANCE_AND_ANTIALIASING]
-
-static inline auto corner_extent(const float2 half_size, const float radius) -> float { return metal::clamp(radius, 0.0F, metal::max(metal::min(half_size.x, half_size.y), 0.0F)); }
-
-static inline auto sdf_rounded_box(const float2 point, const float2 half_size, const float radius) -> float { return rounded_box(point, half_size, corner_extent(half_size, radius)); }
-
-static inline auto squircle_corner(const float2 q, const float extent) -> Field_contour {
-    const bool wide = q.x >= q.y;
-    const float far = metal::max(q.x, q.y);
-    const float ratio = metal::min(q.x, q.y) / far;
-    const float power = metal::fast::powr(ratio, squircle_exponent - 2.0F);
-    const float minor = ratio * power;
-    const float sum = 1.0F + ratio * minor;
-    const float squared = 1.0F + minor * minor;
-    const float root = metal::fast::powr(sum, 1.0F / squircle_exponent);
-    const float norm = far * root;
-    const float outside = norm - extent;
-    const float2 normal = (root / sum) * float2(1.0F, minor);
-    const float correction = sum * metal::rsqrt(squared) / root - 1.0F;
-    const float unit = metal::min(norm, extent) / extent;
-    const float blend = unit * unit * (3.0F - 2.0F * unit);
-    const float scale = 1.0F + blend * correction;
-    const float rise = minor / sum - minor * power / squared;
-    const float turn = ((outside * (unit / far)) * unit) * (3.0F - 2.0F * unit) * (1.0F + correction) * (squircle_exponent - 1.0F) * rise;
-    const float2 slope = normal * (scale + outside * (6.0F * (unit / extent) * (1.0F - unit) * correction)) + turn * float2(-ratio, 1.0F);
-    return {outside * scale, wide ? slope : slope.yx};
-}
-
-static inline auto sdf_shape_contour(const float2 local, const float2 half_size, const float radius, const bool continuous) -> Field_contour {
-    const float extent = corner_extent(half_size, radius * (continuous ? squircle_extent : 1.0F));
-    const float2 q = metal::abs(local) - (half_size - extent);
-    const Field_contour shape = continuous && extent > 0.0F && metal::all(q > 0.0F) ? squircle_corner(q, extent) : box_contour(q, extent);
-    return {shape.distance, metal::select(shape.slope, -shape.slope, local < 0.0F)};
-}
-
-static inline auto sdf_continuous_squircle(const float2 point, const float2 half_size, const float radius) -> float { return sdf_shape_contour(point, half_size, radius, true).distance; }
-
-static inline auto sdf_shape_distance(const float2 local, const float2 half_size, const float4 radii, const bool continuous) -> float {
-    const float2 selected = metal::select(radii.xz, radii.yw, local.x > 0.0F);
-    const float radius = metal::select(selected.x, selected.y, local.y > 0.0F);
-    return sdf_shape_contour(local, half_size, radius, continuous).distance;
-}
-
-static inline auto sdf_smin_cubic_blend(const float a, const float b, const float k) -> float2 {
-    const float h = k > 0.0F ? metal::saturate(1.0F - metal::abs(a - b) / k) : 0.0F;
-    const float share = 0.5F * h * h * h;
-    return float2(metal::min(a, b) - k * share / 3.0F, a < b ? share : 1.0F - share);
-}
-
-static inline auto sdf_aa_fill(const float distance, const float pixel_width) -> float { return field_coverage(distance, metal::max(pixel_width, 1e-4F)); }
-
-static inline auto sdf_aa_stroke(const float distance, const float stroke_width, const float pixel_width) -> float { return field_stroke(distance, stroke_width, metal::max(pixel_width, 1e-4F)); }
-
-static inline auto sdf_analytic_shadow(const float distance, const float feather) -> float { return normal_survival(distance / metal::max(feather, 0.5F)); }
 
 #endif

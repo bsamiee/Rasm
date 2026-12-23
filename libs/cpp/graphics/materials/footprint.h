@@ -5,18 +5,32 @@
 #include "graphics/effects/surface.h"
 #include "graphics/shading/fields.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Chart_footprint {
+    struct Coverage {
+        float2 mean;
+        float2 variation;
+        float covariance;
+        float area;
+    };
+
+    struct Portion {
+        Surface_location at;
+        float area;
+    };
+
     float2 center;
     float2 dx;
     float2 dy;
 
-    auto operator/(const float2 pitch) const -> Chart_footprint { return {center / pitch, dx / pitch, dy / pitch}; }
-
     auto span() const -> float2 { return metal::abs(dx) + metal::abs(dy); }
 
     auto reach() const -> float { return 0.5F * metal::sqrt(metal::max(metal::length_squared(dx + dy), metal::length_squared(dx - dy))); }
+
+    auto rectangular() const -> bool { return (dx.x == 0.0F && dy.y == 0.0F) || (dx.y == 0.0F && dy.x == 0.0F); }
+
+    auto operator/(const float2 pitch) const -> Chart_footprint { return {center / pitch, dx / pitch, dy / pitch}; }
 
     template <typename State, typename Step>
     auto cells(const float2 padding, const State initial, const Step sample) const -> State {
@@ -30,15 +44,6 @@ struct Chart_footprint {
             return sample(origin + offset, local - offset, held);
         });
     }
-
-    auto rectangular() const -> bool { return (dx.x == 0.0F && dy.y == 0.0F) || (dx.y == 0.0F && dy.x == 0.0F); }
-
-    struct Coverage {
-        float2 mean;
-        float2 variation;
-        float covariance;
-        float area;
-    };
 
     auto coverage(const float2 low, const float2 high) const -> Coverage {
 #pragma METAL fp math_mode(safe)
@@ -114,11 +119,6 @@ struct Chart_footprint {
         const float2 second = mean * mean + dx * dx * portion.variation.x + dy * dy * portion.variation.y + (2.0F * portion.covariance) * dx * dy;
         return portion.area * metal::float2x3(float3(1.0F, mean.x, second.x), float3(1.0F, mean.y, second.y));
     }
-
-    struct Portion {
-        Surface_location at;
-        float area;
-    };
 
     auto clipped(const Surface_location at, const float2 low, const float2 high) const -> Portion {
         const auto portion = coverage(low, high);

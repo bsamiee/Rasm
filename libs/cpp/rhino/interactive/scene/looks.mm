@@ -24,11 +24,11 @@
 
 namespace rhino::interactive::scene {
 
-namespace {
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [TIMES]
+
+namespace {
 
 auto latest_of(const Reader& reader) -> Clock::time_point {
     return std::ranges::fold_left(reader.rows().facts[reader.part()].reads | std::views::transform([&reader](std::uint32_t component) { return reader.list().values[component].changed; }),
@@ -40,7 +40,16 @@ auto advanced(const Reader& reader, const rhino_style& row, rhino_style_state st
     return reader.evaluation().complete ? std::nullopt : progress(std::span{row.states}[state].transition, spans_of(reader.rows(), row).states[state], since, now);
 }
 
+}
+
+auto entry_of(const Reader& reader, const rhino_style& row, rhino_style_state state, Clock::time_point now) -> std::optional<double> {
+    const Change& change = reader.list().changes[reader.part()];
+    return change.to == state && (change.hover_viewport == 0U || change.hover_viewport == reader.evaluation().view.serial) ? advanced(reader, row, state, change.at, now) : std::nullopt;
+}
+
 // --- [PAINTS]
+
+namespace {
 
 auto paint_of(const Reader& reader, const rhino_paint& paint) noexcept -> ON_Color {
     const std::span<const rhino_stop> stops = slice(reader.rows().stops, paint.stops);
@@ -70,33 +79,22 @@ auto style_fields(const Reader& reader, const rhino_style& row, rhino_style_stat
     };
 }
 
-auto resolve_look(const Reader& reader, const rhino_style& row, rhino_style_state state, std::optional<double> entry = std::nullopt) -> Look {
-    const auto field = style_fields(reader, row, state, entry);
-    const auto corner = [&field](std::size_t at) { return field([at](const rhino_state_style& styled) { return static_cast<double>(std::span{styled.corners}[at]); }); };
-    const auto dash_of = [&](rhino_style_state from) {
-        const std::span states{row.states};
-        return reader.rows().dash_of(states[from].dash).or_else([&] { return reader.rows().dash_of(states[rhino_style_state_idle].dash); }).value_or(std::span<const double>{});
+}
+
+auto color_at(const Reader& reader, rhino_range components, rhino_color color) -> ON_Color {
+    const std::span<const rhino_scalar> hsva = slice(reader.rows().scalars, components);
+    const auto stated = [&] {
+        ON_Color blended;
+        blended.SetHSV(evaluate(reader, hsva[0]), evaluate(reader, hsva[1]), evaluate(reader, hsva[2]));
+        blended.SetFractionalAlpha(1.0 - std::clamp(evaluate(reader, hsva[3]), 0.0, 1.0));
+        return blended;
     };
-    const auto lengths = dash_of(state);
-    return {
-        .row = std::cref(row),
-        .fill = field(&rhino_state_style::fill),
-        .stroke = field(&rhino_state_style::stroke),
-        .ink = field(&rhino_state_style::ink),
-        .halo = field(&rhino_state_style::halo),
-        .width = field(&rhino_state_style::width),
-        .opacity = field(&rhino_state_style::opacity),
-        .extent = field(&rhino_state_style::extent),
-        .inner = field(&rhino_state_style::inner),
-        .corners = {corner(0U), corner(1U), corner(2U), corner(3U)},
-        .font_size = field(&rhino_state_style::font_size),
-        .dpi = reader.evaluation().dpi,
-        .halo_width = field(&rhino_state_style::halo_width),
-        .dash = {.lengths = lengths, .previous = entry ? dash_of(reader.list().changes[reader.part()].from) : lengths, .transition = entry.value_or(1.0)}
-    };
+    return hsva.empty() ? values::color_of(color) : stated();
 }
 
 // --- [PRESENCES]
+
+namespace {
 
 auto facing(const Reader& reader, const rhino_style& row) -> double {
     const auto band = std::bit_cast<ON_Interval>(row.fade);
@@ -168,8 +166,6 @@ auto opacity_of(const Reader& reader, const rhino_style& row, Clock::time_point 
 
 }
 
-// --- [PRESENCES]
-
 auto engaged(const Reader& reader) -> bool {
     const Rows& rows = reader.rows();
     const Interaction& interaction = reader.list().interaction;
@@ -184,11 +180,6 @@ auto approached(const List_snapshot& list, Evaluation& evaluation, const ON_2dPo
         const double distance = std::min(distance_to(reader, pointer), prior ? distance_to(reader, *prior) : std::numeric_limits<double>::infinity());
         return std::ranges::any_of(themes_of(reader.rows(), reader.row()), [distance](const rhino_style& row) { return row.reveal == rhino_reveal_near && distance < row.approach.t1; });
     });
-}
-
-auto entry_of(const Reader& reader, const rhino_style& row, rhino_style_state state, Clock::time_point now) -> std::optional<double> {
-    const Change& change = reader.list().changes[reader.part()];
-    return change.to == state && (change.hover_viewport == 0U || change.hover_viewport == reader.evaluation().view.serial) ? advanced(reader, row, state, change.at, now) : std::nullopt;
 }
 
 auto show(const Reader& reader, const View& view, Clock::time_point now) -> void {
@@ -214,15 +205,34 @@ auto show(const Reader& reader, const View& view, Clock::time_point now) -> void
 
 // --- [LOOKS]
 
-auto color_at(const Reader& reader, rhino_range components, rhino_color color) -> ON_Color {
-    const std::span<const rhino_scalar> hsva = slice(reader.rows().scalars, components);
-    const auto stated = [&] {
-        ON_Color blended;
-        blended.SetHSV(evaluate(reader, hsva[0]), evaluate(reader, hsva[1]), evaluate(reader, hsva[2]));
-        blended.SetFractionalAlpha(1.0 - std::clamp(evaluate(reader, hsva[3]), 0.0, 1.0));
-        return blended;
+namespace {
+
+auto resolve_look(const Reader& reader, const rhino_style& row, rhino_style_state state, std::optional<double> entry = std::nullopt) -> Look {
+    const auto field = style_fields(reader, row, state, entry);
+    const auto corner = [&field](std::size_t at) { return field([at](const rhino_state_style& styled) { return static_cast<double>(std::span{styled.corners}[at]); }); };
+    const auto dash_of = [&](rhino_style_state from) {
+        const std::span states{row.states};
+        return reader.rows().dash_of(states[from].dash).or_else([&] { return reader.rows().dash_of(states[rhino_style_state_idle].dash); }).value_or(std::span<const double>{});
     };
-    return hsva.empty() ? values::color_of(color) : stated();
+    const auto lengths = dash_of(state);
+    return {
+        .row = std::cref(row),
+        .fill = field(&rhino_state_style::fill),
+        .stroke = field(&rhino_state_style::stroke),
+        .ink = field(&rhino_state_style::ink),
+        .halo = field(&rhino_state_style::halo),
+        .width = field(&rhino_state_style::width),
+        .opacity = field(&rhino_state_style::opacity),
+        .extent = field(&rhino_state_style::extent),
+        .inner = field(&rhino_state_style::inner),
+        .corners = {corner(0U), corner(1U), corner(2U), corner(3U)},
+        .font_size = field(&rhino_state_style::font_size),
+        .dpi = reader.evaluation().dpi,
+        .halo_width = field(&rhino_state_style::halo_width),
+        .dash = {.lengths = lengths, .previous = entry ? dash_of(reader.list().changes[reader.part()].from) : lengths, .transition = entry.value_or(1.0)}
+    };
+}
+
 }
 
 auto look_with(const Reader& reader, std::uint32_t style, rhino_style_state state, Clock::time_point now) -> Look {

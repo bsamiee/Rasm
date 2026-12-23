@@ -36,8 +36,6 @@ typedef enum rhino_write_destination : uint32_t {
 
 typedef enum rhino_write_state : uint32_t { rhino_write_state_idle, rhino_write_state_writing, rhino_write_state_succeeded, rhino_write_state_failed } rhino_write_state;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 typedef struct rhino_write_request {
     const void* options;
     rhino_text target;

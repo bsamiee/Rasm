@@ -26,7 +26,7 @@ namespace rhino::interactive::scene {
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Part_reads {
     Program_reads frame;
@@ -37,8 +37,6 @@ struct Part_reads {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [READS]
-
-constexpr auto where = [](auto test) static { return std::views::filter(std::move(test)) | std::ranges::to<std::vector>(); };
 
 auto reads_in(const Rows& rows, const Programs& programs, const auto&... nodes) -> Program_reads {
     Program_reads reads{};
@@ -106,22 +104,9 @@ auto reads_of(const Rows& rows, std::span<const Part_reads> parts, std::span<con
     }) | std::ranges::to<std::vector>();
 }
 
-auto own_primitives(Rows rows) -> std::expected<Rows, Refusal> {
-    const auto unowned = static_cast<std::uint32_t>(rows.parts.size());
-    rows.owners.assign(rows.primitives.size(), unowned);
-    return values::each(indices_of(rows.parts), [&](std::uint32_t part) {
-        return values::each(indices_of(rows.parts[part].primitives), [&](std::uint32_t at) {
-            return values::require(std::exchange(rows.owners[at], part) == unowned, values::Rhino_error::invalid).transform_error(refused_in(rhino_display_pool_primitives, at));
-        });
-    }).and_then([&] {
-        const auto missing = std::ranges::find(rows.owners, unowned);
-        return values::require(missing == rows.owners.end(), values::Rhino_error::invalid)
-            .transform_error(refused_in(rhino_display_pool_primitives, static_cast<std::uint32_t>(missing - rows.owners.begin())))
-            .transform([&] { return std::move(rows); });
-    });
-}
+// --- [REFRESHES]
 
-// --- [REFRESHING]
+constexpr auto where = [](auto test) static { return std::views::filter(std::move(test)) | std::ranges::to<std::vector>(); };
 
 auto with_refreshes(Rows rows, const Programs& programs, std::span<const Part_reads> parts, std::span<const Program_reads> primitives, std::vector<std::uint32_t> order) -> Rows {
     const auto every = indices_of(rows.parts) | std::ranges::to<std::vector>();
@@ -314,6 +299,23 @@ auto facts_of(const Rows& rows, const Programs& programs, std::uint32_t index, s
         facts.field = facts.field || is_shape<rhino_field>(primitive);
     });
     return facts;
+}
+
+// --- [PREPARATION]
+
+auto own_primitives(Rows rows) -> std::expected<Rows, Refusal> {
+    const auto unowned = static_cast<std::uint32_t>(rows.parts.size());
+    rows.owners.assign(rows.primitives.size(), unowned);
+    return values::each(indices_of(rows.parts), [&](std::uint32_t part) {
+        return values::each(indices_of(rows.parts[part].primitives), [&](std::uint32_t at) {
+            return values::require(std::exchange(rows.owners[at], part) == unowned, values::Rhino_error::invalid).transform_error(refused_in(rhino_display_pool_primitives, at));
+        });
+    }).and_then([&] {
+        const auto missing = std::ranges::find(rows.owners, unowned);
+        return values::require(missing == rows.owners.end(), values::Rhino_error::invalid)
+            .transform_error(refused_in(rhino_display_pool_primitives, static_cast<std::uint32_t>(missing - rows.owners.begin())))
+            .transform([&] { return std::move(rows); });
+    });
 }
 
 auto order_parts(Rows rows, const Programs& programs) -> std::expected<Rows, Refusal> {

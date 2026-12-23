@@ -38,8 +38,6 @@ typedef enum [[clang::flag_enum, clang::enum_extensibility(open)]] sls_applicati
 
 typedef CF_CLOSED_ENUM(uint8_t, skylight_space_backend) { skylight_space_backend_native, skylight_space_backend_fallback, skylight_space_backend_preferred };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 typedef struct __attribute__((swift_attr("~Copyable"), swift_attr("destroy:__skylight_unmanaged_space_destroy"))) skylight_unmanaged_space {
     uint64_t space_id;
     int32_t connection;
@@ -54,10 +52,6 @@ SPI_WEAK_SYMBOL(int32_t, sls_main_connection_id, SLSMainConnectionID, void);
 SPI_WEAK_SYMBOL(CGError, sls_new_connection, SLSNewConnection, int32_t options, int32_t* connection);
 SPI_WEAK_SYMBOL(void, sls_release_connection, SLSReleaseConnection, int32_t connection);
 SPI_WEAK_SYMBOL(CGError, sls_connection_get_pid_and_version, SLSConnectionGetPIDAndVersion, int32_t connection, pid_t* pid, uint32_t* version);
-SPI_WEAK_SYMBOL(CGError, cgs_new_region_with_rect, CGSNewRegionWithRect, const CGRect* rect, cgs_region_ref _Nullable CF_RETURNS_RETAINED* region);
-SPI_WEAK_SYMBOL(CGError, sls_new_window, SLSNewWindow, int32_t connection, int32_t backing, float origin_x, float origin_y, cgs_region_ref region, CGWindowID* window);
-SPI_WEAK_SYMBOL(void, sls_release_window, SLSReleaseWindow, int32_t connection, CGWindowID window);
-SPI_WEAK_SYMBOL(CGError, sls_set_window_property, SLSSetWindowProperty, int32_t connection, CGWindowID window, CFStringRef property, CFTypeRef value);
 
 // --- [TRANSACTIONS]
 
@@ -112,7 +106,7 @@ SPI_WEAK_SYMBOL(CGError,
 SPI_WEAK_SYMBOL(bool, cgs_is_symbolic_hot_key_enabled, CGSIsSymbolicHotKeyEnabled, uint32_t hot_key);
 SPI_WEAK_SYMBOL(CGError, cgs_set_symbolic_hot_key_enabled, CGSSetSymbolicHotKeyEnabled, uint32_t hot_key, bool enabled);
 
-// --- [CURSOR]
+// --- [CURSORS]
 
 SPI_WEAK_SYMBOL(int32_t, sls_current_cursor_seed, SLSCurrentCursorSeed, void);
 SPI_WEAK_SYMBOL(CGError, sls_get_current_cursor_location, SLSGetCurrentCursorLocation, int32_t connection, CGPoint* location);
@@ -164,6 +158,11 @@ SPI_WEAK_SYMBOL(CGError,
     int32_t* duration);
 
 // --- [WINDOWS]
+
+SPI_WEAK_SYMBOL(CGError, cgs_new_region_with_rect, CGSNewRegionWithRect, const CGRect* rect, cgs_region_ref _Nullable CF_RETURNS_RETAINED* region);
+SPI_WEAK_SYMBOL(CGError, sls_new_window, SLSNewWindow, int32_t connection, int32_t backing, float origin_x, float origin_y, cgs_region_ref region, CGWindowID* window);
+SPI_WEAK_SYMBOL(void, sls_release_window, SLSReleaseWindow, int32_t connection, CGWindowID window);
+SPI_WEAK_SYMBOL(CGError, sls_set_window_property, SLSSetWindowProperty, int32_t connection, CGWindowID window, CFStringRef property, CFTypeRef value);
 
 SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED sls_window_query_result_ref _Nullable, sls_window_query_windows, SLSWindowQueryWindows, int32_t connection, CFArrayRef window_ids, uint64_t options);
 SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED sls_window_iterator_ref _Nullable, sls_window_query_result_copy_windows, SLSWindowQueryResultCopyWindows, sls_window_query_result_ref result);

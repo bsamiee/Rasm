@@ -14,11 +14,11 @@
 extern "C" {
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { shader_liquid_mass_units = 1U << 9U };
+
 // --- [TYPES] ---------------------------------------------------------------------------
-
-typedef enum shader_rib_profile : uint32_t { shader_rib_profile_round = 0U, shader_rib_profile_parabolic = 1U, shader_rib_profile_flat = 2U } shader_rib_profile;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct __attribute__((aligned(16))) shader_glass_lighting {
     simd_float2 edge;
@@ -76,6 +76,8 @@ typedef struct shader_glass_relief {
     uint32_t from_alpha;
 } shader_glass_relief;
 
+typedef enum shader_rib_profile : uint32_t { shader_rib_profile_round = 0U, shader_rib_profile_parabolic = 1U, shader_rib_profile_flat = 2U } shader_rib_profile;
+
 typedef struct shader_fluted_glass {
     shader_glass_lighting lighting;
     simd_float2 across;
@@ -95,9 +97,13 @@ typedef struct shader_fluted_glass {
     float shoulder;
 } shader_fluted_glass;
 
-// --- [LIQUIDS]
+static_assert(sizeof(shader_clear_glass) == 96U && alignof(shader_clear_glass) == 16U);
+static_assert(sizeof(shader_liquid_lens) == 80U && alignof(shader_liquid_lens) == 16U);
+static_assert(sizeof(shader_glass_bevel) == 32U && alignof(shader_glass_bevel) == 16U);
+static_assert(sizeof(shader_glass_relief) == 80U && alignof(shader_glass_relief) == 16U);
+static_assert(sizeof(shader_fluted_glass) == 96U && alignof(shader_fluted_glass) == 16U);
 
-enum { shader_liquid_mass_units = 1U << 9U };
+// --- [LIQUIDS]
 
 typedef struct shader_organic_glass {
     shader_glass_lighting lighting;
@@ -157,11 +163,6 @@ typedef struct shader_caustics {
     uint32_t seed;
 } shader_caustics;
 
-static_assert(sizeof(shader_clear_glass) == 96U && alignof(shader_clear_glass) == 16U);
-static_assert(sizeof(shader_liquid_lens) == 80U && alignof(shader_liquid_lens) == 16U);
-static_assert(sizeof(shader_glass_bevel) == 32U && alignof(shader_glass_bevel) == 16U);
-static_assert(sizeof(shader_glass_relief) == 80U && alignof(shader_glass_relief) == 16U);
-static_assert(sizeof(shader_fluted_glass) == 96U && alignof(shader_fluted_glass) == 16U);
 static_assert(sizeof(shader_organic_glass) == 48U && alignof(shader_organic_glass) == 16U);
 static_assert(sizeof(shader_liquid_drops) == 112U && alignof(shader_liquid_drops) == 16U);
 static_assert(sizeof(shader_glass_drops) == 304U && alignof(shader_glass_drops) == 16U);
@@ -172,10 +173,9 @@ static_assert(sizeof(shader_caustics) == 80U && alignof(shader_caustics) == 16U)
 }
 #endif
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 #ifdef __METAL_VERSION__
-
-// --- [RIBS] ----------------------------------------------------------------------------
-
 static inline auto rib_mean(const shader_rib_profile profile, const float shoulder) -> float {
     switch (profile) {
     case shader_rib_profile_round:
@@ -221,5 +221,4 @@ static inline auto rib_footprint(const float phase, const float footprint, const
     };
     return profile == shader_rib_profile_round ? round() : integrated();
 }
-
 #endif

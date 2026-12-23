@@ -11,6 +11,15 @@
 #include <stdint.h>
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum {
+    vector_coverage_samples_per_axis_index = 0,
+    vector_coverage_error_pixels_index = 1,
+    vector_coverage_default_samples_per_axis = 4,
+    vector_coverage_max_samples_per_axis = 1U << __FLT_MANT_DIG__
+};
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum vector_fill_rule : uint16_t { vector_fill_rule_non_zero = 0U, vector_fill_rule_even_odd = 1U } vector_fill_rule;
@@ -22,15 +31,6 @@ typedef enum vector_length_unit : uint8_t {
     vector_length_unit_viewport_short_side,
     vector_length_unit_viewport_long_side
 } vector_length_unit;
-
-enum {
-    vector_coverage_samples_per_axis_index = 0,
-    vector_coverage_error_pixels_index = 1,
-    vector_coverage_default_samples_per_axis = 4,
-    vector_coverage_max_samples_per_axis = 1U << __FLT_MANT_DIG__
-};
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct vector_tile_uniforms {
     simd_float4 background_color;
@@ -115,6 +115,18 @@ static_assert(alignof(vector_tile_bin) == 4U);
 static_assert(__builtin_offsetof(vector_tile_bin, offset) == 0U);
 static_assert(__builtin_offsetof(vector_tile_bin, count) == 4U);
 
+#ifdef __METAL_VERSION__
+enum class Curve_support : uint { distant, single, multiple };
+
+struct Vector_measure {
+    Quadratic_hit hit;
+    float squared;
+    float curvature;
+    int winding;
+    Curve_support support;
+};
+#endif
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline float vector_stroke_radius(const float width) { return 0.5F * (width > 0.0F ? width : 0.0F); }
@@ -174,16 +186,6 @@ static inline vector_tile_range vector_tiles_covered(const simd_float4 bounds, c
     return vector_tiles_intersecting(bounds, padding, uniforms);
 }
 #else
-enum class Curve_support : uint { distant, single, multiple };
-
-struct Vector_measure {
-    Quadratic_hit hit;
-    float squared;
-    float curvature;
-    int winding;
-    Curve_support support;
-};
-
 template <typename Geometry>
 [[gnu::always_inline]] static inline auto vector_quadratics(const Geometry& geometry, const device uint32_t* const points, const float2 pixel, const float2 offset) {
 #pragma METAL fp math_mode(safe)

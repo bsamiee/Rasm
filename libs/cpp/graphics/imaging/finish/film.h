@@ -9,7 +9,7 @@
 #include "../../shading/fields.h"
 #endif
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Mark_parameters {
     float likelihood;
@@ -56,12 +56,10 @@ static_assert(sizeof(Mark_parameters) == 20U && alignof(Mark_parameters) == 4U);
 static_assert(sizeof(Spot_parameters) == 144U && alignof(Spot_parameters) == 8U);
 static_assert(sizeof(Damage_marks) == 552U && alignof(Damage_marks) == 8U);
 static_assert(sizeof(Flicker_gain) == 32U && alignof(Flicker_gain) == 4U);
-#ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [MARKS]
-
+#ifdef __METAL_VERSION__
 static inline auto mark_fields(const Mark_parameters mark, const uint index) -> uint2 {
     const auto fields = [&] {
         const uint held = branch(seeded(mark.seed), index);
@@ -72,8 +70,6 @@ static inline auto mark_fields(const Mark_parameters mark, const uint index) -> 
 }
 
 static inline auto stained(const float2 under, const float2 over) -> float2 { return under * (1.0F - over.x) + over; }
-
-// --- [FIELDS]
 
 static inline auto scratches(const Damage_marks marks, const uint field, const float2 offset, const float2 extent) -> float2 {
     const float count = metal::ceil(marks.scratch_count);

@@ -15,20 +15,22 @@
 
 namespace bench::modeling {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+inline constexpr std::uint32_t deformation_seed = 0x517CC1B7U;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Cage_axis : std::uint8_t { r, s, t };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-inline constexpr std::uint32_t deformation_seed = 0x517CC1B7U;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 inline auto lattice_indices(std::array<int, 3> shape) {
     const auto [outer, middle, inner] = shape;
     return std::views::indices(outer * middle * inner) | std::views::transform([middle, inner](int index) { return std::array{index / (middle * inner), index / inner % middle, index % inner}; });
 }
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 auto measure_deformation(benchmark::State& state, std::invocable auto apply, std::invocable auto... refill) -> std::expected<void, std::string> {
     auto refused = rhino_status_done;

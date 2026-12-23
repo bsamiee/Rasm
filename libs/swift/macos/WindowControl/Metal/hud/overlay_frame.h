@@ -5,7 +5,7 @@
 #include "graphics/shading/fields.h"
 #include "overlays.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Overlay_vertex_out {
     float4 position [[position]];

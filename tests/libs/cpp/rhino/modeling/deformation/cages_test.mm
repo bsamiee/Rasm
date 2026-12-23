@@ -22,11 +22,11 @@
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr double tolerance = 1.0e-6;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto box_cage(const ON_Xform& frame = ON_Xform{ON_3dPoint{1.0, 2.0, 3.0}, ON_3dVector{4.0, 0.0, 0.0}, ON_3dVector{0.0, 6.0, 0.0}, ON_3dVector{0.0, 0.0, 8.0}}) -> rhino_cage {
     return {.unit_to_world = std::bit_cast<rhino_xform>(frame), .order = {2, 3, 2}, .cv_count = {2, 3, 4}, .rational = false, .reserved = {}};

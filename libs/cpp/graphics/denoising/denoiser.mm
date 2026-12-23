@@ -37,11 +37,13 @@ using graphics::denoising::boundary;
 using graphics::denoising::contain;
 using graphics::denoising::failure;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr std::array planes{&metal_denoise_request::image, &metal_denoise_request::albedo, &metal_denoise_request::normal, &metal_denoise_request::output};
+constexpr auto output_slot = planes.size() - 1U;
+constexpr auto ldr_flags = std::uint32_t{metal_denoise_flags_ldr_srgb} | metal_denoise_flags_ldr_linear;
+
 // --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Submission : std::uint8_t { idle, pending, invalidated };
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 struct Extent {
     std::uint32_t width;
@@ -102,10 +104,6 @@ struct Plane {
     }
 };
 
-constexpr std::array planes{&metal_denoise_request::image, &metal_denoise_request::albedo, &metal_denoise_request::normal, &metal_denoise_request::output};
-constexpr auto output_slot = planes.size() - 1U;
-constexpr auto ldr_flags = std::uint32_t{metal_denoise_flags_ldr_srgb} | metal_denoise_flags_ldr_linear;
-
 struct Toggle {
     const char* name;
     std::uint32_t flags;
@@ -159,10 +157,6 @@ struct Request {
     }
 };
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
-constexpr auto invalid = [](std::string_view message) static { return failure(message, metal_status_invalid); };
-
 auto outcome(oidn::DeviceRef& device) -> std::expected<void, metal_error> {
     const char* message = nullptr;
     const auto reported = [&](metal_status status) { return failure(message != nullptr ? message : "", status, "Open Image Denoise failed"); };
@@ -187,125 +181,9 @@ auto acquired(oidn::DeviceRef& device, const auto& resource, std::string_view me
     return outcome(device).and_then([&] { return resource ? std::expected<void, metal_error>{} : failure(message); });
 }
 
-auto blit_failure(NSError* _Nullable error) -> std::unexpected<metal_error> {
-    const auto status = [error.domain isEqualToString:MTLCommandBufferErrorDomain] && error.code == MTLCommandBufferErrorOutOfMemory ? metal_status_out_of_memory : metal_status_failed;
-    const auto* const text = error.localizedDescription.UTF8String;
-    return failure(text != nullptr ? text : "", status, "Metal denoising snapshot failed");
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 auto each_slot(std::ranges::input_range auto&& slots, auto step) -> std::expected<void, metal_error> {
     return std::ranges::fold_left(slots, std::expected<void, metal_error>{}, [&](auto held, std::size_t slot) { return std::move(held).and_then([&] { return step(slot); }); });
 }
-
-constexpr auto pixel_format(metal_pixel_format format) noexcept -> std::optional<Pixel_format> {
-    switch (format) {
-    case metal_pixel_format_float4:
-        return Pixel_format{.rgb = oidn::Format::Float3, .scalar_bytes = sizeof(float)};
-    case metal_pixel_format_half4:
-        return Pixel_format{.rgb = oidn::Format::Half3, .scalar_bytes = sizeof(_Float16)};
-    }
-    return std::nullopt;
-}
-
-auto plane_of(const metal_denoise_plane& plane, Extent extent) -> std::expected<std::optional<Plane>, metal_error> {
-    const bool present = plane.buffer != nullptr;
-    const auto format = present ? pixel_format(plane.format) : std::nullopt;
-    const auto read = [&](Pixel_format pixel) -> std::expected<std::optional<Plane>, metal_error> {
-        const auto buffer = (__bridge id<MTLBuffer>)plane.buffer;
-        const auto row = extent.width * pixel.pixel_bytes();
-        const auto stride = plane.row_bytes == 0U ? row : plane.row_bytes;
-        const auto length = buffer.length;
-        const bool fits = plane.byte_offset <= length && row <= length - plane.byte_offset && extent.height - 1U <= (length - plane.byte_offset - row) / stride;
-        return plane.byte_offset % pixel.scalar_bytes != 0U || stride % pixel.scalar_bytes != 0U ? invalid("image offset and row stride must align to the scalar component")
-               : stride < row                                                                    ? invalid("image row stride is smaller than its four-channel width")
-               : !fits ? invalid("Metal buffer is smaller than the requested four-channel image")
-                       : std::expected<std::optional<Plane>, metal_error>{std::in_place, std::in_place, buffer, plane.byte_offset, extent.height == 1U ? row : stride, pixel};
-    };
-    return format                                             ? read(*format)
-           : present                                          ? invalid("unknown image format")
-           : plane.byte_offset != 0U || plane.row_bytes != 0U ? invalid("image layout supplied without a Metal buffer")
-                                                              : std::expected<std::optional<Plane>, metal_error>{};
-}
-
-auto snapshot(const Plane& source, Extent extent, id<MTLBuffer> _Nullable storage, id<MTLBlitCommandEncoder> encoder) -> std::expected<Plane, metal_error> {
-    constexpr auto alignment = 4UZ;
-    const auto row = source.row_size(extent);
-    const auto offset = source.offset % alignment;
-    const auto stride = row + source.row_bytes % alignment;
-    const bool contiguous = stride == source.row_bytes;
-    const auto length = offset + (extent.height - 1U) * stride + row;
-    const id<MTLBuffer> buffer = storage.length >= length ? storage : [encoder.device newBufferWithLength:length options:MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeTracked];
-    const auto allocated = buffer != nil ? std::expected<id<MTLBuffer>, metal_error>{buffer} : failure("Metal could not allocate a denoising snapshot", metal_status_out_of_memory);
-    return allocated.transform([&](id<MTLBuffer> staged) {
-        std::ranges::for_each(std::views::indices(contiguous ? 1UZ : std::size_t{extent.height}), [&](std::size_t y) {
-            const auto start = source.offset + y * source.row_bytes;
-            const auto destination = offset + y * stride;
-            const auto leading = start % alignment;
-            const auto rgb_end = leading + (contiguous ? length - offset : row) - source.format.scalar_bytes;
-            const auto size = (rgb_end + alignment - 1U) / alignment * alignment;
-            [encoder copyFromBuffer:source.buffer sourceOffset:start - leading toBuffer:staged destinationOffset:destination - leading size:size];
-        });
-        return Plane{.buffer = staged, .offset = offset, .row_bytes = stride, .format = source.format};
-    });
-}
-
-constexpr auto filter_quality(metal_denoise_quality quality) noexcept -> std::optional<oidn::Quality> {
-    switch (quality) {
-    case metal_denoise_quality_fast:
-        return oidn::Quality::Fast;
-    case metal_denoise_quality_balanced:
-        return oidn::Quality::Balanced;
-    case metal_denoise_quality_high:
-        return oidn::Quality::High;
-    }
-    return std::nullopt;
-}
-
-auto request_of(const metal_denoise_request& raw) -> std::expected<Request, metal_error> {
-    const auto layout = std::ranges::find(layouts, raw.kind, &Filter_layout::kind);
-    const auto quality = filter_quality(raw.quality);
-    const auto flags = std::to_underlying(raw.flags);
-    const bool default_budget = raw.memory_budget_mib == UINT32_MAX;
-    const bool albedo = raw.albedo.buffer != nullptr;
-    const bool normal = raw.normal.buffer != nullptr;
-    const bool beauty = raw.kind == metal_denoise_kind_beauty;
-    const auto read = [&] {
-        const auto scale = raw.input_scale > 0.0F ? std::optional{raw.input_scale} : std::nullopt;
-        Request request{
-            .layout = std::to_address(layout),
-            .extent = {.width = raw.width, .height = raw.height},
-            .settings =
-                {.memory_budget_mib = default_budget ? std::nullopt : std::optional{static_cast<int>(raw.memory_budget_mib)},
-                    .quality = *quality,
-                    .flags = normal ? flags : flags & ~std::uint32_t{metal_denoise_flags_clean_aux}},
-            .scale = scale
-        };
-        return each_slot(std::views::indices(planes.size()), [&](std::size_t slot) {
-            return plane_of(raw.*planes[slot], request.extent).transform([&](std::optional<Plane> image) { request.images[slot] = std::move(image); });
-        }).transform([&] {
-            request.images[output_slot] = request.images[output_slot].or_else([&] { return request.images.front(); });
-            return std::move(request);
-        });
-    };
-    return raw.reserved != 0U                                                             ? invalid("reserved bits must be zero")
-           : raw.image.buffer == nullptr                                                  ? invalid("missing input image")
-           : raw.width == 0U || raw.height == 0U                                          ? invalid("empty image")
-           : !quality                                                                     ? invalid("unknown filter quality")
-           : layout == layouts.end()                                                      ? invalid("unknown filter kind")
-           : !std::isfinite(raw.input_scale) || raw.input_scale < 0.0F                    ? invalid("input scale must be finite and nonnegative")
-           : !default_budget && !std::in_range<int>(raw.memory_budget_mib)                ? invalid("scratch memory budget is out of range")
-           : (flags & ~layout->flags()) != 0U                                             ? invalid("unsupported flags for filter")
-           : (flags & ldr_flags) == ldr_flags                                             ? invalid("conflicting LDR encoding flags")
-           : !beauty && (albedo || normal)                                                ? invalid("only beauty accepts guides")
-           : normal && !albedo                                                            ? invalid("normal guide requires albedo")
-           : !albedo && (flags & metal_denoise_flags_clean_aux) != 0U                     ? invalid("clean guides require albedo")
-           : !beauty && raw.kind != metal_denoise_kind_lightmap && raw.input_scale > 0.0F ? invalid("auxiliary filters do not take an input scale")
-                                                                                          : read();
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 struct Filter {
     std::optional<Request> committed{};
@@ -356,6 +234,36 @@ struct Filter {
         });
     }
 };
+
+auto blit_failure(NSError* _Nullable error) -> std::unexpected<metal_error> {
+    const auto status = [error.domain isEqualToString:MTLCommandBufferErrorDomain] && error.code == MTLCommandBufferErrorOutOfMemory ? metal_status_out_of_memory : metal_status_failed;
+    const auto* const text = error.localizedDescription.UTF8String;
+    return failure(text != nullptr ? text : "", status, "Metal denoising snapshot failed");
+}
+
+auto snapshot(const Plane& source, Extent extent, id<MTLBuffer> _Nullable storage, id<MTLBlitCommandEncoder> encoder) -> std::expected<Plane, metal_error> {
+    constexpr auto alignment = 4UZ;
+    const auto row = source.row_size(extent);
+    const auto offset = source.offset % alignment;
+    const auto stride = row + source.row_bytes % alignment;
+    const bool contiguous = stride == source.row_bytes;
+    const auto length = offset + (extent.height - 1U) * stride + row;
+    const id<MTLBuffer> buffer = storage.length >= length ? storage : [encoder.device newBufferWithLength:length options:MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeTracked];
+    const auto allocated = buffer != nil ? std::expected<id<MTLBuffer>, metal_error>{buffer} : failure("Metal could not allocate a denoising snapshot", metal_status_out_of_memory);
+    return allocated.transform([&](id<MTLBuffer> staged) {
+        std::ranges::for_each(std::views::indices(contiguous ? 1UZ : std::size_t{extent.height}), [&](std::size_t y) {
+            const auto start = source.offset + y * source.row_bytes;
+            const auto destination = offset + y * stride;
+            const auto leading = start % alignment;
+            const auto rgb_end = leading + (contiguous ? length - offset : row) - source.format.scalar_bytes;
+            const auto size = (rgb_end + alignment - 1U) / alignment * alignment;
+            [encoder copyFromBuffer:source.buffer sourceOffset:start - leading toBuffer:staged destinationOffset:destination - leading size:size];
+        });
+        return Plane{.buffer = staged, .offset = offset, .row_bytes = stride, .format = source.format};
+    });
+}
+
+enum class Submission : std::uint8_t { idle, pending, invalidated };
 
 }
 
@@ -505,9 +413,95 @@ struct metal_denoiser {
     }
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 namespace {
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+constexpr auto invalid = [](std::string_view message) static { return failure(message, metal_status_invalid); };
+
+constexpr auto pixel_format(metal_pixel_format format) noexcept -> std::optional<Pixel_format> {
+    switch (format) {
+    case metal_pixel_format_float4:
+        return Pixel_format{.rgb = oidn::Format::Float3, .scalar_bytes = sizeof(float)};
+    case metal_pixel_format_half4:
+        return Pixel_format{.rgb = oidn::Format::Half3, .scalar_bytes = sizeof(_Float16)};
+    }
+    return std::nullopt;
+}
+
+auto plane_of(const metal_denoise_plane& plane, Extent extent) -> std::expected<std::optional<Plane>, metal_error> {
+    const bool present = plane.buffer != nullptr;
+    const auto format = present ? pixel_format(plane.format) : std::nullopt;
+    const auto read = [&](Pixel_format pixel) -> std::expected<std::optional<Plane>, metal_error> {
+        const auto buffer = (__bridge id<MTLBuffer>)plane.buffer;
+        const auto row = extent.width * pixel.pixel_bytes();
+        const auto stride = plane.row_bytes == 0U ? row : plane.row_bytes;
+        const auto length = buffer.length;
+        const bool fits = plane.byte_offset <= length && row <= length - plane.byte_offset && extent.height - 1U <= (length - plane.byte_offset - row) / stride;
+        return plane.byte_offset % pixel.scalar_bytes != 0U || stride % pixel.scalar_bytes != 0U ? invalid("image offset and row stride must align to the scalar component")
+               : stride < row                                                                    ? invalid("image row stride is smaller than its four-channel width")
+               : !fits ? invalid("Metal buffer is smaller than the requested four-channel image")
+                       : std::expected<std::optional<Plane>, metal_error>{std::in_place, std::in_place, buffer, plane.byte_offset, extent.height == 1U ? row : stride, pixel};
+    };
+    return format                                             ? read(*format)
+           : present                                          ? invalid("unknown image format")
+           : plane.byte_offset != 0U || plane.row_bytes != 0U ? invalid("image layout supplied without a Metal buffer")
+                                                              : std::expected<std::optional<Plane>, metal_error>{};
+}
+
+constexpr auto filter_quality(metal_denoise_quality quality) noexcept -> std::optional<oidn::Quality> {
+    switch (quality) {
+    case metal_denoise_quality_fast:
+        return oidn::Quality::Fast;
+    case metal_denoise_quality_balanced:
+        return oidn::Quality::Balanced;
+    case metal_denoise_quality_high:
+        return oidn::Quality::High;
+    }
+    return std::nullopt;
+}
+
+auto request_of(const metal_denoise_request& raw) -> std::expected<Request, metal_error> {
+    const auto layout = std::ranges::find(layouts, raw.kind, &Filter_layout::kind);
+    const auto quality = filter_quality(raw.quality);
+    const auto flags = std::to_underlying(raw.flags);
+    const bool default_budget = raw.memory_budget_mib == UINT32_MAX;
+    const bool albedo = raw.albedo.buffer != nullptr;
+    const bool normal = raw.normal.buffer != nullptr;
+    const bool beauty = raw.kind == metal_denoise_kind_beauty;
+    const auto read = [&] {
+        const auto scale = raw.input_scale > 0.0F ? std::optional{raw.input_scale} : std::nullopt;
+        Request request{
+            .layout = std::to_address(layout),
+            .extent = {.width = raw.width, .height = raw.height},
+            .settings =
+                {.memory_budget_mib = default_budget ? std::nullopt : std::optional{static_cast<int>(raw.memory_budget_mib)},
+                    .quality = *quality,
+                    .flags = normal ? flags : flags & ~std::uint32_t{metal_denoise_flags_clean_aux}},
+            .scale = scale
+        };
+        return each_slot(std::views::indices(planes.size()), [&](std::size_t slot) {
+            return plane_of(raw.*planes[slot], request.extent).transform([&](std::optional<Plane> image) { request.images[slot] = std::move(image); });
+        }).transform([&] {
+            request.images[output_slot] = request.images[output_slot].or_else([&] { return request.images.front(); });
+            return std::move(request);
+        });
+    };
+    return raw.reserved != 0U                                                             ? invalid("reserved bits must be zero")
+           : raw.image.buffer == nullptr                                                  ? invalid("missing input image")
+           : raw.width == 0U || raw.height == 0U                                          ? invalid("empty image")
+           : !quality                                                                     ? invalid("unknown filter quality")
+           : layout == layouts.end()                                                      ? invalid("unknown filter kind")
+           : !std::isfinite(raw.input_scale) || raw.input_scale < 0.0F                    ? invalid("input scale must be finite and nonnegative")
+           : !default_budget && !std::in_range<int>(raw.memory_budget_mib)                ? invalid("scratch memory budget is out of range")
+           : (flags & ~layout->flags()) != 0U                                             ? invalid("unsupported flags for filter")
+           : (flags & ldr_flags) == ldr_flags                                             ? invalid("conflicting LDR encoding flags")
+           : !beauty && (albedo || normal)                                                ? invalid("only beauty accepts guides")
+           : normal && !albedo                                                            ? invalid("normal guide requires albedo")
+           : !albedo && (flags & metal_denoise_flags_clean_aux) != 0U                     ? invalid("clean guides require albedo")
+           : !beauty && raw.kind != metal_denoise_kind_lightmap && raw.input_scale > 0.0F ? invalid("auxiliary filters do not take an input scale")
+                                                                                          : read();
+}
 
 auto open_device(id<MTLCommandQueue> queue) -> std::expected<std::unique_ptr<metal_denoiser>, metal_error> {
     oidn::getError();
@@ -521,8 +515,6 @@ auto open_device(id<MTLCommandQueue> queue) -> std::expected<std::unique_ptr<met
 }
 
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" uint64_t metal_denoiser_interface_digest() noexcept { return DENOISING_INTERFACE_DIGEST; }
 

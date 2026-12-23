@@ -116,7 +116,7 @@ static inline auto color_burn(const float3 backdrop, const float3 source) -> flo
     }
 }
 
-// --- [COMPOSITION]
+// --- [COMPOSITING]
 
 template <typename T>
 static inline auto blend_normal_premul(const metal::vec<T, 4> backdrop, const metal::vec<T, 4> source) -> metal::vec<T, 4> {

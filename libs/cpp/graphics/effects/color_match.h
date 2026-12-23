@@ -8,7 +8,7 @@
 
 namespace color_match {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
 constexpr constant float span = 1.25F;
@@ -21,9 +21,7 @@ static inline auto axis(const uint round, const uint seed) -> float3 {
     return float3(metal::precise::sqrt((1.0F - height) * (1.0F + height)) * bearing(math_tau * random.y), height);
 }
 
-static inline auto coordinate(const float projection) -> float { return metal::saturate(0.5F + 0.5F * (projection / span)); }
-
-static inline auto bin_of(const float3 rgb, const float3 direction, const uint bins) -> uint { return metal::min(bins - 1U, uint(coordinate(metal::dot(rgb_to_oklab(rgb), direction)) * float(bins))); }
+static inline auto sample_point(const uint2 at, const uint2 extent, const uint seed) -> float2 { return (float2(at) + unit_draws(pcg(uint3(at, seed))).xy) / float2(extent); }
 
 template <typename Lookup>
 static inline auto sampled(const float2 uv, const metal::texture2d<float> source, const Lookup& lookup) -> float4 {
@@ -31,9 +29,11 @@ static inline auto sampled(const float2 uv, const metal::texture2d<float> source
     return straight.a > 0.0F ? float4(lookup(straight.rgb), straight.a) : float4(0.0F);
 }
 
-static inline auto sample_point(const uint2 at, const uint2 extent, const uint seed) -> float2 { return (float2(at) + unit_draws(pcg(uint3(at, seed))).xy) / float2(extent); }
-
 static inline auto weight(const float alpha) -> uint { return uint(metal::round(metal::saturate(alpha) * 255.0F)); }
+
+static inline auto coordinate(const float projection) -> float { return metal::saturate(0.5F + 0.5F * (projection / span)); }
+
+static inline auto bin_of(const float3 rgb, const float3 direction, const uint bins) -> uint { return metal::min(bins - 1U, uint(coordinate(metal::dot(rgb_to_oklab(rgb), direction)) * float(bins))); }
 
 template <typename Cumulative>
 static inline auto correction(const uint id, const uint bins, const Cumulative& cumulative) -> float {

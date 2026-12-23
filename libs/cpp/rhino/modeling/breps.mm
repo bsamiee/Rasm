@@ -35,7 +35,7 @@ namespace rhino::modeling {
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Reparameterized_surface final : public ON_SurfaceProxy {
 public:
@@ -105,7 +105,42 @@ auto with_chain(const ON_Brep& brep, std::span<const rhino_edge_link> chain, rhi
         });
 }
 
-// --- [STAGING]
+}
+
+extern "C" rhino_status rhino_edge_chain_read(
+    const void* brep, const rhino_edge_link* chain, size_t count, double normalized, rhino_tangent_direction direction, rhino_edge_tangents* tangents) noexcept {
+    return values::boundary(values::borrowed(tangents), [=] {
+        return values::build_from([&](const ON_Brep& source, std::span<const rhino_edge_link> links) { return with_chain(source, links, direction, std::bind_back(sample_tangents, normalized)); },
+            values::as<ON_Brep>(brep),
+            values::elements_of(chain, count));
+    });
+}
+
+extern "C" rhino_status rhino_edge_chain_sample(const void* brep,
+    const rhino_edge_link* _Nullable chain,
+    size_t link_count,
+    rhino_tangent_direction direction,
+    const double* _Nullable parameters,
+    size_t sample_count,
+    rhino_rows tangents) noexcept {
+    return values::boundary(
+        [=](const rhino_rows& receiver) {
+            return values::build_from(
+                [&](const ON_Brep& source, std::span<const rhino_edge_link> links, std::span<const double> positions) {
+                    return with_chain(source, links, direction, [&](const CRhinoPolyEdge& edge) {
+                        return values::traverse(positions, std::bind_front(sample_tangents, std::cref(edge))).transform([&](const auto& samples) { values::deliver(receiver, samples); });
+                    });
+                },
+                values::as<ON_Brep>(brep),
+                values::elements_of(chain, link_count),
+                values::elements_of(parameters, sample_count));
+        },
+        values::receiver_of(tangents));
+}
+
+// --- [EDITS]
+
+namespace {
 
 template <std::predicate<ON_Brep&> Edit>
 auto staged(const ON_Brep& source, Edit edit) -> std::expected<std::unique_ptr<ON_Geometry>, values::Rhino_error> {
@@ -116,8 +151,6 @@ auto staged(const ON_Brep& source, Edit edit) -> std::expected<std::unique_ptr<O
         });
     });
 }
-
-// --- [COMBINATION]
 
 template <typename Component>
 auto mark(ON_ObjectArray<Component>& components, ON_U Component::* user, std::span<const std::int32_t> marks) -> void {
@@ -146,8 +179,6 @@ auto combine_topology(const ON_Brep& brep, std::span<const std::int32_t> vertex_
         .and_then([&] { return values::require(brep.IsValid(), values::Rhino_error::invalid); })
         .and_then([&] { return values::modify(std::unique_ptr<ON_Brep>{ON_Brep::New(brep)}, combine); });
 }
-
-// --- [BENDING]
 
 auto bend_face(const ON_BrepFace& face, std::span<const rhino_bend_constraint> rows, double tolerance, double time_limit, std::invocable auto now)
     -> std::expected<std::unique_ptr<ON_Geometry>, values::Rhino_error> {
@@ -210,9 +241,13 @@ auto bend_face(const ON_BrepFace& face, std::span<const rhino_bend_constraint> r
             })
             .transform([&] { constraints.Append(held); });
     };
-    auto face_trims = bent.m_li | std::views::transform([&](int index) { return values::borrowed(staged.Loop(index)); }) | std::views::join
-                    | std::views::transform([](const ON_BrepLoop& loop) static -> const ON_SimpleArray<int>& { return loop.m_ti; }) | std::views::join
-                    | std::views::transform([&](int index) { return values::borrowed(staged.Trim(index)); }) | std::views::join;
+    auto face_trims = bent.m_li
+                      | std::views::transform([&](int index) { return values::borrowed(staged.Loop(index)); })
+                      | std::views::join
+                      | std::views::transform([](const ON_BrepLoop& loop) static -> const ON_SimpleArray<int>& { return loop.m_ti; })
+                      | std::views::join
+                      | std::views::transform([&](int index) { return values::borrowed(staged.Trim(index)); })
+                      | std::views::join;
     const auto hold_boundary = [&] {
         const auto boundary = [&](const ON_BrepTrim& trim) {
             return (trim.m_type == ON_BrepTrim::boundary || trim.m_type == ON_BrepTrim::mated) && !trims.contains(trim.m_trim_index) && !sides.contains(trim.m_iso);
@@ -287,8 +322,6 @@ auto bend_face(const ON_BrepFace& face, std::span<const rhino_bend_constraint> r
         .and_then([&] { return values::adopt(std::move(start)); });
 }
 
-// --- [EDITS]
-
 auto perform_edit(const ON_Brep& brep, const rhino_brep_edit& edit, std::optional<bool&> complete, std::invocable auto now) -> std::expected<std::unique_ptr<ON_Geometry>, values::Rhino_error> {
     bool whole{true};
     return values::visit_enumerator(edit.kind,
@@ -334,43 +367,6 @@ auto perform_edit(const ON_Brep& brep, const rhino_brep_edit& edit, std::optiona
 }
 
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-// --- [EDGE_CHAINS]
-
-extern "C" rhino_status rhino_edge_chain_read(
-    const void* brep, const rhino_edge_link* chain, size_t count, double normalized, rhino_tangent_direction direction, rhino_edge_tangents* tangents) noexcept {
-    return values::boundary(values::borrowed(tangents), [=] {
-        return values::build_from([&](const ON_Brep& source, std::span<const rhino_edge_link> links) { return with_chain(source, links, direction, std::bind_back(sample_tangents, normalized)); },
-            values::as<ON_Brep>(brep),
-            values::elements_of(chain, count));
-    });
-}
-
-extern "C" rhino_status rhino_edge_chain_sample(const void* brep,
-    const rhino_edge_link* _Nullable chain,
-    size_t link_count,
-    rhino_tangent_direction direction,
-    const double* _Nullable parameters,
-    size_t sample_count,
-    rhino_rows tangents) noexcept {
-    return values::boundary(
-        [=](const rhino_rows& receiver) {
-            return values::build_from(
-                [&](const ON_Brep& source, std::span<const rhino_edge_link> links, std::span<const double> positions) {
-                    return with_chain(source, links, direction, [&](const CRhinoPolyEdge& edge) {
-                        return values::traverse(positions, std::bind_front(sample_tangents, std::cref(edge))).transform([&](const auto& samples) { values::deliver(receiver, samples); });
-                    });
-                },
-                values::as<ON_Brep>(brep),
-                values::elements_of(chain, link_count),
-                values::elements_of(parameters, sample_count));
-        },
-        values::receiver_of(tangents));
-}
-
-// --- [EDITS]
 
 extern "C" rhino_status rhino_brep_edit_apply(const void* brep, const rhino_brep_edit* edit, void* _Nullable* _Nonnull result, bool* _Nullable complete) noexcept {
     std::ranges::for_each(values::borrowed(complete), [](bool& out) { out = false; });

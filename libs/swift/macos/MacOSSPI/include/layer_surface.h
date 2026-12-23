@@ -21,9 +21,9 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 #ifdef __OBJC__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct CACornerRadii {
     CGSize top_left;
@@ -31,18 +31,6 @@ struct CACornerRadii {
     CGSize bottom_right;
     CGSize bottom_left;
 };
-
-@interface CALayer (MacOSSPI)
-@property struct CACornerRadii cornerRadii;
-@property (nullable) CGColorRef rimColor;
-@property double rimWidth;
-@property float rimOpacity;
-@property BOOL softRim;
-@end
-
-@interface NSGlassEffectView (MacOSSPI)
-@property (getter=_variant, setter=set_variant:) NSInteger spi_glassVariant __attribute__((swift_name("_variant")));
-@end
 
 __attribute__((objc_runtime_visible))
 @interface CAContext : NSObject
@@ -57,6 +45,18 @@ __attribute__((objc_runtime_visible))
 @end
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+@interface CALayer (MacOSSPI)
+@property struct CACornerRadii cornerRadii;
+@property (nullable) CGColorRef rimColor;
+@property double rimWidth;
+@property float rimOpacity;
+@property BOOL softRim;
+@end
+
+@interface NSGlassEffectView (MacOSSPI)
+@property (getter=_variant, setter=set_variant:) NSInteger spi_glassVariant __attribute__((swift_name("_variant")));
+@end
 
 [[gnu::nothrow]] static inline bool ca_layer_has_corner_radii() {
     const Class layer = CALayer.class;

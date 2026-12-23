@@ -6,6 +6,14 @@
 #include <stdint.h>
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
+constexpr constant float3 rec709_luma_weights(0.2126F, 0.7152F, 0.0722F);
+constexpr constant metal::float3x3 srgb_to_display_p3(float3(0.82246197F, 0.03319420F, 0.01708263F), float3(0.17753803F, 0.96680580F, 0.07239744F), float3(0.0F, 0.0F, 0.91051993F));
+constexpr constant metal::float3x3 display_p3_to_srgb(float3(1.22494018F, -0.04205695F, -0.01963755F), float3(-0.22494018F, 1.04205695F, -0.07863605F), float3(0.0F, 0.0F, 1.09827360F));
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum metal_display_encoding : uint32_t {
@@ -24,15 +32,9 @@ typedef struct metal_pixel_encoding {
 
 static_assert(sizeof(metal_pixel_encoding) == 8U && alignof(metal_pixel_encoding) == 4U);
 
-#ifdef __METAL_VERSION__
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr constant float3 rec709_luma_weights(0.2126F, 0.7152F, 0.0722F);
-constexpr constant metal::float3x3 srgb_to_display_p3(float3(0.82246197F, 0.03319420F, 0.01708263F), float3(0.17753803F, 0.96680580F, 0.07239744F), float3(0.0F, 0.0F, 0.91051993F));
-constexpr constant metal::float3x3 display_p3_to_srgb(float3(1.22494018F, -0.04205695F, -0.01963755F), float3(-0.22494018F, 1.04205695F, -0.07863605F), float3(0.0F, 0.0F, 1.09827360F));
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
 
 // --- [ALPHA]
 

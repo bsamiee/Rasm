@@ -32,18 +32,11 @@
 
 namespace rhino::interactive::scene {
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-Host::~Host() = default;
-
-Scene::Scene(std::shared_ptr<viewport::Displays> viewport_state, std::uint32_t list_serial, std::uint32_t host_serial) noexcept
-    : viewport{std::move(viewport_state)}, lists{list_serial}, hosts{host_serial} {}
-
-namespace {
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [REDEFINITION]
+// --- [COMPARISON]
+
+namespace {
 
 auto alike(const rhino_motion& left, const rhino_motion& right) -> bool { return left.kind == right.kind && left.axes == right.axes && identical(left.components, right.components); }
 
@@ -68,10 +61,12 @@ auto same_group(const Rows& prior, std::uint32_t from, const Rows& next, std::ui
 auto same(const Rows& prior, const rhino_rail& from, const Rows& next, const rhino_rail& to) -> bool {
     return from.degree == to.degree && from.flags == to.flags && from.path_flags == to.path_flags && identical(from.curve, to.curve) && same_scalar(prior, from.from, next, to.from)
            && same_scalar(prior, from.to, next, to.to) && same_scalars(prior, from.places, next, to.places)
-           && std::ranges::equal(slice(prior.rail_maps, from.mappings), slice(next.rail_maps, to.mappings), [&](const rhino_rail_map& before, const rhino_rail_map& after) {
-                  return identical(before.curve, after.curve) && identical(before.domain, after.domain) && same_scalar(prior, before.from, next, after.from)
-                         && same_scalar(prior, before.to, next, after.to);
-              })
+           && std::ranges::equal(slice(prior.rail_maps, from.mappings),
+               slice(next.rail_maps, to.mappings),
+               [&](const rhino_rail_map& before, const rhino_rail_map& after) {
+                   return identical(before.curve, after.curve) && identical(before.domain, after.domain) && same_scalar(prior, before.from, next, after.from)
+                          && same_scalar(prior, before.to, next, after.to);
+               })
            && (from.places.count != 0U || prior.geometries[from.geometry] == next.geometries[to.geometry]);
 }
 
@@ -162,6 +157,16 @@ auto same_input(const Rows& prior, std::uint32_t from, const Rows& next, std::ui
     return left.kind == right.kind && same_flags && identical(first.viewport, second.viewport) && same_group(prior, from, next, to) && key_of(first.step) == key_of(second.step)
            && key_of(first.scroll) == key_of(second.scroll) && first.click.count == second.click.count && first.secondary.count == second.secondary.count && compatible();
 }
+
+}
+
+auto same(const Rows& rows, const rhino_motion& left, const rhino_motion& right) -> bool { return same(rows, left, rows, right); }
+
+auto same(const Rows& rows, const rhino_rail& from, const rhino_rail& to) -> bool { return same(rows, from, rows, to); }
+
+// --- [REDEFINITION]
+
+namespace {
 
 auto keeps(const List& live, const Rows& next) -> bool {
     const Rows& shown = *live.rows;
@@ -294,8 +299,8 @@ auto announce(List& list, Clock::time_point now, bool observed = false) -> void 
                     });
                 };
                 const bool same_view = last == list.evaluations.end() || (last->view.id == view->ViewportId() && last->view.document == view->DocumentRuntimeSerialNumber());
-                return list.rows->facts[*part].responsive && (kind != rhino_display_event_kind_focused || row.input.kind != rhino_input_kind_passive)
-                       && !list.marked[*part].hidden && !is_disabled(list, *part) && same_view && belongs_to(row, view->ViewportId())
+                return list.rows->facts[*part].responsive && (kind != rhino_display_event_kind_focused || row.input.kind != rhino_input_kind_passive) && !list.marked[*part].hidden
+                       && !is_disabled(list, *part) && same_view && belongs_to(row, view->ViewportId())
                        && magic_enum::enum_flags_test(presentation(list, *view).flags, rhino_display_presentation_flags_live) && (row.shown.program.count == 0U ? row.shown.constant > 0.0 : shown());
             };
             if (part && view && values::contain(false, eligible)) {
@@ -435,14 +440,48 @@ auto adopt(List& list, List_snapshot next, Clock::time_point now) -> void {
     }
 }
 
-auto decode(const Scene& state, const rhino_display_list& spec, std::optional<const Rows&> prior, std::optional<rhino_refused_row&> detail) -> std::expected<Rows, values::Rhino_error> {
-    return validate_list_rows(state.viewport->drawings, spec, prior).and_then(prepare_list_parts).transform_error([detail](const Refusal& refusal) {
-        std::ranges::for_each(detail, [&](rhino_refused_row& row) { row = {.status = values::status_of(refusal.error), .pool = refusal.pool, .row = refusal.row}; });
-        return refusal.error;
+}
+
+auto settle(List& list, Clock::time_point now) -> void {
+    const auto next = list.pending;
+    if (next && keeps(list, *next)) {
+        adopt(list, successor_of(list, next), now);
+    }
+}
+
+auto define(List& list, Rows rows, Clock::time_point now) -> void {
+    auto next = std::make_shared<const Rows>(std::move(rows));
+    if (keeps(list, *next)) {
+        adopt(list, successor_of(list, next), now);
+    } else {
+        list.pending = std::move(next);
+    }
+}
+
+auto List::finish_read(Clock::time_point now) noexcept -> void {
+    const auto outer = values::borrowed(--readers.depth_ == 0U ? this : nullptr);
+    std::ranges::for_each(outer, [now](List& list) noexcept {
+        list.nested_evaluations.clear();
+        const auto queued = values::borrowed(list.pending && !list.readers.adoption_queued_ ? &list : nullptr);
+        std::ranges::for_each(queued, [now](List& held) {
+            values::contain([&] {
+                values::post([owner = held.state, key = held.handle, now] {
+                    const auto dispatched = Clock::now();
+                    const values::Protected_region region;
+                    if (const auto target = access_of(owner, key)) {
+                        target->list->readers.adoption_queued_ = false;
+                        settle(*target->list, std::max(now, dispatched));
+                    }
+                });
+                held.readers.adoption_queued_ = true;
+            });
+        });
     });
 }
 
-// --- [VIEWS]
+// --- [REDRAWS]
+
+namespace {
 
 auto redraw_views(const auto& request) -> void {
     CRhinoViewIterator views{CRhinoDoc::NullRuntimeSerialNumber};
@@ -470,8 +509,6 @@ auto drawn_on(const Evaluation& held, const CRhinoViewport& port) -> bool {
 }
 
 }
-
-// --- [REDRAWS]
 
 auto redraw_hint(const Scene& state, const List& list, const CRhinoViewport& view) -> std::optional<unsigned int> {
     const auto shows = [&view](const auto& host) { return host->shows(view); };
@@ -511,49 +548,22 @@ auto redraw(const Host& host) -> void {
     redraw_views([&](const CRhinoView& view) { return view_hint(view, shown); });
 }
 
-// --- [DECODING]
-
-auto same(const Rows& rows, const rhino_motion& left, const rhino_motion& right) -> bool { return same(rows, left, rows, right); }
-
-auto same(const Rows& rows, const rhino_rail& from, const rhino_rail& to) -> bool { return same(rows, from, rows, to); }
-
 // --- [LIFETIME]
 
-auto settle(List& list, Clock::time_point now) -> void {
-    const auto next = list.pending;
-    if (next && keeps(list, *next)) {
-        adopt(list, successor_of(list, next), now);
-    }
-}
+Host::~Host() = default;
 
-auto define(List& list, Rows rows, Clock::time_point now) -> void {
-    auto next = std::make_shared<const Rows>(std::move(rows));
-    if (keeps(list, *next)) {
-        adopt(list, successor_of(list, next), now);
-    } else {
-        list.pending = std::move(next);
-    }
-}
+Scene::Scene(std::shared_ptr<viewport::Displays> viewport_state, std::uint32_t list_serial, std::uint32_t host_serial) noexcept
+    : viewport{std::move(viewport_state)}, lists{list_serial}, hosts{host_serial} {}
 
-auto List::finish_read(Clock::time_point now) noexcept -> void {
-    const auto outer = values::borrowed(--readers.depth_ == 0U ? this : nullptr);
-    std::ranges::for_each(outer, [now](List& list) noexcept {
-        list.nested_evaluations.clear();
-        const auto queued = values::borrowed(list.pending && !list.readers.adoption_queued_ ? &list : nullptr);
-        std::ranges::for_each(queued, [now](List& held) {
-            values::contain([&] {
-                values::post([owner = held.state, key = held.handle, now] {
-                    const auto dispatched = Clock::now();
-                    const values::Protected_region region;
-                    if (const auto target = access_of(owner, key)) {
-                        target->list->readers.adoption_queued_ = false;
-                        settle(*target->list, std::max(now, dispatched));
-                    }
-                });
-                held.readers.adoption_queued_ = true;
-            });
-        });
+namespace {
+
+auto decode(const Scene& state, const rhino_display_list& spec, std::optional<const Rows&> prior, std::optional<rhino_refused_row&> detail) -> std::expected<Rows, values::Rhino_error> {
+    return validate_list_rows(state.viewport->drawings, spec, prior).and_then(prepare_list_parts).transform_error([detail](const Refusal& refusal) {
+        std::ranges::for_each(detail, [&](rhino_refused_row& row) { row = {.status = values::status_of(refusal.error), .pool = refusal.pool, .row = refusal.row}; });
+        return refusal.error;
     });
+}
+
 }
 
 auto access_of(const std::weak_ptr<Scene>& display, rhino_handle list) -> std::optional<List_access> {
@@ -567,16 +577,18 @@ auto add_list(Scene& state, const rhino_display_list& spec, rhino_display_callba
     -> std::expected<rhino_handle, values::Rhino_error> {
     return decode(state, spec, std::nullopt, detail).and_then([&state, callbacks, now](Rows rows) {
         std::call_once(state.conducted, [&state] { state.conduit = hosts::conduit_of(state); });
-        return state.lists.add([&state, &rows, callbacks, now](rhino_handle added) -> std::expected<std::shared_ptr<List>, values::Rhino_error> {
-            auto made = std::make_shared<List>(values::Registration<rhino_display_callbacks>{callbacks}, state.weak_from_this(), added, std::make_shared<const Rows>());
-            define(*made, std::move(rows), now);
-            return made;
-        }).transform([&](rhino_handle added) {
-            const auto list = state.lists.find(added)->get();
-            list->registration.adopt();
-            announce(*list, now);
-            return added;
-        });
+        return state.lists
+            .add([&state, &rows, callbacks, now](rhino_handle added) -> std::expected<std::shared_ptr<List>, values::Rhino_error> {
+                auto made = std::make_shared<List>(values::Registration<rhino_display_callbacks>{callbacks}, state.weak_from_this(), added, std::make_shared<const Rows>());
+                define(*made, std::move(rows), now);
+                return made;
+            })
+            .transform([&](rhino_handle added) {
+                const auto list = state.lists.find(added)->get();
+                list->registration.adopt();
+                announce(*list, now);
+                return added;
+            });
     });
 }
 

@@ -2,7 +2,7 @@
 
 #include "../../shading/primitives.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
 constexpr constant float aces_hue_turn = 360.0F;
@@ -18,7 +18,7 @@ constexpr constant float aces_hull_gamma_step = 0.4F;
 constexpr constant float aces_hull_gamma_accuracy = 1e-5F;
 #endif
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Aces_rendering {
     metal_packed_float3x3 aab_from_cone;

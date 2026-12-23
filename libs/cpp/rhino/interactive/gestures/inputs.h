@@ -17,7 +17,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [GUIDES]
+// --- [PROMPTS]
 
 typedef enum rhino_getter_kind : uint32_t { rhino_getter_kind_point, rhino_getter_kind_object } rhino_getter_kind;
 
@@ -31,34 +31,6 @@ typedef enum __attribute__((flag_enum)) rhino_guide_flags : uint32_t {
     rhino_guide_flags_off_object = 1U << 5U
 } rhino_guide_flags;
 
-typedef enum rhino_number_format : uint32_t { rhino_number_format_general, rhino_number_format_distance, rhino_number_format_degrees, rhino_number_format_radians } rhino_number_format;
-
-// --- [KEYS]
-
-typedef enum __attribute__((flag_enum)) rhino_input_state_flags : uint32_t {
-    rhino_input_state_flags_none = 0U,
-    rhino_input_state_flags_in_command = 1U << 0U,
-    rhino_input_state_flags_prompt_active = 1U << 1U,
-    rhino_input_state_flags_overlay_focused = 1U << 2U,
-    rhino_input_state_flags_overlay_entering = 1U << 3U
-} rhino_input_state_flags;
-
-typedef enum __attribute__((flag_enum)) rhino_key_flags : uint32_t {
-    rhino_key_flags_none = 0U,
-    rhino_key_flags_shift = 1U << 0U,
-    rhino_key_flags_command = 1U << 1U,
-    rhino_key_flags_option = 1U << 2U,
-    rhino_key_flags_control = 1U << 3U,
-    rhino_key_flags_escape = 1U << 4U,
-    rhino_key_flags_left_button = 1U << 5U,
-    rhino_key_flags_right_button = 1U << 6U,
-    rhino_key_flags_middle_button = 1U << 7U
-} rhino_key_flags;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-// --- [GUIDES]
-
 typedef struct rhino_getter_guide {
     const void* _Nullable geometry;
     const rhino_constraint* _Nullable constraint;
@@ -70,10 +42,7 @@ typedef struct rhino_getter_guide {
     rhino_getter_kind kind;
 } rhino_getter_guide;
 
-typedef struct rhino_work {
-    void* _Nullable context;
-    rhino_status (*_Nullable run)(void* _Nullable context, rhino_cancellation cancellation);
-} rhino_work;
+typedef enum rhino_number_format : uint32_t { rhino_number_format_general, rhino_number_format_distance, rhino_number_format_degrees, rhino_number_format_radians } rhino_number_format;
 
 typedef struct rhino_number_option {
     rhino_text english;
@@ -83,8 +52,6 @@ typedef struct rhino_number_option {
     rhino_number_format format;
     uint32_t reserved;
 } rhino_number_option;
-
-// --- [SNAPS]
 
 typedef struct rhino_snap {
     rhino_point point;
@@ -116,7 +83,36 @@ typedef struct rhino_snap {
     uint8_t reserved1[4];
 } rhino_snap;
 
-// --- [EDGE_SLIDES]
+typedef struct rhino_work {
+    void* _Nullable context;
+    rhino_status (*_Nullable run)(void* _Nullable context, rhino_cancellation cancellation);
+} rhino_work;
+
+// --- [KEYBOARD]
+
+typedef enum __attribute__((flag_enum)) rhino_input_state_flags : uint32_t {
+    rhino_input_state_flags_none = 0U,
+    rhino_input_state_flags_in_command = 1U << 0U,
+    rhino_input_state_flags_prompt_active = 1U << 1U,
+    rhino_input_state_flags_overlay_focused = 1U << 2U,
+    rhino_input_state_flags_overlay_entering = 1U << 3U
+} rhino_input_state_flags;
+
+typedef enum __attribute__((flag_enum)) rhino_key_flags : uint32_t {
+    rhino_key_flags_none = 0U,
+    rhino_key_flags_shift = 1U << 0U,
+    rhino_key_flags_command = 1U << 1U,
+    rhino_key_flags_option = 1U << 2U,
+    rhino_key_flags_control = 1U << 3U,
+    rhino_key_flags_escape = 1U << 4U,
+    rhino_key_flags_left_button = 1U << 5U,
+    rhino_key_flags_right_button = 1U << 6U,
+    rhino_key_flags_middle_button = 1U << 7U
+} rhino_key_flags;
+
+// --- [EDGE_SLIDERS]
+
+typedef struct rhino_edge_slider rhino_edge_slider;
 
 typedef struct rhino_edge_slide {
     double amount;
@@ -132,11 +128,9 @@ typedef struct rhino_edge_slide_track {
     void* _Nullable geometry;
 } rhino_edge_slide_track;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-typedef struct rhino_edge_slider rhino_edge_slider;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PROMPTS]
 
 [[gnu::nothrow]] rhino_status rhino_getter_guide_set(void* getter, const rhino_getter_guide* guide);
 
@@ -146,11 +140,15 @@ typedef struct rhino_edge_slider rhino_edge_slider;
 
 [[gnu::nothrow]] rhino_status rhino_snap_find(uint32_t view, rhino_point near, rhino_snap* snap);
 
-[[gnu::nothrow]] rhino_status rhino_held_keys_read(rhino_key_flags* keys);
+[[gnu::nothrow]] rhino_status rhino_work_run(uint32_t document, rhino_text prompt, int32_t concurrent_tasks, const rhino_work* _Nullable tasks, size_t count);
+
+// --- [KEYBOARD]
 
 [[gnu::nothrow]] rhino_status rhino_input_state_read(uint32_t document, rhino_input_state_flags* state);
 
-[[gnu::nothrow]] rhino_status rhino_work_run(uint32_t document, rhino_text prompt, int32_t concurrent_tasks, const rhino_work* _Nullable tasks, size_t count);
+[[gnu::nothrow]] rhino_status rhino_held_keys_read(rhino_key_flags* keys);
+
+// --- [EDGE_SLIDERS]
 
 [[gnu::nothrow]] rhino_status rhino_edge_slider_create(const void* geometry,
     const int32_t* _Nullable edges,

@@ -48,8 +48,6 @@ typedef enum rhino_circle_mode : uint32_t {
     rhino_circle_mode_around_curve
 } rhino_circle_mode;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 typedef struct rhino_radial_request {
     const rhino_point* _Nullable first;
     const rhino_point* _Nullable second;

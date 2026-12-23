@@ -27,7 +27,7 @@
 
 namespace rhino::events {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto bit_for(rhino_event_kind kind) noexcept -> std::uint64_t {
     return std::to_underlying(kind) < std::numeric_limits<std::uint64_t>::digits ? std::uint64_t{1U} << std::to_underlying(kind) : 0U;
@@ -38,7 +38,9 @@ constexpr auto bits_between(rhino_event_kind first, rhino_event_kind last) noexc
 inline constexpr auto rendering_kinds = bits_between(rhino_event_kind_lazy_timer, rhino_event_kind_texture_mapping_table_changed) | bit_for(rhino_event_kind_render_window_cloned);
 inline constexpr auto render_window_kinds = bits_between(rhino_event_kind_render_window_channel, rhino_event_kind_render_window_post_effect_on_off);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [EVENTS]
 
 struct Document_origin {
     std::uint32_t serial{};
@@ -62,10 +64,10 @@ struct Event_objects {
 };
 
 struct Event_text {
-    static auto from(const ON_wString& first, const ON_wString& second) -> std::optional<Event_text>;
-
     std::vector<std::uint16_t> units;
     std::size_t split;
+
+    static auto from(const ON_wString& first, const ON_wString& second) -> std::optional<Event_text>;
 };
 
 struct Event {
@@ -82,7 +84,7 @@ struct Event {
     auto encode(rhino_event_kind kind) const noexcept -> rhino_event;
 };
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [WATCHES]
 
 class Subscription;
 class Continuous_loop;
@@ -254,12 +256,12 @@ struct Close_listener {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto on_close_document(std::function<void(CRhinoDoc&)> callback, std::optional<std::uint32_t> document = std::nullopt) -> std::expected<Close_listener, values::Rhino_error>;
-
 auto watch_sources() noexcept -> std::span<const Watch_source>;
 
 auto rendering_watcher() -> std::shared_ptr<Watcher>;
 
 auto render_window_watcher(const ON_UUID& subject) -> std::expected<std::shared_ptr<Watcher>, values::Rhino_error>;
+
+auto on_close_document(std::function<void(CRhinoDoc&)> callback, std::optional<std::uint32_t> document = std::nullopt) -> std::expected<Close_listener, values::Rhino_error>;
 
 }

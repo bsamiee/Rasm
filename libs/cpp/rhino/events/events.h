@@ -16,6 +16,8 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [EVENTS]
+
 typedef enum rhino_event_kind : uint32_t {
     rhino_event_kind_update_object_mesh,
     rhino_event_kind_delete_layer_check,
@@ -69,14 +71,6 @@ typedef enum rhino_event_kind : uint32_t {
     rhino_event_kind_document_closing
 } rhino_event_kind;
 
-typedef enum __attribute__((flag_enum)) rhino_headless_flags : uint32_t {
-    rhino_headless_flags_none = 0U,
-    rhino_headless_flags_documents = 1U << 0U,
-    rhino_headless_flags_application = 1U << 1U
-} rhino_headless_flags;
-
-typedef enum rhino_watch_delivery : uint8_t { rhino_watch_delivery_default, rhino_watch_delivery_posted, rhino_watch_delivery_sdk_phase } rhino_watch_delivery;
-
 typedef enum rhino_alias_event : uint32_t {
     rhino_alias_event_added,
     rhino_alias_event_deleted,
@@ -116,8 +110,6 @@ typedef enum rhino_content_kind : uint32_t {
     rhino_content_kind_texture = 1U << 2U
 } rhino_content_kind;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 typedef struct rhino_event {
     const rhino_uuid* _Nullable ids;
     const uint32_t* _Nullable numbers;
@@ -137,6 +129,16 @@ typedef struct rhino_event {
     bool flag;
     uint8_t reserved[7];
 } rhino_event;
+
+// --- [WATCHES]
+
+typedef enum __attribute__((flag_enum)) rhino_headless_flags : uint32_t {
+    rhino_headless_flags_none = 0U,
+    rhino_headless_flags_documents = 1U << 0U,
+    rhino_headless_flags_application = 1U << 1U
+} rhino_headless_flags;
+
+typedef enum rhino_watch_delivery : uint8_t { rhino_watch_delivery_default, rhino_watch_delivery_posted, rhino_watch_delivery_sdk_phase } rhino_watch_delivery;
 
 typedef struct rhino_watch {
 #ifdef __cplusplus

@@ -36,8 +36,6 @@ namespace {
 
 enum class Command : std::uint8_t { accept, decline, remove, take, throwing, nested, refused_outer, throwing_outer, release_peer, emplace, accept_zero };
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
 enum class Failure : std::uint8_t { declined, thrown, missing, out_of_range, mismatched };
 
 struct Violation {
@@ -51,8 +49,6 @@ auto contain(Work work) -> std::invoke_result_t<Work> try {
 } catch (const std::bad_alloc&) {
     return std::unexpected{Failure::thrown};
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 struct Model;
 
@@ -294,7 +290,7 @@ auto violation(std::span<const std::uint8_t> bytes) -> std::optional<std::string
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* bytes, std::size_t length);
 

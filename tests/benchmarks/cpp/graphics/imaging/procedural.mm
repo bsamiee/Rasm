@@ -44,7 +44,7 @@ using test::metal::Compute_error;
 using test::metal::Compute_harness;
 using test::metal::Step;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::array<std::int64_t, 2> octave_counts{1, 4};
 constexpr std::array<std::int64_t, 2> program_shapes{4, 16};
@@ -65,7 +65,7 @@ constexpr metal_noise_source_parameters glint_noise = [] {
     return source;
 }();
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Noise_row {
     std::string_view name;
@@ -88,7 +88,7 @@ struct Lattice {
     }
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::expected<id<MTLTexture>, Compute_error> {
     constexpr auto normalized = [] static {
@@ -98,6 +98,8 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
     }();
     return count == 1U ? texel_of(harness, {0.5F, 1.0F, 0.0F, 0.0F}) : texels_of(harness, MTLSizeMake(normalized.size(), 1U, 1U), normalized);
 }
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 auto fog_layer_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
@@ -193,22 +195,22 @@ auto mosaic_sites_workload(const Compute_harness& harness, const benchmark::Stat
     const Extent extent = extent_of(state);
     constexpr Mosaic_sites settings{
         .pitch = 24.0F,
-        .cells = [] {
-            metal_noise_source_parameters cells{};
-            cells.scale_x = 1.0F;
-            cells.scale_y = 1.0F;
-            cells.octaves = {.detail = 0.0F, .roughness = 0.5F, .lacunarity = 2.0F};
-            cells.dimensions = 2;
-            cells.basis = metal_noise_basis_code_voronoi;
-            cells.voronoi = {.feature = metal_voronoi_feature_code_f1, .exponent = 2.0F, .randomness = 1.0F, .smoothness = 0.0F};
-            return cells;
-        }(),
+        .cells =
+            [] {
+                metal_noise_source_parameters cells{};
+                cells.scale_x = 1.0F;
+                cells.scale_y = 1.0F;
+                cells.octaves = {.detail = 0.0F, .roughness = 0.5F, .lacunarity = 2.0F};
+                cells.dimensions = 2;
+                cells.basis = metal_noise_basis_code_voronoi;
+                cells.voronoi = {.feature = metal_voronoi_feature_code_f1, .exponent = 2.0F, .randomness = 1.0F, .smoothness = 0.0F};
+                return cells;
+            }(),
         .seed = default_seed(0U),
         .finish = {}
     };
-    const auto fine_cells = [pitch = settings.pitch / 4.0F](std::uint32_t pixels) {
-        return static_cast<std::uint32_t>(std::clamp(std::nearbyint(static_cast<float>(pixels) / pitch), 1.0F, static_cast<float>(pixels)));
-    };
+    const auto fine_cells = [pitch = settings.pitch / 4.0F](
+                                std::uint32_t pixels) { return static_cast<std::uint32_t>(std::clamp(std::nearbyint(static_cast<float>(pixels) / pitch), 1.0F, static_cast<float>(pixels))); };
     const float jitter = settings.cells.voronoi.randomness;
     const float half_cell = 0.5F * (1.0F + jitter);
     const auto padding = 2U * (1U + static_cast<std::uint32_t>(std::ceil(std::hypot(half_cell, half_cell) + jitter)));

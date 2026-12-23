@@ -5,6 +5,17 @@
 #include "graphics/materials/field.h"
 #include "graphics/materials/joints.h"
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Bond : uint { running, flemish, herringbone, patterned };
+
+struct Brick {
+    float2 local;
+    float2 half_size;
+    float2 id;
+    float minimum_run;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto mortar_tool(const Chart_footprint patch, const float2 half_size, const float gap, const float crown) -> float {
@@ -16,8 +27,6 @@ static inline auto mortar_tool(const Chart_footprint patch, const float2 half_si
     const float head = Band_profile{radius.x}(phase.x, float2(chart.dx.x, chart.dy.x)).y;
     return crown * (bed + (1.0F - bed) * head);
 }
-
-enum class Bond : uint { running, flemish, herringbone, patterned };
 
 static inline auto masonry_grit(const Chart_footprint footprint, const uint seed, const bool averaged = false) -> float4 {
     constexpr float2 sizes(0.10F, 0.34F);
@@ -37,13 +46,6 @@ static inline auto masonry_grit(const Chart_footprint footprint, const uint seed
     };
     return averaged ? mean() : disc_population(footprint, float4(0.0F), grain, mean);
 }
-
-struct Brick {
-    float2 local;
-    float2 half_size;
-    float2 id;
-    float minimum_run;
-};
 
 template <Bond Layout>
 struct Masonry {

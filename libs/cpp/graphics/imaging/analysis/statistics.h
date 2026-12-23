@@ -9,8 +9,6 @@ typedef enum Reduction : uint32_t { reduction_mean, reduction_minimum, reduction
 
 typedef enum Chromatic_weight_code : uint32_t { chromatic_weight_code_uniform, chromatic_weight_code_powered, chromatic_weight_code_linear_luma } Chromatic_weight_code;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 typedef struct Sample_region {
     int32_t left;
     int32_t top;
@@ -159,10 +157,9 @@ static_assert(sizeof(Vectorscope_parameters) == 76U && alignof(Vectorscope_param
 static_assert(sizeof(Chromaticity_parameters) == 72U && alignof(Chromaticity_parameters) == 4U);
 static_assert(sizeof(Chart_patches) == 84U && alignof(Chart_patches) == 4U);
 
-#ifdef __METAL_VERSION__
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#ifdef __METAL_VERSION__
 template <typename T, typename Reduce, typename Combine>
 [[gnu::always_inline]] static inline auto group_reduced(
     const T value, const T identity, threadgroup T* const subtotals, threadgroup T& total, const uint wave, const uint waves, const Reduce reduce, const Combine combine) -> T {
@@ -233,5 +230,4 @@ static inline auto histogram_rank(const uint bins, const float share, const Read
     const uint rank = 1U + uint((metal::max(product, 1UL) - 1UL) >> shift);
     return partition_point(0U, bins, [&](const uint at) { return read(at) < rank; });
 }
-
 #endif

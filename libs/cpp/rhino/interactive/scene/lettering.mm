@@ -31,9 +31,11 @@
 
 namespace rhino::interactive::scene {
 
-namespace {
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [TEXT]
+
+namespace {
 
 auto ranges_of(const Rows& rows, std::span<const rhino_font> fonts) -> std::vector<rhino_range> {
     std::vector<rhino_range> ranges{rhino_range{}, rows.singular, rows.plural};
@@ -80,7 +82,31 @@ auto font_of(const Rows& rows, const rhino_font& font) -> std::expected<Font, va
         .transform([](const ON_Font& face) static { return Font{.face = face}; });
 }
 
+}
+
+auto text_of(const Rows& rows [[clang::lifetimebound]], rhino_range range) -> const ON_wString& { return rows.strings.find(key_of(range))->second; }
+
+auto decode_text(Rows rows, const rhino_display_list& list) -> std::expected<Rows, Refusal> {
+    return pool_of<rhino_display_pool_fonts, rhino_font>(list)
+        .transform_error(refused_in(rhino_display_pool_fonts))
+        .and_then([&rows, &list](std::span<const rhino_font> fonts) {
+            return pool_of<rhino_display_pool_characters, std::uint16_t>(list)
+                .and_then([&rows, fonts](std::span<const std::uint16_t> characters) { return strings_of(characters, ranges_of(rows, fonts)); })
+                .transform_error(refused_in(rhino_display_pool_characters))
+                .and_then([&rows, fonts](decltype(Rows::strings) strings) {
+                    rows.strings = std::move(strings);
+                    return values::traverse(indices_of(fonts), [&rows, fonts](std::uint32_t font) { return font_of(rows, fonts[font]).transform_error(refused_in(rhino_display_pool_fonts, font)); });
+                });
+        })
+        .transform([&rows](std::vector<Font> resolved) {
+            rows.fonts = std::move(resolved);
+            return std::move(rows);
+        });
+}
+
 // --- [GLYPHS]
+
+namespace {
 
 auto ends_line(wchar_t point) -> bool { return point == L'\0' || ON_FontGlyph::IsEndOfLineCodePoint(static_cast<ON__UINT32>(point)); }
 
@@ -156,10 +182,6 @@ auto rasterize(CRhinoDisplayEngine& engine, const ON_4iRect& region, std::invoca
 }
 
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto text_of(const Rows& rows [[clang::lifetimebound]], rhino_range range) -> const ON_wString& { return rows.strings.find(key_of(range))->second; }
 
 auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi, bool railed) -> Run {
     const bool uppercase = magic_enum::enum_flags_test(row.flags, rhino_style_flags_uppercase);
@@ -271,24 +293,6 @@ auto write(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
         anchor.glyphs.empty() ? static_cast<void>(std::ranges::for_each(underlines, underline)) : static_cast<void>(std::ranges::for_each(anchor.underlines, underline));
     };
     std::ranges::for_each(painted(look.ink, look.opacity), [&](const ON_Color& ink) { std::ranges::for_each(values::borrowed(pipeline.Engine()), std::bind_front(written, std::cref(ink))); });
-}
-
-auto decode_text(Rows rows, const rhino_display_list& list) -> std::expected<Rows, Refusal> {
-    return pool_of<rhino_display_pool_fonts, rhino_font>(list)
-        .transform_error(refused_in(rhino_display_pool_fonts))
-        .and_then([&rows, &list](std::span<const rhino_font> fonts) {
-            return pool_of<rhino_display_pool_characters, std::uint16_t>(list)
-                .and_then([&rows, fonts](std::span<const std::uint16_t> characters) { return strings_of(characters, ranges_of(rows, fonts)); })
-                .transform_error(refused_in(rhino_display_pool_characters))
-                .and_then([&rows, fonts](decltype(Rows::strings) strings) {
-                    rows.strings = std::move(strings);
-                    return values::traverse(indices_of(fonts), [&rows, fonts](std::uint32_t font) { return font_of(rows, fonts[font]).transform_error(refused_in(rhino_display_pool_fonts, font)); });
-                });
-        })
-        .transform([&rows](std::vector<Font> resolved) {
-            rows.fonts = std::move(resolved);
-            return std::move(rows);
-        });
 }
 
 }

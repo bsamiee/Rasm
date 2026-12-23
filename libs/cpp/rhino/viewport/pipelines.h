@@ -17,6 +17,8 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [PIPELINES]
+
 typedef enum __attribute__((flag_enum)) rhino_pipeline_stage_flags : uint32_t {
     rhino_pipeline_stage_flags_none = 0U,
     rhino_pipeline_stage_flags_frame_buffer = 1U << 0U,
@@ -31,19 +33,6 @@ typedef enum __attribute__((flag_enum)) rhino_pipeline_stage_flags : uint32_t {
     rhino_pipeline_stage_flags_post_process = 1U << 9U,
     rhino_pipeline_stage_flags_show = 1U << 10U
 } rhino_pipeline_stage_flags;
-
-typedef enum __attribute__((flag_enum)) rhino_viewport_flags : uint32_t {
-    rhino_viewport_flags_none = 0U,
-    rhino_viewport_flags_objects = 1U << 0U,
-    rhino_viewport_flags_level_of_detail = 1U << 1U,
-    rhino_viewport_flags_samples = 1U << 2U,
-    rhino_viewport_flags_model_pose = 1U << 3U,
-    rhino_viewport_flags_marked_pose = 1U << 4U,
-    rhino_viewport_flags_frame_rate = 1U << 5U,
-    rhino_viewport_flags_downgrade = 1U << 6U
-} rhino_viewport_flags;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct rhino_pipeline {
     rhino_uuid id;
@@ -91,6 +80,17 @@ typedef struct rhino_frame_start_callbacks {
     void* context;
 } rhino_frame_start_callbacks;
 
+typedef enum __attribute__((flag_enum)) rhino_viewport_flags : uint32_t {
+    rhino_viewport_flags_none = 0U,
+    rhino_viewport_flags_objects = 1U << 0U,
+    rhino_viewport_flags_level_of_detail = 1U << 1U,
+    rhino_viewport_flags_samples = 1U << 2U,
+    rhino_viewport_flags_model_pose = 1U << 3U,
+    rhino_viewport_flags_marked_pose = 1U << 4U,
+    rhino_viewport_flags_frame_rate = 1U << 5U,
+    rhino_viewport_flags_downgrade = 1U << 6U
+} rhino_viewport_flags;
+
 typedef struct rhino_viewport_settings {
     rhino_uuid viewport;
     const rhino_object* _Nullable objects;
@@ -106,23 +106,17 @@ typedef struct rhino_viewport_settings {
     uint8_t reserved[7];
 } rhino_viewport_settings;
 
+// --- [MODES]
+
 typedef struct rhino_mode_row {
     rhino_text section;
     rhino_text key;
     rhino_text value;
 } rhino_mode_row;
 
-typedef enum rhino_mode_publication : int32_t {
-    rhino_mode_publication_unchanged = 0,
-    rhino_mode_publication_host = 1,
-    rhino_mode_publication_payload = 2
-} rhino_mode_publication;
+typedef enum rhino_mode_publication : int32_t { rhino_mode_publication_unchanged = 0, rhino_mode_publication_host = 1, rhino_mode_publication_payload = 2 } rhino_mode_publication;
 
-typedef enum rhino_mode_dynamic_range : int32_t {
-    rhino_mode_dynamic_range_standard = 0,
-    rhino_mode_dynamic_range_float16 = 1,
-    rhino_mode_dynamic_range_float32 = 2
-} rhino_mode_dynamic_range;
+typedef enum rhino_mode_dynamic_range : int32_t { rhino_mode_dynamic_range_standard = 0, rhino_mode_dynamic_range_float16 = 1, rhino_mode_dynamic_range_float32 = 2 } rhino_mode_dynamic_range;
 
 typedef struct rhino_mode_rendering {
     double ssao_radius_multiplier;
@@ -132,9 +126,7 @@ typedef struct rhino_mode_rendering {
     bool surface_color;
 } rhino_mode_rendering;
 
-typedef enum rhino_mode_iso_capacity : int32_t {
-    rhino_mode_iso_capacity_bands = 10
-} rhino_mode_iso_capacity;
+typedef enum rhino_mode_iso_capacity : int32_t { rhino_mode_iso_capacity_bands = 10 } rhino_mode_iso_capacity;
 
 typedef struct rhino_mode_iso {
     rhino_point point;
@@ -151,19 +143,29 @@ typedef struct rhino_mode_iso {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [MODES]
+
 [[gnu::nothrow]] rhino_status rhino_display_mode_rows_read(rhino_uuid mode, bool factory, rhino_rows rows);
 
 [[gnu::nothrow]] rhino_status rhino_display_mode_rows_write(rhino_uuid mode, const rhino_mode_row* _Nullable rows, size_t count);
 
 [[gnu::nothrow]] rhino_status rhino_display_mode_rows_rebase(rhino_uuid mode, rhino_uuid basis, bool prefer_factory, const rhino_mode_row* _Nullable rows, size_t count);
 
-[[gnu::nothrow]] rhino_status rhino_display_mode_draft_rows_read(const void* draft, rhino_rows rows);
+[[gnu::nothrow]] rhino_status rhino_display_mode_copy(rhino_uuid source, rhino_uuid id, bool persistent);
+
+[[gnu::nothrow]] rhino_status rhino_display_mode_concept_read(rhino_uuid* mode);
+
+// --- [DRAFTS]
 
 [[gnu::nothrow]] rhino_status rhino_display_mode_draft_defaults(void* draft);
 
 [[gnu::nothrow]] rhino_status rhino_display_mode_draft_appearance(void* target, const void* source);
 
 [[gnu::nothrow]] rhino_status rhino_display_mode_draft_publish(const void* draft, rhino_mode_publication* publication);
+
+[[gnu::nothrow]] rhino_status rhino_display_mode_draft_rows_read(const void* draft, rhino_rows rows);
+
+[[gnu::nothrow]] rhino_status rhino_display_mode_draft_rows_write(void* draft, rhino_uuid mode, const rhino_mode_row* _Nullable rows, size_t count);
 
 [[gnu::nothrow]] rhino_status rhino_display_mode_draft_lights_read(const void* draft, rhino_owned_rows rows);
 
@@ -177,11 +179,7 @@ typedef struct rhino_mode_iso {
 
 [[gnu::nothrow]] rhino_status rhino_display_mode_draft_iso_write(void* draft, const rhino_mode_iso* _Nullable iso, const rhino_color* _Nullable bands, size_t count);
 
-[[gnu::nothrow]] rhino_status rhino_display_mode_draft_rows_write(void* draft, rhino_uuid mode, const rhino_mode_row* _Nullable rows, size_t count);
-
-[[gnu::nothrow]] rhino_status rhino_display_mode_copy(rhino_uuid source, rhino_uuid id, bool persistent);
-
-[[gnu::nothrow]] rhino_status rhino_display_mode_concept_read(rhino_uuid* mode);
+// --- [PIPELINES]
 
 [[gnu::nothrow]] rhino_status rhino_display_mode_pipeline_read(rhino_uuid mode, rhino_uuid* pipeline);
 

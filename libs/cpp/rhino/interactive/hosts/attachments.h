@@ -17,6 +17,8 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [LOOKS]
+
 typedef enum rhino_look_kind : uint32_t {
     rhino_look_kind_tinted,
     rhino_look_kind_faded,
@@ -46,34 +48,6 @@ typedef enum rhino_selection_scope : uint32_t {
     rhino_selection_scope_selected_including_subobjects,
     rhino_selection_scope_unselected
 } rhino_selection_scope;
-
-typedef enum __attribute__((flag_enum)) rhino_conduit_flags : uint32_t {
-    rhino_conduit_flags_none = 0U,
-    rhino_conduit_flags_exclusive = 1U << 0U,
-    rhino_conduit_flags_extents = 1U << 1U,
-    rhino_conduit_flags_live_only = 1U << 2U
-} rhino_conduit_flags;
-
-typedef enum rhino_host_kind : uint32_t { rhino_host_kind_overlay, rhino_host_kind_widget, rhino_host_kind_phantom, rhino_host_kind_grips, rhino_host_kind_conduit } rhino_host_kind;
-
-typedef enum __attribute__((flag_enum)) rhino_host_flags : uint32_t { rhino_host_flags_none = 0U, rhino_host_flags_grips_deletable = 1U << 0U } rhino_host_flags;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-typedef struct rhino_overlay {
-    rhino_uuid viewport;
-    rhino_uuid owner;
-    uint32_t document;
-} rhino_overlay;
-
-typedef struct rhino_object_host {
-    const rhino_uuid* _Nullable associated;
-    rhino_archive attributes;
-    size_t associated_count;
-    uint32_t document;
-    bool follows;
-    uint8_t reserved[3];
-} rhino_object_host;
 
 typedef struct rhino_object_scope {
     const rhino_uuid* _Nullable objects;
@@ -126,6 +100,34 @@ typedef struct rhino_object_look {
     const rhino_look_effect* _Nullable effects;
     size_t effect_count;
 } rhino_object_look;
+
+// --- [HOSTS]
+
+typedef enum __attribute__((flag_enum)) rhino_conduit_flags : uint32_t {
+    rhino_conduit_flags_none = 0U,
+    rhino_conduit_flags_exclusive = 1U << 0U,
+    rhino_conduit_flags_extents = 1U << 1U,
+    rhino_conduit_flags_live_only = 1U << 2U
+} rhino_conduit_flags;
+
+typedef enum rhino_host_kind : uint32_t { rhino_host_kind_overlay, rhino_host_kind_widget, rhino_host_kind_phantom, rhino_host_kind_grips, rhino_host_kind_conduit } rhino_host_kind;
+
+typedef enum __attribute__((flag_enum)) rhino_host_flags : uint32_t { rhino_host_flags_none = 0U, rhino_host_flags_grips_deletable = 1U << 0U } rhino_host_flags;
+
+typedef struct rhino_overlay {
+    rhino_uuid viewport;
+    rhino_uuid owner;
+    uint32_t document;
+} rhino_overlay;
+
+typedef struct rhino_object_host {
+    const rhino_uuid* _Nullable associated;
+    rhino_archive attributes;
+    size_t associated_count;
+    uint32_t document;
+    bool follows;
+    uint8_t reserved[3];
+} rhino_object_host;
 
 typedef struct rhino_conduit {
     const rhino_uuid* _Nullable viewports;

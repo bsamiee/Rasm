@@ -126,7 +126,7 @@ auto Part_frame::placed(std::uint32_t copy) const -> ON_Xform {
                       : sized * (ON_Xform::TranslationTransformation(times * offset) * ON_Xform::RotationTransformationFromAngleRadians(times * rotation, ON_3dVector::ZAxis, ON_3dPoint::Origin));
 }
 
-// --- [MOTIONS]
+// --- [RAILS]
 
 auto Rail_map::fraction_of(double station) const -> std::optional<double> {
     const auto domain = input.reach();
@@ -155,6 +155,8 @@ auto station_maps(const Reader& reader, const rhino_rail& rail) -> std::vector<R
         return Rail_map{.input = {.range = ON_Interval{map.domain.t0, map.domain.t1}, .curve = map.curve}, .output = ON_Interval{evaluate(reader, map.from), evaluate(reader, map.to)}};
     }) | std::ranges::to<std::vector>();
 }
+
+// --- [MOTIONS]
 
 auto motion_value_of(const Reader& reader, const rhino_motion& motion, std::size_t index, double value) -> double {
     const std::span<const rhino_scalar> spans = slice(reader.rows().scalars, motion.spans);

@@ -31,7 +31,11 @@ namespace rhino::document {
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr auto line_profile = std::tuple{&ON_Linetype::LineCapStyle, &ON_Linetype::LineJoinStyle, &ON_Linetype::Width, &ON_Linetype::WidthUnits, &ON_Linetype::AlwaysModelDistances};
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct User_data_cursor {
     using difference_type = std::ptrdiff_t;
@@ -56,8 +60,6 @@ struct Unordered_digest {
     std::uint32_t xor_hash{};
     std::uint32_t sum_hash{};
 };
-
-constexpr auto line_profile = std::tuple{&ON_Linetype::LineCapStyle, &ON_Linetype::LineJoinStyle, &ON_Linetype::Width, &ON_Linetype::WidthUnits, &ON_Linetype::AlwaysModelDistances};
 
 auto taper_of(const ON_Linetype& line [[clang::lifetimebound]]) -> std::span<const ON_2dPoint> {
     return values::borrowed(line.TaperPoints())
@@ -186,7 +188,37 @@ struct Digest {
     }
 };
 
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [UNDO]
+
+extern "C" rhino_status rhino_undo_cull(uint32_t document, uint32_t minimum, size_t budget, rhino_undo_result* result) noexcept {
+    return values::boundary(values::borrowed(result), [document, minimum, budget] {
+        return values::build_from(
+            [budget](int kept, CRhinoDoc& found) {
+                const int removed = found.CullUndoRecords(kept, budget);
+                return rhino_undo_result{.remaining_bytes = found.UndoRecordMemorySize(), .records_removed = removed, .reserved = 0U};
+            },
+            values::bounded_count<int>(minimum),
+            document_at(document));
+    });
+}
+
+extern "C" rhino_status rhino_undo_stats_read(uint32_t document, rhino_undo_stats* stats) noexcept {
+    return values::boundary(values::borrowed(stats), [document] {
+        return document_at(document).transform([](const CRhinoDoc& found) static {
+            return rhino_undo_stats{
+                .memory_bytes = static_cast<std::uint64_t>(found.UndoRecordMemorySize()), .record_count = static_cast<std::uint32_t>(std::max(0, found.UndoRecordCount())), .reserved = 0U
+            };
+        });
+    });
+}
+
+// --- [USER_DATA]
+
+namespace {
 
 template <std::ranges::input_range Rows>
 auto unordered(Rows&& rows, std::invocable<std::ranges::range_reference_t<Rows>> auto hash) -> Unordered_digest {
@@ -194,8 +226,6 @@ auto unordered(Rows&& rows, std::invocable<std::ranges::range_reference_t<Rows>>
         return Unordered_digest{.count = held.count + 1U, .xor_hash = held.xor_hash ^ entry.crc, .sum_hash = held.sum_hash + entry.crc};
     });
 }
-
-// --- [USER_DATA]
 
 auto user_strings_of(const ON_Object& object [[clang::lifetimebound]]) -> std::span<const ON_UserString> {
     return values::borrowed(ON_UserStringList::FromObject(&object))
@@ -246,6 +276,27 @@ auto user_content_same(const ON_Object& lhs, const ON_Object& rhs) -> bool {
            && std::ranges::is_permutation(archived_user_data_of(lhs), archived_user_data_of(rhs), user_data_entry_same);
 }
 
+auto user_data_digest(const ON_UserData& entry) -> Digest {
+    const Digest head = Digest{} << entry;
+    return payload_of(entry).visit(values::Overloaded{
+        [head](std::reference_wrapper<const ON_XMLUserData> xml) { return Digest{xml.get().XMLRootForRead().DataCRC(head.crc, true)}; },
+        [head](
+            std::reference_wrapper<const ON_UnknownUserData> unknown) { return (head << unknown.get().m_unknownclass_uuid << unknown.get().m_sizeof_buffer).bytes(unknown_bytes_of(unknown.get())); },
+        [head](std::reference_wrapper<const ON_UserData> other) { return head << other.get().UserDataClassUuid() << other.get().DataCRC(0U); }
+    });
+}
+
+auto Digest::user_content(const ON_Object& object) const -> Digest {
+    return *this << unordered(user_strings_of(object), [](const ON_UserString& entry) static { return Digest{} << entry.m_key << entry.m_string_value; })
+                 << unordered(archived_user_data_of(object), user_data_digest);
+}
+
+}
+
+// --- [ATTRIBUTES]
+
+namespace {
+
 auto linetype_same(const ON_Linetype& lhs, const ON_Linetype& rhs) -> bool {
     const auto same_shape = [](const ON_LinetypeShape* left, const ON_LinetypeShape* right) static {
         const auto same_geometry = [](const ON_Geometry* first, const ON_Geometry* second) static {
@@ -254,8 +305,7 @@ auto linetype_same(const ON_Linetype& lhs, const ON_Linetype& rhs) -> bool {
         return left == right || (left != nullptr && right != nullptr && ON_CompareDouble(left->LocalOffset(), right->LocalOffset()) == 0 && same_geometry(left->Geometry(), right->Geometry()));
     };
     const bool same_profile = std::apply([&](auto... member) { return (std::is_eq(std::invoke(member, lhs) <=> std::invoke(member, rhs)) && ...); }, line_profile);
-    return same_profile && std::ranges::equal(lhs.Segments(), rhs.Segments()) && std::ranges::equal(taper_of(lhs), taper_of(rhs))
-           && lhs.LinetypeShapeCount() == rhs.LinetypeShapeCount()
+    return same_profile && std::ranges::equal(lhs.Segments(), rhs.Segments()) && std::ranges::equal(taper_of(lhs), taper_of(rhs)) && lhs.LinetypeShapeCount() == rhs.LinetypeShapeCount()
            && (lhs.LinetypeShapeCount() == 0
                || (ON_CompareDouble(lhs.ShapeSpacing(), rhs.ShapeSpacing()) == 0 && ON_CompareDouble(lhs.ShapeGap(), rhs.ShapeGap()) == 0 && lhs.ShapeLocalOffset() == rhs.ShapeLocalOffset()
                    && std::ranges::equal(line_shapes(lhs), line_shapes(rhs), same_shape)));
@@ -282,24 +332,7 @@ auto attributes_match(const ON_3dmObjectAttributes& lhs, const ON_3dmObjectAttri
            && user_content_same(lhs, rhs);
 }
 
-auto user_data_digest(const ON_UserData& entry) -> Digest {
-    const Digest head = Digest{} << entry;
-    return payload_of(entry).visit(values::Overloaded{
-        [head](std::reference_wrapper<const ON_XMLUserData> xml) { return Digest{xml.get().XMLRootForRead().DataCRC(head.crc, true)}; },
-        [head](
-            std::reference_wrapper<const ON_UnknownUserData> unknown) { return (head << unknown.get().m_unknownclass_uuid << unknown.get().m_sizeof_buffer).bytes(unknown_bytes_of(unknown.get())); },
-        [head](std::reference_wrapper<const ON_UserData> other) { return head << other.get().UserDataClassUuid() << other.get().DataCRC(0U); }
-    });
 }
-
-auto Digest::user_content(const ON_Object& object) const -> Digest {
-    return *this << unordered(user_strings_of(object), [](const ON_UserString& entry) static { return Digest{} << entry.m_key << entry.m_string_value; })
-                 << unordered(archived_user_data_of(object), user_data_digest);
-}
-
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto attributes_crc(const ON_3dmObjectAttributes& attributes, std::uint32_t seed) -> std::uint32_t {
     bool active_overrides{};
@@ -320,30 +353,6 @@ auto attributes_crc(const ON_3dmObjectAttributes& attributes, std::uint32_t seed
     return customized.user_content(attributes).crc;
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-extern "C" rhino_status rhino_undo_cull(uint32_t document, uint32_t minimum, size_t budget, rhino_undo_result* result) noexcept {
-    return values::boundary(values::borrowed(result), [document, minimum, budget] {
-        return values::build_from(
-            [budget](int kept, CRhinoDoc& found) {
-                const int removed = found.CullUndoRecords(kept, budget);
-                return rhino_undo_result{.remaining_bytes = found.UndoRecordMemorySize(), .records_removed = removed, .reserved = 0U};
-            },
-            values::bounded_count<int>(minimum),
-            document_at(document));
-    });
-}
-
-extern "C" rhino_status rhino_undo_stats_read(uint32_t document, rhino_undo_stats* stats) noexcept {
-    return values::boundary(values::borrowed(stats), [document] {
-        return document_at(document).transform([](const CRhinoDoc& found) static {
-            return rhino_undo_stats{
-                .memory_bytes = static_cast<std::uint64_t>(found.UndoRecordMemorySize()), .record_count = static_cast<std::uint32_t>(std::max(0, found.UndoRecordCount())), .reserved = 0U
-            };
-        });
-    });
-}
-
 extern "C" rhino_status rhino_attributes_same(const void* lhs, const void* rhs, bool* same) noexcept {
     return values::boundary(values::borrowed(same), [lhs, rhs] {
         return values::build_from([](const ON_3dmObjectAttributes& left, const ON_3dmObjectAttributes& right) static { return &left == &right || attributes_match(left, right); },
@@ -356,6 +365,8 @@ extern "C" rhino_status rhino_attributes_crc(const void* attributes, uint32_t se
     return values::boundary(values::borrowed(crc),
         [attributes, seed] { return values::as<ON_3dmObjectAttributes>(attributes).transform([seed](const ON_3dmObjectAttributes& found) { return attributes_crc(found, seed); }); });
 }
+
+// --- [STYLES]
 
 extern "C" rhino_status rhino_dimstyle_hash_read(const void* dimstyle, rhino_sha1* hash) noexcept {
     return values::boundary(values::borrowed(hash), [dimstyle] {

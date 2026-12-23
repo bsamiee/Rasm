@@ -4,7 +4,7 @@
 
 #include "simulation/packs.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint fft_sixteenth_turns = 8U;
 constexpr constant float2 fft_sixteenth_roots[fft_sixteenth_turns] = {

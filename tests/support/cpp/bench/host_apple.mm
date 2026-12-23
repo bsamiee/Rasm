@@ -29,18 +29,11 @@
 
 #include "bench/host.hpp"
 
-// --- [LINKAGE] -------------------------------------------------------------------------
-
-extern "C" {
-auto thread_selfcounts(std::uint32_t kind, void* buffer, std::size_t size) -> int;
-auto proc_reset_footprint_interval(pid_t pid) -> int;
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 namespace bench {
 
 namespace {
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 struct Level_counts {
     std::uint64_t instructions{};
@@ -50,7 +43,20 @@ struct Level_counts {
     std::uint64_t energy_nj{};
 };
 
+}
+
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extern "C" {
+auto thread_selfcounts(std::uint32_t kind, void* buffer, std::size_t size) -> int;
+auto proc_reset_footprint_interval(pid_t pid) -> int;
+}
+
+namespace bench {
+
+namespace {
 
 auto power_source() -> std::string_view {
     const std::unique_ptr<const void, std::constant_wrapper<CFRelease>> snapshot{IOPSCopyPowerSourcesInfo()};
@@ -80,8 +86,6 @@ auto prepare_host(NSProcessInfo* process) -> void {
 }
 
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto thread_meter() -> std::function<Reading()> {
     int levels{};
@@ -118,7 +122,7 @@ auto footprint() noexcept -> Reading {
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 auto main(int argc, char** const argv) -> int {
     @autoreleasepool {

@@ -27,7 +27,7 @@
 
 namespace rhino::interactive::hosts {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Binding {
     ON_UUID owner;
@@ -40,8 +40,6 @@ struct Binding {
 
     auto outputs(const CRhinoDisplayPipeline& pipeline) const -> bool;
 };
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Canvas final : public CRhinoUserInterfaceObject, public values::Protected_region::Retire_node {
 public:
@@ -129,12 +127,9 @@ private:
     bool refreshing_{};
 };
 
-// --- [ENTRIES]
-
 class Entry final : public CRhinoUserInterfaceTextBox, public values::Protected_region::Retire_node {
 public:
-    Entry(std::weak_ptr<Overlay> overlay, const Held_part& part, gestures::Hold held, scene::Field field, rhino_display_pointer port,
-        const std::shared_ptr<Pointer_drag>& drag);
+    Entry(std::weak_ptr<Overlay> overlay, const Held_part& part, gestures::Hold held, scene::Field field, rhino_display_pointer port, const std::shared_ptr<Pointer_drag>& drag);
     Entry(Entry&&) = delete("an entry is a UI object Rhino holds at its address");
     auto operator=(Entry&&) -> Entry& = delete("an entry is a UI object Rhino holds at its address");
     ~Entry() override = default;
@@ -220,10 +215,14 @@ private:
     bool asked_{};
 };
 
-// --- [OVERLAYS]
-
 class Overlay : public std::enable_shared_from_this<Overlay> {
 public:
+    struct Attached {
+        std::shared_ptr<scene::List> list;
+        std::vector<rhino_handle> hosts;
+        std::unique_ptr<gestures::Gestures> gestures;
+    };
+
     Overlay(std::weak_ptr<scene::Scene> state, std::weak_ptr<const Overlays> shown, const Binding& bound, scene::Clock::time_point now) noexcept;
     Overlay(Overlay&&) = delete("UI objects reach their overlay through a weak pointer");
     auto operator=(Overlay&&) -> Overlay& = delete("UI objects reach their overlay through a weak pointer");
@@ -240,14 +239,12 @@ public:
     auto lists() const {
         const auto snapshot = attached;
         const auto state = display.lock();
-        return std::views::indices(state && snapshot ? snapshot->size() : 0UZ)
-               | std::views::transform([snapshot, state](std::size_t index) -> std::optional<std::shared_ptr<scene::List>> {
-                     const auto& held = *(*snapshot)[index];
-                     const auto registered = [&](rhino_handle host) { return state->hosts.find(host).has_value(); };
-                     const auto current = [&](const std::shared_ptr<scene::List>& list) { return list == held.list && std::ranges::any_of(held.hosts, registered); };
-                     return held.list && state->lists.find(held.list->handle).transform(current).value_or(false) ? std::optional{held.list} : std::nullopt;
-                 })
-               | std::views::join;
+        return std::views::indices(state && snapshot ? snapshot->size() : 0UZ) | std::views::transform([snapshot, state](std::size_t index) -> std::optional<std::shared_ptr<scene::List>> {
+            const auto& held = *(*snapshot)[index];
+            const auto registered = [&](rhino_handle host) { return state->hosts.find(host).has_value(); };
+            const auto current = [&](const std::shared_ptr<scene::List>& list) { return list == held.list && std::ranges::any_of(held.hosts, registered); };
+            return held.list && state->lists.find(held.list->handle).transform(current).value_or(false) ? std::optional{held.list} : std::nullopt;
+        }) | std::views::join;
     }
 
     auto interrupt_scroll(rhino_handle list, std::uint64_t hold) -> void;
@@ -284,12 +281,6 @@ public:
         std::ranges::for_each(scene::access_of(display, list) | std::views::filter(member), [&](const scene::List_access& held) { std::invoke(std::move(work), *held.list); });
     }
 
-    struct Attached {
-        std::shared_ptr<scene::List> list;
-        std::vector<rhino_handle> hosts;
-        std::unique_ptr<gestures::Gestures> gestures;
-    };
-
     const std::weak_ptr<scene::Scene> display;
     const std::weak_ptr<const Overlays> siblings;
     const Binding binding;
@@ -308,8 +299,6 @@ public:
 private:
     auto focused_part() const -> std::optional<Held_part> { return focus ? part_of(*focus) : std::nullopt; }
 };
-
-// --- [HOSTS]
 
 class Attachment final : public scene::Host {
 public:

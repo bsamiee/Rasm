@@ -1,10 +1,19 @@
 #pragma once
 
 #include "primitives.h"
+#ifdef __METAL_VERSION__
+#include <metal_stdlib>
+
+#include "color.h"
+#include "hash.h"
+#include "sampling.h"
+#endif
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct metal_ray {
     packed_float3 origin;
@@ -32,12 +41,6 @@ static_assert(__builtin_offsetof(metal_plane, origin) == 0U && __builtin_offseto
 #endif
 
 #ifdef __METAL_VERSION__
-#include <metal_stdlib>
-
-#include "color.h"
-#include "hash.h"
-#include "sampling.h"
-
 namespace shading {
 
 struct Ray_segment {
@@ -45,7 +48,13 @@ struct Ray_segment {
     float3 direction;
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 static inline auto unit(const float3 vector) -> float3 { return safe_normalize(vector); }
+
+static inline auto with_coverage(const float4 color, const float coverage) -> float4 { return premultiply(color, metal::saturate(coverage)); }
+
+// --- [PROJECTIONS]
 
 static inline auto inside_extent(const float2 pixel, const uint2 size) -> bool { return metal::all(pixel >= 0.0F) && metal::all(pixel < float2(size)); }
 
@@ -82,6 +91,8 @@ static inline auto positive_depth_along(const float3 origin, const float3 forwar
     return point.w > 0.0F && metal::isfinite(depth) ? metal::max(depth, FLT_MIN) : INFINITY;
 }
 
+// --- [SURFACES]
+
 static inline auto plane_uv(const float3 origin, const float3 across_axis, const float3 up_axis, const float3 point) -> float2 {
     const float3 offset = point - origin;
     return float2(metal::dot(offset, across_axis), metal::dot(offset, up_axis));
@@ -108,6 +119,20 @@ static inline auto lifted(const float3 point, const float3 normal, const float b
     return point + normal * metal::max(bias, 8.0F * FLT_EPSILON * magnitude);
 }
 
+static inline auto surface_delta(const metal::texture2d<float, metal::access::read> positions, const uint2 position, const float3 center, const int2 offset) -> float3 {
+#pragma METAL fp math_mode(safe)
+#pragma METAL fp contract(off)
+    const float4 next = clamped(positions, int2(position) + offset);
+    const float4 previous = clamped(positions, int2(position) - offset);
+    const float3 forward = next.xyz - center;
+    const float3 backward = center - previous.xyz;
+    const float2 squared(metal::length_squared(forward), metal::length_squared(backward));
+    const float2 span = metal::select(float2(INFINITY), squared, float2(next.w, previous.w) > 0.0F && squared > 0.0F);
+    return metal::isfinite(metal::min(span.x, span.y)) ? (span.x <= span.y ? forward : backward) : float3(0.0F);
+}
+
+// --- [SAMPLES]
+
 static inline auto cap_direction(const float2 bearing, const float offset) -> float3 { return float3(bearing * metal::sqrt(metal::max(0.0F, offset * (2.0F - offset))), 1.0F - offset); }
 
 static inline auto cone_offset(const metal::float3x3 frame, const float offset, const float azimuth) -> float3 {
@@ -120,20 +145,6 @@ static inline auto cone_sample(const metal::float3x3 frame, const float cosine, 
 static inline auto progressive_sample(const uint index, const float2 scramble) -> float2 {
     const uint2 sequence(index * 0x9E3779B9U, metal::reverse_bits(index));
     return metal::fract(scramble + unit_draws(sequence));
-}
-
-static inline auto with_coverage(const float4 color, const float coverage) -> float4 { return premultiply(color, metal::saturate(coverage)); }
-
-static inline auto surface_delta(const metal::texture2d<float, metal::access::read> positions, const uint2 position, const float3 center, const int2 offset) -> float3 {
-#pragma METAL fp math_mode(safe)
-#pragma METAL fp contract(off)
-    const float4 next = clamped(positions, int2(position) + offset);
-    const float4 previous = clamped(positions, int2(position) - offset);
-    const float3 forward = next.xyz - center;
-    const float3 backward = center - previous.xyz;
-    const float2 squared(metal::length_squared(forward), metal::length_squared(backward));
-    const float2 span = metal::select(float2(INFINITY), squared, float2(next.w, previous.w) > 0.0F && squared > 0.0F);
-    return metal::isfinite(metal::min(span.x, span.y)) ? (span.x <= span.y ? forward : backward) : float3(0.0F);
 }
 
 static inline auto random_pixel(const uint2 position, const uint sequence) -> float2 { return unit_draws(int4(int2(position), 0, 0), sequence).xy; }

@@ -22,15 +22,11 @@ namespace rhino::interactive::scene {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Claim : std::uint8_t { label, tick, readout, handle, inset };
-
-enum class Verdict : std::uint8_t { pending, accepted, refused };
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 struct Refusal;
 struct Rows;
 class Reader;
+
+// --- [TEXT]
 
 struct Font {
     std::reference_wrapper<const ON_Font> face;
@@ -82,6 +78,34 @@ struct Run {
     ON_2dPoint max;
 };
 
+struct Lettering {
+    std::uint64_t defined{};
+    Formatting formatting;
+    bool dark{};
+
+    auto operator==(const Lettering&) const -> bool = default;
+};
+
+struct Text_key {
+    Lettering lettering;
+    std::uint64_t values;
+    std::array<double, 2> sizes;
+    std::uint32_t font;
+
+    auto operator==(const Text_key&) const -> bool = default;
+};
+
+struct Text {
+    Text_key key;
+    std::optional<Run> run;
+};
+
+// --- [PLACEMENT]
+
+enum class Claim : std::uint8_t { label, tick, readout, handle, inset };
+
+enum class Verdict : std::uint8_t { pending, accepted, refused };
+
 struct Candidate_key {
     Claim claim;
     std::uint32_t part;
@@ -114,28 +138,6 @@ struct Anchor {
     std::vector<ON_Line> underlines{};
 };
 
-struct Lettering {
-    std::uint64_t defined{};
-    Formatting formatting;
-    bool dark{};
-
-    auto operator==(const Lettering&) const -> bool = default;
-};
-
-struct Text_key {
-    Lettering lettering;
-    std::uint64_t values;
-    std::array<double, 2> sizes;
-    std::uint32_t font;
-
-    auto operator==(const Text_key&) const -> bool = default;
-};
-
-struct Text {
-    Text_key key;
-    std::optional<Run> run;
-};
-
 struct Option {
     Anchor anchor;
     double cost{};
@@ -165,9 +167,7 @@ struct Candidate {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline constexpr auto claim_of = [](const Candidate& held) static noexcept { return std::tuple{held.claim, held.part, held.primitive}; };
-
-constexpr auto candidate_key_of(const Candidate& held) noexcept -> Candidate_key { return {.claim = held.claim, .part = held.part, .primitive = held.primitive, .run = held.run}; }
+// --- [TEXT]
 
 constexpr auto key_of(rhino_range range) noexcept -> std::uint64_t { return range.count == 0U ? std::uint64_t{0} : (std::uint64_t{range.first} << 32U) | range.count; }
 
@@ -181,5 +181,11 @@ auto text_of(const Rows& rows [[clang::lifetimebound]], rhino_range range) -> co
 auto readout_state_of(const Reader& reader) -> rhino_style_state;
 
 auto decode_text(Rows rows, const rhino_display_list& list) -> std::expected<Rows, Refusal>;
+
+// --- [PLACEMENT]
+
+inline constexpr auto claim_of = [](const Candidate& held) static noexcept { return std::tuple{held.claim, held.part, held.primitive}; };
+
+constexpr auto candidate_key_of(const Candidate& held) noexcept -> Candidate_key { return {.claim = held.claim, .part = held.part, .primitive = held.primitive, .run = held.run}; }
 
 }

@@ -26,7 +26,7 @@
 
 namespace rhino::viewport {
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Settings {
     struct Change {
@@ -79,9 +79,9 @@ struct Settings {
     std::vector<rhino_object> objects;
 };
 
-namespace {
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
 
 auto draw_list(std::span<const rhino_object> objects) -> std::expected<ObjectArray, values::Rhino_error> {
     return values::traverse(objects, values::object_of).and_then([](const auto& resolved) static {
@@ -169,8 +169,6 @@ auto change_settings(Settings& held, CRhinoViewport& viewport, const rhino_viewp
 
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 auto restore_settings(const std::shared_ptr<Settings>& held) noexcept -> std::expected<void, values::Rhino_error> { return held->restore(); }
 
 auto apply_settings(Displays& displays, const rhino_viewport_settings& settings) -> std::expected<rhino_handle, values::Rhino_error> {
@@ -181,8 +179,6 @@ auto apply_settings(Displays& displays, const rhino_viewport_settings& settings)
         });
     });
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" rhino_status rhino_viewport_frame_rate_read(rhino_uuid viewport, uint32_t* frames_per_second) noexcept {
     return values::boundary(values::borrowed(frames_per_second),

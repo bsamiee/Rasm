@@ -36,9 +36,11 @@ counted_\function:
 
 namespace {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 [[gnu::used, gnu::section("__TEXT,__bench_hooks")]] constexpr char interposer_anchor{};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 template <auto Function>
 struct Interposition {

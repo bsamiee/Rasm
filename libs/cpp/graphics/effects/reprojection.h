@@ -12,7 +12,7 @@
 
 namespace reprojection {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 template <typename Depth, bool Metric = false>
 struct Depth_field {

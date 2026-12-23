@@ -17,8 +17,6 @@ enum class Sampling : std::uint8_t { sampled, exact, context };
 
 enum class Unit : std::uint8_t { nanoseconds, nanojoules, bytes, megapixels_per_second };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 struct Metric {
     std::string_view name;
     Budget budget{Budget::latency};

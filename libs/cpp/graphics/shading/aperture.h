@@ -2,7 +2,7 @@
 
 #include "primitives.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct metal_iris_parameters {
     int32_t blades;
@@ -23,6 +23,8 @@ struct Iris_boundary {
     float curvature;
     float scale;
 
+    auto apothem() const -> float { return scale / (1.0F + curvature); }
+
     auto edge(const float2 direction, const float2 axis) const -> float {
         const float2 local = direction * rotation(axis);
         const float sine = curvature * local.y;
@@ -38,14 +40,16 @@ struct Iris_boundary {
         return sector > 0.0F ? polygon() : scale;
     }
 
-    auto apothem() const -> float { return scale / (1.0F + curvature); }
-
     auto outline(const float2 point) const -> float2 {
         const float angle = sector > 0.0F && metal::any(point != 0.0F) ? metal::precise::atan2(point.y, point.x) : 0.0F;
         const float rim = (*this)(angle);
         return float2(safe_div(metal::length(point), rim), rim);
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [BOUNDARIES]
 
 static inline auto iris_circular(const metal_iris_parameters iris) -> bool { return iris.roundness >= 1.0F || metal::cospi(1.0F / float(metal::max(3, iris.blades))) == 1.0F; }
 
@@ -64,8 +68,6 @@ static inline auto iris_radius(const metal_iris_parameters iris) -> Iris_boundar
     return iris_circular(iris) ? Iris_boundary{0.0F, 0.0F, 0.0F, iris.circumradius} : polygon();
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 static inline auto iris_area(const metal_iris_parameters iris) -> float {
     const auto blades = [&] {
         const float count = float(metal::max(3, iris.blades));
@@ -83,6 +85,8 @@ static inline auto iris_area(const metal_iris_parameters iris) -> float {
 [[gnu::always_inline]] static inline auto iris_outline(const metal_iris_parameters iris) {
     return [axes = float2(iris.squeeze, 1.0F), boundary = iris_radius(iris)](const float2 point) __attribute__((always_inline)) { return boundary.outline(point * axes); };
 }
+
+// --- [WEIGHTS]
 
 static inline auto iris_radii(const float radius, const float fringe) -> float3 {
     return radius * float3(1.0F - metal::max(fringe, 0.0F), 1.0F - metal::abs(fringe) / 2.0F, 1.0F + metal::min(fringe, 0.0F));
@@ -117,6 +121,8 @@ static inline auto iris_channels(const float3 rgb) -> float4 { return float4(rgb
         return iris_channels(metal::max(disk(outer) - disk(obstruction * outer), 0.0F));
     };
 }
+
+// --- [INTEGRATION]
 
 template <typename T>
 static inline auto iris_radial_mass(const float near, const T far, const T edge, const float obstruction, const float ramp) -> T {

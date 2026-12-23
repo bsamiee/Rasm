@@ -34,7 +34,7 @@ namespace bench::imaging {
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Texel_at {
     std::size_t column;
@@ -200,8 +200,6 @@ auto filter_of(const test::metal::Compute_harness& harness, Extent extent, test:
     });
 }
 
-auto record_bytes(std::span<const std::byte> body, std::span<const std::byte> trailing) -> std::vector<std::byte> { return record_parts(body, trailing) | std::ranges::to<std::vector>(); }
-
 auto stitched_of(const test::metal::Compute_harness& harness, Extent extent, std::span<const Program_step> steps, Filter_spec spec) -> std::expected<Gpu_workload, test::metal::Compute_error> {
     const auto records = steps | std::views::transform(&Program_step::record) | std::views::join | std::ranges::to<std::vector>();
     return lift(
@@ -220,6 +218,8 @@ auto stitched_of(const test::metal::Compute_harness& harness, Extent extent, std
 
 auto table_handle(id<MTLTexture> _Nonnull texture) noexcept -> metal_table_texture { return std::bit_cast<metal_table_texture>(texture.gpuResourceID); }
 
+auto record_bytes(std::span<const std::byte> body, std::span<const std::byte> trailing) -> std::vector<std::byte> { return record_parts(body, trailing) | std::ranges::to<std::vector>(); }
+
 auto sort_network_of(std::uint32_t width) -> std::vector<Row_sort_stage> {
     const auto levels = static_cast<std::uint32_t>(std::bit_width(std::max(width, 1U) - 1U));
     constexpr auto capacity = static_cast<std::uint32_t>(std::countr_zero(std::uint32_t{image_row_sort_threads}));
@@ -227,7 +227,8 @@ auto sort_network_of(std::uint32_t width) -> std::vector<Row_sort_stage> {
     const Row_sort_stage first{.block = local == 0U ? 1U : 2U, .step = static_cast<std::uint32_t>(local != 0U), .last = 1U << local};
     const auto merges = std::views::iota(local, levels) | std::views::transform([local](std::uint32_t level) {
         const auto block = 2U << level;
-        return std::views::iota(local - 1U, level + 1U) | std::views::reverse
+        return std::views::iota(local - 1U, level + 1U)
+               | std::views::reverse
                | std::views::transform([block](std::uint32_t step) { return Row_sort_stage{.block = block, .step = 1U << step, .last = block}; });
     });
     return width == 0 ? std::vector<Row_sort_stage>{} : std::views::concat(std::views::single(first), merges | std::views::join) | std::ranges::to<std::vector<Row_sort_stage>>();

@@ -31,14 +31,12 @@ namespace rhino::modeling {
 
 namespace {
 
-// --- [POINTS]
+// --- [TYPES] ---------------------------------------------------------------------------
 
 auto valid_prefix(std::span<const rhino_point> points) -> std::size_t {
     const auto end = std::ranges::find_if_not(points, [](const rhino_point& point) static { return std::bit_cast<ON_3dPoint>(point).IsValid(); });
     return static_cast<std::size_t>(end - points.begin());
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 struct Control_morph {
     ON_MorphControl control;
@@ -163,26 +161,6 @@ struct Configured final : ON_SpaceMorph {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [PLANES]
-
-auto orthonormal_plane(const ON_3dPoint& origin, const ON_3dVector& dx, const ON_3dVector& dy) -> std::optional<ON_Plane> {
-    const bool spans = origin.IsValid() && dx.IsValid() && dy.IsValid() && !dx.IsTiny() && !dy.IsTiny() && ON_CrossProduct(dx.UnitVector(), dy.UnitVector()).Length() > ON_ZERO_TOLERANCE;
-    ON_Plane reconstructed;
-    return spans && reconstructed.CreateFromFrame(origin, dx, dy) && reconstructed.IsValid() ? std::optional{reconstructed} : std::nullopt;
-}
-
-auto morph_plane(const ON_SpaceMorph& morph, const ON_Plane& source) -> std::expected<ON_Plane, values::Rhino_error> {
-    ON_3dPoint evaluated = ON_3dPoint::UnsetPoint;
-    ON_3dVector dr;
-    ON_3dVector ds;
-    ON_3dVector dt;
-    const bool differentiated = morph.Ev1Der(source.origin, evaluated, dr, ds, dt);
-    const ON_3dPoint origin = differentiated && evaluated.IsValid() ? evaluated : morph.MorphPoint(source.origin);
-    const double step = std::max(morph.Tolerance(), ON_SQRT_EPSILON * std::max(1.0, source.origin.MaximumCoordinate()));
-    const auto tangent = [&](const ON_3dVector& axis) { return differentiated ? axis.x * dr + axis.y * ds + axis.z * dt : morph.MorphVector(source.origin, step * axis) / step; };
-    return values::present(orthonormal_plane(origin, tangent(source.xaxis), tangent(source.yaxis)), values::Rhino_error::declined);
-}
 
 // --- [DEFINITIONS]
 
@@ -320,7 +298,38 @@ auto make(const rhino_morph_definition& definition) -> std::expected<Morph, valu
         });
 }
 
+}
+
+extern "C" rhino_status rhino_morph_create(const rhino_morph_definition* definition, void* _Nullable* _Nonnull morph) noexcept {
+    return values::boundary(
+        values::borrowed(morph),
+        [](const rhino_morph_definition& given) static { return make(given).transform([](Morph source) static { return std::make_unique<Morph>(std::move(source)); }); },
+        values::borrowed(definition));
+}
+
+extern "C" void rhino_morph_destroy(void* _Nullable morph) noexcept { std::default_delete<Morph>{}(static_cast<Morph*>(morph)); }
+
 // --- [SUBJECTS]
+
+namespace {
+
+auto orthonormal_plane(const ON_3dPoint& origin, const ON_3dVector& dx, const ON_3dVector& dy) -> std::optional<ON_Plane> {
+    const bool spans = origin.IsValid() && dx.IsValid() && dy.IsValid() && !dx.IsTiny() && !dy.IsTiny() && ON_CrossProduct(dx.UnitVector(), dy.UnitVector()).Length() > ON_ZERO_TOLERANCE;
+    ON_Plane reconstructed;
+    return spans && reconstructed.CreateFromFrame(origin, dx, dy) && reconstructed.IsValid() ? std::optional{reconstructed} : std::nullopt;
+}
+
+auto morph_plane(const ON_SpaceMorph& morph, const ON_Plane& source) -> std::expected<ON_Plane, values::Rhino_error> {
+    ON_3dPoint evaluated = ON_3dPoint::UnsetPoint;
+    ON_3dVector dr;
+    ON_3dVector ds;
+    ON_3dVector dt;
+    const bool differentiated = morph.Ev1Der(source.origin, evaluated, dr, ds, dt);
+    const ON_3dPoint origin = differentiated && evaluated.IsValid() ? evaluated : morph.MorphPoint(source.origin);
+    const double step = std::max(morph.Tolerance(), ON_SQRT_EPSILON * std::max(1.0, source.origin.MaximumCoordinate()));
+    const auto tangent = [&](const ON_3dVector& axis) { return differentiated ? axis.x * dr + axis.y * ds + axis.z * dt : morph.MorphVector(source.origin, step * axis) / step; };
+    return values::present(orthonormal_plane(origin, tangent(source.xaxis), tangent(source.yaxis)), values::Rhino_error::declined);
+}
 
 auto refusal_at(std::optional<std::size_t&> refused) {
     return [refused](std::size_t at) {
@@ -349,9 +358,7 @@ auto morph_subjects(const Morph& source, rhino_morph_settings settings, const rh
         return values::elements_of(records, given.count).and_then([&](auto rows) {
             return values::each(std::views::enumerate(rows), [&](const auto& entry) {
                 const auto& [index, subject] = entry;
-                return std::invoke(move, subject)
-                    .transform([&](const auto& moved) { subject = moved; })
-                    .transform_error(report(static_cast<std::size_t>(index)));
+                return std::invoke(move, subject).transform([&](const auto& moved) { subject = moved; }).transform_error(report(static_cast<std::size_t>(index)));
             });
         });
     };
@@ -365,9 +372,8 @@ auto morph_subjects(const Morph& source, rhino_morph_settings settings, const rh
                 });
             },
             [&](magic_enum::enum_constant<rhino_morph_subject_kind_planes>) {
-                return transport(given.data.planes, [&](const rhino_plane& plane) {
-                    return values::plane_of(plane).and_then(std::bind_front(morph_plane, std::cref(morph))).transform(values::plane_record);
-                });
+                return transport(
+                    given.data.planes, [&](const rhino_plane& plane) { return values::plane_of(plane).and_then(std::bind_front(morph_plane, std::cref(morph))).transform(values::plane_record); });
             },
             [&](magic_enum::enum_constant<rhino_morph_subject_kind_vectors>) {
                 return transport(given.data.vectors, [&](const rhino_morph_vector& vector) {
@@ -396,17 +402,6 @@ auto morph_copies(const Configured& morph, std::span<const void* const> objects,
 }
 
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-extern "C" rhino_status rhino_morph_create(const rhino_morph_definition* definition, void* _Nullable* _Nonnull morph) noexcept {
-    return values::boundary(
-        values::borrowed(morph),
-        [](const rhino_morph_definition& given) static { return make(given).transform([](Morph source) static { return std::make_unique<Morph>(std::move(source)); }); },
-        values::borrowed(definition));
-}
-
-extern "C" void rhino_morph_destroy(void* _Nullable morph) noexcept { std::default_delete<Morph>{}(static_cast<Morph*>(morph)); }
 
 extern "C" rhino_status rhino_morph_apply(const void* morph, rhino_morph_settings settings, const rhino_morph_subjects* subjects, size_t* _Nullable refused) noexcept {
     const auto batch = values::borrowed(subjects);

@@ -25,13 +25,13 @@ namespace bench::interactive {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr int port_width = 1920;
 constexpr int port_height = 1080;
 constexpr std::uint32_t no_option = std::numeric_limits<std::uint32_t>::max();
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Decision {
     std::uint32_t verdict;
@@ -49,54 +49,6 @@ struct Offer {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto box_at(ON_2dPoint origin, ON_2dVector size) -> rhino::interactive::scene::Anchor { return {.at = origin, .box = ON_BoundingBox{ON_3dPoint{origin}, ON_3dPoint{origin + size}}}; }
-
-auto options_around(ON_2dPoint origin, ON_2dVector size, std::array<double, 4> costs) -> std::vector<rhino::interactive::scene::Option> {
-    const auto gap = size + ON_2dVector{8.0, 8.0};
-    const std::array shifts{ON_2dVector::ZeroVector, ON_2dVector{gap.x, 0.0}, ON_2dVector{0.0, gap.y}, -gap};
-    return std::views::zip_transform([&](const ON_2dVector& shift, double cost) { return rhino::interactive::scene::Option{.anchor = box_at(origin + shift, size), .cost = cost}; }, shifts, costs)
-           | std::ranges::to<std::vector>();
-}
-
-auto candidates_of(std::uint32_t count, std::span<const ON_2dPoint> clusters, Deterministic_lcg& lcg) -> std::vector<rhino::interactive::scene::Candidate> {
-    return generate_rows(count, [&](std::uint32_t index) {
-        const ON_2dPoint origin = clusters[index % clusters.size()] + ON_2dVector{std::floor(lcg.next_signed_unit() * 44.0), std::floor(lcg.next_signed_unit() * 32.0)};
-        const double depth = 10.0 + (lcg.next_unit() * 50.0);
-        const bool pinned = index % 8U == 0U;
-        const bool readout = index % 8U == 1U;
-        const ON_2dVector size = pinned ? ON_2dVector{24.0, 24.0} : readout ? ON_2dVector{88.0, 24.0} : ON_2dVector{72.0, 20.0};
-        const std::array costs = readout ? std::array{0.0, 4.0, 8.0, 12.0} : std::array{0.0, 3.0, 6.0, 10.0};
-        return rhino::interactive::scene::Candidate{
-            .anchor = box_at(origin, size),
-            .options = pinned ? std::vector<rhino::interactive::scene::Option>{} : options_around(origin, size, costs),
-            .chosen = readout ? std::optional{0U} : std::nullopt,
-            .most = pinned    ? std::numeric_limits<double>::infinity()
-                    : readout ? 40.0
-                              : 30.0,
-            .depth = depth,
-            .part = index,
-            .primitive = index,
-            .priority = pinned    ? 0
-                        : readout ? 100
-                                  : static_cast<std::int32_t>(index % 5U),
-            .claim = pinned    ? rhino::interactive::scene::Claim::handle
-                     : readout ? rhino::interactive::scene::Claim::readout
-                               : rhino::interactive::scene::Claim::label,
-            .verdict = rhino::interactive::scene::Verdict::pending,
-            .stands = pinned
-        };
-    });
-}
-
-auto covers_of(std::uint32_t count, std::span<const ON_2dPoint> clusters, Deterministic_lcg& lcg) -> std::vector<rhino::interactive::scene::Cover> {
-    return generate_rows(count * 2U, [&](std::uint32_t index) {
-        const ON_2dPoint start = clusters[index % clusters.size()] + ON_2dVector{std::floor(lcg.next_signed_unit() * 80.0), std::floor(lcg.next_signed_unit() * 60.0)};
-        const ON_2dVector direction = index % 2U == 0U ? ON_2dVector{1.0, 0.0} : ON_2dVector{0.0, 1.0};
-        const double span = std::ldexp(64.0, static_cast<int>(lcg.next_index(3UZ)));
-        return rhino::interactive::scene::Cover{.line = ON_Line{ON_3dPoint{start}, ON_3dPoint{start + direction * span}}, .weight = (index % 4U) < 2U ? 0.25 : 0.5};
-    });
-}
 
 auto reference_resolve(std::span<const rhino::interactive::scene::Candidate> initial, std::span<const rhino::interactive::scene::Cover> covers, const rhino::interactive::scene::View& view)
     -> std::vector<Decision> {
@@ -147,9 +99,59 @@ auto reference_resolve(std::span<const rhino::interactive::scene::Candidate> ini
     return decisions;
 }
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+auto box_at(ON_2dPoint origin, ON_2dVector size) -> rhino::interactive::scene::Anchor { return {.at = origin, .box = ON_BoundingBox{ON_3dPoint{origin}, ON_3dPoint{origin + size}}}; }
+
+auto options_around(ON_2dPoint origin, ON_2dVector size, std::array<double, 4> costs) -> std::vector<rhino::interactive::scene::Option> {
+    const auto gap = size + ON_2dVector{8.0, 8.0};
+    const std::array shifts{ON_2dVector::ZeroVector, ON_2dVector{gap.x, 0.0}, ON_2dVector{0.0, gap.y}, -gap};
+    return std::views::zip_transform([&](const ON_2dVector& shift, double cost) { return rhino::interactive::scene::Option{.anchor = box_at(origin + shift, size), .cost = cost}; }, shifts, costs)
+           | std::ranges::to<std::vector>();
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+auto candidates_of(std::uint32_t count, std::span<const ON_2dPoint> clusters, Deterministic_lcg& lcg) -> std::vector<rhino::interactive::scene::Candidate> {
+    return generate_rows(count, [&](std::uint32_t index) {
+        const ON_2dPoint origin = clusters[index % clusters.size()] + ON_2dVector{std::floor(lcg.next_signed_unit() * 44.0), std::floor(lcg.next_signed_unit() * 32.0)};
+        const double depth = 10.0 + (lcg.next_unit() * 50.0);
+        const bool pinned = index % 8U == 0U;
+        const bool readout = index % 8U == 1U;
+        const ON_2dVector size = pinned ? ON_2dVector{24.0, 24.0} : readout ? ON_2dVector{88.0, 24.0} : ON_2dVector{72.0, 20.0};
+        const std::array costs = readout ? std::array{0.0, 4.0, 8.0, 12.0} : std::array{0.0, 3.0, 6.0, 10.0};
+        return rhino::interactive::scene::Candidate{
+            .anchor = box_at(origin, size),
+            .options = pinned ? std::vector<rhino::interactive::scene::Option>{} : options_around(origin, size, costs),
+            .chosen = readout ? std::optional{0U} : std::nullopt,
+            .most = pinned    ? std::numeric_limits<double>::infinity()
+                    : readout ? 40.0
+                              : 30.0,
+            .depth = depth,
+            .part = index,
+            .primitive = index,
+            .priority = pinned    ? 0
+                        : readout ? 100
+                                  : static_cast<std::int32_t>(index % 5U),
+            .claim = pinned    ? rhino::interactive::scene::Claim::handle
+                     : readout ? rhino::interactive::scene::Claim::readout
+                               : rhino::interactive::scene::Claim::label,
+            .verdict = rhino::interactive::scene::Verdict::pending,
+            .stands = pinned
+        };
+    });
+}
+
+auto covers_of(std::uint32_t count, std::span<const ON_2dPoint> clusters, Deterministic_lcg& lcg) -> std::vector<rhino::interactive::scene::Cover> {
+    return generate_rows(count * 2U, [&](std::uint32_t index) {
+        const ON_2dPoint start = clusters[index % clusters.size()] + ON_2dVector{std::floor(lcg.next_signed_unit() * 80.0), std::floor(lcg.next_signed_unit() * 60.0)};
+        const ON_2dVector direction = index % 2U == 0U ? ON_2dVector{1.0, 0.0} : ON_2dVector{0.0, 1.0};
+        const double span = std::ldexp(64.0, static_cast<int>(lcg.next_index(3UZ)));
+        return rhino::interactive::scene::Cover{.line = ON_Line{ON_3dPoint{start}, ON_3dPoint{start + direction * span}}, .weight = (index % 4U) < 2U ? 0.25 : 0.5};
+    });
+}
+
+}
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [[gnu::aligned(128)]] auto resolve_candidates(benchmark::State& state) -> void {
     const auto count = static_cast<std::uint32_t>(state.range(0));

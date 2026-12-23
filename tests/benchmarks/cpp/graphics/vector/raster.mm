@@ -38,11 +38,7 @@ using test::metal::Dispatch;
 using test::metal::Render_pass;
 using test::metal::Step;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Vector_path : std::uint8_t { compute, render };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t vector_seed = 0x5EC7'2026U;
 constexpr std::uint32_t clip_every = 4U;
@@ -55,7 +51,9 @@ constexpr auto timing_path_counts = std::span{path_counts}.subspan<path_counts.s
 constexpr auto fixed_tile_sizes = std::span{tile_sizes}.subspan<tile_sizes.size() / 2, 1>();
 constexpr simd_float4 background = {0.06F, 0.07F, 0.09F, 1.0F};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Vector_path : std::uint8_t { compute, render };
 
 struct Raster_target {
     vector_tile_uniforms scene;
@@ -110,7 +108,7 @@ struct Raster_target {
     }
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 constexpr auto packed_point(std::uint32_t across_percent, std::uint32_t down_percent, bool curved) noexcept -> std::uint32_t {
     const auto quantized = [](std::uint32_t percent) static { return (std::min(percent, 100U) * std::uint32_t{std::numeric_limits<std::int16_t>::max()} + 50U) / 100U; };
@@ -159,6 +157,8 @@ auto make_primitives(const vector_tile_uniforms& uniforms, std::uint32_t frame) 
     });
     return primitives;
 }
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [[gnu::aligned(128)]] auto rasterize(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, Vector_path path, Commit_mode mode) -> void {
     @autoreleasepool {

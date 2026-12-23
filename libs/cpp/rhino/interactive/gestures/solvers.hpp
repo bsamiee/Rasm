@@ -32,11 +32,11 @@
 
 namespace rhino::interactive::gestures {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 inline constexpr std::uint32_t hold_inputs = 1U << std::to_underlying(rhino_input_kind_hold);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [MOTION]
 
@@ -65,6 +65,17 @@ struct Motion_start {
     static auto at(const scene::Reader& reader, const rhino_motion& motion, std::span<const double> initials) -> Motion_start;
 };
 
+struct Sample {
+    ON_Line ray;
+    std::optional<std::array<ON_3dVector, 2>> trackball;
+    std::optional<ON_Xform> transform{};
+    bool constrained{};
+    bool snapped{};
+    bool reacquire{};
+};
+
+// --- [SNAPPING]
+
 struct Located_ruler {
     std::uint32_t primitive;
     std::reference_wrapper<const rhino_ruler> row;
@@ -76,17 +87,6 @@ struct Candidate {
     std::optional<std::uint32_t> ruler{};
     ON_2dPoint point{};
 };
-
-struct Sample {
-    ON_Line ray;
-    std::optional<std::array<ON_3dVector, 2>> trackball;
-    std::optional<ON_Xform> transform{};
-    bool constrained{};
-    bool snapped{};
-    bool reacquire{};
-};
-
-// --- [CAPTURES]
 
 struct Magnet {
     std::shared_ptr<const scene::Rows> rows;
@@ -106,42 +106,6 @@ struct Capture {
     std::optional<Magnet> magnet{};
 };
 
-// --- [EVENTS]
-
-struct Event {
-    ON_Xform xform{ON_Xform::IdentityTransformation};
-    ON_3dPoint point{ON_3dPoint::Origin};
-    std::span<const std::uint16_t> text{};
-    std::optional<void*&> replacement{};
-    rhino_object object{};
-    rhino_component_index component{std::bit_cast<rhino_component_index>(ON_COMPONENT_INDEX::UnsetComponentIndex)};
-    std::uint32_t edit{};
-    rhino_display_event_kind kind;
-    ON_UUID viewport{};
-    std::optional<const rhino_grip_replacement&> grip_replacement{};
-    std::optional<std::uint32_t> part{};
-
-    std::optional<rhino_display_contact> contact{};
-    std::optional<std::uint64_t> definition{};
-
-    static auto in(rhino_display_event_kind kind,
-        std::optional<const CRhinoViewport&> view,
-        ON_3dPoint point = ON_3dPoint::Origin,
-        std::uint32_t edit = {},
-        std::optional<std::uint32_t> part = {}) -> Event {
-        return {
-            .point = point,
-            .object = {.document = view.transform(&CRhinoViewport::DocumentRuntimeSerialNumber).value_or(CRhinoDoc::NullRuntimeSerialNumber), .id = {}},
-            .edit = edit,
-            .kind = kind,
-            .viewport = view.transform(&CRhinoViewport::ViewportId).value_or(ON_nil_uuid),
-            .part = part
-        };
-    }
-};
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
 struct Anchor_key {
     std::shared_ptr<const scene::Rows> rows;
     ON_Xform before;
@@ -159,20 +123,6 @@ struct Anchors {
     std::vector<Candidate> points;
 };
 
-struct Caption_key {
-    ON_wString text;
-    std::shared_ptr<const scene::Rows> rows;
-    const rhino_style* _Nonnull style;
-    std::array<double, 2> measures;
-
-    auto operator==(const Caption_key&) const -> bool = default;
-};
-
-struct Caption {
-    Caption_key key;
-    scene::Run run;
-};
-
 struct Planar_grid {
     ON_Plane plane;
     double spacing;
@@ -183,6 +133,8 @@ struct Snap_grid : std::variant<ON_Line, Planar_grid> {
 
     auto snapped(const ON_3dPoint& point) const -> ON_3dPoint;
 };
+
+// --- [HOLDS]
 
 struct Drag {
     Settings settings;
@@ -275,40 +227,58 @@ struct Hold final : std::unique_ptr<Holding, Cancel_hold> {
     using unique_ptr::unique_ptr;
 };
 
+// --- [FEEDBACK]
+
+struct Caption_key {
+    ON_wString text;
+    std::shared_ptr<const scene::Rows> rows;
+    const rhino_style* _Nonnull style;
+    std::array<double, 2> measures;
+
+    auto operator==(const Caption_key&) const -> bool = default;
+};
+
+struct Caption {
+    Caption_key key;
+    scene::Run run;
+};
+
+struct Event {
+    ON_Xform xform{ON_Xform::IdentityTransformation};
+    ON_3dPoint point{ON_3dPoint::Origin};
+    std::span<const std::uint16_t> text{};
+    std::optional<void*&> replacement{};
+    rhino_object object{};
+    rhino_component_index component{std::bit_cast<rhino_component_index>(ON_COMPONENT_INDEX::UnsetComponentIndex)};
+    std::uint32_t edit{};
+    rhino_display_event_kind kind;
+    ON_UUID viewport{};
+    std::optional<const rhino_grip_replacement&> grip_replacement{};
+    std::optional<std::uint32_t> part{};
+
+    std::optional<rhino_display_contact> contact{};
+    std::optional<std::uint64_t> definition{};
+
+    static auto in(rhino_display_event_kind kind, std::optional<const CRhinoViewport&> view, ON_3dPoint point = ON_3dPoint::Origin, std::uint32_t edit = {}, std::optional<std::uint32_t> part = {})
+        -> Event {
+        return {
+            .point = point,
+            .object = {.document = view.transform(&CRhinoViewport::DocumentRuntimeSerialNumber).value_or(CRhinoDoc::NullRuntimeSerialNumber), .id = {}},
+            .edit = edit,
+            .kind = kind,
+            .viewport = view.transform(&CRhinoViewport::ViewportId).value_or(ON_nil_uuid),
+            .part = part
+        };
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [SHOWING]
+auto result_of(const std::expected<void, values::Rhino_error>& outcome) noexcept -> CRhinoCommand::result;
 
-auto measured(std::optional<Caption>& held [[clang::lifetimebound]], const Caption_key& caption) -> const scene::Run&;
+constexpr auto refusal_of(CRhinoCommand::result ended) noexcept -> values::Rhino_error { return ended == CRhinoCommand::failure ? values::Rhino_error::failed : values::Rhino_error::declined; }
 
-auto notify(const scene::List& list, const Event& event) -> void;
-
-template <std::invocable<scene::Interaction&> Change>
-auto interact(scene::List& list, scene::Clock::time_point now, Change change) -> void {
-    const auto changed = [&] -> std::optional<scene::Interaction> {
-        scene::Interaction next = list.interaction;
-        std::invoke(change, next);
-        return next == list.interaction ? std::nullopt : std::optional{next};
-    };
-    std::ranges::for_each(changed(), [&](const scene::Interaction& next) {
-        const auto prior = list.interaction;
-        const auto announce = [&](rhino_display_event_kind kind, auto part, auto viewport) {
-            const auto& current = list.interaction;
-            const bool moved = prior.*part != next.*part || prior.*viewport != next.*viewport;
-            const bool retained = current.*part == next.*part && current.*viewport == next.*viewport;
-            if (moved && retained && magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_observe)) {
-                const auto serial = next.*part ? next.*viewport : prior.*viewport;
-                notify(list, Event::in(kind, values::borrowed<const CRhinoViewport>(CRhinoViewport::FromRuntimeSerialNumber(serial))));
-            }
-        };
-        scene::enter(list, next, now);
-        announce(rhino_display_event_kind_hovered, &scene::Interaction::hovered, &scene::Interaction::hover_viewport);
-        announce(rhino_display_event_kind_focused, &scene::Interaction::focused, &scene::Interaction::focus_viewport);
-        scene::redraw(list);
-    });
-}
-
-// --- [SOLVING]
+// --- [MOTION]
 
 inline auto signed_turn(const ON_3dVector& from, const ON_3dVector& to, const ON_3dVector& axis) noexcept -> double {
     const ON_3dVector start = from.UnitVector();
@@ -341,6 +311,18 @@ inline auto carriers_of(const scene::Rows& rows [[clang::lifetimebound]], std::u
     return dragged.empty() || std::ranges::any_of(own, carries) ? own : dragged;
 }
 
+auto motion_input_of(const scene::Reader& reader, const rhino_motion& motion, std::size_t index, double placed) -> std::optional<double>;
+
+auto invert(const scene::Reader& reader,
+    const Drag& drag,
+    const Sample& sample,
+    std::span<const double> currents,
+    std::span<double> requested,
+    const std::flat_map<std::uint32_t, double>& increments,
+    std::span<std::optional<Rail_position>> rail_candidates) -> std::expected<void, values::Rhino_error>;
+
+// --- [SNAPPING]
+
 inline auto rulers_of(const scene::Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part, std::uint32_t component) {
     const auto motions = scene::drag_motions(rows, part);
     return rows.rulers | std::views::transform([&rows](std::uint32_t primitive) {
@@ -358,8 +340,6 @@ auto tick_of(const scene::Reader& reader, std::uint32_t component, bool major = 
 
 auto tick_value_of(const scene::Reader& reader, std::uint32_t component, double value, bool major) -> std::optional<double>;
 
-auto motion_input_of(const scene::Reader& reader, const rhino_motion& motion, std::size_t index, double placed) -> std::optional<double>;
-
 auto increment_of(const scene::Reader& reader, std::uint32_t component) -> double;
 
 inline auto increment_of(const std::flat_map<std::uint32_t, double>& increments, std::uint32_t component) -> double {
@@ -375,21 +355,25 @@ constexpr auto discrete(const rhino_format& format) noexcept -> bool { return fo
 
 auto crosses_step(const scene::Rows& rows, std::uint32_t component, double from, double to) -> bool;
 
+auto step_value(const scene::List& list, std::uint32_t component, double value, double steps) -> double;
+
+auto increments_across(const scene::List& list, std::uint32_t component) -> double;
+
+auto rest_of(const scene::List_snapshot& list, std::uint32_t component) -> std::optional<double>;
+
+auto gear_of(std::uint32_t modifiers) -> double;
+
 auto name_of(const scene::Reader& reader, const Magnet& magnet, std::optional<const CRhinoDoc&> document) -> ON_wString;
 
 auto attract(const scene::Reader& reader, const scene::Reader& base, Drag& drag, std::uint32_t component, std::span<double> trial, const ON_Interval& limit) -> std::optional<Magnet>;
 
-auto invert(const scene::Reader& reader,
-    const Drag& drag,
-    const Sample& sample,
-    std::span<const double> currents,
-    std::span<double> requested,
-    const std::flat_map<std::uint32_t, double>& increments,
-    std::span<std::optional<Rail_position>> rail_candidates) -> std::expected<void, values::Rhino_error>;
+// --- [HOLDS]
 
-// --- [VALUES]
-
-auto press(const std::shared_ptr<scene::List>& list, std::uint32_t part, const Pointer& pointer, std::uint32_t document, std::optional<const CRhinoViewport&> viewport = std::nullopt,
+auto press(const std::shared_ptr<scene::List>& list,
+    std::uint32_t part,
+    const Pointer& pointer,
+    std::uint32_t document,
+    std::optional<const CRhinoViewport&> viewport = std::nullopt,
     const std::shared_ptr<Authority>& authority = {}) -> std::expected<Hold, values::Rhino_error>;
 
 auto press(const std::shared_ptr<scene::List>& list,
@@ -408,16 +392,6 @@ auto apply_move(Holding& held, std::uint32_t component, double value, scene::Clo
 
 auto apply_move(Holding& held, rhino_range columns, std::span<const double> requested, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
-auto step_value(const scene::List& list, std::uint32_t component, double value, double steps) -> double;
-
-auto increments_across(const scene::List& list, std::uint32_t component) -> double;
-
-auto rest_of(const scene::List_snapshot& list, std::uint32_t component) -> std::optional<double>;
-
-auto gear_of(std::uint32_t modifiers) -> double;
-
-// --- [EVENTS]
-
 auto acquire(const std::shared_ptr<scene::List>& list, std::optional<std::uint32_t> part, std::uint32_t document, scene::Clock::time_point now, rhino_display_pointer origin = {})
     -> std::shared_ptr<Authority>;
 
@@ -425,29 +399,56 @@ auto authority_for(const std::shared_ptr<scene::List>& list, std::uint64_t hold)
 
 auto bind_getter(const std::shared_ptr<Authority>& authority, CRhinoGet& getter) -> boost::scope::scope_exit<Unbind_getter>;
 
-auto pointer_contact(std::optional<const CRhinoViewport&> viewport,
-    std::optional<const Pointer&> pointer = {},
-    std::optional<ON_2dPoint> device = {},
-    std::optional<double> dpi = {},
-    std::optional<ON_2dPoint> source = {}) -> rhino_display_pointer;
-
 auto record(Holding& held, const CRhinoViewport& viewport, const Pointer& pointer) -> void;
 
 auto contact_of(const Holding& held) -> std::optional<rhino_display_contact>;
 
 auto resolve(Holding& held, std::span<const std::uint32_t> components, std::span<const double> requested, std::span<double> resolved) -> std::expected<void, values::Rhino_error>;
 
+auto drop(Hold held, scene::Clock::time_point now, std::optional<void*&> replacement = std::nullopt) -> std::expected<void, values::Rhino_error>;
+
+auto dismiss(Hold held, scene::Clock::time_point now) -> void;
+
+// --- [FEEDBACK]
+
+auto measured(std::optional<Caption>& held [[clang::lifetimebound]], const Caption_key& caption) -> const scene::Run&;
+
+auto notify(const scene::List& list, const Event& event) -> void;
+
+template <std::invocable<scene::Interaction&> Change>
+auto interact(scene::List& list, scene::Clock::time_point now, Change change) -> void {
+    const auto changed = [&] -> std::optional<scene::Interaction> {
+        scene::Interaction next = list.interaction;
+        std::invoke(change, next);
+        return next == list.interaction ? std::nullopt : std::optional{next};
+    };
+    std::ranges::for_each(changed(), [&](const scene::Interaction& next) {
+        const auto prior = list.interaction;
+        const auto announce = [&](rhino_display_event_kind kind, auto part, auto viewport) {
+            const auto& current = list.interaction;
+            const bool moved = prior.*part != next.*part || prior.*viewport != next.*viewport;
+            const bool retained = current.*part == next.*part && current.*viewport == next.*viewport;
+            if (moved && retained && magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_observe)) {
+                const auto serial = next.*part ? next.*viewport : prior.*viewport;
+                notify(list, Event::in(kind, values::borrowed<const CRhinoViewport>(CRhinoViewport::FromRuntimeSerialNumber(serial))));
+            }
+        };
+        scene::enter(list, next, now);
+        announce(rhino_display_event_kind_hovered, &scene::Interaction::hovered, &scene::Interaction::hover_viewport);
+        announce(rhino_display_event_kind_focused, &scene::Interaction::focused, &scene::Interaction::focus_viewport);
+        scene::redraw(list);
+    });
+}
+
+auto pointer_contact(std::optional<const CRhinoViewport&> viewport,
+    std::optional<const Pointer&> pointer = {},
+    std::optional<ON_2dPoint> device = {},
+    std::optional<double> dpi = {},
+    std::optional<ON_2dPoint> source = {}) -> rhino_display_pointer;
+
 auto raise(const scene::List& list, const Event& event, std::optional<const Edit_sample&> sample = {}) -> std::expected<void, values::Rhino_error>;
 
 auto scrub(const scene::List& list, std::uint32_t part, double initial, const ON_2dVector& delta, const ON_2dVector& axis, const CRhinoViewport& viewport, const rhino_display_contact& contact)
     -> std::expected<double, values::Rhino_error>;
-
-auto result_of(const std::expected<void, values::Rhino_error>& outcome) noexcept -> CRhinoCommand::result;
-
-constexpr auto refusal_of(CRhinoCommand::result ended) noexcept -> values::Rhino_error { return ended == CRhinoCommand::failure ? values::Rhino_error::failed : values::Rhino_error::declined; }
-
-auto drop(Hold held, scene::Clock::time_point now, std::optional<void*&> replacement = std::nullopt) -> std::expected<void, values::Rhino_error>;
-
-auto dismiss(Hold held, scene::Clock::time_point now) -> void;
 
 }

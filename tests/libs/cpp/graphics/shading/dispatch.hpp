@@ -22,7 +22,7 @@ extern "C" {
 
 namespace shading {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 template <test::metal::Readback Output, auto Cases>
 class Probe_samples {
@@ -58,8 +58,6 @@ private:
 
     std::vector<Output> values_;
 };
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Probes {
 protected:

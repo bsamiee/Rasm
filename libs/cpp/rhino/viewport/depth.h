@@ -16,7 +16,9 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [READS]
 
 typedef struct rhino_depth_view {
     const rhino_region* _Nullable region;
@@ -26,13 +28,6 @@ typedef struct rhino_depth_view {
     bool crops_color;
     uint8_t reserved[6];
 } rhino_depth_view;
-
-typedef struct rhino_depth_object {
-    const void* geometry;
-    const rhino_mesh_parameters* _Nullable mesh_parameters;
-    uint32_t id;
-    uint32_t reserved;
-} rhino_depth_object;
 
 typedef struct rhino_depth_frame {
     rhino_xform pixel_to_world;
@@ -49,6 +44,17 @@ typedef struct rhino_depth_snapshot {
     uint32_t serial;
     uint32_t document;
 } rhino_depth_snapshot;
+
+// --- [SCENES]
+
+typedef struct rhino_depth_scene rhino_depth_scene;
+
+typedef struct rhino_depth_object {
+    const void* geometry;
+    const rhino_mesh_parameters* _Nullable mesh_parameters;
+    uint32_t id;
+    uint32_t reserved;
+} rhino_depth_object;
 
 typedef struct rhino_depth_region {
     const rhino_plane* planes;
@@ -74,10 +80,6 @@ typedef struct rhino_depth_band {
     size_t count;
     rhino_cancellation cancellation;
 } rhino_depth_band;
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-typedef struct rhino_depth_scene rhino_depth_scene;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

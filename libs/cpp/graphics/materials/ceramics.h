@@ -7,11 +7,9 @@
 #include "graphics/materials/joints.h"
 #include "graphics/shading/voronoi.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 struct Ceramic {
-    shader_ceramic record;
-
     struct Layers {
         Surface_material surface;
         float4 glazed;
@@ -44,6 +42,8 @@ struct Ceramic {
             };
         }
     };
+
+    shader_ceramic record;
 
     auto cracks(const uint seed, const Surface_location at, const float thickness, const float kiln) const -> Fracture {
         const float drive = metal::saturate(record.crackle * metal::mix(0.76F, 1.24F, kiln));

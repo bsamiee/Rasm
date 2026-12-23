@@ -4,7 +4,7 @@
 
 #include "graphics/materials/formwork.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 struct Concrete {
     shader_concrete record;

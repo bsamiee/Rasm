@@ -23,9 +23,11 @@ namespace {
 
 using Catch::Matchers::WithinAbs;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::array spectral_cases{shading_spectral_case_indices, shading_spectral_case_colored, shading_spectral_case_neutral};
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Spectrum {
     metal_optical_material material;

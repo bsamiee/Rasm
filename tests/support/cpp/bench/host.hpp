@@ -43,8 +43,6 @@ enum class Quantity : std::uint8_t {
     resident_peak_bytes
 };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 class Reading final {
 public:
     constexpr Reading() noexcept { amounts_.fill(std::numeric_limits<double>::quiet_NaN()); }
@@ -78,6 +76,11 @@ private:
     std::array<double, magic_enum::enum_count<Quantity>()> amounts_{};
 };
 
+struct Host {
+    std::function<void()> prepare;
+    std::function<std::optional<Thermal>()> thermal{};
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto thread_meter() -> std::function<Reading()>;
@@ -85,13 +88,6 @@ auto thread_meter() -> std::function<Reading()>;
 auto reset_footprint() noexcept -> bool;
 
 auto footprint() noexcept -> Reading;
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-struct Host {
-    std::function<void()> prepare;
-    std::function<std::optional<Thermal>()> thermal{};
-};
 
 auto run(std::span<char*> arguments, const Host& host, const std::function<void(std::string_view)>& report) noexcept -> int;
 

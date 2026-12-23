@@ -34,20 +34,18 @@
 
 namespace bench::interactive {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Program_kind : std::uint8_t { shared, chained };
-
-enum class Drag_coupling : std::uint8_t { steady, coupled };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 inline constexpr std::uint32_t interactive_seed = 0x9E3779B9U;
 inline constexpr std::uint32_t list_components = 64U;
 inline constexpr double default_pickbox_radius = 6.0;
 inline constexpr std::array<std::uint16_t, 9> font_family{u'H', u'e', u'l', u'v', u'e', u't', u'i', u'c', u'a'};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Program_kind : std::uint8_t { shared, chained };
+
+enum class Drag_coupling : std::uint8_t { steady, coupled };
 
 struct Display_list {
     std::vector<rhino_part> parts;
@@ -88,7 +86,7 @@ struct Display_list {
     }
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 constexpr auto operation(rhino_operation_kind kind, std::uint32_t component = 0U, std::uint32_t axis = 0U) noexcept -> rhino_operation {
     return {.constant = 0.0, .ordinate = 0.0, .component = component, .axis = axis, .kind = kind, .second = 0U};
@@ -186,7 +184,9 @@ inline auto with_registered_list(benchmark::State& state, const Display_list& fi
 
 inline auto with_scene_list(benchmark::State& state, const Display_list& fixture, std::invocable<rhino::interactive::scene::List&> auto work) -> void {
     with_geometry_kernel(state, [&] {
-        const rhino_display_callbacks callbacks{.on = [](void*, const rhino_display_event*) static { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr, .paint = nullptr};
+        const rhino_display_callbacks callbacks{
+            .on = [](void*, const rhino_display_event*) static { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr, .paint = nullptr
+        };
         constexpr unsigned first_pool = 1U;
         constexpr auto list_pool = first_pool + rhino::viewport::Displays::pool_count;
         const auto scene = std::make_shared<rhino::interactive::scene::Scene>(std::make_shared<rhino::viewport::Displays>(first_pool), list_pool, list_pool + 1U);
@@ -203,6 +203,8 @@ inline auto with_scene_list(benchmark::State& state, const Display_list& fixture
                          std::to_underlying(rhino::values::status_of(result.error()))));
     });
 }
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 auto display_list_define(benchmark::State& state) -> void;
 

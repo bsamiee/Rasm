@@ -18,9 +18,9 @@ extern "C" {
 
 namespace bench::imaging {
 
-namespace {
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+namespace {
 
 auto presentation(const test::metal::Compute_harness& harness, const benchmark::State& state, bool software) -> std::expected<Gpu_workload, test::metal::Compute_error> {
     const auto extent = extent_of(state);

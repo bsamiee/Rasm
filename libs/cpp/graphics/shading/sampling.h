@@ -8,11 +8,11 @@
 #include <stdint.h>
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum metal_wrap_mode_code : uint32_t { metal_wrap_mode_code_black, metal_wrap_mode_code_clamp, metal_wrap_mode_code_periodic, metal_wrap_mode_code_mirror } metal_wrap_mode_code;
 
@@ -22,46 +22,11 @@ typedef enum metal_sampling_code : uint32_t { metal_sampling_code_nearest, metal
 }
 #endif
 
-#ifdef __METAL_VERSION__
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename Texture, typename... Level>
-static inline auto texture_extent(const Texture texture, const Level... level) -> uint2 {
-    return uint2(texture.get_width(level...), texture.get_height(level...));
-}
+#ifdef __METAL_VERSION__
 
-static inline auto cubic_bspline_axis(const float grid) -> float4 {
-    const float whole = metal::floor(grid);
-    const float share = grid - whole;
-    const float2 t(share, 1.0F - share);
-    const float2 outer = t * t * t;
-    const float2 inner = 4.0F + t * t * (3.0F * t - 6.0F);
-    const float2 sums = inner + outer.yx;
-    const float trailing = sums.y * (1.0F / 6.0F);
-    return float4(whole + float2(-0.5F, 1.5F) + float2(inner.x, outer.x) / sums, 1.0F - trailing, trailing);
-}
-
-template <typename Tap>
-[[gnu::always_inline]] static inline auto cubic_bspline_taps(const Tap tap, const float2 grid, const bool2 filter) {
-    const float4 across = filter.x ? cubic_bspline_axis(grid.x) : float4(grid.xx + 0.5F, 1.0F, 0.0F);
-    const float4 down = filter.y ? cubic_bspline_axis(grid.y) : float4(grid.yy + 0.5F, 1.0F, 0.0F);
-    const auto row = [&](const float y, const float weight) {
-        const auto first = tap(float2(across.x, y), across.z * weight);
-        return filter.x ? first + tap(float2(across.y, y), across.w * weight) : first;
-    };
-    const auto first = row(down.x, down.z);
-    return filter.y ? first + row(down.y, down.w) : first;
-}
-
-static inline auto cubic_bspline_pixel(const metal::texture2d<float, metal::access::sample> image, const float2 pixel, const bool2 smooth = bool2(true)) -> float4 {
-    constexpr metal::sampler linear(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
-    const uint2 size = texture_extent(image);
-    const float2 grid = metal::select(pixel - 0.5F, float2(0.0F), size == 1U);
-    return cubic_bspline_taps([&](const float2 at, const float weight) { return image.sample(linear, at) * weight; }, grid, smooth && size > 1U);
-}
-
-static inline auto cubic_bspline(const metal::texture2d<float, metal::access::sample> image, const float2 uv) -> float4 { return cubic_bspline_pixel(image, uv * float2(texture_extent(image))); }
+// --- [WRAPPING]
 
 template <typename T>
 static inline auto wrap_period(const metal_wrap_mode_code wrap, const T size) -> T {
@@ -107,6 +72,13 @@ static inline auto wrapped_index(const metal_wrap_mode_code wrap, const Index in
     return metal::all(inside) ? index : period > 0 ? cycled() : wrap == metal_wrap_mode_code_black ? metal::select(Index(-1), index, inside) : metal::clamp(index, Index(0), Index(extent - 1));
 }
 
+// --- [READS]
+
+template <typename Texture, typename... Level>
+static inline auto texture_extent(const Texture texture, const Level... level) -> uint2 {
+    return uint2(texture.get_width(level...), texture.get_height(level...));
+}
+
 struct Sample_identity {
     auto operator()(const float4 stored) const -> float4 { return stored; }
 };
@@ -131,6 +103,40 @@ static inline auto sampled_normal(const metal::texture2d<float, metal::access::r
     const float3 normal = available ? normals.read(at).xyz : float3(0.0F);
     return present(normal) ? safe_normalize(normal, 1e-6F) : float3(0.0F);
 }
+
+// --- [FILTERS]
+
+static inline auto cubic_bspline_axis(const float grid) -> float4 {
+    const float whole = metal::floor(grid);
+    const float share = grid - whole;
+    const float2 t(share, 1.0F - share);
+    const float2 outer = t * t * t;
+    const float2 inner = 4.0F + t * t * (3.0F * t - 6.0F);
+    const float2 sums = inner + outer.yx;
+    const float trailing = sums.y * (1.0F / 6.0F);
+    return float4(whole + float2(-0.5F, 1.5F) + float2(inner.x, outer.x) / sums, 1.0F - trailing, trailing);
+}
+
+template <typename Tap>
+[[gnu::always_inline]] static inline auto cubic_bspline_taps(const Tap tap, const float2 grid, const bool2 filter) {
+    const float4 across = filter.x ? cubic_bspline_axis(grid.x) : float4(grid.xx + 0.5F, 1.0F, 0.0F);
+    const float4 down = filter.y ? cubic_bspline_axis(grid.y) : float4(grid.yy + 0.5F, 1.0F, 0.0F);
+    const auto row = [&](const float y, const float weight) {
+        const auto first = tap(float2(across.x, y), across.z * weight);
+        return filter.x ? first + tap(float2(across.y, y), across.w * weight) : first;
+    };
+    const auto first = row(down.x, down.z);
+    return filter.y ? first + row(down.y, down.w) : first;
+}
+
+static inline auto cubic_bspline_pixel(const metal::texture2d<float, metal::access::sample> image, const float2 pixel, const bool2 smooth = bool2(true)) -> float4 {
+    constexpr metal::sampler linear(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
+    const uint2 size = texture_extent(image);
+    const float2 grid = metal::select(pixel - 0.5F, float2(0.0F), size == 1U);
+    return cubic_bspline_taps([&](const float2 at, const float weight) { return image.sample(linear, at) * weight; }, grid, smooth && size > 1U);
+}
+
+static inline auto cubic_bspline(const metal::texture2d<float, metal::access::sample> image, const float2 uv) -> float4 { return cubic_bspline_pixel(image, uv * float2(texture_extent(image))); }
 
 template <typename Texture, typename Map = Sample_identity>
 static inline auto bilinear(const Texture texture, const float2 point, const metal_wrap_mode_code across, const metal_wrap_mode_code down, const float2 offset = float2(0.0F), const Map map = {})

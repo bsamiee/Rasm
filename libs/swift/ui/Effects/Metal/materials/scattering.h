@@ -2,7 +2,7 @@
 
 #include "graphics/materials/field.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Illuminated_field {
     shader_surface_finish finish;

@@ -22,16 +22,19 @@
 
 namespace rhino::render {
 
-namespace {
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+namespace {
 
 static_assert(matching_flags<rhino_overlay_features_flags, ERenderOverlayFeatures>);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto overlay(const ON_3dmView& view, const CRhinoDoc& doc, const CDisplayPipelineAttributes& attributes, rhino_overlay_features_flags features, rhino_overlay_format format, ON_2iSize extent, rhino_pixels output)
-    -> std::expected<void, values::Rhino_error> {
+auto overlay(const ON_3dmView& view,
+    const CRhinoDoc& doc,
+    const CDisplayPipelineAttributes& attributes,
+    rhino_overlay_features_flags features,
+    rhino_overlay_format format,
+    ON_2iSize extent,
+    rhino_pixels output) -> std::expected<void, values::Rhino_error> {
     const auto [left, top, width, height] = output.region;
     const auto flags = std::to_underlying(features);
     return values::all(values::require(output.pixel_size == (format == rhino_overlay_format_coverage ? sizeof(std::uint8_t) : sizeof(std::uint32_t)), values::Rhino_error::mismatched),
@@ -55,17 +58,16 @@ auto overlay(const ON_3dmView& view, const CRhinoDoc& doc, const CDisplayPipelin
                 const auto write = [&](const CRhinoDib& image) { return values::read_dib_pixels(image, [&](const rhino_pixels& pixels) { return values::copy_pixels(pixels, output); }); };
                 const auto over = [&](const CRhinoDib& source) {
                     CRhinoDib image{width, height, depth};
-                    return values::write_dib_pixels(image, [&](const rhino_pixels& under) { return values::copy_pixels(output, under); })
-                        .and_then([&] { return values::require(overlays.CombineOverlays(source, image), values::Rhino_error::declined); })
-                        .and_then([&] { return write(image); });
+                    return values::write_dib_pixels(image, [&](const rhino_pixels& under) {
+                        return values::copy_pixels(output, under);
+                    }).and_then([&] {
+                          return values::require(overlays.CombineOverlays(source, image), values::Rhino_error::declined);
+                      }).and_then([&] { return write(image); });
                 };
-                const auto publish = [&](const CRhinoDib& source) {
-                    return composite ? over(source) : write(source);
-                };
+                const auto publish = [&](const CRhinoDib& source) { return composite ? over(source) : write(source); };
                 const auto crop = [&] {
                     CRhinoDib cropped{width, height, depth};
-                    return values::require(cropped.BitBlt({0, 0, width, height}, layer, {left, top}), values::Rhino_error::declined)
-                        .and_then([&] { return publish(cropped); });
+                    return values::require(cropped.BitBlt({0, 0, width, height}, layer, {left, top}), values::Rhino_error::declined).and_then([&] { return publish(cropped); });
                 };
                 return values::require(overlays.CreateOverlays(view, attributes, extent.cx, extent.cy, flags, combine), values::Rhino_error::failed)
                     .and_then([&] { return values::require(overlays.GetOverlay(layer, flags) && layer.IsAllocated(), values::Rhino_error::missing); })
@@ -90,16 +92,12 @@ auto read_overlay(const rhino_render_overlay& spec, const rhino_pixels& output, 
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 extern "C" rhino_status rhino_render_overlay_read(const rhino_render_overlay* overlay, const rhino_pixels* pixels) noexcept {
-    return values::boundary(
-        std::bind_back(read_overlay, std::nullopt), values::borrowed(overlay), values::borrowed(pixels));
+    return values::boundary(std::bind_back(read_overlay, std::nullopt), values::borrowed(overlay), values::borrowed(pixels));
 }
 
 extern "C" rhino_status rhino_render_overlay_crop_read(const rhino_render_overlay* overlay, int32_t width, int32_t height, const rhino_pixels* pixels) noexcept {
-    return values::boundary(
-        std::bind_back(read_overlay, ON_2iSize{width, height}), values::borrowed(overlay), values::borrowed(pixels));
+    return values::boundary(std::bind_back(read_overlay, ON_2iSize{width, height}), values::borrowed(overlay), values::borrowed(pixels));
 }
 
 }

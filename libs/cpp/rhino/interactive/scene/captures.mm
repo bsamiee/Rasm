@@ -48,7 +48,7 @@ namespace rhino::interactive::scene {
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 template <typename Item, typename Layer = std::size_t>
 struct Styled {
@@ -105,9 +105,39 @@ public:
     }
 };
 
+}
+
+struct Capture {
+    struct Renderer {
+        viewport::Offscreen target{};
+        std::weak_ptr<const Rows> rows{};
+        std::optional<Subjects> subjects{};
+        std::map<std::uint32_t, Shot> shots{};
+
+        auto raster(const Exposure& exposure, id<MTLDevice> device, Shot& shot) -> std::expected<void, values::Rhino_error>;
+
+        auto render(const Reader& reader, const rhino_inset& inset, const Candidate& candidate, CRhinoDisplayPipeline& parent, id<MTLDevice> device) -> std::optional<Inset_image>;
+    };
+
+    std::unique_ptr<Renderer> renderer{};
+    std::weak_ptr<const Rows> rows{};
+    double extent{};
+    id<MTLBuffer> contour{};
+    rhino_handle image{};
+    id<MTLTexture> bitmap{};
+
+    auto outline(const Reader& reader, const ON_Curve& curve, double diameter, id<MTLDevice> device) -> id<MTLBuffer>;
+
+    auto picture(rhino_handle handle, const viewport::Bitmap& source, id<MTLDevice> device) -> id<MTLTexture>;
+
+    auto model(const Reader& reader, const rhino_inset& inset, const Candidate& candidate, CRhinoDisplayPipeline& parent, id<MTLDevice> device) -> std::optional<Inset_image>;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [SUBJECTS]
+
+namespace {
 
 template <values::One_of<rhino_uuid, ON_UUID> Id>
 auto given(const Id& id) -> std::optional<ON_UUID> {
@@ -353,56 +383,6 @@ auto exposure_of(const Reader& reader, const rhino_inset& inset, const Candidate
     return stated ? expose() : std::nullopt;
 }
 
-// --- [SHOTS]
-
-constexpr auto attributes_of = [](const auto& row) static -> const ON_3dmObjectAttributes& { return row.item.get().Attributes(); };
-
-constexpr auto material_of = [](const auto& row) static -> const ON_Material& { return row.item.get().ObjectMaterial(); };
-
-auto content_of(const Exposure& exposure) -> ON_SHA1_Hash {
-    const auto style = [](const rhino_inset_layer& layer) static { return std::tuple{std::bit_cast<ON_UUID>(layer.mode), layer.ink.argb}; };
-    const auto drawn = [style](const auto& row) {
-        return std::tuple<const CRhinoObject&, std::optional<std::tuple<ON_UUID, std::uint32_t>>>{
-            row.item.get(), row.layer.transform(style)
-        };
-    };
-    const auto geometry = [style](const auto& row) { return std::tuple{row.item.get().content(), row.layer.transform(style)}; };
-    return Digest::of(exposure.source.get().ViewportId(),
-        exposure.restricted,
-        exposure.camera,
-        exposure.source.get(),
-        exposure.document.get(),
-        exposure.objects | std::views::transform(drawn),
-        exposure.geometry | std::views::transform(geometry),
-        exposure.sections,
-        exposure.geometry.empty() ? std::nullopt : std::optional{exposure.model},
-        exposure.geometry.empty() ? std::nullopt : std::optional<const ON_Layer&>{exposure.document.get().m_layer_table.CurrentLayer()});
-}
-
-auto shows(const Shot& shot, const Exposure& exposure, const ON_SHA1_Hash& content) -> bool {
-    const CRhinoAppSettings& settings = RhinoApp().AppSettings();
-    constexpr auto same = [](const CDisplayPipelineAttributes& saved, const CDisplayPipelineAttributes& mode) static { return saved == mode; };
-    return shot.content == content && shot.display == exposure.display.get() && shot.grid == settings.GridSettings() && shot.appearance == settings.AppearanceSettings()
-           && shot.post_effects == exposure.document.get().Properties().RenderSettings().PostEffects() && std::ranges::equal(shot.modes, exposure.modes, same)
-           && std::ranges::equal(shot.attributes, exposure.objects, {}, {}, attributes_of) && std::ranges::equal(shot.materials, exposure.objects, {}, {}, material_of);
-}
-
-auto shot_of(const Exposure& exposure, const ON_SHA1_Hash& content, const Frame& frame) -> Shot {
-    const CRhinoAppSettings& settings = RhinoApp().AppSettings();
-    return Shot{
-        .post_effects = exposure.document.get().Properties().RenderSettings().PostEffects(),
-        .modes = std::ranges::to<std::vector<CDisplayPipelineAttributes>>(exposure.modes),
-        .attributes = exposure.objects | std::views::transform(attributes_of) | std::ranges::to<std::vector>(),
-        .materials = exposure.objects | std::views::transform(material_of) | std::ranges::to<std::vector>(),
-        .grid = settings.GridSettings(),
-        .appearance = settings.AppearanceSettings(),
-        .display = exposure.display.get(),
-        .pipeline = frame.pipeline,
-        .serial = frame.serial,
-        .content = content
-    };
-}
-
 // --- [TEXTURES]
 
 auto format_of(rhino_pixel_format layout) -> MTLPixelFormat {
@@ -431,34 +411,6 @@ auto upload(id<MTLDevice> device, MTLPixelFormat format, int width, int height, 
 }
 
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-struct Capture {
-    struct Renderer {
-        viewport::Offscreen target{};
-        std::weak_ptr<const Rows> rows{};
-        std::optional<Subjects> subjects{};
-        std::map<std::uint32_t, Shot> shots{};
-
-        auto raster(const Exposure& exposure, id<MTLDevice> device, Shot& shot) -> std::expected<void, values::Rhino_error>;
-
-        auto render(const Reader& reader, const rhino_inset& inset, const Candidate& candidate, CRhinoDisplayPipeline& parent, id<MTLDevice> device) -> std::optional<Inset_image>;
-    };
-
-    std::unique_ptr<Renderer> renderer{};
-    std::weak_ptr<const Rows> rows{};
-    double extent{};
-    id<MTLBuffer> contour{};
-    rhino_handle image{};
-    id<MTLTexture> bitmap{};
-
-    auto outline(const Reader& reader, const ON_Curve& curve, double diameter, id<MTLDevice> device) -> id<MTLBuffer>;
-
-    auto picture(rhino_handle handle, const viewport::Bitmap& source, id<MTLDevice> device) -> id<MTLTexture>;
-
-    auto model(const Reader& reader, const rhino_inset& inset, const Candidate& candidate, CRhinoDisplayPipeline& parent, id<MTLDevice> device) -> std::optional<Inset_image>;
-};
 
 auto Capture::outline(const Reader& reader, const ON_Curve& curve, double diameter, id<MTLDevice> device) -> id<MTLBuffer> {
     const auto tessellate = [&] {
@@ -496,10 +448,14 @@ auto Capture::picture(rhino_handle handle, const viewport::Bitmap& source, id<MT
     const auto format = [](CRhinoDisplayEngine::PixelFormat native) static {
         using enum CRhinoDisplayEngine::PixelFormat;
         switch (native) {
-        case RGBA32F: return MTLPixelFormatRGBA32Float;
-        case RGBA16F: return MTLPixelFormatRGBA16Float;
-        case RGBA8: return MTLPixelFormatRGBA8Unorm;
-        case BGRA8: return MTLPixelFormatBGRA8Unorm;
+        case RGBA32F:
+            return MTLPixelFormatRGBA32Float;
+        case RGBA16F:
+            return MTLPixelFormatRGBA16Float;
+        case RGBA8:
+            return MTLPixelFormatRGBA8Unorm;
+        case BGRA8:
+            return MTLPixelFormatBGRA8Unorm;
         }
         return MTLPixelFormatInvalid;
     };
@@ -510,6 +466,56 @@ auto Capture::picture(rhino_handle handle, const viewport::Bitmap& source, id<MT
         return bitmap;
     };
     return layout == MTLPixelFormatInvalid ? nil : image == handle && bitmap.device == device ? bitmap : load();
+}
+
+// --- [SHOTS]
+
+namespace {
+
+constexpr auto attributes_of = [](const auto& row) static -> const ON_3dmObjectAttributes& { return row.item.get().Attributes(); };
+
+constexpr auto material_of = [](const auto& row) static -> const ON_Material& { return row.item.get().ObjectMaterial(); };
+
+auto content_of(const Exposure& exposure) -> ON_SHA1_Hash {
+    const auto style = [](const rhino_inset_layer& layer) static { return std::tuple{std::bit_cast<ON_UUID>(layer.mode), layer.ink.argb}; };
+    const auto drawn = [style](const auto& row) { return std::tuple<const CRhinoObject&, std::optional<std::tuple<ON_UUID, std::uint32_t>>>{row.item.get(), row.layer.transform(style)}; };
+    const auto geometry = [style](const auto& row) { return std::tuple{row.item.get().content(), row.layer.transform(style)}; };
+    return Digest::of(exposure.source.get().ViewportId(),
+        exposure.restricted,
+        exposure.camera,
+        exposure.source.get(),
+        exposure.document.get(),
+        exposure.objects | std::views::transform(drawn),
+        exposure.geometry | std::views::transform(geometry),
+        exposure.sections,
+        exposure.geometry.empty() ? std::nullopt : std::optional{exposure.model},
+        exposure.geometry.empty() ? std::nullopt : std::optional<const ON_Layer&>{exposure.document.get().m_layer_table.CurrentLayer()});
+}
+
+auto shows(const Shot& shot, const Exposure& exposure, const ON_SHA1_Hash& content) -> bool {
+    const CRhinoAppSettings& settings = RhinoApp().AppSettings();
+    constexpr auto same = [](const CDisplayPipelineAttributes& saved, const CDisplayPipelineAttributes& mode) static { return saved == mode; };
+    return shot.content == content && shot.display == exposure.display.get() && shot.grid == settings.GridSettings() && shot.appearance == settings.AppearanceSettings()
+           && shot.post_effects == exposure.document.get().Properties().RenderSettings().PostEffects() && std::ranges::equal(shot.modes, exposure.modes, same)
+           && std::ranges::equal(shot.attributes, exposure.objects, {}, {}, attributes_of) && std::ranges::equal(shot.materials, exposure.objects, {}, {}, material_of);
+}
+
+auto shot_of(const Exposure& exposure, const ON_SHA1_Hash& content, const Frame& frame) -> Shot {
+    const CRhinoAppSettings& settings = RhinoApp().AppSettings();
+    return Shot{
+        .post_effects = exposure.document.get().Properties().RenderSettings().PostEffects(),
+        .modes = std::ranges::to<std::vector<CDisplayPipelineAttributes>>(exposure.modes),
+        .attributes = exposure.objects | std::views::transform(attributes_of) | std::ranges::to<std::vector>(),
+        .materials = exposure.objects | std::views::transform(material_of) | std::ranges::to<std::vector>(),
+        .grid = settings.GridSettings(),
+        .appearance = settings.AppearanceSettings(),
+        .display = exposure.display.get(),
+        .pipeline = frame.pipeline,
+        .serial = frame.serial,
+        .content = content
+    };
+}
+
 }
 
 auto Capture::Renderer::raster(const Exposure& exposure, id<MTLDevice> device, Shot& shot) -> std::expected<void, values::Rhino_error> {
@@ -575,8 +581,6 @@ auto Capture::model(const Reader& reader, const rhino_inset& inset, const Candid
     const boost::scope::scope_exit restore{[&] noexcept { renderer = std::move(session); }};
     return session->render(reader, inset, candidate, parent, device);
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto capture_of(const Reader& reader, const rhino_inset& inset, const Candidate& candidate, const Lens& lens, CRhinoDisplayPipeline& pipeline) -> std::optional<Inset_image> {
     const auto prepare = [&](id<MTLDevice> device) -> std::optional<Inset_image> {

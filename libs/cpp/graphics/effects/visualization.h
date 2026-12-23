@@ -20,8 +20,6 @@ typedef enum shader_comparison_mode : uint32_t {
     shader_comparison_mode_signed_lightness
 } shader_comparison_mode;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 typedef struct shader_series_reduction {
     simd_uint2 samples;
     uint32_t columns;

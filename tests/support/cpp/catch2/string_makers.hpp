@@ -13,8 +13,12 @@
 
 namespace test::detail {
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 template <typename Enum>
 concept Has_reflected_names = magic_enum::is_magic_enum_supported && (magic_enum::enum_count<Enum>() != 0U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Error>
 auto format_refusal(const Error& error) -> std::string {

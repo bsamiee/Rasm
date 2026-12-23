@@ -15,9 +15,9 @@
 #include "rhino/headless_document.hpp"
 #include "rhino/library_session.hpp"
 
-namespace {
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
 
 auto remove_default(const ON_Object& object, rhino_rows receiver, std::optional<std::size_t> limit = std::nullopt) -> rhino_status {
     const auto version = ON_BinaryArchive::CurrentArchiveVersion();

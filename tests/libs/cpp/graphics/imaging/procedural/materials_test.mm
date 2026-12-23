@@ -31,7 +31,11 @@ namespace imaging {
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto matches(const std::array<float, 4>& expected) { return Catch::Matchers::RangeEquals(auto(expected), test::Tolerance{.absolute = 32.0 * double(std::numeric_limits<float>::epsilon())}); }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 struct Projection {
     Image image;
@@ -76,8 +80,6 @@ private:
     auto plane() const -> id<MTLTexture> { return checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite)); }
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 auto finish(float scale, shader_finish_film film = {}) noexcept -> shader_surface_finish {
     shader_surface_finish surface{};
     surface.film = film;
@@ -91,8 +93,6 @@ auto finish(float scale, shader_finish_film film = {}) noexcept -> shader_surfac
     surface.projection = simd_float4{0.0F, 0.0F, 0.0F, 1.0F};
     return surface;
 }
-
-auto matches(const std::array<float, 4>& expected) { return Catch::Matchers::RangeEquals(auto(expected), test::Tolerance{.absolute = 32.0 * double(std::numeric_limits<float>::epsilon())}); }
 
 auto flakes(float scale) noexcept -> shader_metal_flake {
     shader_metal_flake flake{};

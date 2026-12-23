@@ -38,13 +38,13 @@ namespace rhino::interactive::scene {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t hsva = 4U;
 
 static_assert(std::extent_v<decltype(rhino_style::states)> == magic_enum::enum_count<rhino_style_state>());
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Pool_column {
     auto (*copy)(const rhino_display_list& list, Rows& rows) -> std::expected<void, Refusal>;
@@ -105,9 +105,8 @@ auto check(const Rows& rows, const rhino_format& format) -> std::expected<void, 
 }
 
 auto check(const Rows& rows, const rhino_graduation& graduation) -> std::expected<void, values::Rhino_error> {
-    return values::all(within(rows.scalars.size(), graduation.marks),
-        within(rows.formats.size(), graduation.format),
-        graduation.marks.count != 0U ? values::all() : values::all(values::positive(graduation.step)));
+    return values::all(
+        within(rows.scalars.size(), graduation.marks), within(rows.formats.size(), graduation.format), graduation.marks.count != 0U ? values::all() : values::all(values::positive(graduation.step)));
 }
 
 auto check(const Rows& rows, const rhino_stop& stop) -> std::expected<void, values::Rhino_error> { return either(rows.scalars.size(), stop.color_components, hsva); }
@@ -176,11 +175,8 @@ auto check(const Rows&, const rhino_label_place& place) -> std::expected<void, v
 auto check(const Rows&, const rhino_rail_map& map) -> std::expected<void, values::Rhino_error> { return check(map.curve); }
 
 auto check(const Rows& rows, const rhino_rail& rail) -> std::expected<void, values::Rhino_error> {
-    return values::all(within(rows.scalars.size(), rail.places, coordinates),
-        values::flag_set_of(rail.flags),
-        values::flag_set_of(rail.path_flags),
-        within(rows.rail_maps.size(), rail.mappings),
-        check(rail.curve))
+    return values::all(
+        within(rows.scalars.size(), rail.places, coordinates), values::flag_set_of(rail.flags), values::flag_set_of(rail.path_flags), within(rows.rail_maps.size(), rail.mappings), check(rail.curve))
         .and_then([&rows, &rail] {
             return rail.places.count != 0U ? values::require(rail.places.count >= pair * coordinates && rail.degree >= 1, values::Rhino_error::invalid)
                                            : within(rows.geometries.size(), rail.geometry).and_then([&rows, &rail] {
@@ -259,10 +255,9 @@ auto check(const Rows& rows, const rhino_path& path) -> std::expected<void, valu
 auto check(const Rows& rows, const rhino_ruler& ruler) -> std::expected<void, values::Rhino_error> {
     return values::all(magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_faces_plane) ? values::all(values::plane_of(ruler.plane)) : values::all(),
         either(rows.components.size(), ruler.component, 1U),
-        values::require(
-            !magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_grid)
-                || (magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_faces_plane) && ON_Interval{ruler.across.t0, ruler.across.t1}.IsIncreasing()
-                    && finite_positive(ruler.minor_width) && finite_positive(ruler.major_reach) && finite_positive(ruler.minor_reach)),
+        values::require(!magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_grid)
+                            || (magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_faces_plane) && ON_Interval{ruler.across.t0, ruler.across.t1}.IsIncreasing()
+                                && finite_positive(ruler.minor_width) && finite_positive(ruler.major_reach) && finite_positive(ruler.minor_reach)),
             values::Rhino_error::invalid),
         within(rows.graduations.size(), ruler.graduations),
         within(rows.rails.size(), ruler.rail),
@@ -313,7 +308,9 @@ auto check(const Rows& rows, const rhino_field& field) -> std::expected<void, va
             values::Rhino_error::invalid));
 }
 
-auto check(const Rows&, const rhino_burst& burst) -> std::expected<void, values::Rhino_error> { return values::require(burst.count != 0U && finite_positive(burst.span), values::Rhino_error::invalid); }
+auto check(const Rows&, const rhino_burst& burst) -> std::expected<void, values::Rhino_error> {
+    return values::require(burst.count != 0U && finite_positive(burst.span), values::Rhino_error::invalid);
+}
 
 auto check(const Rows& rows, const rhino_inset& inset) -> std::expected<void, values::Rhino_error> {
     const auto surface = (__bridge id<MTLTexture>)inset.texture;
@@ -380,6 +377,8 @@ auto check(const Rows& rows) -> std::expected<void, Refusal> {
         .and_then([&rows] { return values::all(values::flag_set_of(rows.presence)).transform_error(refused_in(rhino_display_pool_parts)); });
 }
 
+// --- [PREPARATION]
+
 auto retain_drawing(Rows& rows, const decltype(viewport::Displays::drawings)& drawings, const values::One_of<rhino_image, rhino_shadow, rhino_inset> auto& source)
     -> std::expected<void, values::Rhino_error> {
     constexpr bool image = values::One_of<decltype(source), rhino_image>;
@@ -425,9 +424,8 @@ auto prepare(Rows& rows, const decltype(viewport::Displays::drawings)& drawings)
         [&](const auto& value, std::uint32_t) { return check(rows, value); }
     };
     const values::Overloaded each{
-        [&]<typename Row>(const std::vector<Row>& pool) {
-            return values::each(indices_of(pool), [&](std::uint32_t row) { return prepare_row(pool[row], row).transform_error(refused_in(Pool, row)); });
-        },
+        [&]<typename Row>(
+            const std::vector<Row>& pool) { return values::each(indices_of(pool), [&](std::uint32_t row) { return prepare_row(pool[row], row).transform_error(refused_in(Pool, row)); }); },
         []<values::One_of<rhino_operation, rhino_scalar, rhino_range, ON_UUID> Row>(const std::vector<Row>&) static -> std::expected<void, Refusal> { return {}; }
     };
     return each(rows.*Column);
@@ -437,11 +435,13 @@ auto prepare(Rows& rows, const decltype(viewport::Displays::drawings)& drawings)
 
 auto decode(const rhino_primitive& raw) -> std::expected<Primitive, values::Rhino_error> {
     const auto make = [&raw](const auto& shape, const void* held = nullptr) -> std::expected<Primitive, values::Rhino_error> {
-        return Primitive{.hatch_pitch = raw.hatch_pitch,
+        return Primitive{
+            .hatch_pitch = raw.hatch_pitch,
             .hatch_angle = raw.hatch_angle,
             .fill = raw.fill,
             .shape = shape,
-            .resource = held != nullptr ? std::shared_ptr<const void>{CFRetain(held), &CFRelease} : nullptr};
+            .resource = held != nullptr ? std::shared_ptr<const void>{CFRetain(held), &CFRelease} : nullptr
+        };
     };
     const auto& data = raw.data;
     return values::visit_enumerator(raw.kind,

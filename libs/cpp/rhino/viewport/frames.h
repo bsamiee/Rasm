@@ -17,6 +17,8 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [READS]
+
 typedef enum __attribute__((flag_enum)) rhino_frame_flags : uint32_t {
     rhino_frame_flags_none = 0U,
     rhino_frame_flags_thick_display_active = 1U << 0U,
@@ -27,30 +29,6 @@ typedef enum __attribute__((flag_enum)) rhino_frame_flags : uint32_t {
     rhino_frame_flags_printing = 1U << 5U,
     rhino_frame_flags_view_capture = 1U << 6U
 } rhino_frame_flags;
-
-typedef enum rhino_frame_attachment_source : uint32_t { rhino_frame_attachment_source_unavailable, rhino_frame_attachment_source_inferred } rhino_frame_attachment_source;
-
-typedef enum rhino_frame_image_kind : uint32_t {
-    rhino_frame_image_kind_depth,
-    rhino_frame_image_kind_selection,
-    rhino_frame_image_kind_wires_alpha,
-    rhino_frame_image_kind_objects_alpha,
-    rhino_frame_image_kind_wires,
-    rhino_frame_image_kind_specular
-} rhino_frame_image_kind;
-
-typedef enum __attribute__((flag_enum)) rhino_frame_push_flags : uint32_t {
-    rhino_frame_push_flags_none = 0U,
-    rhino_frame_push_flags_clears_depth = 1U << 0U,
-    rhino_frame_push_flags_saves_attributes = 1U << 1U,
-    rhino_frame_push_flags_saves_back_buffer = 1U << 2U,
-    rhino_frame_push_flags_disables_color_write = 1U << 3U,
-    rhino_frame_push_flags_clears_depth_in_place = 1U << 4U
-} rhino_frame_push_flags;
-
-typedef enum rhino_frame_scope_kind : uint32_t { rhino_frame_scope_kind_projection, rhino_frame_scope_kind_nested, rhino_frame_scope_kind_captured } rhino_frame_scope_kind;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct rhino_frame {
     double thickness_scale;
@@ -85,6 +63,8 @@ typedef struct rhino_frame_plane {
     double w;
 } rhino_frame_plane;
 
+typedef enum rhino_frame_attachment_source : uint32_t { rhino_frame_attachment_source_unavailable, rhino_frame_attachment_source_inferred } rhino_frame_attachment_source;
+
 typedef struct rhino_frame_pass {
     rhino_uuid viewport;
     int32_t frame_width;
@@ -104,10 +84,14 @@ typedef struct rhino_frame_pass {
     size_t clip_plane_count;
 } rhino_frame_pass;
 
-typedef struct rhino_frame_drawer {
-    rhino_status (*on)(void* _Nullable context, const rhino_frame* frame, const rhino_frame_pass* pass);
-    void* _Nullable context;
-} rhino_frame_drawer;
+typedef enum rhino_frame_image_kind : uint32_t {
+    rhino_frame_image_kind_depth,
+    rhino_frame_image_kind_selection,
+    rhino_frame_image_kind_wires_alpha,
+    rhino_frame_image_kind_objects_alpha,
+    rhino_frame_image_kind_wires,
+    rhino_frame_image_kind_specular
+} rhino_frame_image_kind;
 
 typedef struct rhino_frame_image {
     const rhino_uuid* _Nullable mode;
@@ -131,13 +115,12 @@ typedef struct rhino_frame_mask {
     uint8_t reserved[7];
 } rhino_frame_mask;
 
-typedef struct rhino_frame_projection {
-    const void* _Nullable projection;
-    const void* _Nullable lights;
-    const bool* _Nullable clipping;
-    rhino_frame_push_flags flags;
-    uint32_t reserved;
-} rhino_frame_projection;
+// --- [DRAWING]
+
+typedef struct rhino_frame_drawer {
+    rhino_status (*on)(void* _Nullable context, const rhino_frame* frame, const rhino_frame_pass* pass);
+    void* _Nullable context;
+} rhino_frame_drawer;
 
 typedef struct rhino_frame_nested {
     const rhino_uuid* _Nullable mode;
@@ -146,6 +129,29 @@ typedef struct rhino_frame_nested {
     bool active;
     uint8_t reserved[7];
 } rhino_frame_nested;
+
+// --- [SCOPES]
+
+typedef struct rhino_prior_frame rhino_prior_frame;
+
+typedef enum __attribute__((flag_enum)) rhino_frame_push_flags : uint32_t {
+    rhino_frame_push_flags_none = 0U,
+    rhino_frame_push_flags_clears_depth = 1U << 0U,
+    rhino_frame_push_flags_saves_attributes = 1U << 1U,
+    rhino_frame_push_flags_saves_back_buffer = 1U << 2U,
+    rhino_frame_push_flags_disables_color_write = 1U << 3U,
+    rhino_frame_push_flags_clears_depth_in_place = 1U << 4U
+} rhino_frame_push_flags;
+
+typedef struct rhino_frame_projection {
+    const void* _Nullable projection;
+    const void* _Nullable lights;
+    const bool* _Nullable clipping;
+    rhino_frame_push_flags flags;
+    uint32_t reserved;
+} rhino_frame_projection;
+
+typedef enum rhino_frame_scope_kind : uint32_t { rhino_frame_scope_kind_projection, rhino_frame_scope_kind_nested, rhino_frame_scope_kind_captured } rhino_frame_scope_kind;
 
 typedef union rhino_frame_scope_data {
     rhino_frame_projection projection;
@@ -158,10 +164,6 @@ typedef struct rhino_frame_scope {
     uint32_t reserved;
     rhino_frame_scope_data data;
 } rhino_frame_scope;
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-typedef struct rhino_prior_frame rhino_prior_frame;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

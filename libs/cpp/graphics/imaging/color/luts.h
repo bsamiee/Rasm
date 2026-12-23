@@ -7,11 +7,11 @@
 #include "transfers.h"
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum Lut_interpolation_code : uint32_t { lut_interpolation_code_trilinear, lut_interpolation_code_tetrahedral } Lut_interpolation_code;
 
@@ -23,8 +23,6 @@ typedef enum __attribute__((flag_enum)) Channel_curve_flags : uint32_t {
 
 static_assert(sizeof(Lut_interpolation_code) == 4U && alignof(Lut_interpolation_code) == 4U);
 static_assert(sizeof(Channel_curve_flags) == 4U && alignof(Channel_curve_flags) == 4U);
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct Cube_parameters {
     Lut_interpolation_code interpolation;
