@@ -4,7 +4,7 @@ import { Plugin } from '@rasm/nx/plugin';
 import { Array, Config, Effect, Predicate, Record, Schema } from 'effect';
 import { recordTasks } from '#/record-tasks';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const UPGRADE_INPUTS = ['flake.nix', '.config/hk.pkl', '.github/workflows/actions.lock', '.github/workflows/*.{yml,yaml}', '**/action.{yml,yaml}'];
 const FOLLOW_LOCK = String.raw`set -euo pipefail
@@ -38,7 +38,7 @@ const plugin = Plugin({
                       const moves = [
                           ...Array.map(flakes, () => ({ apply: ['nix', 'flake', 'update'], preview: ['nix', 'flake', 'update', '--output-lock-file', '/dev/null'] }) as const),
                           ...Array.map(locks, (lock) => ({ apply: ['rm', lock] }) as const),
-                          ...(actions.length > 0 ? [{ apply: ['jactionlint', 'update', '--apply'], preview: ['jactionlint', 'update', '--diff'] } as const] : []),
+                          ...(actions.length > 0 ? [{ apply: ['arbitre', 'update', '--apply'], preview: ['arbitre', 'update', '--diff'] } as const] : []),
                           ...Array.map(flakes, () => ({ apply: ['bash', '-c', FOLLOW_LOCK, 'follow-lock', hooks, ...actions] }) as const),
                           ...Array.map(locks, () => RELOCK),
                       ];
@@ -61,7 +61,7 @@ const plugin = Plugin({
                                               options: { commands },
                                               inputs: [],
                                               description: 'Updates flake inputs and action references, then moves what the flake lock decides: actions of its GitHub inputs, the runner plan and the hk release, and last the Actions lock',
-                                              help: flake ? 'nix flake update --help' : 'jactionlint update --help',
+                                              help: flake ? 'nix flake update --help' : 'arbitre update --help',
                                           }),
                                       ],
                                   }),

@@ -107,18 +107,18 @@ Checks that need types, symbols, or resolved names use a rule API. Syntax patter
 
 New rules go to the first owner of their language able to express them, and each row names the file holding them, a name without a folder sitting under `.config/` or at root:
 
-| [INDEX] | [LANGUAGE] | [COMPILER]                 | [LINTER]                   | [CUSTOM_RULES]                    | [FORMATTER]          |
-| :-----: | :--------- | :------------------------- | :------------------------- | :-------------------------------- | :------------------- |
-|  [01]   | TypeScript | `tsconfig.base.json`       | `oxlint.config.ts`         | Oxlint plugin product             | `.oxfmtrc.json`      |
-|  [02]   | CSS        | None                       | `stylelint.config.ts`      | Stylelint plugin product          | `dprint.json`        |
-|  [03]   | C#         | `Directory.Build.props`    | `dotnet/.globalconfig`     | Roslyn analyzer product           | `.editorconfig`      |
-|  [04]   | Rust       | `[workspace.lints.rust]`   | `[workspace.lints.clippy]` | Dylint library product            | `.rustfmt.toml`      |
-|  [05]   | Python     | `[tool.ty]`, `[tool.mypy]` | `[tool.ruff.lint]`         | Refurb plugin product, `ast-grep` | `[tool.ruff]`        |
-|  [06]   | Swift      | `swiftSettings`            | `swiftlint.yml`            | `ast-grep`                        | `.swift-format`      |
-|  [07]   | C++        | `cmake/package.cmake`      | `.clang-tidy`              | `CustomChecks`, `ast-grep`        | `.clang-format`      |
-|  [08]   | Java       | `javac` step of `hk`       | `pmd.xml`                  | PMD `XPathRule`                   | `google-java-format` |
-|  [09]   | Shell      | None                       | `shellcheck`               | `ast-grep`                        | `shfmt`              |
-|  [10]   | Metal      | `metal.cfg`                | Metal static analyzer      | `ast-grep`                        | `.clang-format`      |
+| [INDEX] | [LANGUAGE] | [COMPILER]                 | [LINTER]                      | [CUSTOM_RULES]                    | [FORMATTER]           |
+| :-----: | :--------- | :------------------------- | :---------------------------- | :-------------------------------- | :-------------------- |
+|  [01]   | TypeScript | `tsconfig.base.json`       | `oxlint.config.ts`            | Oxlint plugin product             | `.oxfmtrc.json`       |
+|  [02]   | CSS        | None                       | `.config/stylelint.config.ts` | Stylelint plugin product          | `.config/dprint.json` |
+|  [03]   | C#         | `Directory.Build.props`    | `dotnet/.globalconfig`        | Roslyn analyzer product           | `.editorconfig`       |
+|  [04]   | Rust       | `[workspace.lints.rust]`   | `[workspace.lints.clippy]`    | Dylint library product            | `.rustfmt.toml`       |
+|  [05]   | Python     | `[tool.ty]`, `[tool.mypy]` | `[tool.ruff.lint]`            | Refurb plugin product, `ast-grep` | `[tool.ruff]`         |
+|  [06]   | Swift      | `swiftSettings`            | `swiftlint.yml`               | `ast-grep`                        | `.swift-format`       |
+|  [07]   | C++        | `cmake/package.cmake`      | `.clang-tidy`                 | `CustomChecks`, `ast-grep`        | `.clang-format`       |
+|  [08]   | Java       | `javac` step of `hk`       | `pmd.xml`                     | PMD `XPathRule`                   | `google-java-format`  |
+|  [09]   | Shell      | None                       | `shellcheck`                  | `ast-grep`                        | `shfmt`               |
+|  [10]   | Metal      | `metal.cfg`                | Metal static analyzer         | `ast-grep`                        | `.clang-format`       |
 
 Settings with an owner outside their linter:
 - `.editorconfig` states charset, line ending, and indentation, and `editorconfig-checker` reports breaks in files no formatter owns
@@ -198,7 +198,7 @@ Checkers reading every language own facts no one file shows:
 
 ### [04.9]-[DATA_AND_TEXT]
 
-Remaining file kinds hold one checker each:
+File tools share responsibility for structured data and text.
 
 | [INDEX] | [KIND]          | [CHECKER]                          | [SETTINGS]                                   |
 | :-----: | :-------------- | :--------------------------------- | :------------------------------------------- |
@@ -206,12 +206,14 @@ Remaining file kinds hold one checker each:
 |  [02]   | TOML            | `tombi` with `--error-on-warnings` | `[tool.tombi]`                               |
 |  [03]   | JSON            | `oxfmt`, `ast-grep` duplicate keys | `.oxfmtrc.json`                              |
 |  [04]   | HTML            | `dprint` markup plugin             | `.config/dprint.json` `markup`               |
-|  [05]   | Markdown        | `ryl` over front matter            | `.config/ryl.toml` `[files].markdown`        |
+|  [05]   | Markdown        | `writing:prose` on edited files    | Prose skill                                  |
 |  [06]   | Pkl             | `pkl-format`                       | None                                         |
-|  [07]   | Workflows       | `jactionlint`                      | `.github/jactionlint.yaml`                   |
+|  [07]   | Workflows       | `arbitre`                          | `.github/arbitre.yaml`                       |
 |  [08]   | Nix             | `nixfmt`                           | None                                         |
 |  [09]   | Paths and modes | `hk` builtins                      | `.config/hk.pkl`                             |
 |  [10]   | Other text      | `editorconfig-checker`             | `.editorconfig`                              |
+
+Clangd reads its own configuration. The editor uses `.config/clangd.schema.json` so `None` and `Ancestors` also match the directory syntax in SchemaStore. Ryl checks YAML syntax. Arbitre reads GitHub workflows, actions and Dependabot settings.
 
 ## [05]-[RUNNERS]
 

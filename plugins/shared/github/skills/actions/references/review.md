@@ -40,8 +40,8 @@ Readings follow distributions:
 ## [02]-[LINT]
 
 Linters decide what is a finding, and review explains, refutes, and fixes each:
-1. Read the linter config first, as `jactionlint` profile `correctness` leaves cache poisoning, credential persistence, and checkout rules off
-2. Run `jactionlint --profile default --format oneline`, and `--online` with `GH_TOKEN` for impostor commits
+1. Read the linter config first, as `arbitre` profile `correctness` leaves cache poisoning, credential persistence, and checkout rules off
+2. Run `arbitre --profile default --format oneline`, and `--online` with `GH_TOKEN` for impostor commits
 3. Run `poutine analyze_local .` for known-vulnerable components, and CodeQL `actions` queries for taint across actions and called workflows
 4. Read exit codes as the result: `zizmor` exits 0 clean, 11 to 14 by its highest severity, and 1 to 3 when no scan ran
 5. Refute each security finding against its trigger's trust: a finding stands where a lower-trust actor reaches a step holding a higher scope
@@ -120,7 +120,7 @@ VM-time savings rank job timeouts first, then pull request cancellation, caching
 
 Trials measure a change on the route its trigger allows:
 1. Baseline: `scripts/runs.py` over 20 runs or more of the workflow, branch, and event the change targets
-2. Local run: `jactionlint run` executes `run:` steps, matrices, background steps, and composite actions in an OS sandbox
+2. Local run: `arbitre run` executes `run:` steps, matrices, background steps, and composite actions in an OS sandbox
 3. Branch run on the trigger's route below, typed input `uncached: true` timing cold work, then a second run timing warm work
 4. Compare: `scripts/runs.py <run URL>` per trial against the baseline, kept past the band of [01]
 5. Record: the setting, its measured reason, and what reopens it, where the repository records settings
@@ -133,7 +133,7 @@ Trial routes by trigger:
 - `schedule` -> a `workflow_dispatch` trigger beside it in the same file
 - `pull_request_target`, `workflow_run`, `issue_comment` -> default branch alone, as each runs the file there
 
-`jactionlint run` differs from a hosted run:
+`arbitre run` differs from a hosted run:
 - Unmodeled -> `permissions`, `concurrency`, `environment` protection, OIDC, billing, hosted image tools, and the event payload
 - Other systems -> skipped, `--container` running Linux jobs, and Windows jobs never running
 - `case()` -> unknown to 2.7.1, failing each step or job reading it

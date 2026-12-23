@@ -30,7 +30,7 @@ Job graphs trade a VM start, tool install, and checkout per job against parallel
 2. Remove each job whose output a step can compute, as each job on the critical path adds a runner start and its setup
 3. Keep a planner job where its output picks runners or rows, on `ubuntu-slim`
 4. Set `timeout-minutes` at each job's longest passing run plus a tenth, as a p90 bound kills passing runs
-5. Read that bound from `max=`, or for jobs with a static `name` from `jactionlint --suggest-timeouts --timeout-buffer=1.1`
+5. Read that bound from `max=`, or for jobs with a static `name` from `arbitre --suggest-timeouts --timeout-buffer=1.1`
 6. Bound network steps tighter than their job, one value converted for every step (`timeout-minutes: ${{ fromJSON(env.<NAME>) }}`)
 7. Run expensive legs on the default branch or in the merge queue alone, the job's `if:` reading `github.ref` or `github.event_name`
 

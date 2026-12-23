@@ -16,6 +16,18 @@
         "type": "github"
       }
     },
+    "arbitre-recipe": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-XwnXd1CTtkrAwRQmM8SoH8RWZgQjG/N28iKSiGvbj7M=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/NixOS/nixpkgs/be34f8f9fe230e12b19a08f4ff8f6db3347e6b88/pkgs/by-name/ar/arbitre/package.nix"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/NixOS/nixpkgs/be34f8f9fe230e12b19a08f4ff8f6db3347e6b88/pkgs/by-name/ar/arbitre/package.nix"
+      }
+    },
     "crane": {
       "locked": {
         "lastModified": 1797626930,
@@ -195,6 +207,7 @@
     "root": {
       "inputs": {
         "aftereffects-reference": "aftereffects-reference",
+        "arbitre-recipe": "arbitre-recipe",
         "flake-parts": [
           "platform",
           "flake-parts"

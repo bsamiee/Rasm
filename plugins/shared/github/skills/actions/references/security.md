@@ -42,7 +42,7 @@ Jobs holding `id-token: write` request a short-lived token with claims a cloud o
 Actions run the code their reference names at run time:
 1. Pin every third-party and `actions/*` action by full commit SHA with its tag as comment (`uses: <owner>/<action>@<sha> # v<version>`)
 2. Resolve each SHA from the tag through `gh api repos/<owner>/<action>/commits/<tag> --jq .sha`
-3. Move pins with `jactionlint update --apply`, which writes each newest release and relocks `actions.lock`, or with Dependabot
+3. Move pins with `arbitre update --apply`, which writes each newest release and relocks `actions.lock`, or with Dependabot
 4. Set one cooldown of 3 to 7 days across every updater
 5. Reference same-repository actions and reusable workflows as `$/.github/...`, which reads the running commit
 6. Pin reusable workflows of other repositories by SHA and container images by digest (`<image>@sha256:<digest>`), as lockfiles lock neither

@@ -1,5 +1,5 @@
 {
-  description = "Rasm polyglot engineering workspace and delivery devShells";
+  description = "Rasm development shells and delivery toolchains";
 
   # --- [INPUTS] -------------------------------------------------------------------------
 
@@ -12,8 +12,6 @@
         llm-agents.follows = "";
         nix-darwin.follows = "";
         nix-index-database.follows = "";
-        nixos-apple-silicon.follows = "";
-        nixos-wsl.follows = "";
         opnix.follows = "";
       };
     };
@@ -21,6 +19,10 @@
     nixpkgs.follows = "platform/nixpkgs";
     aftereffects-reference = {
       url = "github:AdobeDocs/uxp-after-effects";
+      flake = false;
+    };
+    arbitre-recipe = {
+      url = "file+https://raw.githubusercontent.com/NixOS/nixpkgs/be34f8f9fe230e12b19a08f4ff8f6db3347e6b88/pkgs/by-name/ar/arbitre/package.nix";
       flake = false;
     };
     openpbr-bsdf = {
@@ -35,13 +37,16 @@
     inputs:
     inputs.flake-parts.lib.mkFlake { inherit inputs; } (
       { lib, ... }:
+      let
+        blenderProject = "libs/python/blender";
+      in
       {
         imports = [ inputs.platform.flakeModules.default ];
 
         devEnvs = {
           repository = "Rasm";
           grammars = ./tools/ast-grep/grammars;
-          routes.blender = [ "libs/python/blender" ];
+          routes.blender = [ blenderProject ];
           watch = [ ./Cargo.lock ];
         };
 
@@ -51,9 +56,9 @@
 
             # --- [PLATFORM]
 
-            inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
-            linuxX64 = isLinux && pkgs.stdenv.hostPlatform.isx86_64;
-            inherit (inputs.platform.lib.inventory) applications;
+            inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux isx86_64;
+            inherit (inputs.platform.lib.envs) applications;
+            linuxX64 = isLinux && isx86_64;
 
             # --- [TOOLCHAINS]
 
@@ -61,48 +66,18 @@
             javaJdk = pkgs.jdk25;
 
             sysroot = pkgs.local.llvm23-sysroot;
-            llvm = sysroot.llvmPackages;
-            cppLlvmPackages = [
-              sysroot
-              (lib.getBin llvm.llvm)
-              pkgs.sqlite
-            ];
+            inherit (sysroot) llvmPackages;
 
-            inherit (config.devShells.default.languages) node;
-            nodeSea =
-              let
-                release = "node-v${node.package.version}-darwin-arm64";
-              in
-              pkgs.runCommand "node-sea-${node.package.version}"
-                {
-                  src = pkgs.fetchurl {
-                    url = "https://nodejs.org/dist/v${node.package.version}/${release}.tar.gz";
-                    hash = "sha256-+vcg1/P4Ad3P5gQY1lNMJfrf2Pyrj8S1+E4rOQiwNbw=";
-                  };
-                }
-                ''
-                  mkdir -p "$out"
-                  tar -xzf "$src" -C "$out" --strip-components=1 ${release}/bin/node
-                '';
-
-            # --- [NATIVE_DEPENDENCIES]
-
-            blenderNative = [
-              pkgs.hdf5_2
-              llvm.openmp
-            ];
+            # --- [PYTHON]
 
             pythonBuild = {
+              nativeLibs = [
+                pkgs.hdf5_2
+                llvmPackages.openmp
+              ];
               variables.HDF5_DIR = "@native@";
             }
-            // lib.optionalAttrs isDarwin { compiler = llvm.stdenv.cc; };
-
-            openpbr = pkgs.writeTextDir "lib/pkgconfig/openpbr-bsdf.pc" ''
-              Name: OpenPBR BSDF
-              Description: Adobe OpenPBR reference shading headers
-              Version: ${inputs.openpbr-bsdf.shortRev}
-              Cflags: -I${inputs.openpbr-bsdf}
-            '';
+            // lib.optionalAttrs isDarwin { compiler = llvmPackages.stdenv.cc; };
           in
           {
 
@@ -147,7 +122,7 @@
                 };
                 setup.assets = ''
                   target=../Rasm-Assets
-                  [[ -d $target ]] || target="$(git rev-parse --path-format=absolute --git-common-dir)/../../Rasm-Assets"
+                  [[ -d $target ]] || target="$(git rev-parse --path-format=absolute --git-common-dir)/../$target"
                   [[ -e assets || -L assets || ! -d $target ]] || ln -s -- "$target" assets
                 '';
               };
@@ -172,12 +147,13 @@
                   pkgs.local.pkl
                   pkgs.local.ryl
                   pkgs.editorconfig-checker
-                  pkgs.jactionlint
+                  (pkgs.callPackage inputs.arbitre-recipe.outPath { })
                   pkgs.gh-actions-lock
                   pkgs.rsync
                   pkgs.nixfmt
                   pkgs.shellcheck
                   pkgs.shfmt
+                  pkgs.local.ruff
                   pkgs.local.tombi
                   pkgs.tree-sitter
                 ];
@@ -207,19 +183,28 @@
 
               # --- [NATIVE]
 
-              native-build = {
-                requires = [ "base" ];
-                cpp.vcpkg = false;
-                compilerCache = { };
-                variables = {
-                  PKG_CONFIG_PATH = lib.makeSearchPathOutput "dev" "lib/pkgconfig" (
-                    [ pkgs.proj ] ++ lib.optional isLinux pkgs.openblasCompat ++ lib.optional isDarwin openpbr
-                  );
-                }
-                // lib.optionalAttrs isDarwin {
-                  XCODE_XCCONFIG_FILE = "@root@/.config/xcode/xcode.xcconfig";
+              native-build =
+                let
+                  openpbr = pkgs.writeTextDir "lib/pkgconfig/openpbr-bsdf.pc" ''
+                    Name: OpenPBR BSDF
+                    Description: Adobe OpenPBR reference shading headers
+                    Version: ${inputs.openpbr-bsdf.shortRev}
+                    Cflags: -I${inputs.openpbr-bsdf}
+                  '';
+                in
+                {
+                  requires = [ "base" ];
+                  compilerCache = { };
+                  cpp.vcpkg = false;
+                  variables = {
+                    PKG_CONFIG_PATH = lib.makeSearchPathOutput "dev" "lib/pkgconfig" (
+                      [ pkgs.proj ] ++ lib.optional isLinux pkgs.openblasCompat ++ lib.optional isDarwin openpbr
+                    );
+                  }
+                  // lib.optionalAttrs isDarwin {
+                    XCODE_XCCONFIG_FILE = "@root@/.config/xcode/xcode.xcconfig";
+                  };
                 };
-              };
 
               cpp-format = {
                 cpp = {
@@ -234,17 +219,17 @@
                 requires = [ "native-build" ];
                 cpp = {
                   vcpkg = false;
-                  environmentPackages = cppLlvmPackages;
+                  environmentPackages = [
+                    sysroot
+                    (lib.getBin llvmPackages.llvm)
+                    pkgs.sqlite
+                  ];
                 };
                 variables.CLANG_NO_DEFAULT_CONFIG = "1";
               };
 
               cpp = {
-                requires = [
-                  "cpp-llvm"
-                ]
-                ++ lib.optional isDarwin "swift"
-                ++ lib.optional isLinux "cpp-format";
+                requires = [ "cpp-llvm" ] ++ lib.optional isDarwin "swift" ++ lib.optional isLinux "cpp-format";
                 cpp.environmentIdentity = lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
                 variables = lib.optionalAttrs isDarwin { RHINO_SDK_CPP_ROOT = "${pkgs.local.rhino-sdk-cpp}"; };
               };
@@ -295,10 +280,10 @@
                   pkgs.local.dotnet-trace
                   pkgs.local.ilspycmd
                 ];
-                path = lib.optional isDarwin "${applications.rhino.path}/Contents/Resources/bin";
-                variables = {
+                path = lib.optional isDarwin applications.rhino;
+                variables = rec {
                   MonoGac = "${pkgs.mono}/lib/mono/gac";
-                  NUGET_FALLBACK_PACKAGES = "${config.packages.nuget-local}";
+                  NUGET_FALLBACK_PACKAGES = NUGET_LOCAL_SOURCE;
                   NUGET_LOCAL_SOURCE = "${config.packages.nuget-local}";
                   NX_DOTNET_REQUIRE_PROJECT_GRAPH = "true";
                 }
@@ -329,14 +314,31 @@
 
               # --- [APPLE]
 
-              swift = {
-                requires = [ "base" ];
-                swift = { };
-                variables = {
-                  NX_SWIFT_REQUIRE_PROJECT_GRAPH = "true";
-                }
-                // lib.optionalAttrs isDarwin { NODE_SEA_EXECUTABLE = "${nodeSea}/bin/node"; };
-              };
+              swift =
+                let
+                  inherit (config.devShells.default.languages.node.package) version;
+                  release = "node-v${version}-darwin-arm64";
+                  nodeSea =
+                    pkgs.runCommand "node-sea-${version}"
+                      {
+                        src = pkgs.fetchurl {
+                          url = "https://nodejs.org/dist/v${version}/${release}.tar.gz";
+                          hash = "sha256-+vcg1/P4Ad3P5gQY1lNMJfrf2Pyrj8S1+E4rOQiwNbw=";
+                        };
+                      }
+                      ''
+                        mkdir -p "$out"
+                        tar -xzf "$src" -C "$out" --strip-components=1 ${release}/bin/node
+                      '';
+                in
+                {
+                  requires = [ "base" ];
+                  swift = { };
+                  variables = {
+                    NX_SWIFT_REQUIRE_PROJECT_GRAPH = "true";
+                  }
+                  // lib.optionalAttrs isDarwin { NODE_SEA_EXECUTABLE = "${nodeSea}/bin/node"; };
+                };
 
               apple = {
                 requires = [
@@ -373,7 +375,7 @@
                 requires = [ "python-tools" ];
                 python = pythonBuild // {
                   nativeLibs =
-                    blenderNative
+                    pythonBuild.nativeLibs
                     ++ [
                       pkgs.fontconfig
                       pkgs.icu78
@@ -395,17 +397,18 @@
               blender = {
                 requires = [ "python-tools" ];
                 python = pythonBuild // {
-                  project = "libs/python/blender";
-                  nativeLibs = blenderNative;
+                  project = blenderProject;
                 };
                 variables.BLENDER_BUILD_HASH =
-                  {
-                    true.command = ''
-                      binary=$(type -P "''${BLENDER_BIN:-blender}") || binary=${lib.escapeShellArg "${applications.blender.path}/Contents/MacOS/Blender"}
-                      [[ -x ''${binary} && $("''${binary}" --version 2>/dev/null) =~ build[[:space:]]+hash:[[:space:]]*([[:alnum:]]+) ]] && printf '%s' "''${BASH_REMATCH[1]}"
-                    '';
-                  }
-                  .${lib.boolToString isDarwin} or (pkgs.local.blender-daily-linux.buildHash or null);
+                  if isDarwin then
+                    {
+                      command = ''
+                        binary=$(type -P "''${BLENDER_BIN:-blender}") || binary=${lib.escapeShellArg applications.blender}
+                        [[ -x ''${binary} && $("''${binary}" --version 2>/dev/null) =~ build[[:space:]]+hash:[[:space:]]*([[:alnum:]]+) ]] && printf '%s' "''${BASH_REMATCH[1]}"
+                      '';
+                    }
+                  else
+                    pkgs.local.blender-daily-linux.buildHash or null;
               };
 
               # --- [WEB]
@@ -436,7 +439,10 @@
 
               browser = {
                 requires = [ "wasm" ];
-                variables.PLAYWRIGHT_TRANSFORM_CACHE_DIR = "@root@/.cache/.build/playwright/transform";
+                variables = {
+                  PLAYWRIGHT_BROWSERS_PATH = "@root@/.cache/.build/playwright/browsers";
+                  PLAYWRIGHT_TRANSFORM_CACHE_DIR = "@root@/.cache/.build/playwright/transform";
+                };
                 setup = {
                   browsers = "pnpm exec playwright install chromium firefox";
                   playwright = [
@@ -567,8 +573,11 @@
               };
             };
 
+            # --- [WINDOWS_TOOLCHAIN]
+
             legacyPackages.windows-toolchain = {
               exact = {
+                clangsharp = versions.ClangSharpPInvokeGenerator;
                 inherit (versions)
                   cmake
                   dotnet
@@ -578,7 +587,6 @@
                   svg_to_ico
                   uv
                   ;
-                clangsharp = versions.ClangSharpPInvokeGenerator;
               };
               channels = [ "llvm" ];
             };

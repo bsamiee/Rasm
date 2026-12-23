@@ -7,12 +7,10 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const manifest = { 'package.json': '{ "name": "repo", "private": true }' };
 const checkout = (version: number) => `uses: actions/checkout@v${version}\n`;
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const test = Workspace.it
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
@@ -21,6 +19,8 @@ const test = Workspace.it
         const graph = (files: Parameters<typeof workspace.write>[0]) => workspace.write(files).graph(plugin);
         return { graph, read: (file: string) => readFileSync(join(workspace.root, file), 'utf-8'), upgrade: async (files: Parameters<typeof graph>[0], dryRun = false) => workspace.execute(upgrade, { graph: await graph(files), project: 'repo', target: 'upgrade' }, { dryRun }) };
     });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('clean target', () => {
     test.for([
@@ -42,21 +42,21 @@ describe('clean target', () => {
 describe('upgrade target', () => {
     test.for(['.github/workflows/ci.yml', 'support/bootstrap/action.yaml'])('appears once %s exists and moves the actions it uses', async (file, { workspace, inferred }) => {
         const before = await inferred.graph(manifest);
-        workspace.commands({ jactionlint: `printf '%s' '${checkout(5)}' > '${file}'` });
+        workspace.commands({ arbitre: `printf '%s' '${checkout(5)}' > '${file}'` });
         await inferred.upgrade({ [file]: checkout(4) });
 
         expect([before.nodes['repo']?.data.targets?.['upgrade'], inferred.read(file)]).toStrictEqual([undefined, checkout(5)]);
     });
 
     test('writes no workflow in a dry run', async ({ workspace, inferred }) => {
-        workspace.commands({ jactionlint: `[ "$2" = --diff ] || printf '%s' '${checkout(5)}' > .github/workflows/ci.yml` });
+        workspace.commands({ arbitre: `[ "$2" = --diff ] || printf '%s' '${checkout(5)}' > .github/workflows/ci.yml` });
         await inferred.upgrade({ ...manifest, '.github/workflows/ci.yml': checkout(4) }, true);
 
         expect(inferred.read('.github/workflows/ci.yml')).toBe(checkout(4));
     });
 
     test('locks the actions of the moved workflows', async ({ workspace, inferred }) => {
-        workspace.commands({ jactionlint: `printf '%s' '${checkout(5)}' > .github/workflows/ci.yml`, 'gh-actions-lock': 'cat .github/workflows/ci.yml > .github/workflows/actions.lock' });
+        workspace.commands({ arbitre: `printf '%s' '${checkout(5)}' > .github/workflows/ci.yml`, 'gh-actions-lock': 'cat .github/workflows/ci.yml > .github/workflows/actions.lock' });
         await inferred.upgrade({ ...manifest, '.github/workflows/ci.yml': checkout(4), '.github/workflows/actions.lock': 'stale\n' });
 
         expect([inferred.read('.github/workflows/ci.yml'), inferred.read('.github/workflows/actions.lock')]).toStrictEqual([checkout(5), checkout(5)]);
@@ -65,7 +65,7 @@ describe('upgrade target', () => {
     test('pins the actions of each GitHub flake input to its locked revision and leaves other actions alone', async ({ workspace, inferred }) => {
         const lock = { version: 7, root: 'root', nodes: { root: { inputs: { forge: 'forge', local: 'local' } }, forge: { locked: { type: 'github', owner: 'acme', repo: 'forge.nix', rev: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' } }, local: { locked: { type: 'path', path: '/opt/local' } } } };
         const uses = (revision: string) => `uses: acme/forge.nix/setup@${revision}\nuses: acme/forge@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nuses: other/tool@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n`;
-        workspace.commands({ nix: 'true', jactionlint: 'true' });
+        workspace.commands({ nix: 'true', arbitre: 'true' });
         await inferred.upgrade({ ...manifest, 'flake.nix': '{ outputs = _: { }; }\n', 'flake.lock': Formatter.formatJson(lock), '.github/workflows/ci.yml': uses('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa') });
 
         expect(inferred.read('.github/workflows/ci.yml')).toBe(uses('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'));

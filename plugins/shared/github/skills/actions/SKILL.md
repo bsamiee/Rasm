@@ -31,7 +31,7 @@ Files and linters read as Claude Code loads this skill, and a Read of this file 
 
 ```!
 git ls-files -- .github 2>/dev/null || :
-command -v jactionlint actionlint zizmor gh || :
+command -v arbitre actionlint zizmor gh || :
 ```
 
 ## [01]-[LAYERS]
@@ -117,11 +117,11 @@ Diagnosis cases, matched from the failed step's log and annotation lines:
 
 Linters read workflow files alone and run before every push, the first one installed taking the role:
 
-| [INDEX] | [LINTER]      | [COVERS]                                                        | [RUN]                                  |
-| :-----: | :------------ | :-------------------------------------------------------------- | :------------------------------------- |
-|  [01]   | `jactionlint` | Checks of `actionlint`, zizmor audits as rules, step keys       | `jactionlint --strict-exit`            |
-|  [02]   | `zizmor`      | Security audits, `self-repository`, `cache-poisoning`, lockfile | `zizmor --min-severity medium .github` |
-|  [03]   | `actionlint`  | Syntax, expressions, shellcheck                                 | `actionlint`                           |
+| [INDEX] | [LINTER]     | [COVERS]                                                        | [RUN]                                  |
+| :-----: | :----------- | :-------------------------------------------------------------- | :------------------------------------- |
+|  [01]   | `arbitre`    | Checks of `actionlint`, zizmor audits as rules, step keys       | `arbitre --strict-exit`                |
+|  [02]   | `zizmor`     | Security audits, `self-repository`, `cache-poisoning`, lockfile | `zizmor --min-severity medium .github` |
+|  [03]   | `actionlint` | Syntax, expressions, shellcheck                                 | `actionlint`                           |
 
 - Gates run the repository's own linter config, and review adds the default profile
 - `strict-labels: true` accepts the runner labels the linter config lists alone, so a new label joins the list in the same change
