@@ -67,7 +67,7 @@ tokio        = { workspace = true, features = ["rt", "time"] }
 workspace = true
 ```
 
-`<dependency>` is a crate whose types reach `<crate>`'s public API, and `<core>` the crate defining types `<facade>` re-exports into it. Suite packages declare an integration target and any peers the cases launch. Add a library only for code that multiple targets share.
+`<dependency>` is a crate whose types reach `<crate>`'s public API, and `<core>` the crate defining types `<facade>` re-exports into it. Suite packages declare an integration target and any peers the cases launch. Add a library only for code more than one target shares.
 
 ```toml
 [package]
@@ -181,6 +181,7 @@ overflow-checks = true
 target-dir  = "<artifacts>/cargo"
 build-dir   = "{workspace-root}/<cache>/cargo"
 fingerprint = "content"
+incremental = false
 warnings    = "deny"
 
 [target."cfg(all())"]
@@ -226,15 +227,15 @@ section-timings            = true
 |  [12]   | `mem-stats`, `section-timings`                  | `cargo build --timings` adds peak memory and rustc sections per unit   |
 |  [13]   | `CLIPPY_CONF_DIR`                               | Clippy reads `clippy.toml` from a folder relative to the config file   |
 |  [14]   | `DYLINT_RUSTFLAGS`                              | Unflattened format arguments Clippy's driver sets and Dylint's lacks   |
+|  [15]   | `incremental = false`                           | No `incremental` sets, which Cargo adds per build hash and never drops |
 
 - `[workspace.lints.*]` levels are `warn`, `deny` groups lowered, as a `deny` or `forbid` level drops rmeta and hides dependents under `--keep-going`
 - `build.warnings = "deny"` alone fails the command, with no `warnings` lint row or `-D` flag beside it
 - Flags for every target sit under `[target."cfg(all())"]`, as Cargo joins matching target tables and drops `build.rustflags` beside them
 - `RUSTFLAGS` replaces every configured `rustflags` list, so a flag set there repeats the configured ones
 - `{workspace-root}` in `build-dir` gives each nested workspace under the root its own build folder
-- Cargo turns incremental compilation off when `CI` or `TF_BUILD` is set, so CI needs no `CARGO_INCREMENTAL`
 - Shell `RUSTC_WRAPPER` routes rustc through sccache outside CI without a remote backend, caching `rlib`, `staticlib`, proc-macro, and metadata units
-- `SCCACHE_ALLOW_INCREMENTAL=1` passes incremental `dev` and `test` workspace crates through uncached without failing under `CARGO_INCREMENTAL=1`
+- `CARGO_INCREMENTAL=1` turns incremental compilation on for one command, `SCCACHE_ALLOW_INCREMENTAL=1` passing its crates through uncached
 - Linux `-Csplit-debuginfo=unpacked` writes `.dwo` files sccache skips, so debugging cached deps needs `SCCACHE_RECACHE=1` or unset `RUSTC_WRAPPER`
 - `cargo -Zunstable-options config get --show-origin` prints merged configuration with the file setting each key
 

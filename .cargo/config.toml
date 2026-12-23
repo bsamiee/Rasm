@@ -9,6 +9,7 @@ build-dir  = "{workspace-root}/.cache/.build/cargo"
 # --- [COMPILATION]
 
 fingerprint = "content" # Read under `[unstable] checksum-freshness`, where Cargo passes rustc BLAKE3 source checksums; build script inputs keep mtimes
+incremental = false     # Cargo never deletes superseded incremental sets, and each lock, feature, or toolchain change adds one per workspace crate
 warnings    = "deny"    # Fails the command on any warn-level lint once every unit finishes, replaying cached warnings of fresh units
 
 # --- [TARGET] ---------------------------------------------------------------------------
