@@ -434,7 +434,12 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
                     ...[...reached.filter((at) => !isGenerated(at)), ...Reach.from(Array.dedupe(entries.flat().map(ownerOf)), linked)].map((at) => escapeGlob(NxWorkspace.relativize(realRoot, realpathMemo(at)))),
                     ...Array.dedupe(reached.flatMap((at) => loads(at).missing)).flatMap((manifest) => (Option.isNone(generatedBy(manifest)) ? [posix.join(escapeGlob(rootOf(manifest)), '**/*')] : [])),
                 ],
-                projects: walks.map((walk) => Array.sort(Array.dedupe(walk.flatMap((at) => (isGenerated(at) ? [ownerOf(at)] : loads(at).missing.filter((manifest) => Option.isSome(generatedBy(manifest)))))).map((manifest) => readProjectName(rootOf(manifest))), Order.String)),
+                projects: walks.map((walk) =>
+                    Array.sort(
+                        Array.dedupe(walk.flatMap((at) => (isGenerated(at) ? [ownerOf(at)] : loads(at).missing.filter((manifest) => Option.isSome(generatedBy(manifest)))))).map((manifest) => readProjectName(rootOf(manifest))),
+                        Order.String,
+                    ),
+                ),
             };
         },
         env: (n: string) => Option.liftPredicate(process.env[n] ?? '', String.isNonEmpty),
@@ -537,7 +542,9 @@ const Plugin = Object.assign(
             const cachePrefix = NxWorkspace.dataDirectory(workspaceRoot, NxWorkspace.slug(pluginName));
             const envGen = getDaemonClientEnvGeneration();
             const cachePath = `${cachePrefix}.hash`;
-            const cache = new PluginCache<StampTrackers & { readonly code: string; readonly stamp: string; readonly result: CreateNodesResult; readonly warnings: readonly string[]; readonly edges: readonly RawProjectGraphDependency[]; readonly readers: readonly Reader[]; readonly generators?: Generators & { readonly stamp: string } }>(cachePath);
+            const cache = new PluginCache<
+                StampTrackers & { readonly code: string; readonly stamp: string; readonly result: CreateNodesResult; readonly warnings: readonly string[]; readonly edges: readonly RawProjectGraphDependency[]; readonly readers: readonly Reader[]; readonly generators?: Generators & { readonly stamp: string } }
+            >(cachePath);
             const digest = UndefinedOr.match(spec.module, {
                 onUndefined: () => hashArray([pluginName, NxWorkspace.library.version ?? '']),
                 onDefined: (url) => {
@@ -745,7 +752,11 @@ const Plugin = Object.assign(
                 ordered.flatMap(([, entry]) => entry.edges),
             );
             const reading = ordered.flatMap(([file, { readers }]) => (readers.length > 0 ? [{ file, readers, generators: hits.get(file)?.generators }] : []));
-            const stampGenerators = (held: readonly (Generators | undefined)[]) => computeStamps(workspaceRoot, held.map((generators) => ({ sources: generators?.sources ?? [], listings: [], installed: [], environment: [] })));
+            const stampGenerators = (held: readonly (Generators | undefined)[]) =>
+                computeStamps(
+                    workspaceRoot,
+                    held.map((generators) => ({ sources: generators?.sources ?? [], listings: [], installed: [], environment: [] })),
+                );
             const heldStamps = yield* stampGenerators(reading.map(Struct.get('generators')));
             const moved = reading.filter(({ generators }, i) => generators === undefined || generators.stamp !== heldStamps[i]).map(({ file, readers }) => ({ file, generators: nodeContext.generators(readers) }));
             const scheduled = new Map([...reading, ...moved].map(({ file, generators }) => [file, generators?.projects ?? []] as const));
@@ -819,7 +830,10 @@ const Plugin = Object.assign(
             const inputs = configInputs({ workspaceRoot, root, input: context.input(root), loaded: evaluated.loaded, packages: deps.packages, folders: folders ?? [root], ...(codegen !== undefined && { codegen }) });
             return { root, evaluated, ...deps, ...inputs, sources: Array.dedupe([...evaluated.loaded, ...inputs.tsconfigs, ...extraSources].map(escapeGlob)) };
         }),
-        bench: (context: Pick<PluginContext<unknown>, 'executor'>, spec: Described & Pick<TargetConfiguration, 'executor' | 'dependsOn' | 'inputs' | 'outputs' | 'configurations' | 'weight'> & Pick<TargetRow, 'channels' | 'modules' | 'toolchain'> & { readonly options?: Record.ReadonlyRecord<string, unknown> }): TargetRow => {
+        bench: (
+            context: Pick<PluginContext<unknown>, 'executor'>,
+            spec: Described & Pick<TargetConfiguration, 'executor' | 'dependsOn' | 'inputs' | 'outputs' | 'configurations' | 'weight'> & Pick<TargetRow, 'channels' | 'modules' | 'toolchain'> & { readonly options?: Record.ReadonlyRecord<string, unknown> },
+        ): TargetRow => {
             const target: TargetConfiguration = { ...Struct.pick(spec, ['dependsOn', 'inputs', 'outputs', 'configurations', 'weight']), executor: spec.executor ?? context.executor('bench'), parallelism: false, options: spec.options ?? {}, metadata: describe(spec) };
             return { verb: 'bench', ...Struct.pick(spec, ['technology', 'channels', 'modules', 'toolchain']), target };
         },
