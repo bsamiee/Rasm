@@ -51,7 +51,7 @@ class Workspace {
         using held = new DisposableStack();
         this.root = held.use(mkdtempDisposableSync(join(TEMP_ROOT, 'nx-workspace-'))).path;
         const temporary = held.use(mkdtempDisposableSync(join(TEMP_ROOT, 'nx-temporary-'))).path;
-        this.#environment = { NX_DAEMON: 'false', ...NxWorkspace.isolatedDirectories(join(this.root, '.cache', 'nx')), NUGET_PACKAGES, BASH_ENV: undefined, XDG_CONFIG_HOME: temporary, TMPDIR: temporary, TMP: temporary, TEMP: temporary };
+        this.#environment = { NX_DAEMON: 'false', ...NxWorkspace.isolatedDirectories(join(this.root, '.cache', 'nx')), NUGET_PACKAGES, SCCACHE_BASEDIRS: [this.root, temporary].join(delimiter), BASH_ENV: undefined, XDG_CONFIG_HOME: temporary, TMPDIR: temporary, TMP: temporary, TEMP: temporary };
         held.use(this.#enter());
         this.#held = held.move();
     }
