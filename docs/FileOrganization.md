@@ -82,7 +82,7 @@ Choose the public API by what external callers need to accomplish. Keep each cap
 
 ## [08]-[DECLARATION_ORDER]
 
-Language rules, dependencies and observable order take precedence over layout. Preserve initialization, field layout, generated members, isolation, overload resolution, conditional compilation and side effects. Keep each attribute, decorator and documentation block attached to its declaration. Keep scoped directives around the declarations they govern.
+Language rules, dependencies and observable order take precedence over layout. Preserve initialization, field layout, isolation, overload resolution, conditional compilation and side effects. Keep member order when it determines generated output such as a record’s printed representation. Keep each attribute, decorator and documentation block attached to its declaration. Keep scoped directives around the declarations they govern.
 
 Start with the preamble. Keep shebangs, file metadata, module documentation, file directives and defaults, imports, includes, namespace and linkage openings and file attributes in their required positions. Keep shell options and prerequisites of imports and includes with them. Files containing only a preamble need no divider.
 
@@ -108,7 +108,7 @@ Classify declarations by role. A function bound with `const`, a function object 
 - Follow with constraints and contracts (interfaces, protocols or traits), then concrete types and their implementations
 - Keep inferred types beside their schemas, cases with their enums and variants with their unions
 - Keep methods and conformances with the type declared here. Put implementations for types declared elsewhere in `[OPERATIONS]`
-- Keep a dependent value with its declaration and a private helper with its caller. Place shared prerequisites first
+- Keep a dependent value with the operations that define it and a private helper with its caller. Place shared prerequisites first
 - Classify a macro by what it declares or computes. Preserve parameter and arm order. Place macros with textual scope before the modules that use them
 - Within a type, order nested declarations and cases, stored state, construction and destruction, derived properties, operations and explicit cleanup
 - Follow required field and access order. Keep members in their original type body or extension
@@ -126,7 +126,7 @@ Use a subsection to distinguish groups a reader would look for separately. Let a
 - Group a codec by direction (`[ENCODING]`, `[DECODING]`) or by format when each format has both directions
 - Use declaration kinds when they explain the groups (`[PROTOCOLS]`, `[STRUCTURES]`). Prefer subjects when different kinds implement one feature
 - Use parallel nouns from the language or domain. Omit words supplied by the enclosing scope. A label that restates the next name adds no information
-- Leave a type’s opening declarations, state and construction unlabeled. Group distinct families of operations by subject
+- Leave a type’s opening declarations, state and construction unlabeled. Group distinct families of operations by subject. Label final cleanup when it would otherwise fall under an unrelated group
 - Place shared prerequisites before the first peer group. Cover all siblings. Merge groups with the same purpose where dependencies allow
 - Place dividers between complete declarations, stages or groups of entries. Keep signatures, expressions and continuations intact
 - Use the same label for the same purpose across scopes. Let access modifiers state visibility
