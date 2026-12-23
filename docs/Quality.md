@@ -116,7 +116,7 @@ New rules go to the first owner of their language able to express them, and each
 |  [05]   | Python     | `[tool.ty]`, `[tool.mypy]`    | `[tool.ruff.lint]`             | Refurb plugin product, `ast-grep` | `[tool.ruff]`         |
 |  [06]   | Swift      | `swiftSettings`               | `.config/swiftlint.yml`        | `ast-grep`                        | `.swift-format`       |
 |  [07]   | C++        | `.config/cmake/package.cmake` | `.clang-tidy`                  | `CustomChecks`, `ast-grep`        | `.clang-format`       |
-|  [08]   | Java       | `javac` step of `hk`          | `.config/pmd.xml`              | PMD `XPathRule`                   | `google-java-format`  |
+|  [08]   | Java       | `java` step of `hk`           | `.config/pmd.xml`              | PMD `XPathRule`                   | `google-java-format`  |
 |  [09]   | Shell      | None                          | `shellcheck`                   | `ast-grep`                        | `shfmt`               |
 |  [10]   | Metal      | `.config/metal.cfg`           | Metal static analyzer          | `ast-grep`                        | `.clang-format`       |
 
@@ -192,7 +192,8 @@ Owners in order: compiler warnings of `.config/cmake/package.cmake`, clang-tidy 
 ### [04.8]-[CROSS_LANGUAGE]
 
 Checkers reading every language own facts no one file shows:
-- `jscpd` compares syntax trees with local names and literals normalized
+- `jscpd` compares syntax trees of functions outside test files, with local names and literals normalized
+- `minTokens` in `.config/jscpd.json` stays above any function, as `jscpd` files a verbatim copy past it as `exact`, a kind `ast` leaves out
 - `nx conformance:check` reports dependency, target, and package export defects from the project graph
 - Ruff, rustc, and Clippy keep the invisible code points they report in their own language (zero width space, bidirectional controls)
 
@@ -229,11 +230,10 @@ Clangd reads its own configuration. The editor uses `.config/clangd.schema.json`
 - Omit `cache_inputs`, which replaces the selected files in the key and hashes every match in the repository for each selection
 - Use `hk check --all` to include unchanged files after configuration changes
 - Declare `effect = "write"` for a check that writes a cache or folder, as `--sandbox` blocks writes of a `read` check
-- `javac` compiles once per run for `pmd`, and `pmd` compiles its own classes when it runs without `javac` (`hk check --step pmd`)
-- Class folders are named by process ID and start time of their `hk` run, as a later process can take the same ID
-- `javac` fails on any output in place of `-Werror`, which stops class files after one warning and leaves `pmd` rules without types
+- `java` compiles into a temporary folder it removes, and `pmd` reads types from those classes once the sources compile
+- `java` fails on any compiler output in place of `-Werror`, which stops class files after one warning and leaves `pmd` rules without types
 - `uv-lock-scripts` checks script locks, and `mypy`, `refurb`, and `ty` read each environment frozen, as `ty` otherwise rewrites a stale lock
-- `depends` orders fixers and names `javac` for `pmd`, as a check-only step waits for each fixer of its files without it
+- `depends` orders fixers alone, as a check-only step waits for each fixer of its files without it
 - Formatters depend on each step whose fix writes their files (`ruff-format` on `ruff` and `ast-grep`), so `hk fix` formats last
 - Tools skip paths their own configuration ignores, and a step derives an `exclude` only where a tool fails a run whose files it all ignores
 - `diagnostic_format` prefers SARIF, then the builtin's format, then `gcc` where the tool writes a trailing rule id

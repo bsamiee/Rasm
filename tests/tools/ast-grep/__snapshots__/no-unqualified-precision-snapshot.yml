@@ -27,7 +27,7 @@ snapshots:
               start: 42
               end: 67
     'float f(float2 v) { return atan2(v.y, v.x); }':
-        fixed: float f(float2 v) { return precise::atan2(v.y, v.x); }
+        fixed: float f(float2 v) { return metal::precise::atan2(v.y, v.x); }
         labels:
             - source: atan2
               style: primary

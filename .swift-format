@@ -42,7 +42,6 @@
     "swiftTestingNamingConventions": {
         "forbidSuiteDescription": true,
         "forbidSuiteWithoutParameters": true,
-        "forbidTestDescription": true,
-        "requireRawIdentifierTestNames": false
+        "forbidTestDescription": true
     }
 }

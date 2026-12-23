@@ -92,7 +92,7 @@ const stylelintConfig: Config = {
         'defensive-css/require-at-layer': null,
         'defensive-css/require-background-repeat': null,
         'defensive-css/require-custom-property-fallback': null,
-        'defensive-css/require-dynamic-viewport-height': [true, { severity: 'error' }],
+        'defensive-css/require-dynamic-viewport-height': [true, { properties: { 'min-block-size': true }, severity: 'error' }],
         'defensive-css/require-flex-wrap': null,
         'defensive-css/require-grid-minmax': null,
         'defensive-css/require-named-grid-lines': null,
