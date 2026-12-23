@@ -4,19 +4,18 @@ Run a model from the project through Pi or T3. For a Python kernel, use Google's
 
 ## [01]-[MODELS]
 
-Select Colab and a model in T3, or run `pi-colab --model colab/<id>` from the project directory. The two builds are abliterated.
+Select Colab in T3, or run `pi-colab` from the project directory. The build is abliterated.
 
-| [INDEX] | [MODEL]                  | [ID]                               | [GPU]            |
-| :-----: | :----------------------- | :--------------------------------- | :--------------- |
-|  [01]   | DeepSeek V4.1 Flash 1214 | `deepseek-v4.1-flash-1214`         | G4               |
-|  [02]   | DeepSeek V4.1 Flash IQ2  | `deepseek-v4.1-flash-1214-iq2-xxs` | A100 high-memory |
+| [INDEX] | [MODEL]                  | [ID]                       | [GPU] |
+| :-----: | :----------------------- | :------------------------- | :---- |
+|  [01]   | DeepSeek V4.1 Flash 1214 | `deepseek-v4.1-flash-1214` | G4    |
 
-- `pi-colab` starts with the first model. It requests a runtime on inference. Use the Pi model picker to change models
-- `google <account> pi-colab` selects the payer. Otherwise Pi prefers an account that already holds a fitting machine, then the largest balance
-- Pi leases runtimes from `google serve`, one Pi session per account. It takes over a fitting machine or tries each listed machine once
-- Pi runs project tools on its host and passes prompts, attachments and tool output over SSH to the packaged serving cell
-- Stopped turns keep the GPU for the 15-minute idle window. Model changes, session shutdowns and service restarts request release
-- `GET http://127.0.0.1:7493/` lists live leases with their account and model
+- `pi-colab` requests a runtime on the first inference. A new runtime downloads 294 GiB, so its first reply takes about 25 minutes. Later short replies take about 25 seconds
+- `google <account> pi-colab` selects the payer. Otherwise the service prefers an account that holds a G4, then the account active in Relay, then one with no assignment, then the largest balance
+- Pi sessions share one lease from `google serve`. With no G4 to reuse, it asks each funded account in turn, in four rounds 15 seconds apart
+- Pi runs project tools on its host and passes prompts, attachments and tool output over SSH to llama.cpp on the runtime
+- The service releases a runtime after 60 idle minutes. Closing Pi keeps it. A service restart leaves it billing with no idle timer until the next message reuses it
+- `GET http://127.0.0.1:7493/` lists live leases with their account and model. Release one with `google <account> colab stop -s <runtime>`
 - `google <account> colab usage --json` gives the balance, hourly rate and assignment count. Look for an orphaned `pi-*` runtime before allocating
 
 ## [02]-[KERNELS]
@@ -54,11 +53,11 @@ Use the [Colab API](https://developers.google.com/colab/api) for programmatic al
 - Send `POST https://colaboratory.googleapis.com/v1beta/runtimes?requestId=<uuid4>` with `{"runtimeSpec": …}` from the eligible specs
 - Keep the returned operation name and wait for `done`. Read `error.details[].reason` on refusal and `response.name` on success
 - `google <account> colab` selects the CLI session store and ADC for usage, SSH and CLI transfers. A hosted MCP session has its own resource name
-- In the browser, choose the build for the GPU actually granted, save results and interrupt the cell. Confirm release under Manage sessions
+- In the browser, save results and interrupt the cell. Confirm release under Manage sessions
 
 ### [03.1]-[SITE_GRANTS]
 
 Colab site is granted machines the API is refused. On December 16, 2026 the API refused an A100 five times with `NO_RUNTIMES`. The site was granted an A100 in 26 seconds on the same account, minutes after one refusal. Neither was granted a G4 or H100 that week.
 
-- For an A100 model, run `google <account> open colab`, select A100 under Runtime → Change runtime type and press Connect. Send the message again
+- When the API refuses a G4, run `google <account> open colab`, select a G4 with standard memory under Runtime → Change runtime type and press Connect. Send the message again
 - Runtimes connected on the site appear in the API with their `connectionInfo`. The service serves from one and releases it after the idle window

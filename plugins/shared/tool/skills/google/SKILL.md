@@ -16,7 +16,7 @@ Choose the account that owns the content or the one the owner names. Keep that i
 - `google` lists account names and services. `google <account> <command> …` selects an identity for one process
 - Account names select `gcloud --configuration`, `gog -a`, `notebooklm -p` and the Colab state folder. Native flags override environment variables
 - Use the `<account>_` prefix on `colab`, `drive` and `notebook` MCP tools. Each prefix signs in with that account's ADC
-- `google serve` runs as the `colab` launchd agent or systemd user service on `127.0.0.1:7493`: `/mcp/<server>` for agents, `GET /` for state
+- `google serve` runs as the `google` launchd agent or systemd user service on `127.0.0.1:7493`: `/mcp/<server>` for agents, `GET /` for state
 - `google <account> open <site>` requests a browser identity. Read the avatar before editing, since the browser can keep another sign-in
 - Choose the Antigravity instance in T3. Notebook, Gemini app and Antigravity limits stay with each account
 - `google <account> gwscli drive …` uses the Drive grant. Other `gwscli` services and GAM use their own Workspace sign-ins
@@ -29,9 +29,8 @@ Choose the account that owns the content or the one the owner names. Keep that i
 - `gcloud config configurations describe <account>` gives the email and quota project used by `google <account> login`
 - For a new account create its named gcloud configuration, sign in with `gcloud auth login` and set its project there
 - `gog auth alias set <account> <email>` binds an existing sign-in. NotebookLM profiles need their own sign-in
-- `google <account> login` requests the account's Colab and Notebook scopes. The default Cloud ADC stays separate
-- For Drive, run `google <account> login <client.json>` with a desktop OAuth client marked Use this client for an AI-powered agent
-- Include Drive on later sign-ins to keep its scope. Enable `drive.googleapis.com` and `drivemcp.googleapis.com` in the client project
+- `google <account> login` requests every service `google` lists for the account, through the desktop OAuth client in 1Password. The default Cloud ADC stays separate
+- Enable `drive.googleapis.com` and `drivemcp.googleapis.com` in the client project
 - For a shared drive search, use `parentId` for one folder or `ancestors` for a tree. The Drive MCP query uses `title contains` for names
 - Developer Knowledge (`googleDeveloperDocs`) uses the default Cloud ADC. Enable `developerknowledge.googleapis.com` in its quota project
 - `google <account> login` takes effect on the next request without a restart
