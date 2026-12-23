@@ -214,14 +214,6 @@
         "resolved": "11.0.0-beta02",
         "contentHash": "H7tOPLuTPmkP8THymqTT3vZtXFBYQ3EG0i3WpPQh9nFPLDX9OkI6qihiUXV106ceg4nRPa1QytJaz3mh00ChfA=="
       },
-      "xunit.v3.common": {
-        "type": "Transitive",
-        "resolved": "4.0.4",
-        "contentHash": "Uj5Tbb1KY7qIeGarnFx8layGNKq5iqPI6optDxtrQyzEfaZCbDPmdsb9OQbh6bfUDyjgfSrAtvWz1I90DAXocQ==",
-        "dependencies": {
-          "Microsoft.Bcl.AsyncInterfaces": "6.0.0"
-        }
-      },
       "xunit.v3.core.mtp-v2": {
         "type": "Transitive",
         "resolved": "4.0.4",
@@ -319,7 +311,6 @@
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "Topten.RichTextKit": "[0.7.178, )",
-          "UnicodeInformation": "[2.7.1, )",
           "UnitsNet": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )",
           "Wacton.Unicolour.Datasets": "[5.0.0, )"
@@ -331,6 +322,7 @@
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "xunit.v3.assert": "[4.0.4, )",
+          "xunit.v3.common": "[4.0.4, )",
           "xunit.v3.extensibility.core": "[4.0.4, )"
         }
       },
@@ -746,12 +738,6 @@
           "SkiaSharp.NativeAssets.Linux": "4.153.1"
         }
       },
-      "UnicodeInformation": {
-        "type": "CentralTransitive",
-        "requested": "[2.7.1, )",
-        "resolved": "2.7.1",
-        "contentHash": "1DS5NpdLm+NBDK1eJRrhrH46vlyBYJ0Q668VDu8YKsllhNn0LqW6/RATSiJooOs6oCbv5hoUmzoZ367c/pzxLA=="
-      },
       "UnitsNet": {
         "type": "CentralTransitive",
         "requested": "[6.0.0-pre021, )",
@@ -784,6 +770,15 @@
         "requested": "[4.0.4, )",
         "resolved": "4.0.4",
         "contentHash": "DDFUAIz/vzEEcEmsjBJ3+CrGWQu/GTmOzVSr11+onWucsA6JKY/k25yQG9dGCOzF27DV/g+yhWeI1k7YWmYhAg=="
+      },
+      "xunit.v3.common": {
+        "type": "CentralTransitive",
+        "requested": "[4.0.4, )",
+        "resolved": "4.0.4",
+        "contentHash": "Uj5Tbb1KY7qIeGarnFx8layGNKq5iqPI6optDxtrQyzEfaZCbDPmdsb9OQbh6bfUDyjgfSrAtvWz1I90DAXocQ==",
+        "dependencies": {
+          "Microsoft.Bcl.AsyncInterfaces": "6.0.0"
+        }
       },
       "xunit.v3.extensibility.core": {
         "type": "CentralTransitive",

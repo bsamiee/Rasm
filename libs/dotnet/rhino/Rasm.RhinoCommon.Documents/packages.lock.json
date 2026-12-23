@@ -125,6 +125,12 @@
           "Microsoft.Win32.SystemEvents": "10.0.16"
         }
       },
+      "System.IO.Hashing": {
+        "type": "Direct",
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv+FDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
+      },
       "Thinktecture.Runtime.Extensions": {
         "type": "Direct",
         "requested": "[11.0.0-beta02, )",
@@ -288,7 +294,6 @@
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "Topten.RichTextKit": "[0.7.178, )",
-          "UnicodeInformation": "[2.7.1, )",
           "UnitsNet": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )",
           "Wacton.Unicolour.Datasets": "[5.0.0, )"
@@ -688,23 +693,11 @@
           "Svg.SceneGraph": "6.0.0"
         }
       },
-      "System.ComponentModel.Annotations": {
-        "type": "CentralTransitive",
-        "requested": "[5.0.0, )",
-        "resolved": "5.0.0",
-        "contentHash": "dMkqfy2el8A8/I76n2Hi1oBFEbG1SfxD2l5nhwXV3XjlnOmwxJlQbYpJH4W51odnU9sARCSAgv7S3CyAFMkpYg=="
-      },
       "System.Formats.Cbor": {
         "type": "CentralTransitive",
         "requested": "[11.0.1, )",
         "resolved": "11.0.1",
         "contentHash": "8trLF3kGan4H65o4+Rim1nRKZ7G8asrujlhzaJHtPBsbNYhgZH90c+UvimY7ctoMcXxnc/AjPzc0RB7qortkfA=="
-      },
-      "System.IO.Hashing": {
-        "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv+FDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
       },
       "System.Numerics.Tensors": {
         "type": "CentralTransitive",
@@ -734,15 +727,6 @@
           "SkiaSharp": "4.153.1",
           "SkiaSharp.HarfBuzz": "4.153.1",
           "SkiaSharp.NativeAssets.Linux": "4.153.1"
-        }
-      },
-      "UnicodeInformation": {
-        "type": "CentralTransitive",
-        "requested": "[2.7.1, )",
-        "resolved": "2.7.1",
-        "contentHash": "1DS5NpdLm+NBDK1eJRrhrH46vlyBYJ0Q668VDu8YKsllhNn0LqW6/RATSiJooOs6oCbv5hoUmzoZ367c/pzxLA==",
-        "dependencies": {
-          "System.ComponentModel.Annotations": "4.5.0"
         }
       },
       "UnitsNet.Serialization.SystemTextJson": {

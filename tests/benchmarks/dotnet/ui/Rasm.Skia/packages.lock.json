@@ -314,7 +314,6 @@
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "Topten.RichTextKit": "[0.7.178, )",
-          "UnicodeInformation": "[2.7.1, )",
           "UnitsNet": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )",
           "Wacton.Unicolour.Datasets": "[5.0.0, )"
@@ -805,12 +804,6 @@
           "System.Memory.Data": "10.0.10"
         }
       },
-      "System.ComponentModel.Annotations": {
-        "type": "CentralTransitive",
-        "requested": "[5.0.0, )",
-        "resolved": "5.0.0",
-        "contentHash": "dMkqfy2el8A8/I76n2Hi1oBFEbG1SfxD2l5nhwXV3XjlnOmwxJlQbYpJH4W51odnU9sARCSAgv7S3CyAFMkpYg=="
-      },
       "System.IO.Hashing": {
         "type": "CentralTransitive",
         "requested": "[11.0.1, )",
@@ -871,15 +864,6 @@
           "SkiaSharp": "4.153.1",
           "SkiaSharp.HarfBuzz": "4.153.1",
           "SkiaSharp.NativeAssets.Linux": "4.153.1"
-        }
-      },
-      "UnicodeInformation": {
-        "type": "CentralTransitive",
-        "requested": "[2.7.1, )",
-        "resolved": "2.7.1",
-        "contentHash": "1DS5NpdLm+NBDK1eJRrhrH46vlyBYJ0Q668VDu8YKsllhNn0LqW6/RATSiJooOs6oCbv5hoUmzoZ367c/pzxLA==",
-        "dependencies": {
-          "System.ComponentModel.Annotations": "4.5.0"
         }
       },
       "UnitsNet": {

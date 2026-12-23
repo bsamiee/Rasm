@@ -523,6 +523,7 @@
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "SuperLinq": "[6.5.0, )",
+          "System.IO.Hashing": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )",
@@ -592,7 +593,6 @@
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "Topten.RichTextKit": "[0.7.178, )",
-          "UnicodeInformation": "[2.7.1, )",
           "UnitsNet": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )",
           "Wacton.Unicolour.Datasets": "[5.0.0, )"
@@ -1453,12 +1453,6 @@
           "System.Memory.Data": "10.0.10"
         }
       },
-      "System.ComponentModel.Annotations": {
-        "type": "CentralTransitive",
-        "requested": "[5.0.0, )",
-        "resolved": "5.0.0",
-        "contentHash": "dMkqfy2el8A8/I76n2Hi1oBFEbG1SfxD2l5nhwXV3XjlnOmwxJlQbYpJH4W51odnU9sARCSAgv7S3CyAFMkpYg=="
-      },
       "System.Formats.Cbor": {
         "type": "CentralTransitive",
         "requested": "[11.0.1, )",
@@ -1527,15 +1521,6 @@
         "requested": "[1.0.1, )",
         "resolved": "1.0.1",
         "contentHash": "y/rddyiMp+nNE+vbdG2Lv6p1fP4taSDbZY61Sao3/QyXpoT/zCdZ6Lolu0f4TYrGBpf2BtkjHcnerbhfv7XXrA=="
-      },
-      "UnicodeInformation": {
-        "type": "CentralTransitive",
-        "requested": "[2.7.1, )",
-        "resolved": "2.7.1",
-        "contentHash": "1DS5NpdLm+NBDK1eJRrhrH46vlyBYJ0Q668VDu8YKsllhNn0LqW6/RATSiJooOs6oCbv5hoUmzoZ367c/pzxLA==",
-        "dependencies": {
-          "System.ComponentModel.Annotations": "4.5.0"
-        }
       },
       "UnitsNet": {
         "type": "CentralTransitive",
@@ -2270,6 +2255,7 @@
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "SuperLinq": "[6.5.0, )",
+          "System.IO.Hashing": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )",
@@ -2339,7 +2325,6 @@
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "Topten.RichTextKit": "[0.7.178, )",
-          "UnicodeInformation": "[2.7.1, )",
           "UnitsNet": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )",
           "Wacton.Unicolour.Datasets": "[5.0.0, )"
@@ -3200,12 +3185,6 @@
           "System.Memory.Data": "10.0.10"
         }
       },
-      "System.ComponentModel.Annotations": {
-        "type": "CentralTransitive",
-        "requested": "[5.0.0, )",
-        "resolved": "5.0.0",
-        "contentHash": "dMkqfy2el8A8/I76n2Hi1oBFEbG1SfxD2l5nhwXV3XjlnOmwxJlQbYpJH4W51odnU9sARCSAgv7S3CyAFMkpYg=="
-      },
       "System.Formats.Cbor": {
         "type": "CentralTransitive",
         "requested": "[11.0.1, )",
@@ -3274,15 +3253,6 @@
         "requested": "[1.0.1, )",
         "resolved": "1.0.1",
         "contentHash": "y/rddyiMp+nNE+vbdG2Lv6p1fP4taSDbZY61Sao3/QyXpoT/zCdZ6Lolu0f4TYrGBpf2BtkjHcnerbhfv7XXrA=="
-      },
-      "UnicodeInformation": {
-        "type": "CentralTransitive",
-        "requested": "[2.7.1, )",
-        "resolved": "2.7.1",
-        "contentHash": "1DS5NpdLm+NBDK1eJRrhrH46vlyBYJ0Q668VDu8YKsllhNn0LqW6/RATSiJooOs6oCbv5hoUmzoZ367c/pzxLA==",
-        "dependencies": {
-          "System.ComponentModel.Annotations": "4.5.0"
-        }
       },
       "UnitsNet": {
         "type": "CentralTransitive",

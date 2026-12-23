@@ -28,24 +28,8 @@
       "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
-        "identifier": "KeyboardTests",
-        "name": "KeyboardTests"
-      }
-    },
-    {
-      "parallelizable": true,
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "SearchTests",
-        "name": "SearchTests"
-      }
-    },
-    {
-      "parallelizable": true,
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "EncodingTests",
-        "name": "EncodingTests"
+        "identifier": "RelayTests",
+        "name": "RelayTests"
       }
     },
     {
@@ -72,6 +56,84 @@
       "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
+        "identifier": "KeyboardTests",
+        "name": "KeyboardTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "ApplicationsTests",
+        "name": "ApplicationsTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "AutomationTests",
+        "name": "AutomationTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "DesktopTests",
+        "name": "DesktopTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "HostingTests",
+        "name": "HostingTests"
+      }
+    },
+    {
+      "skippedTags": {
+        "tags": [
+          "metal"
+        ]
+      },
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "WindowControlTests",
+        "name": "WindowControlTests"
+      }
+    },
+    {
+      "skippedTags": {
+        "tags": [
+          "metal"
+        ]
+      },
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "WindowServerTests",
+        "name": "WindowServerTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "JSONRPCTests",
+        "name": "JSONRPCTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "EncodingTests",
+        "name": "EncodingTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:../..",
         "identifier": "ConcurrencyTests",
         "name": "ConcurrencyTests"
       }
@@ -88,14 +150,6 @@
       "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
-        "identifier": "ProcessesTests",
-        "name": "ProcessesTests"
-      }
-    },
-    {
-      "parallelizable": true,
-      "target": {
-        "containerPath": "container:../..",
         "identifier": "HostTests",
         "name": "HostTests"
       }
@@ -104,81 +158,16 @@
       "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
-        "identifier": "JSONRPCTests",
-        "name": "JSONRPCTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "ApplicationsTests",
-        "name": "ApplicationsTests"
+        "identifier": "ProcessesTests",
+        "name": "ProcessesTests"
       }
     },
     {
       "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
-        "identifier": "HostingTests",
-        "name": "HostingTests"
-      }
-    },
-    {
-      "parallelizable": true,
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "DesktopTests",
-        "name": "DesktopTests"
-      }
-    },
-    {
-      "skippedTags": {
-        "tags": [
-          "metal"
-        ]
-      },
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "WindowServerTests",
-        "name": "WindowServerTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "AutomationTests",
-        "name": "AutomationTests"
-      }
-    },
-    {
-      "skippedTags": {
-        "tags": [
-          "metal"
-        ]
-      },
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "WindowControlTests",
-        "name": "WindowControlTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "InterfaceTests",
-        "name": "InterfaceTests"
-      }
-    },
-    {
-      "skippedTags": {
-        "tags": [
-          "metal"
-        ]
-      },
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "EffectsTests",
-        "name": "EffectsTests"
+        "identifier": "SearchTests",
+        "name": "SearchTests"
       }
     },
     {
@@ -195,11 +184,22 @@
       }
     },
     {
-      "parallelizable": true,
+      "skippedTags": {
+        "tags": [
+          "metal"
+        ]
+      },
       "target": {
         "containerPath": "container:../..",
-        "identifier": "RelayTests",
-        "name": "RelayTests"
+        "identifier": "EffectsTests",
+        "name": "EffectsTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "InterfaceTests",
+        "name": "InterfaceTests"
       }
     }
   ],
