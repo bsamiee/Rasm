@@ -13,9 +13,12 @@ Nx plugins infer `bench` without caching or parallelism, and CI runs none of the
 
 - Runner arguments after `--` reach both builds alike, so a filtered run compares the cases it selects
 - Configurations hold a runner's profiles (traces, stacks, analysis), which run without a verdict
-- Base side is one checkout of the merge base in scoped temporary storage, removed when the run ends or Nx cancels it
-- `@rasm/nx/restore` installs the base checkout's locked dependencies from the shared store, fetches missing packages and runs the Nx prerequisites
-- Dependency tasks read the workspace's own Nx cache and database, so a build the graph owns restores from cache in place of rebuilding
+- Base side is one detached Git worktree of the merge base in scoped temporary storage, which Git removes when the run ends or Nx cancels it
+- Worktrees keep the checkout's folder name and repository identity, so Nx picks the cache and database every checkout shares
+- Paths below the workspace in inherited variables (`CACHE_DIR`, `ARTIFACTS_DIR`) point into the worktree on the base side
+- `@rasm/nx/restore` runs the base's locked install and its Nx prerequisites outside the private `HOME` of timed rounds
+- Prerequisites sharing a target and configuration run in one `nx run-many`
+- `benchmarkAssets` of a plugin pins the SHA-256 of each file outside Git a suite reads, and other bytes at that path refuse the comparison
 - Executors launch the built output of each tree, and runners generating their own harness compile it inside each tree
 - Pairs alternate which build runs first, starting with the base, and the first pair's metrics with `alpha` decide the pair count
 - Executors with a round floor option raise the pair count to that floor, and a case erroring in the first pair ends the run there

@@ -733,7 +733,7 @@ const Plugin = Object.assign(
                             return { executor: 'nx:noop', dependsOn: [{ target: `${joined}--*`, params: 'forward' }], inputs: extendDependencies(selection), ...(!Record.isEmptyRecord(selectable) && { configurations: selectable }), ...(technologies.length > 0 && { metadata: { technologies } }) };
                         },
                     );
-                    const targets = Record.union(joins, finalized, (join, stated) => mergeTargetConfigurations(stated, join));
+                    const targets = Record.union(joins, finalized, (joining, contributed) => mergeTargetConfigurations(contributed, joining));
                     const platforms = decodePlatforms(metadata?.['platforms']).pipe(
                         Option.map((h) => Array.sort(Array.dedupe(h.filter(isPlatform)), Order.String)),
                         Option.filter((h) => h.length < NxWorkspace.Platform.literals.length),

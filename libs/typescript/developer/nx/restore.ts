@@ -1,19 +1,30 @@
-import { join } from 'node:path';
 import { detectPackageManager, type ExecutorContext, getPackageManagerCommand } from '@nx/devkit';
 import { createTaskId } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
-import { Effect, String } from 'effect';
-import { sharedDataDirectory } from 'nx/src/utils/cache-directory';
+import { Array, Effect, Order, Record, String, Struct } from 'effect';
+import { Runtime } from '#/runtime';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const restore = ({ root, taskGraph, projectName = '', targetName = '', configurationName }: Pick<ExecutorContext, 'root' | 'taskGraph' | 'projectName' | 'targetName' | 'configurationName'>) =>
-    Effect.fnUntraced(function* (tree: string) {
+const restore =
+    ({ taskGraph, projectName = '', targetName = '', configurationName }: Pick<ExecutorContext, 'taskGraph' | 'projectName' | 'targetName' | 'configurationName'>) =>
+    (tree: string, environment: Record.ReadonlyRecord<string, string>) => {
         const { exec, ciInstall } = getPackageManagerCommand(detectPackageManager(tree), tree);
-        const env = { NX_CACHE_DIRECTORY: sharedDataDirectory(root, 'cache'), NX_WORKSPACE_DATA_DIRECTORY: sharedDataDirectory(root, 'workspace-data'), NX_PROJECT_GRAPH_CACHE_DIRECTORY: undefined, CACHE_DIR: join(tree, '.cache'), ARTIFACTS_DIR: join(tree, '.artifacts') };
-        yield* run(String.split(ciInstall, ' '), { cwd: tree, env });
-        yield* Effect.forEach(taskGraph?.dependencies[createTaskId(projectName, targetName, configurationName)] ?? [], ({ id }) => run([...String.split(exec, ' '), 'nx', 'run', id], { cwd: tree, env, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
-    });
+        const env = { ...environment, NX_CACHE_DIRECTORY: undefined, NX_WORKSPACE_DATA_DIRECTORY: undefined, NX_PROJECT_GRAPH_CACHE_DIRECTORY: undefined };
+        const prerequisites = (taskGraph?.dependencies[createTaskId(projectName, targetName, configurationName)] ?? []).flatMap(({ id }) => Array.fromNullishOr(taskGraph?.tasks[id]?.target));
+        const selections = Record.values(Array.groupBy(prerequisites, ({ target, configuration = '' }) => `${target}:${configuration}`)).map((tasks) => ({ ...tasks[0], projects: tasks.map(Struct.get('project')).toSorted(Order.String) }));
+        return Effect.andThen(
+            run(String.split(ciInstall, ' '), { cwd: tree, env }),
+            Effect.forEach(
+                Record.values(Array.groupBy(selections, ({ configuration = '', projects }) => [configuration, ...projects].join())),
+                (selected) => {
+                    const [{ configuration, projects }] = selected;
+                    return run([...String.split(exec, ' '), 'nx', 'run-many', `--targets=${selected.map(Struct.get('target')).join(',')}`, `--projects=${projects.join(',')}`, ...Array.fromNullishOr(configuration).map((name) => `--configuration=${name}`)], { cwd: tree, env, stdout: 'inherit', stderr: 'inherit' });
+                },
+                { discard: true },
+            ),
+        ).pipe(Runtime.provide);
+    };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

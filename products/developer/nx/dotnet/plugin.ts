@@ -18,7 +18,11 @@ const projectGraphRequired = Config.all(Record.map(projectGraphEnvironment, (rea
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Options = Schema.Struct({ ...Struct.Record(['formatTempDir', 'benchOutputPath', 'workloads'], Schema.optionalKey(Schema.NonEmptyString)), nugetCredential: Schema.NonEmptyString.check(Schema.isPattern(/^[A-Z_a-z]\w*$/v)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('NUGET_API_KEY'))) });
+const Options = Schema.Struct({
+    ...Struct.Record(['formatTempDir', 'benchOutputPath', 'workloads'], Schema.optionalKey(Schema.NonEmptyString)),
+    benchmarkAssets: Schema.Record(Schema.NonEmptyString, Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString)).pipe(Schema.optionalKey),
+    nugetCredential: Schema.NonEmptyString.check(Schema.isPattern(/^[A-Z_a-z]\w*$/v)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('NUGET_API_KEY'))),
+});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -270,13 +274,15 @@ const plugin = Plugin({
                                                             arguments: words,
                                                             suite: [node.name, suite].filter(String.isNonEmpty).join('.'),
                                                         });
+                                                        const assets = options.benchmarkAssets?.[node.root];
                                                         const row = Plugin.bench(context, {
                                                             weight: context.cores,
                                                             toolchain: WORKLOADS,
                                                             ...containers,
                                                             dependsOn: [buildName],
-                                                            inputs: readInputs(inputs, 'default', '^default', context.platformInput),
+                                                            inputs: [...readInputs(inputs, 'default', '^default', context.platformInput), ...Record.keys(assets ?? {}).map((at) => ({ fileset: NxWorkspace.fileset(at), includeIgnored: true }))],
                                                             options: {
+                                                                ...(assets !== undefined && { assets }),
                                                                 project: node.file,
                                                                 ...configured(Array.findFirst(benchmarks, ({ configuration }) => configuration === node.evaluated.configuration).pipe(Option.getOrElse(() => Array.headNonEmpty(benchmarks)))),
                                                                 outputDir: context.resolveOutput(options.benchOutputPath ?? posix.join(node.artifacts, 'bench', '{projectName}'), node.root, node.name),

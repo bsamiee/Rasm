@@ -47,10 +47,10 @@ const runBench = executor(
         const checkout = yield* BenchGate.base({
             root,
             ref: base ?? getBaseRef(nxJsonConfiguration),
-            prepare: (at) =>
+            prepare: (at, environment) =>
                 Effect.acquireRelease(Effect.succeed(new CMakeTree({ workspaceRoot: at, tree })), ({ records }) => Effect.ignore(fs.remove(records, { recursive: true, force: true }))).pipe(
                     Effect.tap((source) => Effect.scoped(source.configure(preset))),
-                    Effect.andThen(restore(context)(at)),
+                    Effect.andThen(restore(context)(at, environment)),
                 ),
         });
         yield* Effect.validate(
