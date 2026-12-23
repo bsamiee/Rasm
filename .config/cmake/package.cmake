@@ -52,6 +52,14 @@ foreach(language IN ITEMS C OBJC)
     endif()
 endforeach()
 
+# --- [OUTPUTS] --------------------------------------------------------------------------
+
+foreach(kind IN ITEMS ARCHIVE LIBRARY RUNTIME)
+    if(DEFINED CACHE{CMAKE_${kind}_OUTPUT_DIRECTORY})
+        set(CMAKE_${kind}_OUTPUT_DIRECTORY "$CACHE{CMAKE_${kind}_OUTPUT_DIRECTORY}/${PROJECT_NAME}")
+    endif()
+endforeach()
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [FRAMEWORKS]
@@ -215,7 +223,15 @@ function(set_member_options)
         foreach(set IN LISTS sets)
             get_property(headers TARGET ${target} PROPERTY HEADER_SET_${set})
             get_property(bases TARGET ${target} PROPERTY HEADER_DIRS_${set})
-            foreach(header IN LISTS headers)
+            set(declared ${headers})
+            set(headers "")
+            foreach(header IN LISTS declared)
+                cmake_path(ABSOLUTE_PATH header BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE OUTPUT_VARIABLE path)
+                cmake_path(IS_PREFIX CMAKE_CURRENT_SOURCE_DIR "${path}" owned)
+                if(NOT owned)
+                    continue()
+                endif()
+                list(APPEND headers "${header}")
                 get_property(stated SOURCE "${header}" PROPERTY LANGUAGE)
                 if(stated)
                     continue()
@@ -225,6 +241,9 @@ function(set_member_options)
                     set_property(SOURCE "${header}" PROPERTY LANGUAGE ${native})
                 endif()
             endforeach()
+            if(NOT headers)
+                continue()
+            endif()
             target_sources(${unit} PRIVATE FILE_SET units_${set} TYPE SOURCES BASE_DIRS ${bases} FILES ${headers})
             set_property(FILE_SET units_${set} TARGET ${unit} PROPERTY COMPILE_OPTIONS ${header_mode})
             list(APPEND sources ${headers})
@@ -258,13 +277,12 @@ function(set_member_options)
             set(digest_script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/digest.cmake")
             set(sidecar "${CMAKE_CURRENT_BINARY_DIR}/${target}.digest")
             string(REGEX REPLACE "^[^-]+-" "" library "${target}")
-            string(MAKE_C_IDENTIFIER "${library}_INTERFACE_DIGEST" macro)
-            string(TOUPPER "${macro}" macro)
+            string(MAKE_C_IDENTIFIER "${library}_interface_digest" constant)
             add_custom_command(
                 OUTPUT "${digest_header}" "${sidecar}"
                 COMMAND
                     "${CMAKE_COMMAND}" "-Dinterface_root=${bases}" "-Dinterface_headers=${interface}" "-Dinterface_output=${digest_header};${sidecar}"
-                    "-Dinterface_content=#define ${macro} 0x@digest@ULL;@digest@" -P "${digest_script}"
+                    "-Dinterface_content=#pragma once\\n\\nconstexpr unsigned long long ${constant} = 0x@digest@\\;;@digest@" -P "${digest_script}"
                 DEPENDS ${interface} "${digest_script}"
                 VERBATIM
             )

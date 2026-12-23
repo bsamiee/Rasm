@@ -55,15 +55,19 @@ const runCmake = executor.batch(
             const source = new CMakeTree({ workspaceRoot: root, tree });
             const owed = (later: boolean) => (later ? [] : words);
             const configured = yield* source.configure(configure, build === undefined && !group.some(follows) ? words : undefined);
-            const members = yield* Effect.forEach(
-                group,
-                Effect.fnUntraced(function* (unit) {
-                    const member = configured.member(unit.task.project.data.root);
-                    return { ...unit, ...member, later: follows(unit) || member.fixesDirs.length > 0, plan: group.length > 1 && Result.isSuccess(member.targets) ? yield* configured.planned(member.targets.success) : Option.none<readonly string[]>() };
-                }),
-                { concurrency: availableParallelism() },
+            const [members, absent] = Array.partition(
+                yield* Effect.forEach(
+                    group,
+                    Effect.fnUntraced(function* (unit) {
+                        const member = yield* configured.member(unit.task.project);
+                        return { ...unit, ...member, later: follows(unit) || member.fixesDirs.length > 0, plan: group.length > 1 && member.targets.length > 0 ? yield* configured.planned(member.targets) : Option.none<readonly string[]>() };
+                    }),
+                    { concurrency: availableParallelism() },
+                ),
+                (member) => Option.match(member.leftOut, { onNone: () => Result.succeed(member), onSome: (reason) => Result.fail({ exit: member.exit, reason }) }),
             );
-            const named = Array.dedupe(members.flatMap(({ targets }) => Result.getOrElse(targets, Array.empty<string>)));
+            yield* Effect.forEach(absent, ({ exit, reason }) => Deferred.succeed(exit, reason), { discard: true });
+            const named = Array.dedupe(members.flatMap(Struct.get('targets')));
             const later = members.some(Struct.get('later'));
             const printed = ({ plan }: (typeof members)[number], ended: ReturnType<typeof CMakeTree.steps>) => ended.filter(({ name, text }) => text.trim().includes('\n') && Option.match(plan, { onNone: Function.constTrue, onSome: Array.contains(name) }));
             const told = (ended: ReturnType<typeof CMakeTree.steps>) => ended.map(Struct.get('text')).join('');
@@ -88,7 +92,7 @@ const runCmake = executor.batch(
             yield* Effect.forEach(
                 members,
                 (member) => {
-                    const { task, exit, targets, fixesDirs, buildless } = member;
+                    const { task, exit, targets, fixesDirs } = member;
                     const { options, project, launch } = task;
                     const commands = options.commands ?? [];
                     const own = Effect.fnUntraced(function* (error: ExitError, names: readonly string[]) {
@@ -96,10 +100,9 @@ const runCmake = executor.batch(
                         return yield* Option.exists(yield* configured.planned(names), Array.isReadonlyArrayEmpty) ? Effect.succeed(error.stdout) : Effect.fail(mine.some(Struct.get('failed')) ? ExitError.of({ ...error, stdout: told(mine) }) : error);
                     });
                     const compile =
-                        build === undefined || buildless
+                        build === undefined || targets.length === 0
                             ? Effect.succeed('')
-                            : Effect.fromResult(targets).pipe(
-                                  Effect.andThen((names) => (members.length === 1 ? built : Effect.catchTag(built, 'ExitError', (error) => own(error, names)))),
+                            : (members.length === 1 ? built : Effect.catchTag(built, 'ExitError', (error) => own(error, targets))).pipe(
                                   Effect.tap(() =>
                                       Effect.filter(fixesDirs, (dir) => fs.exists(dir), UNBOUNDED).pipe(Effect.flatMap((dirs) => Effect.forEach(dirs, (dir) => run(['clang-apply-replacements', '--format', '--style=file', dir, ...owed(commands.length > 0)], { cwd: join(root, project.data.root) }), { discard: true }))),
                                   ),
