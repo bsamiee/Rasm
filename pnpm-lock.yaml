@@ -1033,12 +1033,12 @@ patchedDependencies:
   '@peculiar/ssh@3.0.0': ad3493c0e300e5fb81e3e62555eee91ac5014e90d39b2c49350b26bf915fe734
   '@projectwallace/stylelint-plugin@1.1.1': cc1e68ad02e0309b3702dde040c6e504f3a204e4d0d323215e5d46a91ed040c8
   '@types/node@26.6.12': e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854
-  '@types/opentype.js@1.3.10': 260ef330c9db1372d2747bdc2402999c59805a14bd0a6dbf83b61bce817eadf7
+  '@types/opentype.js@1.3.10': 0783f4d2d32c8aad9b2613867e8406c5258f11b82568021209091ced0f78fb2b
   '@vitest/browser@5.2.0-beta.3': 8a7d2a3c4e8962d245e6d35e35083062ac8cdfdfd96e043ee1fbe552e1760c71
   clipper2-ts@3.0.1: fb1f2efa26018323252be519fbfe6f521272fab6f04ba1d3ee8b1dba348cf6dd
   colorjs.io@0.7.1: af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9
   effect@4.2.1: 74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907
-  jscolorengine@1.7.3: 9894926e5e954657a46d9947eae45d7b96915c579e2ea257a82d190d55cec643
+  jscolorengine@1.7.3: 1531d7a13cfcd8e625b5b153c09cea1ba36ac955c1d7b36148cecd20ab8f0b54
   kura-pdf-wasm@1.4.1: 5feea3475166eb00bbdf98beb184edb2a0e3dc706cbf27a28b06f6a46712a5b5
   mupdf@1.28.6: 5dae658db69b1203c67aede5a3366745d7e50f820c7c3a0ab87bfd71088669dc
   nx@24.2.0-beta.8: 50344e0b07a257865c3c4638f92f24269985e2c0689019fe8add200dd4842bf0
@@ -1047,8 +1047,8 @@ patchedDependencies:
   playwright-core@1.67.0-alpha-2026-12-22: 74e8f85bbb6325ff5c657c553478917b788a3dd22aafd2ed8864e9dfdaaea1c7
   ppu-paddle-ocr@6.12.0: 27e07ee1282954ca459980e2e013fc8276c80dc3ac8eaf34cda58bd1c156b26d
   spectral.js@3.0.0: bab6db74aec727b9445b1f156020fc6f776243e5ab4e836695b2ef4652256141
-  stylelint-order@9.0.0: dda157e793c0ed1015c514ae556f4187dbce066b711158464f052866c85610ca
-  woff-lib@0.2.0: d3f6a90e7abc156b5f75e8ab832f52be76dc9ee6d449585f1d839cd464edad65
+  stylelint-order@9.0.0: c657d5597ada597d7379bfc32505d3454bae3da93f3170f130ad854c2baa2769
+  woff-lib@0.2.0: 42b946c6970ef1a799defe756a23a037f2f0593ec03270a4d3742f535bacac03
 
 importers:
 
@@ -1251,7 +1251,7 @@ importers:
         version: 18.2.0
       stylelint-config-recess-order:
         specifier: 'catalog:'
-        version: 7.10.2(stylelint-order@9.0.0(patch_hash=dda157e793c0ed1015c514ae556f4187dbce066b711158464f052866c85610ca)(stylelint@18.2.0))(stylelint@18.2.0)
+        version: 7.10.2(stylelint-order@9.0.0(patch_hash=c657d5597ada597d7379bfc32505d3454bae3da93f3170f130ad854c2baa2769)(stylelint@18.2.0))(stylelint@18.2.0)
       stylelint-config-standard:
         specifier: 'catalog:'
         version: 41.1.0(stylelint@18.2.0)
@@ -1266,7 +1266,7 @@ importers:
         version: 2.1.0(stylelint@18.2.0)
       stylelint-order:
         specifier: 'catalog:'
-        version: 9.0.0(patch_hash=dda157e793c0ed1015c514ae556f4187dbce066b711158464f052866c85610ca)(stylelint@18.2.0)
+        version: 9.0.0(patch_hash=c657d5597ada597d7379bfc32505d3454bae3da93f3170f130ad854c2baa2769)(stylelint@18.2.0)
       stylelint-plugin-defensive-css:
         specifier: 'catalog:'
         version: 3.0.0-rc.3(stylelint@18.2.0)
@@ -2184,7 +2184,7 @@ importers:
         version: 4.0.2
       jscolorengine:
         specifier: 'catalog:'
-        version: 1.7.3(patch_hash=9894926e5e954657a46d9947eae45d7b96915c579e2ea257a82d190d55cec643)
+        version: 1.7.3(patch_hash=1531d7a13cfcd8e625b5b153c09cea1ba36ac955c1d7b36148cecd20ab8f0b54)
       ml-fcnnls:
         specifier: 'catalog:'
         version: 3.2.0
@@ -2249,7 +2249,7 @@ importers:
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       '@types/opentype.js':
         specifier: 'catalog:'
-        version: 1.3.10(patch_hash=260ef330c9db1372d2747bdc2402999c59805a14bd0a6dbf83b61bce817eadf7)
+        version: 1.3.10(patch_hash=0783f4d2d32c8aad9b2613867e8406c5258f11b82568021209091ced0f78fb2b)
       '@types/whatwg-mimetype':
         specifier: 'catalog:'
         version: 5.0.0
@@ -2706,6 +2706,9 @@ importers:
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907)
       tsdown:
         specifier: 'catalog:'
         version: 0.23.11(@typescript/typescript6@6.0.2)(@vitejs/devtools@0.9.2)(publint@0.3.25)(tsrs@7.1.0)
@@ -2746,7 +2749,7 @@ importers:
         version: 1.6.0
       woff-lib:
         specifier: 'catalog:'
-        version: 0.2.0(patch_hash=d3f6a90e7abc156b5f75e8ab832f52be76dc9ee6d449585f1d839cd464edad65)
+        version: 0.2.0(patch_hash=42b946c6970ef1a799defe756a23a037f2f0593ec03270a4d3742f535bacac03)
     devDependencies:
       '@effect/platform-node':
         specifier: 'catalog:'
@@ -5587,7 +5590,7 @@ importers:
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       '@types/opentype.js':
         specifier: 'catalog:'
-        version: 1.3.10(patch_hash=260ef330c9db1372d2747bdc2402999c59805a14bd0a6dbf83b61bce817eadf7)
+        version: 1.3.10(patch_hash=0783f4d2d32c8aad9b2613867e8406c5258f11b82568021209091ced0f78fb2b)
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907)
@@ -6094,7 +6097,7 @@ importers:
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.4.5)
       woff-lib:
         specifier: 'catalog:'
-        version: 0.2.0(patch_hash=d3f6a90e7abc156b5f75e8ab832f52be76dc9ee6d449585f1d839cd464edad65)
+        version: 0.2.0(patch_hash=42b946c6970ef1a799defe756a23a037f2f0593ec03270a4d3742f535bacac03)
 
   tests/libs/typescript/web/extension:
     devDependencies:
@@ -7063,7 +7066,7 @@ importers:
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       '@types/opentype.js':
         specifier: 'catalog:'
-        version: 1.3.10(patch_hash=260ef330c9db1372d2747bdc2402999c59805a14bd0a6dbf83b61bce817eadf7)
+        version: 1.3.10(patch_hash=0783f4d2d32c8aad9b2613867e8406c5258f11b82568021209091ced0f78fb2b)
       '@vitest/browser-playwright':
         specifier: 'catalog:'
         version: 5.2.0-beta.3(playwright@1.67.0-alpha-2026-12-22)(vite@8.4.5)(vitest@5.2.0-beta.3)
@@ -21016,7 +21019,7 @@ snapshots:
 
   '@types/npm-package-arg@6.1.4': {}
 
-  '@types/opentype.js@1.3.10(patch_hash=260ef330c9db1372d2747bdc2402999c59805a14bd0a6dbf83b61bce817eadf7)': {}
+  '@types/opentype.js@1.3.10(patch_hash=0783f4d2d32c8aad9b2613867e8406c5258f11b82568021209091ced0f78fb2b)': {}
 
   '@types/parse-json@4.0.2': {}
 
@@ -22889,7 +22892,7 @@ snapshots:
     dependencies:
       argparse: 3.0.4
 
-  jscolorengine@1.7.3(patch_hash=9894926e5e954657a46d9947eae45d7b96915c579e2ea257a82d190d55cec643): {}
+  jscolorengine@1.7.3(patch_hash=1531d7a13cfcd8e625b5b153c09cea1ba36ac955c1d7b36148cecd20ab8f0b54): {}
 
   jsdoc-type-pratt-parser@9.5.1:
     dependencies:
@@ -24354,10 +24357,10 @@ snapshots:
 
   stubs@3.0.0: {}
 
-  stylelint-config-recess-order@7.10.2(stylelint-order@9.0.0(patch_hash=dda157e793c0ed1015c514ae556f4187dbce066b711158464f052866c85610ca)(stylelint@18.2.0))(stylelint@18.2.0):
+  stylelint-config-recess-order@7.10.2(stylelint-order@9.0.0(patch_hash=c657d5597ada597d7379bfc32505d3454bae3da93f3170f130ad854c2baa2769)(stylelint@18.2.0))(stylelint@18.2.0):
     dependencies:
       stylelint: 18.2.0
-      stylelint-order: 9.0.0(patch_hash=dda157e793c0ed1015c514ae556f4187dbce066b711158464f052866c85610ca)(stylelint@18.2.0)
+      stylelint-order: 9.0.0(patch_hash=c657d5597ada597d7379bfc32505d3454bae3da93f3170f130ad854c2baa2769)(stylelint@18.2.0)
 
   stylelint-config-recommended@19.1.0(stylelint@18.2.0):
     dependencies:
@@ -24382,7 +24385,7 @@ snapshots:
       postcss-value-parser: 4.2.0
       stylelint: 18.2.0
 
-  stylelint-order@9.0.0(patch_hash=dda157e793c0ed1015c514ae556f4187dbce066b711158464f052866c85610ca)(stylelint@18.2.0):
+  stylelint-order@9.0.0(patch_hash=c657d5597ada597d7379bfc32505d3454bae3da93f3170f130ad854c2baa2769)(stylelint@18.2.0):
     dependencies:
       postcss: 8.5.35
       postcss-sorting: 11.0.0(postcss@8.5.35)
@@ -24835,7 +24838,7 @@ snapshots:
 
   why-is-node-running@3.2.1: {}
 
-  woff-lib@0.2.0(patch_hash=d3f6a90e7abc156b5f75e8ab832f52be76dc9ee6d449585f1d839cd464edad65):
+  woff-lib@0.2.0(patch_hash=42b946c6970ef1a799defe756a23a037f2f0593ec03270a4d3742f535bacac03):
     dependencies:
       brotli-lib: 0.2.0
 

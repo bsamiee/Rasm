@@ -1,35 +1,48 @@
 {
     "name": "@rasm/harfbuzz",
     "version": "0.1.0",
-    "description": "HarfBuzz compiled to WebAssembly as the harfbuzzjs module, with the features its HB_TINY build leaves out restored, bindings for the HarfBuzz API harfbuzzjs leaves unexposed, a constants entry that instantiates no WebAssembly, and the subset module with growable memory, the color tables HB_TINY drops, and typed bindings for its inputs, sets, flags and plans",
+    "description": "HarfBuzz text shaping, font tables and subsetting on WebAssembly over the harfbuzzjs engine, built with the features its HB_TINY build leaves out",
     "files": [
-        "dist"
+        "dist/**/*.js",
+        "dist/**/*.d.ts",
+        "engine"
     ],
     "type": "module",
     "sideEffects": [
-        "./dist/index.mjs"
+        "./engine/index.mjs"
     ],
+    "imports": {
+        "#/*": "./*.ts",
+        "#/engine/*": {
+            "types": "./engine/*.d.mts",
+            "default": "./engine/*.mjs"
+        }
+    },
     "exports": {
         ".": {
-            "types": "./dist/index.d.mts",
-            "default": "./dist/index.mjs"
+            "types": "./engine/index.d.mts",
+            "default": "./engine/index.mjs"
         },
-        "./constants": {
-            "types": "./dist/constants.d.mts",
-            "default": "./dist/constants.mjs"
+        "./engine/*": {
+            "types": "./engine/*.d.mts",
+            "default": "./engine/*.mjs"
         },
-        "./dist/*.wasm": "./dist/*.wasm",
-        "./subset": {
-            "types": "./dist/subset.d.mts",
-            "default": "./dist/subset.mjs"
-        },
+        "./engine/*.wasm": "./engine/*.wasm",
+        "./face": "./face.ts",
+        "./font": "./font.ts",
+        "./memory": "./memory.ts",
+        "./subset": "./subset.ts",
         "./package.json": "./package.json"
     },
     "devDependencies": {
         "@types/emscripten": "catalog:",
         "@types/node": "catalog:",
+        "effect": "catalog:",
         "tsdown": "catalog:",
         "typescript": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
     },
     "nx": {
         "targets": {
@@ -48,7 +61,7 @@
                 "inputs": [
                     "{projectRoot}/codegen.sh",
                     "{projectRoot}/harfbuzz.nix",
-                    "{workspaceRoot}/.config/patches/git/harfbuzzjs-{native,typescript}.patch",
+                    "{workspaceRoot}/.config/patches/git/harfbuzzjs-native.patch",
                     "{workspaceRoot}/flake.{nix,lock}",
                     {
                         "input": "codegen",
@@ -72,10 +85,10 @@
                     }
                 ],
                 "outputs": [
-                    "{projectRoot}/dist"
+                    "{projectRoot}/engine"
                 ],
                 "metadata": {
-                    "description": "Bundles the patched harfbuzzjs TypeScript with tsdown beside the WebAssembly modules of the harfbuzz flake package"
+                    "description": "Compiles the harfbuzzjs TypeScript with tsdown beside the WebAssembly modules of the harfbuzz flake package"
                 }
             }
         }

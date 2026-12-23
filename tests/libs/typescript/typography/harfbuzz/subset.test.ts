@@ -1,10 +1,11 @@
 import { assert, it, vi } from '@effect/vitest';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Effect } from 'effect';
-import { Blob, Face, Font } from 'harfbuzzjs';
-import { SubsetSets } from 'harfbuzzjs/constants';
-import source subsetModule from 'harfbuzzjs/dist/harfbuzz-subset.wasm';
-import { SubsetFace, SubsetInput, SubsetPlan, Subsetter } from 'harfbuzzjs/subset';
+import { Blob } from 'harfbuzzjs';
+import source subsetModule from 'harfbuzzjs/engine/harfbuzz-subset.wasm';
+import { Face } from 'harfbuzzjs/face';
+import { Font } from 'harfbuzzjs/font';
+import { SubsetFace, SubsetInput, SubsetPlan, SubsetSets, Subsetter } from 'harfbuzzjs/subset';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

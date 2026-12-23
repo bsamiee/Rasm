@@ -7,7 +7,7 @@ import { CharacterStyle } from '@rasm/typography/style/character';
 import { Box } from '@rasm/vector/primitives/box';
 import { Array, Effect, Layer, Option, Order, Record } from 'effect';
 import { Digest } from 'effect/crypto';
-import { MathConstant } from 'harfbuzzjs/constants';
+import { MathConstant } from 'harfbuzzjs/font';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
