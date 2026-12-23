@@ -26,7 +26,6 @@ const KNIP_COVERED = /\.(?:[cm]?[jt]sx?|json[5c]?|\{[cm]?[jt]sx?(?:,[cm]?[jt]sx?
 const STYLESHEETS = '**/*.css';
 const VITE_CONFIG = 'vite.config.{ts,mts,cts,js,mjs,cjs}';
 const OXLINT_GLOB = '**/{.oxlintrc.json,.oxlintrc.jsonc,oxlint.config.ts,oxlint.config.mts}';
-const MANAGER_ROWS = { pnpm: { lock: [['dedupe']], prune: ['store', 'prune'] }, npm: { lock: [['install'], ['dedupe']], prune: ['cache', 'verify'] }, yarn: { lock: [['install'], ['dedupe']], prune: ['cache', 'clean'] }, bun: { lock: [['install'], ['dedupe']], prune: ['pm', 'cache', 'rm'] } } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -52,6 +51,8 @@ const KnipPlugins = Schema.Struct({
 const JscpdJson = Schema.fromJsonString(Schema.Struct({ pattern: Schema.String.pipe(Schema.NullOr, Schema.optionalKey), ignore: Schema.Array(Schema.String).pipe(Schema.optionalKey) }));
 const PnpmWorkspace = Schema.Struct({ pnpmfile: Schema.optionalKey(Schema.String) });
 const decodeKnipPlugins = Schema.decodeUnknownEffect(KnipPlugins);
+// Manifest target taking the modules of its executor through the spread of its inputs
+const decodeExtending = Schema.decodeUnknownOption(Schema.Struct({ executor: Schema.NonEmptyString, options: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)), inputs: Schema.Array(Schema.Unknown).check(Schema.makeFilter((inputs) => inputs.includes('...'))) }));
 const decodeExecutableFiles = Schema.decodeUnknownOption(Schema.Array(Schema.String));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -67,7 +68,6 @@ const plugin = Plugin({
         const evaluateConfig = <K extends keyof typeof handle.replies>(kind: K, file: string, task: object = {}) => evaluate({ worker: import.meta.resolve('#/worker'), reply: handle.replies[kind], source: { workspaceRoot, file }, task: { kind, ...task } });
         const manager = detectPackageManager(workspaceRoot);
         const managerCommands = getPackageManagerCommand(manager, workspaceRoot);
-        const row = MANAGER_ROWS[manager];
         const publishBin = managerCommands.publishArgv('{args.file}', undefined, 'registry', '{args.distTag}').command;
         const help = (words: string, ...args: readonly string[]) => Plugin.help(`${context.exec()} ${words} --help`, ...args);
         const base = join(workspaceRoot, NxWorkspace.MANIFESTS[0]);
@@ -329,7 +329,7 @@ const plugin = Plugin({
                                 ...[...(root === '.' ? unowned : []), ...configFiles].map((at) => NxWorkspace.fileset(at)),
                                 ...workspace.map((at) => NxWorkspace.fileset(at, WORKSPACE_SOURCES)),
                                 ...(root === '.' ? [] : [posix.join('{projectRoot}', SCRIPTS)]),
-                                { externalDependencies: Array.dedupe(['oxlint', ...backends, ...held.flatMap(Struct.get('packages')), ...activeOverrides.flatMap(Struct.get('packages'))]) },
+                                { externalDependencies: Array.dedupe(['oxlint', ...backends, ...Array.fromNullishOr(context.options.supported?.package), ...held.flatMap(Struct.get('packages')), ...activeOverrides.flatMap(Struct.get('packages'))]) },
                                 ...recipe,
                             ],
                             sources: [...configFiles, ...workspace.map((at) => posix.join(escapeGlob(at), WORKSPACE_SOURCES))],
@@ -363,12 +363,12 @@ const plugin = Plugin({
         });
         const synced = NxWorkspace.findManifest('@nx/js', base) === undefined ? {} : { syncGenerators: ['@nx/js:typescript-sync'] };
         const build = targetName('build');
-        const declarations = `${build}--typescript`;
+        const declarations = targetName('build', 'typescript');
         const emitTarget = (root: string) => (Plugin.hasConfig(join(workspaceRoot, root), 'vite') ? declarations : build);
         const emitsOf = (roots: readonly string[]) => Record.collect(Array.groupBy(roots, emitTarget), (target, projects) => ({ projects: projects.map(NxWorkspace.projectAt), target }));
         const compilation = (root: string, { inputs, upstream }: { readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly upstream: readonly string[] }) => {
             const linked = Array.difference(Array.dedupe((members.get(root)?.links ?? []).map(Struct.get('target'))), upstream);
-            const generators = ['codegen', 'typegen'].map(targetName).flatMap((target) =>
+            const generators = [targetName('codegen'), targetName('typegen')].flatMap((target) =>
                 Array.match(
                     linked.filter((at) => target in context.readDeclaredTargets(at)),
                     { onEmpty: () => [target], onNonEmpty: (projects) => [target, { projects: projects.map(NxWorkspace.projectAt), target }] },
@@ -552,8 +552,6 @@ const plugin = Plugin({
                     '.',
                     Option.getOrElse(rootProgram, () => ({ inputs: [], upstream: [] })),
                 );
-                const prune: Array.NonEmptyReadonlyArray<string> = [manager, ...row.prune];
-                const knipCache = knip.pipe(Option.as(posix.join(context.cacheRoot, 'knip')), Option.toArray);
                 return {
                     projects: {
                         '.': {
@@ -564,24 +562,24 @@ const plugin = Plugin({
                                     Option.toArray,
                                 ),
                                 ...Option.toArray(rootOxlint).flatMap((data) => oxlintRows(data, { dependsOn: rootCompilation.dependsOn, inputs: Plugin.joinInputs([...rootCompilation.inputs, ...data.inputs]), fixDescription: 'Applies oxlint fixes to files outside every other TypeScript project' })),
-                                ...Option.match(knip, { onNone: Array.empty, onSome: ({ row: knipRow }) => [knipRow] }),
+                                ...Option.match(knip, { onNone: Array.empty, onSome: ({ row }) => [row] }),
                                 ...Option.toArray(jscpd),
                                 context.upgrade({
                                     technology: manager,
                                     options: {
-                                        commands: [{ executor: executor('upgrade'), options: { ...(context.options.supported !== undefined && { supported: context.options.supported }), ...(context.options.aligned !== undefined && { aligned: context.options.aligned }), lock: row.lock.map(Array.prepend(manager)) } }],
+                                        commands: [
+                                            {
+                                                executor: executor('upgrade'),
+                                                options: { ...(context.options.supported !== undefined && { supported: context.options.supported }), ...(context.options.aligned !== undefined && { aligned: context.options.aligned }), lock: [...(manager === 'pnpm' ? [] : [[manager, 'install']]), [manager, 'dedupe']] },
+                                            },
+                                        ],
                                     },
                                     inputs: [],
                                     description: `Upgrades exact dependency pins and updates the ${manager} lockfile`,
                                     help: `${context.exec()} nx run --help`,
                                 }),
                             ],
-                            clean: {
-                                cacheCommands: [prune],
-                                cacheFolders: [{ variable: 'NODE_COMPILE_CACHE' }],
-                                cachePatterns: knipCache,
-                                metadata: { description: `Under configuration cache, runs ${prune.join(' ')} and empties NODE_COMPILE_CACHE${knipCache.map((at) => ` and ${at}`).join('')}`, help: Plugin.help(`${prune.join(' ')} --help`) },
-                            },
+                            ...(Option.isSome(knip) && { clean: { cachePatterns: [posix.join(context.cacheRoot, 'knip')] } }),
                         },
                     },
                     externalNodes: Record.fromIterableWith(replacements, ({ node }) => [node.name, node]),
@@ -688,6 +686,7 @@ const plugin = Plugin({
                               }),
                           ]
                         : []),
+                    ...Record.toEntries(context.readDeclaredTargets(root)).flatMap(([name, declared]) => Option.toArray(decodeExtending(declared)).map(({ executor: stated, options = {} }) => ({ name, technology: null, target: { executor: stated, options, inputs: [{ externalDependencies: [] }] } }))),
                     ...(publint !== undefined && manifest !== undefined ? [publintRow(root, manifest)] : []),
                     ...Option.toArray(stylelint.check),
                     ...Option.toArray(stylelint.fix),

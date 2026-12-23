@@ -18,7 +18,11 @@ const projectGraphRequired = Config.all(Record.map(projectGraphEnvironment, (rea
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Options = Schema.Struct({ ...Struct.Record(['formatTempDir', 'benchOutputPath', 'workloads'], Schema.optionalKey(Schema.NonEmptyString)), nugetCredential: Schema.NonEmptyString.check(Schema.isPattern(/^[A-Z_a-z]\w*$/v)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('NUGET_API_KEY'))) });
+const Options = Schema.Struct({
+    ...Struct.Record(['formatTempDir', 'benchOutputPath', 'workloads'], Schema.optionalKey(Schema.NonEmptyString)),
+    benchmarkAssets: Schema.Record(Schema.NonEmptyString, Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString)).pipe(Schema.optionalKey),
+    nugetCredential: Schema.NonEmptyString.check(Schema.isPattern(/^[A-Z_a-z]\w*$/v)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('NUGET_API_KEY'))),
+});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -36,7 +40,7 @@ const plugin = Plugin({
     dependencies: true,
     nodes: Effect.fnUntraced(function* (missed, context) {
         const { options, workspaceRoot } = context;
-        const { MSBuild } = yield* Effect.promise(() => import('@rasm/nx/msbuild'));
+        const [{ MSBuild }, { MsbuildAnalyzer }] = yield* Effect.promise(() => Promise.all([import('@rasm/nx/msbuild'), import('@rasm/nx/msbuild-analyzer')]));
         const solutions = context.configFiles.filter((file) => !isProject(file));
         const analysis = yield* MSBuild.evaluate(workspaceRoot, missed, Array.difference(solutions, missed));
         const track = Result.merge(analysis).stamp;
@@ -49,7 +53,7 @@ const plugin = Plugin({
                 return (file: string) => stamp(posix.dirname(file), { files: [file] });
             }),
             onSuccess: Effect.fnUntraced(function* ({ report, upgrade: upgradeSolution }) {
-                const buildWeight = Option.getOrElse(yield* MSBuild.maxCpuCount, () => context.cores);
+                const buildWeight = Option.getOrElse(yield* MsbuildAnalyzer.maxCpuCount, () => context.cores);
                 const nodes = report.nodes.map((node) => {
                     const host = node.platforms.length === 0 || node.platforms.some((supported) => supported === platform);
                     return {
@@ -110,12 +114,10 @@ const plugin = Plugin({
                         const solution = posix.basename(file);
                         const declared = Array.dedupe([file, ...inputs, ...members]).map((at) => NxWorkspace.fileset(at));
                         const rolled = options.workloads !== undefined && workloadOwner === root ? options.workloads : undefined;
-                        const clear = { command: Array.make('dotnet', 'nuget', 'locals', 'global-packages', '--clear'), cwd: root };
                         return {
                             projects: {
                                 [root]: {
                                     name: context.readProjectName(root, posix.parse(file).name),
-                                    clean: { cacheCommands: [{ command: Array.make('dotnet', 'build-server', 'shutdown'), cwd: root }, clear] },
                                     targets: [
                                         restore(solution, root, configurations, [...declared, { runtime: 'dotnet --version' }]),
                                         context.upgrade({
@@ -272,13 +274,15 @@ const plugin = Plugin({
                                                             arguments: words,
                                                             suite: [node.name, suite].filter(String.isNonEmpty).join('.'),
                                                         });
+                                                        const assets = options.benchmarkAssets?.[node.root];
                                                         const row = Plugin.bench(context, {
                                                             weight: context.cores,
                                                             toolchain: WORKLOADS,
                                                             ...containers,
                                                             dependsOn: [buildName],
-                                                            inputs: readInputs(inputs, 'default', '^default', context.platformInput),
+                                                            inputs: [...readInputs(inputs, 'default', '^default', context.platformInput), ...Record.keys(assets ?? {}).map((at) => ({ fileset: NxWorkspace.fileset(at), includeIgnored: true }))],
                                                             options: {
+                                                                ...(assets !== undefined && { assets }),
                                                                 project: node.file,
                                                                 ...configured(Array.findFirst(benchmarks, ({ configuration }) => configuration === node.evaluated.configuration).pipe(Option.getOrElse(() => Array.headNonEmpty(benchmarks)))),
                                                                 outputDir: context.resolveOutput(options.benchOutputPath ?? posix.join(node.artifacts, 'bench', '{projectName}'), node.root, node.name),

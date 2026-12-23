@@ -8,12 +8,13 @@ import { buffer } from 'node:stream/consumers';
 import { format, promisify } from 'node:util';
 import { deserialize, serialize } from 'node:v8';
 import { Suite } from '@rasm/benchmark/suite';
+import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { Array, Cause, Clock, Effect, Logger, Match, Number, Option, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Launch } from '@rasm/nx/launch';
+import { Array, Cause, Clock, Effect, Logger, Match, Number, Option, Result, Schema, Semaphore, Stream, String, Struct, UndefinedOr } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
-import { readParallelFromArgsAndEnv } from 'nx/src/command-line/yargs-utils/shared-options';
 import type { SerializedError } from 'vitest';
-import type { CliOptions, parseCLI, Vitest } from 'vitest/node';
+import type { CliOptions, parseCLI, TestCase, Vitest } from 'vitest/node';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,10 +30,12 @@ const Outcome = Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.
 const decodeHostMeta = Schema.decodeUnknownOption(Schema.Struct({ host: Suite.fields.host }));
 const decodeBenchMeta = Schema.decodeUnknownResult(Schema.Struct({ benchmarks: Schema.optionalKey(Schema.Record(Schema.String, Entry.mapFields(Struct.pick(['metrics', 'digest'])))) }));
 const decodeEntry = Schema.decodeUnknownResult(Entry);
+const decodePlatforms = Schema.decodeUnknownOption(Schema.Array(Schema.String));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const causes = (error: SerializedError): readonly SerializedError[] => [error, ...Array.fromNullishOr(error.cause).flatMap(causes)];
+const titled = ({ project, module, fullName }: TestCase): string => `${project.name} ${module.relativeModuleId} > ${fullName}`;
 const failure = (cause: Cause.Cause<unknown>) => Effect.succeed({ success: false, terminalOutput: Cause.pretty(cause) });
 
 const execute = Effect.fnUntraced(function* ({ root, words, maxWorkers, config, attachmentsDir, projects, benchmark }: typeof Request.Type) {
@@ -52,7 +55,6 @@ const execute = Effect.fnUntraced(function* ({ root, words, maxWorkers, config, 
             node.createVitest({
                 ...options,
                 configLoader: 'native',
-                maxWorkers: options.maxWorkers ?? maxWorkers,
                 bail: 0,
                 retry: 0,
                 passWithNoTests: false,
@@ -88,6 +90,11 @@ const execute = Effect.fnUntraced(function* ({ root, words, maxWorkers, config, 
             : Effect.fail(new Cause.UnknownError(unowned, `no Nx task owns Vitest projects ${unowned.join(', ')}`))
     ).pipe(Effect.onExit(() => Effect.tryPromise({ try: () => Object.assign(vitest, { projects: attached }).close(), catch: (cause) => new Cause.UnknownError(cause, `vitest close over ${config} fails`) })));
     const cases = testModules.flatMap((mod) => Array.fromIterable(mod.children.allTests()));
+    const alike = Map.groupBy(
+        cases.filter((testCase) => testCase.result().state === 'failed'),
+        (testCase) => (testCase.result().errors ?? []).flatMap(causes).map(Struct.get('message')).join('\n'),
+    );
+    const first = new Map(alike.values().flatMap(([origin, ...others]) => others.flatMap((testCase) => Array.fromNullishOr(origin).map((shared) => [testCase, shared] as const))));
     const lines = [
         ...(cases.length === 0 ? [`No ${benchmark ? 'benchmarks' : 'tests'} ran in ${config}`] : []),
         ...testModules.flatMap((mod) =>
@@ -97,11 +104,11 @@ const execute = Effect.fnUntraced(function* ({ root, words, maxWorkers, config, 
         ),
         ...cases.flatMap((testCase) => {
             const result = testCase.result();
-            const title = `FAIL ${testCase.project.name} ${testCase.module.relativeModuleId} > ${testCase.fullName}`;
+            const title = `FAIL ${titled(testCase)}`;
             return Match.value(result).pipe(
                 Match.when({ state: 'skipped' }, ({ note }) => [[title, note ?? 'Test skipped'].join('\n')]),
                 Match.when({ state: 'pending' }, () => [`${title}\nTest did not finish`]),
-                Match.when({ state: 'failed' }, ({ errors }) => [[title, ...errors.flatMap(causes).map(({ stack, message }) => stack ?? message)].join('\n')]),
+                Match.when({ state: 'failed' }, ({ errors }) => [[title, ...UndefinedOr.match(first.get(testCase), { onDefined: (origin) => [`Same cause as ${titled(origin)}`], onUndefined: () => errors.flatMap(causes).map(({ stack, message }) => stack ?? message) })].join('\n')]),
                 Match.orElse(() => (testCase.diagnostic()?.flaky === true ? [`${title}\nTest passed after a retry`] : [])),
             );
         }),
@@ -164,23 +171,35 @@ const fork = Effect.fnUntraced(function* (request: typeof Request.Type, environm
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const run = Object.assign(
-    executor.batch(Options.annotate({ description: 'Runs each Nx task in its own Vitest process with a shared worker budget across the batch' }), (tasks, { root, nxJsonConfiguration, taskGraph }) => {
-        const slots = readParallelFromArgsAndEnv({}) ?? nxJsonConfiguration.parallel ?? readParallelFromArgsAndEnv({ parallel: true }) ?? 1;
-        const budget = Number.max(1, Math.floor(availableParallelism() / slots));
-        const concurrency = Number.min(Number.max(1, tasks.length), budget);
-        const workers = Math.floor(budget / concurrency);
-        return Stream.fromIterable(tasks).pipe(
-            Stream.mapEffect(
-                Effect.fnUntraced(function* ({ id, launch, options }) {
-                    const maxWorkers = taskGraph?.tasks[id]?.parallelism === false ? 1 : workers;
-                    const forked = fork({ ...options, root, words: options.__unparsed__, maxWorkers }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner), Effect.catchCause(failure));
-                    const [startTime, result, endTime] = yield* Effect.all([Clock.currentTimeMillis, forked, Clock.currentTimeMillis]);
-                    return { task: id, result: { startTime, endTime, ...result } };
-                }),
-                { concurrency, unordered: true },
-            ),
-        );
-    }),
+    executor
+        .batch(Options.annotate({ description: 'Runs each Nx task in its own Vitest process, on as many workers as its weight' }), (tasks, { root, taskGraph }) => {
+            const cores = availableParallelism();
+            const workers = Semaphore.makeUnsafe(cores);
+            return Stream.fromIterable(tasks).pipe(
+                Stream.mapEffect(
+                    ({ id, launch, options, project }) => {
+                        const maxWorkers = Number.min(cores, taskGraph?.tasks[id]?.weight ?? 1);
+                        const forked = decodePlatforms(project.data.metadata?.['platforms']).pipe(
+                            Option.getOrElse(() => [platform]),
+                            Effect.succeed,
+                            Effect.filterOrFail(
+                                (platforms) => platforms.includes(platform),
+                                (platforms) => NxError.of({ _tag: 'Unsupported', expected: platforms.join(', '), actual: platform }, project.name),
+                            ),
+                            Effect.andThen(fork({ ...options, root, words: options.__unparsed__, maxWorkers })),
+                            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner),
+                            Effect.catchCause(failure),
+                        );
+                        return Effect.all([Clock.currentTimeMillis, forked, Clock.currentTimeMillis]).pipe(
+                            workers.withPermits(maxWorkers),
+                            Effect.map(([startTime, result, endTime]) => ({ task: id, result: { startTime, endTime, ...result } })),
+                        );
+                    },
+                    { concurrency: 'unbounded', unordered: true },
+                ),
+            );
+        })
+        .with(Launch),
     { fork },
 );
 

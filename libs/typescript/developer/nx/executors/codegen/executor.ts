@@ -1,9 +1,9 @@
 import { join, posix } from 'node:path';
 import { getOutputs } from '@nx/devkit/internal';
-import { Array, Console, Effect, FileSystem, Schema } from 'effect';
+import { Array, Console, Effect, FileSystem, Option, Path, Schema } from 'effect';
+import { ExecutorCommand } from '#/command';
 import { install } from '#/delivery/install';
-import { executor, ExecutorCommand } from '#/executor';
-import { NxWorkspace } from '#/workspace';
+import { executor } from '#/executor';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -15,7 +15,7 @@ const codegen = executor(
         dryRun: executor.dryRun.annotate({ description: 'Prints commands and outputs without running or publishing them, default from NX_DRY_RUN' }),
     }).annotate({ description: 'Builds a flake package, runs generators into a private folder, and publishes every declared output of the target together' }),
     function* ({ package: attribute, commands, __unparsed__, ...options }, { root, project, projectGraph, targetName = '', configurationName }) {
-        const fs = yield* FileSystem.FileSystem;
+        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const [folder, links] = yield* Effect.all([fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped()]);
         const link = join(links, 'package');
         const products = yield* Effect.forEach(Array.fromNullishOr(attribute), (at) =>
@@ -25,7 +25,7 @@ const codegen = executor(
         const [source = folder] = commands.length === 0 ? products : [];
         const outputs = getOutputs(projectGraph.nodes, { project: project.name, target: targetName, ...(configurationName !== undefined && { configuration: configurationName }) }, {}).map((output) => {
             const local = posix.relative(project.data.root, output);
-            return [join(source, NxWorkspace.isContained(local) ? local : output), join(root, output)] as const;
+            return [Option.getOrElse(path.resolveWithin(source, local), () => join(source, output)), join(root, output)] as const;
         });
         yield* options.dryRun ? Effect.forEach(outputs, ([, at]) => Console.log(`would publish: ${at}`), { discard: true }) : install(outputs);
     },
