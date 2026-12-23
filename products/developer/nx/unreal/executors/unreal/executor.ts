@@ -1,15 +1,14 @@
 import { hash } from 'node:crypto';
 import { dirname, extname, join, parse, posix, resolve } from 'node:path';
-import process from 'node:process';
 import { escapeGlob, normalizePath } from '@nx/devkit';
-import { globWithWorkspaceContext } from '@nx/devkit/internal';
+import { FileLock, globWithWorkspaceContext } from '@nx/devkit/internal';
 import { install } from '@rasm/nx/delivery/install';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Console, Effect, FileSystem, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { Array, Config, Console, Effect, FileSystem, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { Ini } from 'effect/encoding';
 import { Engine } from '#/engine';
 import { Manifest } from '#/manifest';
@@ -52,12 +51,22 @@ const runUbt = Effect.fnUntraced(function* ({ root, dir, shell }: Context, edito
 
 const installPrefix = Effect.fnUntraced(function* ({ root, shell }: Context, { tree, member, configuration, folder }: typeof Prefix.Type, engine: Engine) {
     const fs = yield* FileSystem.FileSystem;
-    const [build, staged] = yield* Effect.all([fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped()]);
-    const environment = { UNREAL_ENGINE_ROOT: engine.root, CMAKE_SYSTEM_ENVIRONMENT_ID: hash('sha256', [process.env['CMAKE_SYSTEM_ENVIRONMENT_ID'] ?? '', engine.identity].join('\n')) };
-    const cmake = { ...shell, cwd: join(root, tree), env: { ...environment, ...NxWorkspace.sccacheBasedirs(build, yield* fs.realPath(build)) } };
-    yield* run(['cmake', '--preset', configuration, '-B', build, '-U', 'CMAKE_*_OUTPUT_DIRECTORY'], cmake);
-    yield* run(['cmake', '--build', build, '--preset', configuration, '--target', posix.join(member, 'all')], cmake);
-    yield* run(['cmake', '--install', join(build, member), '--prefix', staged], cmake);
+    const build = resolve(root, yield* Config.NonEmptyString('CACHE_DIR').pipe(Config.withDefault('.cache')), 'cmake', `${configuration}-${hash('sha256', [tree, engine.digest].join('\n'))}`);
+    yield* fs.makeDirectory(build, { recursive: true });
+    const lock = new FileLock(join(build, '.lock'));
+    yield* Effect.acquireRelease(
+        Effect.sync(() => lock.tryLock()).pipe(
+            Effect.tap((held) => (held ? Effect.void : Effect.promise(() => lock.wait()))),
+            Effect.repeat({ until: (held) => held }),
+        ),
+        () => Effect.sync(() => lock.unlock()),
+        { interruptible: true },
+    );
+    const staged = join(build, 'prefix');
+    const cmake = { ...shell, cwd: join(root, tree), env: { UNREAL_ENGINE_ROOT: engine.root } };
+    yield* fs.remove(staged, { recursive: true, force: true });
+    yield* run(['cmake', '--fresh', '--preset', configuration, '-B', build, '-U', 'CMAKE_*_OUTPUT_DIRECTORY', '--install-prefix', staged], cmake);
+    yield* run(['cmake', '--build', build, '--preset', configuration, '--target', posix.join(member, 'install')], cmake);
     yield* fs.writeFileString(join(staged, '.gitignore'), '*\n');
     yield* install([[staged, resolve(root, folder, engine.version)]]);
 }, Effect.scoped);
