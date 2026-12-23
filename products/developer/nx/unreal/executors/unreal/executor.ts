@@ -6,6 +6,7 @@ import { install } from '@rasm/nx/delivery/install';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
+import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Config, Console, Effect, FileSystem, Predicate, Record, Result, Schema, Struct } from 'effect';
@@ -52,7 +53,7 @@ const runUbt = Effect.fnUntraced(function* ({ root, dir, shell }: Context, edito
 const installPrefix = Effect.fnUntraced(function* ({ root, shell }: Context, { tree, member, configuration, folder }: typeof Prefix.Type, engine: Engine) {
     const fs = yield* FileSystem.FileSystem;
     const build = resolve(root, yield* Config.NonEmptyString('CACHE_DIR').pipe(Config.withDefault('.cache')), 'cmake', `${configuration}-${hash('sha256', [tree, engine.digest].join('\n'))}`);
-    yield* NxWorkspace.hold(join(build, '.lock'));
+    yield* Runtime.hold(join(build, '.lock'));
     const staged = join(build, 'prefix');
     const cmake = { ...shell, cwd: join(root, tree), env: { UNREAL_ENGINE_ROOT: engine.root } };
     yield* fs.remove(staged, { recursive: true, force: true });

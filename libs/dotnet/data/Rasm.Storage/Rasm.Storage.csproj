@@ -21,10 +21,10 @@
         <PackageReference Include="LanguageExt.Parsec" />
         <PackageReference Include="LanguageExt.Streaming" />
         <PackageReference Include="linq2db" />
+        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="Nerdbank.MessagePack" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="NodaTime.Serialization.SystemTextJson" />
-        <PackageReference Include="PolySharp" />
         <PackageReference Include="PolyType" />
         <PackageReference Include="SuperLinq" />
         <PackageReference Include="System.Formats.Cbor" />

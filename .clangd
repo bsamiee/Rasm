@@ -20,9 +20,6 @@ CompileFlags: { CompilationDatabase: .cache/.build/cmake/lint }
 ---
 If: { PathMatch: ['(tests/)?libs/cpp/(graphics|rhino)/.*', 'tests/(support|benchmarks)/cpp/.*'] }
 CompileFlags: { CompilationDatabase: .cache/.build/cmake/xcode-lint }
----
-If: { PathMatch: libs/typescript/macos/darwin/sdk\.cpp }
-CompileFlags: { CompilationDatabase: .artifacts/darwin }
 
 # --- [STANDALONE_COMPILER] --------------------------------------------------------------
 

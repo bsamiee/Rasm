@@ -13,14 +13,13 @@ import { test } from '#/msbuild-analyzer';
 const RELEASE_TEST = { project: 'Application.Tests', target: 'test', configuration: 'release' };
 const PROJECT = join('tests', 'application', `${RELEASE_TEST.project}.csproj`);
 const FIXTURE = {
-    'Directory.Build.props': `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>${
-        readFileSync(join(workspaceRoot, 'Directory.Build.props'), 'utf-8')
-            .match(/<PropertyGroup Label="(?:Rhino SDK|Runtime Lines)">[\s\S]*?<\/PropertyGroup>/gv)
-            ?.join('') ?? ''
-    }</Project>`,
+    'Directory.Build.props': `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>${readFileSync(join(workspaceRoot, 'Directory.Build.props'), 'utf-8')
+        .split(/(?=<PropertyGroup\b)|(?<=<\/PropertyGroup>)/v)
+        .filter((group) => group.includes('<DotNetRuntimeVersion>'))
+        .join('')}</Project>`,
     'Directory.Build.targets': '<Project />',
     ...Record.fromEntries(['global.json', 'Directory.Packages.props', 'tests/Directory.Build.props', 'tests/Directory.Build.targets', 'tests/testconfig.json'].map((file) => [file, readFileSync(join(workspaceRoot, file), 'utf-8')])),
-    [PROJECT]: '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net11.0;net10.0</TargetFrameworks></PropertyGroup><ItemGroup><GlobalPackageReference Remove="@(GlobalPackageReference)" /></ItemGroup></Project>',
+    [PROJECT]: '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework /><TargetFrameworks>net11.0;net10.0</TargetFrameworks></PropertyGroup><ItemGroup><GlobalPackageReference Remove="@(GlobalPackageReference)" /></ItemGroup></Project>',
     'tests/application/Tests.cs': `using Xunit;
 public sealed class Tests {
     [Fact] public void AlwaysRuns() {}

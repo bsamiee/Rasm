@@ -20,9 +20,9 @@
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Json" />
         <PackageReference Include="MathNet.Numerics" />
+        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="NodaTime.Serialization.SystemTextJson" />
-        <PackageReference Include="PolySharp" />
         <PackageReference Include="PolyType" />
         <PackageReference Include="Sep" />
         <PackageReference Include="SixLabors.ImageSharp" />

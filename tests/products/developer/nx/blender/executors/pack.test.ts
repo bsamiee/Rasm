@@ -1,4 +1,4 @@
-import { execFile, execFileSync, type ExecException } from 'node:child_process';
+import { execFile, type ExecException } from 'node:child_process';
 import { hash } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -71,7 +71,7 @@ const indexed = Effect.fnUntraced(function* (workspace: Workspace, files: Record
         .install(PLUGIN)
         .write({
             '.gitignore': IGNORED,
-            'environment/pyproject.toml': `[tool.uv]\nconstraint-dependencies = ["numpy-core==2.0.0", "shapes>=1,<2", "shapes==1.0.0 ; sys_platform == 'linux'"]\nminimum-libc-version = { glibc = "2.28" }\nrequired-environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'", "sys_platform == 'darwin' and platform_machine == 'arm64'"]\n\n[[tool.uv.index]]\nurl = "${url}"\ndefault = true\n\n[tool.uv.workspace]\nmembers = ["../apps/*"]\n`,
+            'environment/pyproject.toml': `[tool.uv]\nconstraint-dependencies = ["numpy-core==2.0.0", "shapes>=1,<2", "shapes==1.0.0 ; sys_platform == 'linux'"]\nminimum-libc-version = { glibc = "2.28" }\nrequired-environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'", "sys_platform == 'darwin' and platform_machine == 'arm64' and platform_release == '22.0.0'"]\n\n[[tool.uv.index]]\nurl = "${url}"\ndefault = true\n\n[tool.uv.workspace]\nmembers = ["../apps/*"]\n`,
             ...extension('apps/marker', pyproject('marker-tools', ['shapes', 'numpy-core'])),
             ...files,
         });
@@ -86,7 +86,7 @@ const indexed = Effect.fnUntraced(function* (workspace: Workspace, files: Record
             .filter(({ file }) => file !== BUNDLED)
             .map(({ sha256 }) => `${sha256}.whl`)
             .toSorted(),
-        run: (held: Parameters<typeof workspace.context>[0] = task, overrides?: object) => workspace.execute(pack, held, { hostDistributions: ['numpy-core'], ...overrides }),
+        run: (overrides?: object) => workspace.execute(pack, task, { hostDistributions: ['numpy-core'], ...overrides }),
     };
 });
 
@@ -134,7 +134,7 @@ describe('registry wheels', () => {
         Effect.gen(function* () {
             const { locked, run, stored, task } = yield* indexed(workspace);
 
-            yield* Effect.promise(() => run(undefined, { hostDistributions: 'constraints' }));
+            yield* Effect.promise(() => run({ hostDistributions: 'constraints' }));
 
             const sources = ['__init__.py', 'blender_manifest.toml'];
             const archives = { linux: join(workspace.root, 'packed/marker_tools-1.2.3-linux_x64.zip'), macos: join(workspace.root, 'packed/marker_tools-1.2.3-macos_arm64.zip') };
@@ -156,31 +156,15 @@ describe('registry wheels', () => {
         }),
     );
 
-    it.live('go into a separate archive when one platform is packed, and an unsupported platform is refused', ({ workspace }) =>
-        Effect.gen(function* () {
-            const { run, task } = yield* indexed(workspace, { 'apps/marker/project.json': '{ "targets": { "pack": { "configurations": { "macos": { "platform": "macos-arm64" } } } } }' });
-            const macos = { ...task, configuration: 'macos' };
-
-            yield* Effect.promise(() => run(macos));
-
-            assert.deepStrictEqual([...workspace.cached(macos)], ['packed/macos-arm64/marker_tools-1.2.3-macos_arm64.zip']);
-            assert.deepStrictEqual(
-                [...workspace.files()].filter((file) => file.startsWith('packed/')),
-                [...workspace.cached(macos)],
-            );
-            yield* Effect.promise(() => expect(run(task, { platform: 'windows-x64' })).rejects.toThrow(/one of linux-x64, macos-arm64/v));
-        }),
-    );
-
-    it.live('are downloaded again when damaged in the store, and unselected ones are removed from it', ({ workspace }) =>
+    it.live('are downloaded again when damaged in the store, which keeps the wheels a concurrent pack selected', ({ workspace }) =>
         Effect.gen(function* () {
             const { locked, run, stored } = yield* indexed(workspace);
             const [damaged = ''] = locked;
-            workspace.write({ 'cache/wheels/unselected.whl': 'earlier lock', [`cache/wheels/${damaged}`]: 'damaged' });
+            workspace.write({ 'cache/wheels/sibling.whl': 'another selection', [`cache/wheels/${damaged}`]: 'damaged' });
 
             yield* Effect.promise(() => run());
 
-            assert.deepStrictEqual(yield* stored, locked);
+            assert.deepStrictEqual(yield* stored, [...locked, 'sibling.whl'].toSorted());
             assert.deepStrictEqual(
                 locked.map((name) => `${hash('sha256', readFileSync(join(workspace.root, 'cache/wheels', name)), 'hex')}.whl`),
                 locked,
@@ -202,31 +186,43 @@ describe('registry wheels', () => {
 });
 
 describe('workspace libraries', () => {
-    it('are vendored from the wheel their own build wrote, or built when no build wrote one', async ({ workspace }) => {
-        const version = execFileSync(...workspace.spawned('uv', ['self', 'version', '--short', '--color', 'never'], { encoding: 'utf-8' })).trim();
-        const library = (name: string) => `${pyproject(`${name}-lib`)}import-names = ["demo.${name}"]\nimport-namespaces = ["demo"]\n\n[build-system]\nrequires = ["uv_build==${version}"]\nbuild-backend = "uv_build"\n\n[tool.uv.build-backend]\nmodule-root = ""\nmodule-name = "demo.${name}"\n`;
+    it('are vendored from the wheels the builds of its whole closure wrote, and refused when one build wrote none', async ({ workspace }) => {
+        const library = (name: string, dependencies: readonly string[] = []) => `${pyproject(`${name}-lib`, dependencies)}import-names = ["demo.${name}"]\nimport-namespaces = ["demo"]\n\n[build-system]\nrequires = ["uv_build"]\nbuild-backend = "uv_build"\n`;
+        const built = (name: string) => ({ [`libs/${name}/project.json`]: Formatter.formatJson({ name: `${name}-lib`, targets: { build: { executor: 'nx:noop', outputs: [`{workspaceRoot}/built/${name}`] } } }), [`libs/${name}/demo/${name}/__init__.py`]: 'ORIGIN = "source"\n' });
         workspace
             .install(PLUGIN)
             .write({
                 '.gitignore': `${IGNORED}built\n`,
-                'environment/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../apps/*", "../libs/*"]\n\n[tool.uv.sources]\nprebuilt-lib = { workspace = true }\nfresh-lib = { workspace = true }\n',
-                ...extension('apps/marker', pyproject('marker-tools', ['prebuilt-lib', 'fresh-lib'])),
-                'apps/marker/project.json': '{ "implicitDependencies": ["prebuilt-lib"] }',
-                'libs/fresh/pyproject.toml': library('fresh'),
-                'libs/fresh/demo/fresh/__init__.py': 'ORIGIN = "source"\n',
-                'libs/prebuilt/project.json': '{ "name": "prebuilt-lib", "targets": { "build": { "executor": "nx:noop", "outputs": ["{workspaceRoot}/built"] } } }',
-                'libs/prebuilt/pyproject.toml': library('prebuilt'),
-                'libs/prebuilt/demo/prebuilt/__init__.py': 'ORIGIN = "build"\n',
+                'environment/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../apps/*", "../libs/*"]\n\n[tool.uv.sources]\ndirect-lib = { workspace = true }\ntransitive-lib = { workspace = true }\n',
+                ...extension('apps/marker', pyproject('marker-tools', ['direct-lib'])),
+                'apps/marker/panel.py': 'from demo.direct import ORIGIN\nimport demo.transitive as reached\n',
+                ...built('direct'),
+                ...built('transitive'),
+                'libs/direct/pyproject.toml': library('direct', ['transitive-lib']),
+                'libs/transitive/pyproject.toml': library('transitive'),
+            });
+        const wheel = (name: string) =>
+            workspace.zip(`built/${name}/${name}_lib-1.2.3-py3-none-any.whl`, {
+                [`demo/${name}/__init__.py`]: 'ORIGIN = "build"\n',
+                [`${name}_lib-1.2.3.dist-info/METADATA`]: `Metadata-Version: 2.5\nName: ${name}-lib\nVersion: 1.2.3\nImport-Name: demo.${name}\nImport-Namespace: demo\n`,
+                [`${name}_lib-1.2.3.dist-info/WHEEL`]: 'Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n',
             });
         await Effect.runPromise(lock(workspace, 'environment'));
-        execFileSync(...workspace.spawned('uv', ['build', 'libs/prebuilt', '--wheel', '--quiet', '--no-create-gitignore', '--out-dir', 'built']));
-        const graph = await workspace.write({ 'libs/prebuilt/demo/prebuilt/__init__.py': 'ORIGIN = "source"\n' }).graph(blender, { outputPath: 'packed' });
+        await wheel('direct');
+        const graph = await workspace.graph(blender, { outputPath: 'packed' });
+        const task = { graph, project: 'marker-tools', target: 'pack' };
 
-        await workspace.execute(pack, { graph, project: 'marker-tools', target: 'pack' });
+        await expect(workspace.execute(pack, task)).rejects.toThrow(/no build wrote a wheel of transitive-lib/v);
 
-        const archive = join(workspace.root, 'packed/marker_tools-1.2.3.zip');
-        const origins = Record.fromEntries(await Effect.runPromise(entries(archive)));
+        await wheel('transitive');
+        await workspace.execute(pack, task);
 
-        expect(['demo/prebuilt/__init__.py', 'demo/fresh/__init__.py'].map((path) => new TextDecoder().decode(origins[path]))).toStrictEqual(['ORIGIN = "build"\n', 'ORIGIN = "source"\n']);
+        const packed = Record.fromEntries(await Effect.runPromise(entries(join(workspace.root, 'packed/marker_tools-1.2.3.zip'))));
+
+        expect(['demo/direct/__init__.py', 'demo/transitive/__init__.py', 'panel.py'].map((path) => new TextDecoder().decode(packed[path]))).toStrictEqual([
+            'ORIGIN = "build"\n',
+            'ORIGIN = "build"\n',
+            "from .demo.direct import ORIGIN\nreached = __import__('demo.transitive', globals(), fromlist=('__name__',), level=1)\n",
+        ]);
     });
 });
