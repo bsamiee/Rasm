@@ -226,7 +226,7 @@ Toolchain flags:
 
 Member options from `package.cmake`:
 - LLVM clang takes `-Wno-lifetime-safety-lifetimebound-violation`, since it reports borrows through `std::expected` and range adaptors falsely
-- Lint trees compile each header of a target's header sets as its own unit, `.h` as C and the rest in the target's language
+- Lint trees compile each header a member's folder holds as its own unit once, `.h` as C and the rest in the target's language
 - Header units skip file sets `msl_headers` and `clang_module`, which no C-family compiler reads
 - Every unit depends on the clang-tidy program and its config file, and a config change lints every unit again
 - Apple shared libraries write a fresh dSYM after each link outside lint trees
