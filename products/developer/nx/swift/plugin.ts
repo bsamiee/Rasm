@@ -326,7 +326,8 @@ const plugin = Plugin({
         const clangHeaderRoots = Array.dedupe(moduleTargets.filter(ownsNativeCheck).flatMap(({ headerRoot }) => Array.fromNullishOr(headerRoot).map(nativeRootOf)));
         const clangHeaderGlobs = clangHeaderRoots.map((dir) => join(escapeGlob(dir), CLANG_HEADER_GLOB));
         const clangHeadersByRoot = new Map(Array.zip(clangHeaderRoots, clangHeaderGlobs.length > 0 ? yield* glob(clangHeaderGlobs) : []));
-        const undescribed = PLATFORMS.some((supported) => supported === platform) ? Array.difference(packageFiles, manifests) : [];
+        const native = PLATFORMS.some((supported) => supported === platform);
+        const undescribed = native ? Array.difference(packageFiles, manifests) : [];
         const warningsByFile = Array.groupBy(
             [
                 ...undescribed.slice(0, 1).map((file) => [file, `no project from ${undescribed.join(', ')}: no Swift toolchain`] as const),
@@ -1086,7 +1087,7 @@ const plugin = Plugin({
                       environment: [...SwiftPackage.environment, 'XCODE_XCCONFIG_FILE'],
                       warnings: warningsFor(file),
                   }
-                : { warnings: warningsFor(file) };
+                : { sources: native ? [] : [escapeGlob(file)], warnings: warningsFor(file) };
         const containerEntryFor = (file: string) => {
             const container = analyzedContainers.find((e) => e.file === file);
             const referred = container?.schemes.flatMap(({ actions }) => Record.values(actions).flatMap((bs) => bs.map(Struct.get('container')))) ?? [];

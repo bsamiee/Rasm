@@ -9,6 +9,7 @@ Workspace configuration and operations for Nx plugins.
 - Rows stating `merge: true` keep their own executor, inputs, weight and prerequisites under a target of their own, which the operation's target runs
 - Operation targets are uncached `nx:noop` joins stating every file one of their rows reads. `nx check <project>` is the one call, and reruns changed rows alone
 - `variant` separates rows of one tool on different systems or programs
+- `@rasm/nx:run` rows holding one plain command become `nx:run-commands`, which Nx runs in its own process with no module of ours in the key
 - Set `merge` where another tool can contribute, as a second executor under one name replaces the first. Other rows are the operation itself
 - Tasks reading another task's files depend on the row writing them (`targetName('build', 'typescript')`), as a join writes nothing
 - Rows of suites, benchmarks and stated `channels` name `@rasm/nx/launch` in `metadata.launch`, which prepares their home, channels and seed and leaves out the host's `OTEL_*`
@@ -39,12 +40,15 @@ Workspace configuration and operations for Nx plugins.
 
 - Use `{projectRoot}` for the project’s files and `{workspaceRoot}` for files elsewhere in the checkout
 - Use JSON field inputs for commands that read specific manifest fields
+- `.nxignore` names `nx.json`, `.gitignore` and itself, as Nx hashes all three into every task it finds them for
+- Tasks reading one of those files state it with `includeIgnored: true`. Target configuration and named inputs are in each key already
+- Nx hashes `tsconfig.base.json` into every task of every language
 - Use `^` or `{ input, projects }` when the task reads a dependency or an explicit group of projects
 - Declare external dependencies and hash tool identities such as compiler versions or SDK builds
 - `Plugin` adds modules and packages an executor loads to its inputs. Manifest targets take them through `"..."` among their inputs
 - Declared `externalDependencies` add to what an executor loads, and an empty list states that a command reads no package
 - Only targets with a launch policy load and hash that module, so an edit to it reruns suites and leaves builds, packs and checks cached
-- Nx applies an exclusion to every fileset of its scope, so a row states exclusions of its own files and a join drops them
+- Nx applies an exclusion to every fileset of its scope and merges the joins of each plugin, so a row states its own exclusions and a join drops them
 - Executor import closures follow static and dynamic imports, skip type-only imports and declarations, and hold only modules a task runs
 - `@rasm/nx:codegen` targets hash the generator, `flake.{nix,lock}`, the package file and its patches. Nix decides reuse of the package itself
 - Generators import nothing from `@rasm/nx`, as a manifest dependency keys each consumer of the generated package on the plugin SDK
@@ -61,7 +65,8 @@ Workspace configuration and operations for Nx plugins.
 - Selection propagates to dependent tasks only through `dependentTasksOutputFiles` inputs, never through plain `dependsOn`
 - Aggregate targets a manifest states need the inputs of each tool. A checker with no outputs cannot pass changes through `dependentTasksOutputFiles`
 - Runtime and environment values change cache keys. Nx compares package and lockfile changes to find tasks that use the changed external dependencies
-- Dependencies moved between installed versions or peer variants select their readers. An importer dropping one selects every npm reader
+- Dependencies moved between installed versions or peer variants select their readers. An importer dropping one selects the readers of that package
+- Edits of `nx.json` or an ignore file select every task, and tasks whose key stays the same hit
 - `nx show projects --affected --withTarget=<target>` lists affected owners of a target, and `nx affected --explain --verbose` explains selection
 - Markdown is outside the default task inputs, and `pack` hashes the README and license files it publishes
 - Task cache hits restore declared outputs when the inputs match
@@ -74,11 +79,13 @@ Workspace configuration and operations for Nx plugins.
 - Run `nx sync` to write generated workspace configuration. Local tasks apply their own sync generators before Nx hashes the first task
 - `-c <configuration>` applies to each dependency declaring that configuration, and other dependencies run their default
 - Nx refuses task cycles and continuous dependencies with `parallelism: false` at either end
-- Tasks of `weight` w reserve `min(p, max(1, ceil(w × p / cores)))` of p `--parallel` slots, 1 without a weight
-- Nx takes 3 slots where `parallel` is unset
-- Batches reserve slots once for the summed weight of their tasks and run beside other tasks. Continuous tasks reserve none
-- Tasks that fit can start while a heavier one waits
-- Plugins use `context.cores` for tools that use every available CPU and the configured worker count for smaller pools. Only the local inference cache depends on host capacity
+- `NX_PARALLEL=50%` of the dev shell gives a run half the host's threads as slots. Nx takes 3 where nothing states them
+- Tasks of `weight` w hold `min(p, max(1, ceil(w × p / threads)))` of p slots, 1 without a weight
+- Work starts while a slot is free, whatever its weight, and holds back later work until its slots are free again
+- `weight` states the threads a tool keeps busy, its CPU time over its wall time. Tools busy on one or two state none
+- Batches hold the summed weight of their tasks and run beside other work, one slot where none states a weight. Continuous tasks hold none
+- Results of a batch enter the cache on arrival and stay finished when the batch stops
+- Plugins use `context.cores` for tools that fill every thread and the configured worker count for smaller pools. No key holds a weight
 - Vitest and Playwright targets weigh the workers their matched files can fill, up to the configured count
 - Batched Vitest suites share the CPUs, each suite running on as many workers as its weight
 - Vitest projects with a browser provider run in a task apart from their Node siblings under one `test`
