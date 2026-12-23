@@ -1,4 +1,4 @@
-language: swiftlang
+language: swift
 severity: error
 utils:
     decoding: { has: { stopBy: end, kind: navigation_suffix, regex: '^\.decode$' } }
