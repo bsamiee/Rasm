@@ -64,7 +64,7 @@ import { NxWorkspace } from '#/workspace';
 type TargetNames = Readonly<Partial<Record<`${string}TargetName`, string>>>;
 type MaybeAsync<A> = A | Promise<A> | Effect.Effect<A, Error | readonly Error[], Runtime['Services']>;
 type CleanContribution = Omit<(typeof clean)['options']['Encoded'], 'cache' | 'dryRun'> & { readonly [Field in (typeof CLEAN_TARGET_FIELDS)[number]]?: TargetConfiguration[Field] };
-type TargetRow = ({ readonly name: string; readonly verb?: never; readonly tool?: never } | { readonly name?: never; readonly verb: string; readonly tool?: string }) & {
+type TargetRow = ({ readonly name: string; readonly verb?: never } | { readonly name?: never; readonly verb: string }) & {
     readonly target: TargetConfiguration;
     readonly release?: boolean;
     readonly technology?: string | null;
@@ -82,16 +82,14 @@ type ImportResult = PackageClosure & { readonly files: readonly string[]; readon
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const NON_FORWARDING_VERBS = new Set(['build', 'codegen', 'typegen']);
 const RELEASE_PUBLISH = 'nx-release-publish';
-const TOOL_SEPARATOR = '--';
 const PROJECT_MANIFESTS = ['project.json', 'package.json'] as const;
-const SCOPED_EXECUTORS = new Set(['run', 'clean', 'upgrade'].map((n) => `${NxWorkspace.library.name}:${n}`));
+const RUN = `${NxWorkspace.library.name}:run`;
+const SCOPED_EXECUTORS = new Set([RUN, ...['clean', 'upgrade'].map((n) => `${NxWorkspace.library.name}:${n}`)]);
 const SPREAD_OPTION_KEYS = new Set(['commands', 'directories', 'folders', 'patterns', 'cacheCommands', 'cacheFolders', 'cachePatterns', 'channels']);
 const SUITES = new Set(['test', 'test-host']);
 const CLEAN_TARGET_FIELDS = ['configurations', 'dependsOn', 'parallelism', 'metadata'] as const;
 const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as const;
-const BENCH_TAGS = { hosted: 'bench:host', headless: 'bench:headless' } as const;
 const DECLARATION_FILE = /\.d\.[cm]?ts$/v;
 const TS_SOURCE = /\.[cm]?tsx?$/v;
 const TYPE_ONLY_IMPORT = /^[\s--[\n\r\u{2028}\u{2029}]]*(?:export|import)\s+(?:type\s+(?:\{[^\}]*\}|\*(?:\s+as\s+[\p{ID_Continue}$]+)?|[\p{ID_Continue}$]+)|\{\s*type\s[^,\}]+(?:,\s*type\s[^,\}]+)*(?:,\s*)?\})\s*from\s*["'][^"']+["']\s*;?/gmv;
@@ -100,14 +98,11 @@ const TYPE_ONLY_IMPORT = /^[\s--[\n\r\u{2028}\u{2029}]]*(?:export|import)\s+(?:t
 
 const ProjectName = Schema.Struct({ name: Schema.NonEmptyString });
 const PackageName = Schema.Union([Schema.Struct({ nx: ProjectName }), ProjectName]);
-const HostMetadata = Schema.Struct({ metadata: Schema.Struct({ host: Schema.NonEmptyString }) });
 const DeclaredTargets = Schema.Struct({ targets: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
 const PackageTargets = Schema.Struct({ nx: DeclaredTargets.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ targets: {} }))) });
 const DigestEntry = Schema.Struct({ files: Schema.Array(Schema.String), hashes: Schema.String.pipe(Schema.NullOr, Schema.Array), manifest: Schema.optionalKey(Schema.String), manifestHash: Schema.String, code: Schema.String });
 const decodeTargetOverrides = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.NonEmptyString));
 const decodeDigestCache = Schema.decodeUnknownOption(DigestEntry);
-const decodeHost = Schema.decodeUnknownOption(Schema.Union([Schema.Struct({ nx: HostMetadata }), HostMetadata]));
-const readHost = Function.flow(Option.liftThrowable(readJsonFile), Option.flatMap(decodeHost));
 const decodeStatedOutputs = Schema.decodeUnknownOption(Schema.Struct({ outputs: Schema.Array(Schema.Unknown) }));
 const decodePlatforms = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown));
 const isPlatform = Schema.is(NxWorkspace.Platform);
@@ -153,10 +148,9 @@ const realpathMemo = (at: string): string => memory().realpaths.getOrInsertCompu
 const toEffect = <A>(v: MaybeAsync<A>): Effect.Effect<A, Error> => (Effect.isEffect(v) ? Effect.promise(() => import('#/runtime')).pipe(Effect.flatMap(({ Runtime }) => Runtime.provide(v))) : Effect.promise(() => Promise.resolve(v)));
 const extendDependencies = <A>(items: readonly A[]): (A | '...')[] => (items[0] === '...' ? [...items] : ['...', ...items]);
 const describe = ({ description, help }: Described): NonNullable<TargetConfiguration['metadata']> => ({ ...(description !== undefined && { description }), ...(help !== undefined && { help: { command: help, example: { options: { dryRun: true } } } }) });
-const resolveTargetName = (options: unknown, verb: string, tool?: string): string => {
-    const custom = Predicate.isObject(options) ? options[`${String.camelCase(tool === undefined ? verb : `${verb}-${tool}`)}TargetName`] : undefined;
-    const fallback = tool === undefined ? verb : `${verb}${TOOL_SEPARATOR}${tool}`;
-    return Predicate.isString(custom) && String.isNonEmpty(custom) ? custom : fallback;
+const resolveTargetName = (options: unknown, verb: string): string => {
+    const custom = Predicate.isObject(options) ? options[`${String.camelCase(verb)}TargetName`] : undefined;
+    return Predicate.isString(custom) && String.isNonEmpty(custom) ? custom : verb;
 };
 const quoteCommand = (cmd: unknown): unknown => {
     const w = Array.isArray(cmd) && cmd.every(Predicate.isString) ? cmd.map(quoteShellArg).join(' ') : cmd;
@@ -343,6 +337,13 @@ const spreadTarget = (target: TargetConfiguration, allArrays = false): TargetCon
     };
 };
 
+const stepTarget = (target: TargetConfiguration, seedFlags: readonly string[] | undefined): TargetConfiguration => {
+    const { executor, options, configurations } = target;
+    const stated: Record.ReadonlyRecord<string, unknown> = Predicate.isObject(options) ? options : {};
+    const step = (own: unknown) => ({ commands: [{ executor, options: { ...stated, ...(Predicate.isObject(own) && own) }, ...(seedFlags !== undefined && { seedFlags }) }] });
+    return { ...target, executor: RUN, options: step({}), ...(configurations !== undefined && { configurations: Record.map(configurations, step) }) };
+};
+
 const makePluginContext = ({ context, files, pluginName, raw, isProject }: { readonly context: CreateNodesContext; readonly files: readonly string[]; readonly pluginName: string; readonly raw: unknown; readonly isProject: (root: string) => boolean }) => {
     const { workspaceRoot } = context;
     const declaredNames = new Map<string, Option.Option<string>>();
@@ -374,7 +375,7 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
         execWords: () => readExec(context).split(/\s+/v).filter(String.isNonEmpty),
         executor: (n: string) => `${pluginName}:${n}`,
         nxExecutor: (n: string) => `${NxWorkspace.library.name}:${n}`,
-        targetName: (v: string, t?: string) => resolveTargetName(raw, v, t),
+        targetName: (v: string) => resolveTargetName(raw, v),
         relativize: (abs: string) => NxWorkspace.relativize(workspaceRoot, abs),
         readDeclaredTargets: (root: string): Record.ReadonlyRecord<string, unknown> => ({
             ...Option.match(readJson(posix.join(NxWorkspace.normalizeRoot(root), 'package.json'), PackageTargets), { onNone: Record.empty, onSome: ({ nx }) => nx.targets }),
@@ -477,7 +478,7 @@ const Plugin = Object.assign(
         const hook =
             <Context>(run: (options: Options, context: Context & Pick<PluginContext<Options>, 'targetName'>) => MaybeAsync<void>) =>
             (raw: (Encoded & TargetNames) | undefined, context: Context) =>
-                isPluginDisabled(pluginName) ? Promise.resolve() : Effect.runPromise(toEffect(run(decodeOptions(raw), { ...context, targetName: (v, t) => resolveTargetName(raw, v, t) })));
+                isPluginDisabled(pluginName) ? Promise.resolve() : Effect.runPromise(toEffect(run(decodeOptions(raw), { ...context, targetName: (v) => resolveTargetName(raw, v) })));
 
         const runNodes = Effect.fnUntraced(function* (files: Array.NonEmptyReadonlyArray<string>, raw: (Encoded & TargetNames) | undefined, context: CreateNodesContext) {
             const { workspaceRoot } = context;
@@ -568,13 +569,18 @@ const Plugin = Object.assign(
                         const verb = row.verb ?? row.name;
                         const suite = SUITES.has(verb);
                         const launch = (suite || verb === 'bench' || row.channels !== undefined) && row.target.executor !== undefined && !row.target.executor.startsWith('nx:');
-                        const keepGoing = (launch || verb === 'check') && row.target.executor === `${NxWorkspace.library.name}:run`;
                         const channels = row.target.executor === undefined && row.channels !== undefined ? extendDependencies(row.channels) : row.channels;
-                        const target = keepGoing || channels !== undefined ? { ...row.target, options: { ...(keepGoing && { keepGoing: true }), ...(Predicate.isObject(row.target.options) && row.target.options), ...(channels !== undefined && { channels }) } } : row.target;
-                        const base = row.merge === true ? spreadTarget(target) : target;
+                        const grouped = (held: TargetConfiguration): TargetConfiguration => ((launch || verb === 'check') && held.executor === RUN ? { ...held, options: { keepGoing: true, ...(Predicate.isObject(held.options) && held.options) } } : held);
+                        const stepped = row.merge === true && row.target.executor !== undefined && (!SCOPED_EXECUTORS.has(row.target.executor) || (Predicate.hasProperty(row.target.options, 'parallel') && row.target.options.parallel === true));
+                        const whole = stepped ? grouped(stepTarget(grouped(row.target), row.sampling?.flags)) : grouped(row.target);
+                        const target = channels === undefined ? whole : { ...whole, options: { ...(Predicate.isObject(whole.options) && whole.options), channels } };
+                        const spread = row.merge === true ? spreadTarget({ ...target, ...(target.inputs !== undefined && { inputs: target.inputs.filter((entry) => !Predicate.isString(entry) || !entry.startsWith('!{workspaceRoot}')) }) }) : target;
+                        const technology = row.technology === undefined ? spec.technology : row.technology;
+                        const alone = row.merge === true && spread.executor === RUN && Predicate.isNotNullish(technology) && Predicate.isObject(spread.options) ? { [technology]: Struct.pick(spread.options, ['commands']) } : {};
+                        const base = Record.isEmptyRecord(alone) ? spread : { ...spread, configurations: { ...spread.configurations, ...alone } };
                         const annotated = { ...(row.technology !== undefined && row.technology !== null && { technologies: [row.technology] }), ...base.metadata };
-                        const name = row.verb === undefined ? row.name : resolveTargetName(raw, row.verb, row.tool);
-                        const policy = { ...Struct.pick(row, ['sampling']), ...(suite && { suite: resolveTargetName(raw, verb) }) };
+                        const name = row.verb === undefined ? row.name : resolveTargetName(raw, row.verb);
+                        const policy = { ...(row.sampling !== undefined && { sampling: stepped ? Struct.omit(row.sampling, ['flags']) : row.sampling }), ...(suite && { suite: resolveTargetName(raw, verb) }) };
                         const details = launch ? { ...annotated, launch: policy } : annotated;
                         const entry = { name, target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) }, release: row.release === true, suppressed: row.technology === null };
                         return launch && suite && row.sampling !== undefined ? [entry, { ...entry, name: resolveTargetName(raw, 'explore'), target: { ...base, cache: false, metadata: { ...annotated, launch: { ...policy, fresh: true } } } }] : [entry];
@@ -587,7 +593,8 @@ const Plugin = Object.assign(
                                 const same = earlier.executor !== undefined && earlier.executor === target.executor;
                                 const next = mergeTargetConfigurations(same ? spreadTarget(target, true) : target, earlier, undefined, undefined, undefined, false);
                                 const technologies = Array.dedupe([...(earlier.metadata?.technologies ?? []), ...(target.metadata?.technologies ?? [])]);
-                                return { ...next, ...(technologies.length > 0 && { metadata: { ...next.metadata, technologies } }), ...(same && (earlier.parallelism === false || target.parallelism === false) && { parallelism: false }) };
+                                const descriptions = Array.dedupe([earlier, target].flatMap(({ metadata }) => Array.fromNullishOr(metadata?.description)));
+                                return { ...next, ...(next.dependsOn !== undefined && { dependsOn: Array.dedupe(next.dependsOn) }), ...((technologies.length > 0 || descriptions.length > 0) && { metadata: { ...next.metadata, ...(technologies.length > 0 && { technologies }), ...(descriptions.length > 0 && { description: descriptions.join('. ') }) } }), ...(same && (earlier.parallelism === false || target.parallelism === false) && { parallelism: false }) };
                             },
                         }),
                     }));
@@ -651,16 +658,7 @@ const Plugin = Object.assign(
                         const tech = spec.technology !== undefined && !suppressed.has(name) && configured.metadata?.technologies === undefined ? { metadata: { technologies: [spec.technology], ...configured.metadata } } : {};
                         return { name, target: { ...configured, ...(inputs !== undefined && { inputs }), ...tech } satisfies TargetConfiguration, ownModules };
                     });
-                    const finalized = Record.fromEntries(finalizedRows.map(({ name, target }) => [name, target] as const));
-                    const splitEntries = Array.filterMap(
-                        Record.toEntries(finalized),
-                        Filter.fromPredicateOption(([name, target]) => Option.map(String.indexOf(TOOL_SEPARATOR)(name), (at) => ({ verb: name.slice(0, at), target }))),
-                    );
-                    const aggregates = Record.collect(Array.groupBy(splitEntries, Struct.get('verb')), (verb, members) => {
-                        const inputs = joinInputs(['...', { externalDependencies: [] }, ...members.flatMap(({ target: { inputs: i = ['default', '^default'] } }) => i).map((i) => (Predicate.hasProperty(i, 'dependentTasksOutputFiles') ? { ...i, transitive: true } : i))]);
-                        return [resolveTargetName(raw, verb), { executor: 'nx:noop', dependsOn: [{ target: `${verb}${TOOL_SEPARATOR}*`, ...(!NON_FORWARDING_VERBS.has(verb) && { params: 'forward' as const }) }], inputs } satisfies TargetConfiguration] as const;
-                    });
-                    const targets = Record.union(Record.fromEntries(aggregates), finalized, (aggregate, ownTarget) => mergeTargetConfigurations(ownTarget, aggregate));
+                    const targets = Record.fromEntries(finalizedRows.map(({ name, target }) => [name, target] as const));
                     const platforms = decodePlatforms(metadata?.['platforms']).pipe(
                         Option.map((h) => Array.sort(Array.dedupe(h.filter(isPlatform)), Order.String)),
                         Option.filter((h) => h.length < NxWorkspace.Platform.literals.length),
@@ -668,14 +666,7 @@ const Plugin = Object.assign(
                     const described: NonNullable<ProjectConfiguration['metadata']> = { ...Struct.omit(metadata ?? {}, ['platforms']), ...Option.match(platforms, { onNone: () => ({}), onSome: (h) => ({ platforms: h }) }) };
                     const rest = { ...Struct.omit(project, ['targets', 'clean', 'release', 'metadata']), ...(Struct.keys(described).length > 0 && { metadata: described }) };
                     const techMeta = spec.technology !== undefined && rest.metadata?.technologies === undefined ? { metadata: { technologies: [spec.technology], ...rest.metadata } } : {};
-                    const tags = Array.dedupe([
-                        ...(rest.tags ?? []),
-                        ...(hasRelease ? ['release'] : []),
-                        ...Record.get(targets, resolveTargetName(raw, 'bench')).pipe(
-                            Option.map(() => BENCH_TAGS[Option.isSome(decodeHost({ metadata })) || PROJECT_MANIFESTS.some((manifest) => Option.isSome(readHost(join(workspaceRoot, root, manifest)))) ? 'hosted' : 'headless']),
-                            Option.toArray,
-                        ),
-                    ]);
+                    const tags = Array.dedupe([...(rest.tags ?? []), ...(hasRelease ? ['release'] : [])]);
                     const out: Omit<ProjectConfiguration, 'root'> = { ...rest, ...(tags.length > 0 && { tags }), ...(hasRelease && { release: resolvedRelease }), ...techMeta, ...(Struct.keys(targets).length > 0 && { targets }) };
                     return { root, moduleFiles: Array.dedupe(finalizedRows.flatMap(Struct.get('ownModules'))), project: out };
                 });
@@ -750,10 +741,10 @@ const Plugin = Object.assign(
         }),
         bench: (
             context: Pick<PluginContext<unknown>, 'executor'>,
-            spec: Described & Pick<TargetConfiguration, 'executor' | 'dependsOn' | 'inputs' | 'outputs' | 'configurations' | 'weight'> & Pick<TargetRow, 'channels'> & { readonly tool?: string; readonly options?: Record.ReadonlyRecord<string, unknown> },
+            spec: Described & Pick<TargetConfiguration, 'executor' | 'dependsOn' | 'inputs' | 'outputs' | 'configurations' | 'weight'> & Pick<TargetRow, 'channels'> & { readonly options?: Record.ReadonlyRecord<string, unknown> },
         ): TargetRow => {
             const target: TargetConfiguration = { ...Struct.pick(spec, ['dependsOn', 'inputs', 'outputs', 'configurations', 'weight']), executor: spec.executor ?? context.executor('bench'), parallelism: false, options: spec.options ?? {}, metadata: describe(spec) };
-            return { verb: 'bench', ...(spec.tool !== undefined && { tool: spec.tool }), ...(spec.technology !== undefined && { technology: spec.technology }), ...(spec.channels !== undefined && { channels: spec.channels }), target };
+            return { verb: 'bench', ...(spec.technology !== undefined && { technology: spec.technology }), ...(spec.channels !== undefined && { channels: spec.channels }), target };
         },
     },
 );

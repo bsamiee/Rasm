@@ -1,10 +1,12 @@
 import { homedir } from 'node:os';
 import { relative, resolve } from 'node:path';
+import process from 'node:process';
 import { parseArgs } from 'node:util';
 import type { ExecutorContext, ProjectGraphProjectNode, TaskGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createTaskId, getExecutorInformation, parseExecutor } from '@nx/devkit/internal';
 import { Array, Cause, Config, Console, Effect, FileSystem, Function, type Layer, Option, Path, PathFilter, Predicate, Pull, Record, Result, Schema, SchemaAST, SchemaTransformation, Stream, String, Struct } from 'effect';
 import { ChildProcessSpawner, CommandLine } from 'effect/process';
+import { npmRunPathEnv } from 'npm-run-path';
 import { combineOptionsForExecutor } from 'nx/src/devkit-internals';
 import { cacheDirectoryForWorkspace, sharedDataDirectory } from 'nx/src/utils/cache-directory';
 import { Launch } from '#/launch';
@@ -27,7 +29,8 @@ class Command extends Schema.Opaque<Command>()(
     static readonly Entry = Schema.Union([Schema.NonEmptyArray(Schema.String), Command]).pipe(Schema.decodeTo(Command, SchemaTransformation.transform({ decode: (entry) => (Predicate.hasProperty(entry, 'command') ? entry : { command: entry }), encode: Function.identity })));
     static readonly run = Effect.fnUntraced(function* (stated: Command, options: { readonly root: string; readonly cwd: string; readonly env?: Record.ReadonlyRecord<string, string> | undefined; readonly dryRun: boolean; readonly __unparsed__: readonly string[] }) {
         const argv = (stated.forwardAllArgs ?? true) ? Array.appendAll(stated.command, options.__unparsed__) : stated.command;
-        const spawned = { cwd: resolve(options.root, stated.cwd ?? options.cwd), env: { ...options.env, ...stated.env } };
+        const cwd = resolve(options.root, stated.cwd ?? options.cwd);
+        const spawned = { cwd, env: npmRunPathEnv({ cwd, env: { ...process.env, ...options.env, ...stated.env } }) };
         const when = Option.fromUndefinedOr(stated.when);
         yield* options.dryRun
             ? Console.log(`would run: ${CommandLine.display(argv)}${Option.match(when, { onNone: () => '', onSome: (probe) => ` when ${CommandLine.display(probe)} succeeds` })}`)
@@ -50,12 +53,13 @@ const Options = Schema.Record(Schema.String, Schema.Unknown);
 const decodeStepOptions = Schema.decodeUnknownEffect(Options);
 const decodeRun = Schema.decodeUnknownEffect(Run);
 
-class Step extends Schema.Opaque<Step>()(Schema.Struct({ executor: Schema.NonEmptyString, options: Options.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))), forwardAllArgs: Schema.optionalKey(Schema.Boolean) })) {
-    static readonly run = Effect.fnUntraced(function* (stated: Step, { context, dryRun, __unparsed__ }: { readonly context: ExecutorContext; readonly dryRun: boolean; readonly __unparsed__: readonly string[] }) {
+class Step extends Schema.Opaque<Step>()(Schema.Struct({ executor: Schema.NonEmptyString, options: Options.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))), forwardAllArgs: Schema.optionalKey(Schema.Boolean), seedFlags: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) })) {
+    static readonly run = Effect.fnUntraced(function* (stated: Step, { context, dryRun, __unparsed__ }: { readonly context: TaskContext; readonly dryRun: boolean; readonly __unparsed__: readonly string[] }) {
         const [provider, name] = parseExecutor(stated.executor);
         const { implementationFactory, schema } = getExecutorInformation(provider, name, context.root, context.projectsConfigurations.projects);
         const combined = yield* decodeStepOptions(combineOptionsForExecutor(dryRun ? { dryRun: true } : {}, undefined, { options: stated.options }, schema, context.projectName ?? null, relative(context.root, context.cwd), context.isVerbose));
-        const forwarded = (stated.forwardAllArgs ?? true) && Array.isReadonlyArrayNonEmpty(__unparsed__) ? { ...combined, __unparsed__: [...__unparsed__] } : combined;
+        const args = [...(context.launch?.seed === undefined ? [] : (stated.seedFlags ?? []).map((flag) => `${flag}=${context.launch?.seed}`)), ...((stated.forwardAllArgs ?? true) ? __unparsed__ : [])];
+        const forwarded = Array.isReadonlyArrayNonEmpty(args) ? { ...combined, __unparsed__: args } : combined;
         const failed = (cause?: unknown) => new Cause.UnknownError(cause, `${stated.executor} failed for ${context.projectName ?? context.root}`);
         const outcomes = yield* Effect.try({
             try: () => {

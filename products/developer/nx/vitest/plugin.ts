@@ -144,7 +144,7 @@ const plugin = Plugin({
                                           ? [
                                                 {
                                                     verb: 'test',
-                                                    ...(Plugin.hasConfig(join(workspaceRoot, root), 'playwright') && { tool: 'vitest' }),
+                                                    merge: Plugin.hasConfig(join(workspaceRoot, root), 'playwright'),
                                                     technology: 'vitest',
                                                     sampling: { flags: [suite.seedFlag] },
                                                     target: {

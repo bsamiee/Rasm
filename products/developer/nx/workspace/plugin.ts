@@ -35,7 +35,7 @@ const plugin = Plugin({
                       const actions = actionGlobs.flat();
                       const flake = flakes.length > 0;
                       const moves = [
-                          ...Array.map(flakes, () => ({ apply: ['nix', 'flake', 'update'], preview: ['nix', 'flake', 'update', '--no-write-lock-file'], forwardAllArgs: true }) as const),
+                          ...Array.map(flakes, () => ({ apply: ['nix', 'flake', 'update'], preview: ['nix', 'flake', 'update', '--no-write-lock-file'] }) as const),
                           ...(actions.length > 0 ? [{ apply: ['jactionlint', 'update', '--apply'], preview: ['jactionlint', 'update', '--diff'] } as const] : []),
                           ...Array.map(flakes, () => ({ apply: ['bash', '-c', FOLLOW_LOCK, 'follow-lock', hooks, ...actions] }) as const),
                           ...Array.map(locks, () => RELOCK),
@@ -58,7 +58,7 @@ const plugin = Plugin({
                                               technology: flake ? 'nix' : 'github-actions',
                                               options: { commands },
                                               inputs: [],
-                                              description: 'Updates flake inputs, or the inputs its arguments name, and action references, then moves what the flake lock decides: actions of its GitHub inputs, the runner plan and the hk release, and last the Actions lock',
+                                              description: 'Updates flake inputs and action references, then moves what the flake lock decides: actions of its GitHub inputs, the runner plan and the hk release, and last the Actions lock',
                                               help: flake ? 'nix flake update --help' : 'jactionlint update --help',
                                           }),
                                       ],

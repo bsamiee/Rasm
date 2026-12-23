@@ -67,18 +67,27 @@
     "nx": {
         "targets": {
             "check": {
+                "options": {
+                    "commands": [
+                        "...",
+                        [
+                            "clang-tidy",
+                            "-p",
+                            ".artifacts/darwin",
+                            "--experimental-custom-checks",
+                            "--allow-enabling-analyzer-alpha-checkers",
+                            "--checks=custom-*",
+                            "--quiet",
+                            "{projectRoot}/sdk.cpp"
+                        ]
+                    ]
+                },
                 "dependsOn": [
                     "...",
-                    "check--clang-tidy"
-                ]
-            },
-            "check--clang-tidy": {
-                "command": "clang-tidy -p \"$ARTIFACTS_DIR/darwin\" --experimental-custom-checks --allow-enabling-analyzer-alpha-checkers --checks='custom-*' --quiet {projectRoot}/sdk.cpp",
-                "dependsOn": [
                     "codegen"
                 ],
-                "cache": true,
                 "inputs": [
+                    "...",
                     "{projectRoot}/sdk.cpp",
                     "{projectRoot}/codegen.ts",
                     "{workspaceRoot}/.clang-tidy",
@@ -92,10 +101,7 @@
                         "runtime": "clang-tidy --version"
                     },
                     "xcode",
-                    "platform",
-                    {
-                        "externalDependencies": []
-                    }
+                    "platform"
                 ]
             },
             "codegen": {

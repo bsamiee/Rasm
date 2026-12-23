@@ -33,43 +33,29 @@
     },
     "nx": {
         "targets": {
-            "codegen--emscripten": {
-                "command": "bash codegen.sh emscripten",
+            "codegen": {
+                "executor": "@rasm/nx:run",
                 "options": {
+                    "commands": [
+                        [
+                            "bash",
+                            "codegen.sh",
+                            "emscripten"
+                        ],
+                        [
+                            "bash",
+                            "codegen.sh",
+                            "tsdown"
+                        ]
+                    ],
                     "cwd": "{projectRoot}"
                 },
                 "cache": true,
                 "inputs": [
                     "{projectRoot}/codegen.sh",
-                    "{workspaceRoot}/.config/patches/git/harfbuzzjs-native.patch",
+                    "{workspaceRoot}/.config/patches/git/harfbuzzjs-{native,typescript}.patch",
                     {
                         "runtime": "em++ --version"
-                    },
-                    {
-                        "externalDependencies": []
-                    }
-                ],
-                "outputs": [
-                    "{workspaceRoot}/.artifacts/emscripten/{projectName}"
-                ],
-                "metadata": {
-                    "description": "Builds the harfbuzzjs and subset WebAssembly modules with Emscripten from a patched checkout private to the run"
-                }
-            },
-            "codegen": {
-                "command": "bash codegen.sh tsdown",
-                "options": {
-                    "cwd": "{projectRoot}"
-                },
-                "dependsOn": [
-                    "codegen--emscripten"
-                ],
-                "cache": true,
-                "inputs": [
-                    "{projectRoot}/codegen.sh",
-                    "{workspaceRoot}/.config/patches/git/harfbuzzjs-typescript.patch",
-                    {
-                        "dependentTasksOutputFiles": "**/*"
                     },
                     {
                         "externalDependencies": [
@@ -81,10 +67,11 @@
                     }
                 ],
                 "outputs": [
-                    "{projectRoot}/dist"
+                    "{projectRoot}/dist",
+                    "{workspaceRoot}/.artifacts/emscripten/{projectName}"
                 ],
                 "metadata": {
-                    "description": "Bundles the patched harfbuzzjs TypeScript with tsdown beside the Emscripten modules, and moves the result into dist"
+                    "description": "Builds the harfbuzzjs and subset WebAssembly modules with Emscripten from a patched checkout private to the run, then bundles the patched TypeScript with tsdown beside them into dist"
                 }
             },
             "clean": {

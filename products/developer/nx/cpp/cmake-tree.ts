@@ -3,7 +3,7 @@ import { basename, delimiter, dirname, isAbsolute, join, posix, resolve } from '
 import process from 'node:process';
 import { parseArgs } from 'node:util';
 import { hashArray } from '@nx/devkit';
-import { FileLock, hashObject } from '@nx/devkit/internal';
+import { FileLock, hashFile, hashObject } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -84,7 +84,7 @@ const Presets = Schema.fromJsonString(
     }),
 );
 
-const RecordFile = Schema.fromJsonString(Schema.Struct({ ...Struct.Record(['preset', 'folder'], Schema.String), presetDirectory: optStr, stamp: optStr, rejected: optBool }));
+const RecordFile = Schema.fromJsonString(Schema.Struct({ ...Struct.Record(['preset', 'folder'], Schema.String), stamp: optStr }));
 const encodeRecord = Schema.encodeEffect(RecordFile);
 const TargetRef = Schema.Struct({ jsonFile: Schema.String, projectIndex: Schema.Int });
 const Codemodel = Schema.fromJsonString(
@@ -443,7 +443,7 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
         },
     );
     const binaryDir = (name: string) => Option.match(stated('configure', name, 'binaryDir'), { onNone: () => sourceDir, onSome: ({ entry, value }) => resolve(sourceDir, expandFor('configure', name, entry)(value)) });
-    const record = (name: string) => join(records, `${hashArray([name])}.json`);
+    const record = (name: string) => join(records, `${hashArray([name, binaryDir(name)])}.json`);
     return {
         read,
         user,
@@ -466,9 +466,25 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
         environmentValue: configuredEnvironment,
         tidy: (name: string) => TIDY_VARIABLES.some((key) => Option.exists(cacheVariable(name, key), String.isNonEmpty)),
         sanitized: (name: string) => Option.exists(cacheVariable(name, 'TOOLCHAIN_SANITIZERS'), String.isNonEmpty),
-        replyFolder: (name: string) => {
-            const expected = binaryDir(name);
-            return NxWorkspace.decodeOptionalFile(RecordFile, record(name)).pipe(Effect.map(Option.filter(({ folder, presetDirectory }) => (presetDirectory ?? folder) === expected)), Effect.map(Option.match({ onNone: () => expected, onSome: Struct.get('folder') })));
+        replyFolder: (name: string) => Effect.map(NxWorkspace.decodeOptionalFile(RecordFile, record(name)), Option.match({ onNone: () => binaryDir(name), onSome: Struct.get('folder') })),
+        basis: (name: string) => {
+            const entries = presetLineage(kinds.configure, name);
+            const variables = [
+                ...externalEnv(entries.map(Struct.get('preset')), new Set()),
+                ...Record.values(OVERLAYS),
+                ...CMakeTree.identity,
+                'CC',
+                'CXX',
+                'CMAKE_C_COMPILER_LAUNCHER',
+                'CMAKE_CXX_COMPILER_LAUNCHER',
+                'CMAKE_OBJC_COMPILER_LAUNCHER',
+                'CMAKE_OBJCXX_COMPILER_LAUNCHER',
+                'SDKROOT',
+                'DEVELOPER_DIR',
+                'TOOLCHAINS',
+                'VCPKG_BINARY_SOURCES',
+            ];
+            return hashObject({ entries, variables: Array.dedupe(variables).map((variable) => [variable, process.env[variable]]) });
         },
         buildJobs: (name: string) => stated('build', name, 'jobs').pipe(Option.map(Struct.get('value')), Option.getOrUndefined),
         testJobs: (name: string) => Array.findFirst(presetLineage(kinds.test, name), ({ preset }) => Option.fromUndefinedOr(preset.execution?.jobs)).pipe(Option.getOrUndefined),
@@ -634,11 +650,7 @@ const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: strin
 
 class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tree: string }> {
     static readonly identity = ['CMAKE_SYSTEM_ENVIRONMENT_ID'] as const;
-    static readonly PresetStep = Schema.Struct({
-        configure: Schema.String.annotate({ description: 'Configure preset run first' }),
-        refresh: Schema.Literal(true).pipe(Schema.optionalKey).annotate({ description: 'Run the configure preset even when its File API reply is current' }),
-        build: Schema.Array(Schema.String).check(Schema.isMinLength(1)).pipe(Schema.optionalKey).annotate({ description: 'cmake --build preset or folder for the targets of the project' }),
-    });
+    static readonly PresetStep = Schema.Struct({ configure: Schema.String.annotate({ description: 'Configure preset run first' }), build: Schema.Array(Schema.String).check(Schema.isMinLength(1)).pipe(Schema.optionalKey).annotate({ description: 'cmake --build preset or folder for the targets of the project' }) });
 
     get records() {
         return NxWorkspace.dataDirectory(this.workspaceRoot, 'cpp', hashArray([join(this.workspaceRoot, this.tree)]));
@@ -675,13 +687,18 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                 (entry) =>
                     NxWorkspace.decodeFile(RecordFile, entry, { root: records }).pipe(
                         Effect.flatMap(({ preset, folder }) =>
-                            declared.has(preset)
-                                ? Effect.succeedNone
-                                : fs.exists(folder).pipe(
-                                      Effect.filterOrFail(identity),
-                                      Effect.andThen(this.reply(folder).pipe(Effect.map(Struct.get('cachePatterns')), Effect.orElseSucceed(Array.empty<string>))),
-                                      Effect.map((cachePatterns) => Option.some({ folder: NxWorkspace.relativize(workspaceRoot, folder), cachePatterns })),
-                                  ),
+                            fs.exists(folder).pipe(
+                                Effect.filterOrFail(identity),
+                                Effect.andThen(
+                                    declared.has(preset)
+                                        ? Effect.succeedNone
+                                        : this.reply(folder).pipe(
+                                              Effect.map(Struct.get('cachePatterns')),
+                                              Effect.orElseSucceed(Array.empty<string>),
+                                              Effect.map((cachePatterns) => Option.some({ folder: NxWorkspace.relativize(workspaceRoot, folder), cachePatterns })),
+                                          ),
+                                ),
+                            ),
                         ),
                         Effect.catch(() => Effect.as(fs.remove(join(records, entry), { force: true }), Option.none())),
                     ),
@@ -700,10 +717,9 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             const record = configuration.record(preset);
             const fs = yield* FileSystem.FileSystem;
             const cliBuildDir = Array.findFirst(words, (word, index) => (word.startsWith('-B') ? Option.liftPredicate(word.length > 2 ? word.slice(2) : (words[index + 1] ?? ''), String.isNonEmpty) : Option.none()));
-            const presetDirectory = configuration.binaryDir(preset);
             const binaryDir = resolve(
                 cwd,
-                Option.getOrElse(cliBuildDir, () => presetDirectory),
+                Option.getOrElse(cliBuildDir, () => configuration.binaryDir(preset)),
             );
             const path = join(binaryDir, '.cmake', CLIENT, 'build.lock');
             yield* fs.makeDirectory(dirname(path), { recursive: true });
@@ -716,60 +732,53 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                 ),
             );
             yield* Effect.forEach(VCPKG_CACHES.flatMap((name) => Array.fromNullishOr(configuration.environmentValue(preset, name))).filter(String.isNonEmpty), (directory) => fs.makeDirectory(resolve(cwd, directory), { recursive: true }), { ...UNBOUNDED, discard: true });
-            const stamp =
-                words.length === 0
-                    ? hashArray([
-                          record,
-                          hashObject(configuration.read),
-                          ...Array.dedupe([...configuration.environment, ...CMakeTree.identity, 'CC', 'CXX', 'CMAKE_C_COMPILER_LAUNCHER', 'CMAKE_CXX_COMPILER_LAUNCHER', 'CMAKE_OBJC_COMPILER_LAUNCHER', 'CMAKE_OBJCXX_COMPILER_LAUNCHER', 'SDKROOT', 'DEVELOPER_DIR', 'TOOLCHAINS', 'VCPKG_BINARY_SOURCES']).map(
-                              (name) => `${name}=${process.env[name] ?? ''}`,
-                          ),
-                      ])
-                    : undefined;
-            const prepared = yield* requested !== undefined || stamp === undefined
-                ? Effect.succeedNone
-                : NxWorkspace.decodeFile(RecordFile, record).pipe(
-                      Effect.filterOrFail((e) => e.folder === binaryDir && e.stamp === stamp && e.rejected !== true),
-                      Effect.andThen(this.reply(binaryDir).pipe(Effect.filterOrFail((latest) => latest.failed === undefined))),
-                      Effect.tap(({ folder, manifest, ninja }) =>
-                          Effect.forEach([join(folder, 'CMakeCache.txt'), join(folder, 'CMakeFiles'), ...Option.toArray(ninja).map(() => join(folder, 'build.ninja')), ...Option.toArray(manifest).map(({ installed }) => resolve(workspaceRoot, installed))], (p) => fs.access(p), { discard: true }),
-                      ),
-                      Effect.option,
-                  );
-            const writeRecord = Effect.fnUntraced(function* (state: { readonly stamp: string; readonly rejected?: true } | undefined) {
-                const encoded = yield* encodeRecord({ preset, folder: binaryDir, ...(binaryDir !== presetDirectory && { presetDirectory }), ...state });
+            const stampOf = ({ graphInputs }: Effect.Success<ReturnType<typeof loadReply>>) => hashArray([configuration.basis(preset), ...graphInputs.flatMap((at) => [at, hashFile(resolve(workspaceRoot, at)) ?? ''])]);
+            const current = yield* Effect.all([NxWorkspace.decodeFile(RecordFile, record), this.reply(binaryDir)]).pipe(
+                Effect.filterOrFail(([held, latest]) => held.folder === binaryDir && latest.failed === undefined && held.stamp === stampOf(latest)),
+                Effect.map(([, latest]) => latest),
+                Effect.tap(({ folder, manifest, ninja }) =>
+                    Effect.forEach([join(folder, 'CMakeCache.txt'), join(folder, 'CMakeFiles'), ...Option.toArray(ninja).map(() => join(folder, 'build.ninja')), ...Option.toArray(manifest).map(({ installed }) => resolve(workspaceRoot, installed))], (p) => fs.access(p), { discard: true }),
+                ),
+                Effect.option,
+            );
+            const writeRecord = Effect.fnUntraced(function* (state: { readonly stamp?: string }) {
+                const encoded = yield* encodeRecord({ preset, folder: binaryDir, ...state });
                 const directory = dirname(record);
                 yield* fs.makeDirectory(directory, { recursive: true });
                 const staged = join(yield* fs.makeTempDirectoryScoped({ directory }), basename(record));
                 yield* fs.writeFileString(staged, encoded);
                 yield* fs.rename(staged, record);
             }, Effect.scoped);
-            const regenerated = this.reply(binaryDir).pipe(
-                Effect.tap(({ ninja, folder }) =>
+            yield* Option.match(requested === undefined ? current : Option.none(), {
+                onSome: ({ ninja }) =>
                     ninja.pipe(
-                        Option.map((program) => run([program, '-C', folder, '-t', 'cleandead'], { cwd, stdout: 'inherit', stderr: 'inherit' })),
+                        Option.map((program) => run([program, '-C', binaryDir, 'build.ninja'], { cwd })),
                         Effect.transposeOption,
                     ),
-                ),
-            );
-            const { folder, projects, targets, tidy, installPrefix } = yield* Option.match(prepared, {
-                onSome: (previous) =>
-                    Option.match(previous.ninja, {
-                        onNone: () => Effect.succeed(previous),
-                        onSome: (program) =>
-                            run([program, '-C', previous.folder, 'build.ninja'], { cwd }).pipe(
-                                Effect.andThen(locate(binaryDir)),
-                                Effect.flatMap(({ index }) => (index === previous.index ? Effect.succeed(previous) : regenerated)),
-                            ),
-                    }),
                 onNone: Effect.fnUntraced(function* () {
                     const queryDir = join(binaryDir, '.cmake/api/v1/query', CLIENT);
                     yield* fs.makeDirectory(queryDir, { recursive: true });
                     yield* Effect.forEach(Struct.keys(Queries), (kind) => fs.writeFileString(join(queryDir, kind), ''), { ...UNBOUNDED, discard: true });
-                    yield* run(['cmake', '--preset', preset, ...words], { cwd, stdout: 'inherit', stderr: 'inherit' }).pipe(Effect.onError(() => (stamp === undefined ? Effect.void : locate(binaryDir).pipe(Effect.andThen(writeRecord({ stamp, rejected: true })), Effect.ignore))));
-                    return yield* regenerated.pipe(Effect.tap(() => writeRecord(stamp === undefined ? undefined : { stamp })));
+                    yield* run(['cmake', '--preset', preset, ...(Option.isNone(current) ? ['--fresh'] : []), ...words], { cwd, stdout: 'inherit', stderr: 'inherit' }).pipe(Effect.onError(() => locate(binaryDir).pipe(Effect.andThen(writeRecord({})), Effect.ignore)));
                 }),
             });
+            const { index } = yield* locate(binaryDir);
+            const { folder, projects, targets, tidy, installPrefix } = yield* Option.match(
+                Option.filter(current, (held) => held.index === index),
+                {
+                    onSome: Effect.succeed,
+                    onNone: () =>
+                        this.reply(binaryDir).pipe(
+                            Effect.tap(({ ninja }) =>
+                                ninja.pipe(
+                                    Option.map((program) => run([program, '-C', binaryDir, '-t', 'cleandead'], { cwd, stdout: 'inherit', stderr: 'inherit' })),
+                                    Effect.transposeOption,
+                                ),
+                            ),
+                            Effect.tap((latest) => writeRecord({ stamp: stampOf(latest) })),
+                        ),
+                },
+            );
             return {
                 installPrefix,
                 member: (root: string) => {

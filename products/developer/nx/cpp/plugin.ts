@@ -127,7 +127,10 @@ const readPreset = Effect.fnUntraced(function* (preset: string, binaryDir: strin
                 hasAbstractTargets: own.length > buildable.length,
                 artifacts: Array.dedupe([
                     ...member.artifacts,
-                    ...buildable.flatMap(({ type, artifacts = [], generatedArtifacts }) => [...(type === 'OBJECT_LIBRARY' ? [] : artifacts).map(({ path }) => reply.built(path)).flatMap((file) => [file, ...(context.options.artifactSuffixes?.[posix.extname(file)] ?? []).map((suffix) => file + suffix)]), ...generatedArtifacts]),
+                    ...buildable.flatMap(({ type, artifacts = [], generatedArtifacts }) => [
+                        ...(type === 'OBJECT_LIBRARY' ? [] : artifacts).map(({ path }) => reply.built(path)).flatMap((file) => [file, ...(context.options.artifactSuffixes?.[posix.extname(file)] ?? []).map((suffix) => file + suffix)]),
+                        ...generatedArtifacts,
+                    ]),
                 ]),
                 inputs: Array.dedupe([...own.flatMap(({ files, linkFiles, backtraceGraph }) => [...files, ...linkFiles, ...backtraceGraph.files.map(reply.source)]), ...usage.flatMap(Struct.get('interfaceFiles'))]).filter((at) => held.has(at)),
                 includeInputs,
@@ -239,12 +242,11 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
             };
         }),
     );
-    const configureStep = (configure: string) => ({ configure, refresh: true });
-    const configurePresets = Record.fromIterableWith(planned, ({ name, configure }) => [name, { presets: [configureStep(configure)] }] as const);
+    const configurePresets = Record.fromIterableWith(planned, ({ name, configure }) => [name, { presets: [{ configure }] }] as const);
     const buildWeight = (rows: readonly { readonly configuration: { readonly buildJobs: number } }[]) => rows.reduce((peak, { configuration }) => Math.max(peak, configuration.buildJobs), 1);
     const cmake = { executor: context.executor('cmake'), weight: context.cores };
     const equivalentStep = Schema.toEquivalence(CMakeTreeCtor.PresetStep);
-    const rowOf = (verb: string, target: TargetConfiguration, extra?: Pick<Plugin['TargetRow'], 'sampling'> & { readonly tool?: string; readonly release?: true }) => ({ verb, ...extra, target: { ...cmake, ...target } });
+    const rowOf = (verb: string, target: TargetConfiguration, extra?: Pick<Plugin['TargetRow'], 'merge' | 'sampling' | 'release'>) => ({ verb, ...extra, target: { ...cmake, ...target } });
     const projects = Record.fromIterableWith(roots.keys(), (root) => {
         const clangTidy = [...NxWorkspace.ancestors(root).map((at) => NxWorkspace.fileset(at, '.clang-tidy')), NxWorkspace.fileset(root, '**', '.clang-tidy')];
         const rows = configurations.flatMap((configuration) =>
@@ -285,7 +287,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
             ...(platform === 'darwin' && selected.some(({ inputs }) => inputs.some((input) => input.endsWith('.metal'))) ? [{ runtime: 'xcrun --sdk macosx --show-sdk-build-version && xcrun --sdk macosx metal --version | head -n 1' }] : []),
         ];
         const taskInputs = (selected: readonly (typeof rows)[number][], ...filesets: NonNullable<TargetConfiguration['inputs']>) => [...SOURCES, ...ownedInputs(selected, ...filesets)];
-        const tidy = (selected: readonly (typeof rows)[number][], verb: string, target: Pick<TargetConfiguration, 'cache' | 'metadata' | 'parallelism'>, tool?: string) =>
+        const tidy = (selected: readonly (typeof rows)[number][], verb: string, target: Pick<TargetConfiguration, 'cache' | 'metadata' | 'parallelism'>) =>
             when(selected, (held) => {
                 const checks = held.flatMap(({ configuration, member }) => configuration.tidy.filter(({ language }) => member.languages.includes(language)));
                 const launchers = Array.dedupe(checks.flatMap(({ launcher }) => launcher.split(';', 1))).filter((p) => !posix.isAbsolute(p));
@@ -309,7 +311,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
                         configurations: Record.fromIterableWith(held, ({ configuration }) => [configuration.name, { presets: [configuration.step] }] as const),
                         inputs: [...taskInputs(held, ...tidyFiles), ...launchers.map((p) => ({ runtime: `${quoteShellArg(p)} --version` }))],
                     },
-                    tool === undefined ? undefined : { tool },
+                    { merge: configuring },
                 );
             });
         const configuring = root === tree && configures.length > 0;
@@ -358,7 +360,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
                     cache: pending.length === 0,
                     ...configured(held, ({ step, artifacts }) => ({ tree, presets: [step], outputs: artifacts.map((at) => NxWorkspace.fileset(at)) })),
                     inputs: taskInputs(building, ...pendingInputs),
-                    metadata: held.some(({ step }) => 'build' in step) ? describe(`Builds ${name} targets with CMake`, 'cmake --build', '--verbose') : describe(`Installs vcpkg port ${name} by configuring a CMake tree with cmake --preset`, 'cmake --help', '--fresh'),
+                    metadata: held.some(({ step }) => 'build' in step) ? describe(`Builds ${name} targets with CMake`, 'cmake --build', '--verbose') : describe(`Installs vcpkg port ${name} by configuring a CMake tree with cmake --preset`, 'cmake --help'),
                 }),
             ),
             ...Array.match(configuring ? configures : [], {
@@ -366,13 +368,13 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
                 onNonEmpty: (held) => [
                     rowOf('configure', {
                         inputs: configuredInputs,
-                        options: { tree, presets: held.map(configureStep) },
+                        options: { tree, presets: held.map((configure) => ({ configure })) },
                         configurations: configurePresets,
-                        metadata: { ...describe(`Configures CMake preset trees of ${name} and records File API replies`, 'cmake --help', '--fresh'), lineage: Record.fromIterableWith(held, (preset) => [preset, presets.lineage(preset)] as const) },
+                        metadata: { ...describe(`Configures CMake preset trees of ${name} and records File API replies`, 'cmake --help'), lineage: Record.fromIterableWith(held, (preset) => [preset, presets.lineage(preset)] as const) },
                     }),
                 ],
             }),
-            ...tidy(linted, 'check', { cache: true, metadata: describe(`Checks ${name} with clang-tidy through CMake lint presets`, 'cmake --build', '--verbose') }, configuring ? 'clang-tidy' : undefined),
+            ...tidy(linted, 'check', { cache: true, metadata: describe(`Checks ${name} with clang-tidy through CMake lint presets`, 'cmake --build', '--verbose') }),
             ...tidy(fixing, 'fix', { parallelism: false, metadata: describe(`Applies clang-tidy fixes exported by CMake fix presets to ${name}`, 'clang-apply-replacements --help', '--ignore-insert-conflict') }),
             ...when(tested, (held) =>
                 rowOf(

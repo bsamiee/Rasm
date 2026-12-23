@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join, posix, resolve } from 'node:path';
 import process from 'node:process';
 import { DependencyType, escapeGlob, hashArray, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
-import { getNamedInputs, hashObject, mergeTargetConfigurations } from '@nx/devkit/internal';
+import { getNamedInputs, hashObject } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -317,11 +317,11 @@ const plugin = Plugin({
                 { apply: ['cargo', 'update'] as const, preview: ['cargo', 'update', '--dry-run'] as const },
             ] as const;
             const upgradeCommands = linted ? ([{ apply: ['cargo', 'dylint', 'upgrade', '--quiet', '--auto-correct'] as const }, ...baseUpgrade] as const) : baseUpgrade;
-            const workspaceTargets = (crated: boolean): readonly Plugin['TargetRow'][] => [
+            const workspaceTargets: readonly Plugin['TargetRow'][] = [
                 ...(sheared
                     ? [
-                          { verb: 'check', tool: 'rust', target: { cache: true, ...shear([]) } },
-                          { verb: 'fix', ...(crated ? { tool: 'rust' } : { merge: true }), target: shear(['--fix']) },
+                          { verb: 'check', merge: true, target: { cache: true, ...shear([]) } },
+                          { verb: 'fix', merge: true, target: shear(['--fix']) },
                       ]
                     : []),
                 context.upgrade({
@@ -440,23 +440,15 @@ const plugin = Plugin({
                               },
                           ]
                         : []),
-                    { verb: 'check', target: cargoTarget('clippy', { ...dylintSelected, commands: [...lint(selection), ...(built.length > 0 ? [{ args: Array.make('doc', '--no-deps', ...FEATURES, ...COMPILER_FLAGS) }] : [])] }, { cache: true, inputs: checkInputs, configurations: checkConfigs }) },
-                    { verb: 'fix', target: cargoTarget('clippy --fix', { ...dylintSelected, commands: lint(['--allow-dirty', ...selection], ['--fix']) }, { inputs: checkInputs }) },
+                    { verb: 'check', merge: sheared && root === cwd, target: cargoTarget('clippy', { ...dylintSelected, commands: [...lint(selection), ...(built.length > 0 ? [{ args: Array.make('doc', '--no-deps', ...FEATURES, ...COMPILER_FLAGS) }] : [])] }, { cache: true, inputs: checkInputs, configurations: checkConfigs }) },
+                    { verb: 'fix', merge: sheared && root === cwd, target: cargoTarget('clippy --fix', { ...dylintSelected, commands: lint(['--allow-dirty', ...selection], ['--fix']) }, { inputs: checkInputs }) },
                     ...(installable ? [{ verb: 'install', target: cargoTarget('install', { cwd, commands: [{ args: Array.make('install', '--path', posix.relative(cwd, root) || '.', ...COMPILER_FLAGS, '--profile', releaseProfile) }] }) }] : []),
                     ...(packed.length > 0 ? [{ verb: 'pack', release: true, target: cargoTarget('package', { cwd, packages: bundle, batchGroup: name, commands: [{ args: Array.make('package', '--no-verify', '--locked') }] }, { weight: 1, cache: true, inputs: packInputs, outputs: packed }) }] : []),
-                    ...(root === cwd ? workspaceTargets(true) : []),
+                    ...(root === cwd ? workspaceTargets : []),
                 ];
                 const baseDefault =
                     getNamedInputs(join(workspaceRoot, root), context)['default'] ??
                     (folders.includes(root) ? ['{projectRoot}/**/*', '!{projectRoot}/**/*.md'] : [posix.join('{projectRoot}', manifestName), ...folders.flatMap((folder) => [NxWorkspace.fileset(folder, '**/*'), `!${NxWorkspace.fileset(folder, '**/*.md')}`])]);
-                const rowMap = Record.fromIterableWith(rows, (row) => [row.verb === undefined ? row.name : targetName(row.verb, row.tool), row]);
-                const mergedTargets = Record.values(
-                    Record.union(
-                        rowMap,
-                        Record.map(nx.targets, (target, key): Plugin['TargetRow'] => ({ name: key, target })),
-                        (row, ownTarget) => ({ ...row, target: mergeTargetConfigurations(ownTarget.target, row.target) }),
-                    ),
-                );
                 const publishOpts = {
                     cwd,
                     commands: [Array.make('cargo', 'publish', '--package', name, ...registryFlags, '--locked')] as const,
@@ -474,7 +466,7 @@ const plugin = Plugin({
                         ...(versioned && { release: { version: { versionActionsOptions: { workspace: manifest, ...(registry !== undefined && { registry }) } } } }),
                         ...(nx.tags.length > 0 && { tags: Array.dedupe(nx.tags) }),
                         clean: root === cwd ? clean : { cwd, commands: [['cargo', 'clean', '--package', name, '--locked']], parallelism: false, metadata: Struct.pick(clean.metadata, ['help']) },
-                        targets: [...mergedTargets, ...publishTargets],
+                        targets: [...rows, ...Record.toEntries(nx.targets).map(([key, target]) => ({ name: key, target })), ...publishTargets],
                     },
                 ];
             });
@@ -484,7 +476,7 @@ const plugin = Plugin({
             const sources = Array.dedupe([...staticSources, ...(workspace?.members ?? []).map((pattern) => posix.join(escapeGlob(cwd), pattern, manifestName)), ...candidates]);
             const listings = Array.dedupe(listingDirs.map((dir) => posix.join(dir, '{src/main.rs,src/lib.rs,src/bin/*.rs,src/bin/*/main.rs,examples/*.rs,examples/*/main.rs,tests/*.rs,tests/*/main.rs,benches/*.rs,benches/*/main.rs,build.rs}')));
             const foreignEdges = crates.flatMap(({ root, metadata }) => (metadata?.nx?.implicitDependencies ?? []).flatMap((target) => (isForeignProject(target) ? [{ source: root, target, type: DependencyType.implicit } satisfies RawProjectGraphDependency] : [])));
-            return { manifest, manifests: [manifest, ...crates.map(Struct.get('manifestPath'))], result: { projects: { ...(isProject(cwd) && !roots.includes(cwd) && { [cwd]: { clean, targets: workspaceTargets(false) } }), ...projects }, edges: foreignEdges, sources, listings, environment: CargoConfig.envVars } };
+            return { manifest, manifests: [manifest, ...crates.map(Struct.get('manifestPath'))], result: { projects: { ...(isProject(cwd) && !roots.includes(cwd) && { [cwd]: { clean, targets: workspaceTargets } }), ...projects }, edges: foreignEdges, sources, listings, environment: CargoConfig.envVars } };
         });
 
         const findOwner = Effect.fnUntraced(function* (file: string) {

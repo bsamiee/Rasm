@@ -55,15 +55,15 @@ const collectRuntimes = (value: unknown, at: string): readonly (readonly [at: st
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const rule = createConformanceRule<{ readonly allowedTags: readonly string[] }>({
+const rule = createConformanceRule({
     name: 'workspace',
     category: 'reliability',
-    description: 'Validates nx.json schema, portable runtime inputs, Nx package group version alignment, tag allowlist and metadata hygiene, Nx plugin collections and schemas, release project selection, and git-tracked ignored files.',
-    implementation: ({ tree, projectGraph, fileMapCache, ruleOptions }) =>
+    description: 'Validates nx.json schema, portable runtime inputs, Nx package group version alignment, project tags beyond those Nx infers or nx.json releases by, metadata hygiene, Nx plugin collections and schemas, release project selection, and git-tracked ignored files.',
+    implementation: ({ tree, projectGraph, fileMapCache }) =>
         Effect.gen(function* () {
-            const allowedTags = new Set(ruleOptions.allowedTags);
             const read = Result.try((): NxJsonConfiguration => readNxJson(tree) ?? {});
             const nxJson = Result.getOrElse(read, (): NxJsonConfiguration => ({}));
+            const selectors = new Set([nxJson.release, ...Record.values(nxJson.release?.groups ?? {})].flatMap((held) => Array.ensure(held?.projects ?? [])));
             const schemaViolations = Result.match(read, {
                 onFailure: (cause) => [{ file: 'nx.json', message: `does not parse as Nx configuration, ${Error.isError(cause) ? cause.message : Formatter.format(cause)}` }],
                 onSuccess: (config) => (VALIDATE_NX(config) ? [] : [{ file: 'nx.json', message: NX_VALIDATOR.errorsText(VALIDATE_NX.errors, { dataVar: 'nx.json' }) }]),
@@ -115,8 +115,8 @@ const rule = createConformanceRule<{ readonly allowedTags: readonly string[] }>(
                 ...nodes.flatMap(({ name, data: { tags = [] } }) => {
                     const manifest = manifests[name];
                     const declared = new Set(manifest?.nx?.tags);
-                    const inferred = new Set(manifest?.keywords?.map((keyword) => `npm:${keyword}`));
-                    return tags.filter((tag) => !allowedTags.has(tag) && (declared.has(tag) || !inferred.has(tag))).map((tag) => ({ sourceProject: name, message: `carries unapproved tag ${tag}, use an allowed tag or project metadata instead` }));
+                    const inferred = new Set(['public', 'private', ...(manifest?.keywords ?? [])].map((keyword) => `npm:${keyword}`));
+                    return tags.filter((tag) => !selectors.has(`tag:${tag}`) && (declared.has(tag) || !inferred.has(tag))).map((tag) => ({ sourceProject: name, message: `carries unapproved tag ${tag}, state it as project metadata instead` }));
                 }),
                 ...Array.filterMap(nodes, ({ name, data: { metadata = {} } }) => Result.flip(decodeMetadata(metadata)).pipe(Result.map(({ message }) => ({ sourceProject: name, message: `states invalid metadata, ${message}` })))),
                 ...collections.flatMap(({ name, field, file }) =>

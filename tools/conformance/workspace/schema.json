@@ -1,1 +1,1 @@
-{ "$schema": "http://json-schema.org/schema", "$id": "workspace", "type": "object", "properties": { "allowedTags": { "description": "Project tags permitted outside project metadata.", "type": "array", "items": { "type": "string" } } }, "required": ["allowedTags"], "additionalProperties": false }
+{ "$schema": "http://json-schema.org/schema", "$id": "workspace", "type": "object", "properties": {}, "additionalProperties": false }

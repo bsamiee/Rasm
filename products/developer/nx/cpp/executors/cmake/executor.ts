@@ -53,7 +53,7 @@ const runCmake = executor.batch(
                 task: { options, launch },
                 step,
             } = unit;
-            return [options.tree, step.configure, step.build, step.refresh, options.__unparsed__, launch.channels, follows(unit) && (step.build === undefined || options.__unparsed__.length > 0)];
+            return [options.tree, step.configure, step.build, options.__unparsed__, launch.channels, follows(unit) && (step.build === undefined || options.__unparsed__.length > 0)];
         };
         const groups = Array.reduce(steps, Array.empty<Array.NonEmptyArray<(typeof steps)[number]>>(), (grouped, unit) => {
             const after = grouped.findLastIndex((group) => group.some(({ task }) => required(unit.task).includes(task)));
@@ -67,13 +67,12 @@ const runCmake = executor.batch(
                 task: {
                     options: { tree, __unparsed__: words },
                 },
-                step: { configure, build, refresh },
+                step: { configure, build },
             } = Array.headNonEmpty(group);
             const cwd = join(root, tree);
             const source = new CMakeTree({ workspaceRoot: root, tree });
             const owed = (later: boolean) => (later ? [] : words);
-            const requested = build === undefined && !group.some(follows) && (refresh === true || words.length > 0) ? words : undefined;
-            const configured = yield* source.configure(configure, requested);
+            const configured = yield* source.configure(configure, build === undefined && !group.some(follows) ? words : undefined);
             const members = group.map(({ task }) => ({ task, ...configured.member(task.project.data.root) }));
             const named = Array.dedupe(members.flatMap(({ targets }) => Result.getOrElse(targets, Array.empty<string>)));
             const built = yield* build === undefined || !Array.isReadonlyArrayNonEmpty(named) ? Effect.succeed(Exit.void) : Effect.exit(configured.build(build, named, owed(group.some(follows) || members.some(({ fixesDirs }) => fixesDirs.length > 0))));

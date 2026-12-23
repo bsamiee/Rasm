@@ -3,7 +3,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, posix, relative, resolve } from 'node:path';
 import { type ConformanceViolation, createConformanceRule } from '@nx/conformance';
 import { escapeGlob, getOutputsForTargetAndConfiguration, normalizePath, readNxJson } from '@nx/devkit';
-import { createProjectRootMappings, createTaskId, expandDependencyConfigSyntaxSugar, findMatchingTargetNames, findProjectForPath, getExecutorNameForTask, getTargetInputs, getWorkspacePackagesFromGraph, isCacheableTask, parseExecutor, resolveNxTokensInOptions } from '@nx/devkit/internal';
+import { createProjectRootMappings, createTaskId, findProjectForPath, getExecutorNameForTask, getTargetInputs, getWorkspacePackagesFromGraph, isCacheableTask, parseExecutor, resolveNxTokensInOptions } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Config, ConfigProvider, Effect, Filter, Formatter, Function, Graph, Match, Option, Order, Predicate, pipe, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { HashPlanInspector, HashPlanner, matchOutputPaths } from 'nx/src/native';
@@ -46,7 +46,7 @@ const rule = createConformanceRule({
     name: 'tasks',
     category: 'reliability',
     description:
-        'Checks tasks for dependencies on parameter-forwarding aggregates, and cacheable tasks for clean dependencies, untracked or overlapping outputs, .gitignore/.nxignore output consistency, workspace containment, executor input hashing, self-output contamination, and machine-specific paths, runtime commands, or environment variables.',
+        'Checks cacheable tasks for clean dependencies, untracked or overlapping outputs, .gitignore/.nxignore output consistency, workspace containment, executor input hashing, self-output contamination, and machine-specific paths, runtime commands, or environment variables.',
     implementation: ({ tree, projectGraph }) =>
         Effect.gen(function* () {
             const { root } = tree;
@@ -107,16 +107,6 @@ const rule = createConformanceRule({
                 nodes: tasks.map((data, index) => ({ index, data })),
                 edges: tasks.flatMap(({ id }, source) => (dependencies[id] ?? []).flatMap((depended) => Array.fromNullishOr(indexes.get(depended))).map((target) => ({ source, target, data: undefined }))).map((edge, index) => ({ ...edge, index })),
             }).pipe(Graph.dfs({ start: tasks.flatMap((task, index) => (getExecutorNameForTask(task, projectGraph) === CLEANER ? [index] : [])), direction: 'incoming' }), Graph.values);
-            const forwarding = Record.map(projectGraph.nodes, ({ name, data: { targets = {} } }) => {
-                const patterns = Record.map(targets, ({ dependsOn = [] }) =>
-                    dependsOn
-                        .map((entry) => expandDependencyConfigSyntaxSugar(entry, projectGraph, name))
-                        .filter(({ target, projects, dependencies: transitive, params }) => params === 'forward' && projects === undefined && transitive !== true && escapeGlob(target) !== target)
-                        .map(Struct.get('target')),
-                );
-                const covered = new Set(Record.collect(patterns, (aggregate, held) => held.flatMap((pattern) => findMatchingTargetNames(pattern, Record.keys(targets))).filter((tool) => tool !== aggregate)).flat());
-                return Record.map(patterns, (held, aggregate) => (covered.has(aggregate) ? [] : held));
-            });
             const cacheable = tasks.filter(isCacheableTask);
             const roots = createProjectRootMappings(projectGraph.nodes);
             const { allWorkspaceFiles, projectFiles, ignoredIndex } = yield* Effect.promise(() => getNxWorkspaceFilesFromContext(root, Object.fromEntries(roots), false)).pipe(Effect.flatMap(({ externalReferences }) => Effect.fromNullishOr(externalReferences)));
@@ -164,13 +154,6 @@ const rule = createConformanceRule({
             );
             const taskViolations: ConformanceViolation[] = [
                 ...Array.filter(cleaning, ({ cache }) => cache).map(({ id, target }) => ({ sourceProject: target.project, message: `${id} is cached and runs or depends on a ${CLEANER} task, drop the cache or that dependsOn entry` })),
-                ...tasks.flatMap(({ id, target }) =>
-                    (dependencies[id] ?? []).flatMap((depended) =>
-                        Array.fromNullishOr(graph.tasks[depended]?.target)
-                            .flatMap((held) => forwarding[held.project]?.[held.target] ?? [])
-                            .map((pattern) => ({ sourceProject: target.project, message: `${id} depends on ${depended}, which forwards run parameters to its tool targets, depend on ${pattern}` })),
-                    ),
-                ),
                 ...outputFolders
                     .filter(({ base }) => NxWorkspace.isContained(base) && (base === '.' || !isGitIgnored(base)))
                     .map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base}, which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder` })),

@@ -537,7 +537,7 @@ const plugin = Plugin({
                                     ? undefined
                                     : {
                                           verb: 'check',
-                                          ...(member.root === '.' ? { tool: 'python' } : { merge: true }),
+                                          merge: true,
                                           target: { executor: context.nxExecutor('run'), weight, cache: true, options: { commands: checkCommands, parallel: synced.size === 0 }, inputs: checkInputs, metadata: { help: checkHelp } } satisfies TargetConfiguration,
                                       };
                             const outside = new Set(excluded);

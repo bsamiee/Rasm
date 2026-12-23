@@ -62,11 +62,11 @@ const plugin = Plugin({
                           ? [
                                 {
                                     verb: 'build',
-                                    ...(tsEmit.emitting && { tool: 'vite' }),
+                                    merge: tsEmit.emitting,
                                     target: {
-                                        executor: 'nx:run-commands',
+                                        executor: context.nxExecutor('run'),
                                         weight: context.cores,
-                                        options: { cwd: root, command: ['vite', 'build', '--configLoader', 'native', ...outDirArgs, ...(outDir === undefined ? [] : ['--emptyOutDir'])] },
+                                        options: { cwd: root, commands: [['vite', 'build', '--configLoader', 'native', ...outDirArgs, ...(outDir === undefined ? [] : ['--emptyOutDir'])]] },
                                         dependsOn: [...loaded.dependsOn, `^${build}`],
                                         cache: true,
                                         inputs: buildInputs,

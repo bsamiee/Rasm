@@ -3,7 +3,7 @@ import { executor } from '#/executor';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Move extends Schema.Opaque<Move>()(Schema.Struct({ apply: executor.Command.fields.command, preview: executor.Command.fields.command.pipe(Schema.optionalKey), env: executor.Command.fields.env, cwd: executor.Command.fields.cwd, forwardAllArgs: executor.Command.fields.forwardAllArgs })) {}
+class Move extends Schema.Opaque<Move>()(Schema.Struct({ apply: executor.Command.fields.command, preview: executor.Command.fields.command.pipe(Schema.optionalKey), env: executor.Command.fields.env, cwd: executor.Command.fields.cwd })) {}
 const isMove = Schema.is(Move);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -21,8 +21,8 @@ const upgrade = executor(
             commands,
             Effect.fnUntraced(function* (entry) {
                 return yield* isMove(entry)
-                    ? Effect.asVoid(executor.Command.run({ ...entry, command: dryRun ? (entry.preview ?? entry.apply) : entry.apply, forwardAllArgs: entry.forwardAllArgs ?? false }, { root: context.root, cwd, dryRun: dryRun && entry.preview === undefined, __unparsed__ }))
-                    : executor.Step.run({ ...entry, forwardAllArgs: entry.forwardAllArgs ?? false }, { context, dryRun, __unparsed__ });
+                    ? Effect.asVoid(executor.Command.run({ ...entry, command: dryRun ? (entry.preview ?? entry.apply) : entry.apply, forwardAllArgs: false }, { root: context.root, cwd, dryRun: dryRun && entry.preview === undefined, __unparsed__ }))
+                    : executor.Step.run({ ...entry, forwardAllArgs: false }, { context, dryRun, __unparsed__ });
             }),
             { discard: true },
         );

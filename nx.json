@@ -23,7 +23,6 @@
             }
         },
         { "plugin": "@rasm/nx-swift", "options": { "outputPath": ".artifacts/swift/{projectName}", "swiftlint": ".config/swiftlint.yml", "targetInputs": { "libs/cpp/graphics/denoising": [".config/cmake/digest.cmake"] } } },
-        { "plugin": "@rasm/nx-metal", "options": { "checks": ["**/*.metal"], "includes": ["libs/cpp"], "headers": ["{libs/cpp/graphics/{effects,imaging,shading,vector},tests/libs/cpp/graphics,tests/support/cpp/metal}/**/*.{h,hh,hpp,hxx,inc,inl,ipp,tpp}"] } },
         "@rasm/nx-rust",
         { "plugin": "@rasm/nx-cpp", "options": { "outputPath": ".artifacts/cmake/projects/{projectName}", "artifactSuffixes": { ".dylib": [".dSYM", ".digest"] }, "hostPackages": { "rhino_sdk_cpp": "rhino" } } },
         { "plugin": "@rasm/nx-dotnet", "options": { "workloads": ".config/dotnet/workloads.json" } },
@@ -50,7 +49,8 @@
         { "plugin": "@rasm/nx-vite", "options": { "outputPath": ".artifacts/vite/{projectName}" } },
         { "plugin": "@rasm/nx-vitest", "include": ["**/vitest.config.*"], "options": { "outputPath": ".artifacts/vitest/{projectName}" } },
         { "plugin": "@rasm/nx-playwright", "options": { "outputPath": ".artifacts/playwright/{projectName}" } },
-        "@rasm/nx-docker"
+        "@rasm/nx-docker",
+        { "plugin": "@rasm/nx-metal", "options": { "checks": ["**/*.metal"], "includes": ["libs/cpp"], "headers": ["{libs/cpp/graphics/{effects,imaging,shading,vector},tests/libs/cpp/graphics,tests/support/cpp/metal}/**/*.{h,hh,hpp,hxx,inc,inl,ipp,tpp}"] } }
     ],
     "pluginsConfig": { "@nx/js": { "analyzeSourceFiles": false, "projectsAffectedByDependencyUpdates": "auto" } },
     "namedInputs": {
@@ -80,7 +80,7 @@
     "conformance": {
         "outputPath": false,
         "rules": [
-            { "rule": "./tools/conformance/workspace/rule.ts", "options": { "allowedTags": ["release", "npm:public", "npm:private", "bench:headless", "bench:host"] } },
+            { "rule": "./tools/conformance/workspace/rule.ts" },
             { "rule": "./tools/conformance/typescript/rule.ts" },
             { "rule": "./tools/conformance/targets/rule.ts" },
             { "rule": "./tools/conformance/tasks/rule.ts" },

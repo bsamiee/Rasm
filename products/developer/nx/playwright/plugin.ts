@@ -79,7 +79,7 @@ const plugin = Plugin({
                       const rows = [
                           {
                               verb: 'test',
-                              tool: hasVitest ? 'playwright' : undefined,
+                              merge: hasVitest,
                               chosen: tested,
                               flags: resolvedOutput === undefined ? [] : [`--output=${posix.join(to, 'test-results')}`],
                               variables: UndefinedOr.map(located, (held) => ({ ...held, ...Record.fromIterableWith(resolved.routes, (name) => [`PLAYWRIGHT_${name.toUpperCase()}_OUTPUT_DIR`, posix.join(to, name)]) })),
@@ -89,7 +89,7 @@ const plugin = Plugin({
                           },
                           {
                               verb: 'pack',
-                              tool: undefined,
+                              merge: false,
                               chosen: packed,
                               flags: resolved.routes.length > 0 || resolved.reported.length > 0 ? [`--reporter=${resolved.quiet.join(',')}`] : [],
                               variables: located,
@@ -102,10 +102,10 @@ const plugin = Plugin({
                           .filter(({ chosen }) => chosen.length > 0)
                           .map((row) => ({ ...row, files: new Set(reach(row.chosen).flatMap(Struct.get('files'))) }))
                           .toArray();
-                      const targets = rows.map(({ verb, tool, chosen, flags, variables, inputs, outputs, description, files }) => ({
+                      const targets = rows.map(({ verb, merge, chosen, flags, variables, inputs, outputs, description, files }) => ({
                           verb,
                           channels: [],
-                          ...(tool !== undefined && { tool }),
+                          merge,
                           target: {
                               executor: nxExecutor('run'),
                               weight: resolved.workers,

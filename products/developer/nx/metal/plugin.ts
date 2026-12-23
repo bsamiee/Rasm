@@ -66,7 +66,7 @@ const plugin = Plugin({
                                   targets: [
                                       {
                                           verb: 'check',
-                                          tool: 'metal',
+                                          merge: true,
                                           technology: 'metal',
                                           target: {
                                               executor: executor('analyze'),
