@@ -1,5 +1,5 @@
 id: swift-labelled-call
-language: swiftlang
+language: swift
 arguments: [label, value]
 rule:
     kind: call_expression
