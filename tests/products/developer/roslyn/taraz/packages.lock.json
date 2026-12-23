@@ -49,9 +49,9 @@
       },
       "Microsoft.CodeAnalysis.Analyzer.Testing": {
         "type": "Direct",
-        "requested": "[5.16.0-1.26622.104, )",
-        "resolved": "5.16.0-1.26622.104",
-        "contentHash": "xp3i3lnR9wsJB3clxil/dW5qjZZe0M46NcQZf61BbPRfcPqnl+vYRBLaXHMHfowJF/l4Jr/Rh5XnJ/8bnhdS3A==",
+        "requested": "[5.16.0-1.26622.106, )",
+        "resolved": "5.16.0-1.26622.106",
+        "contentHash": "MZYblUtCnVFzO63Pt5dEuSPcjds8rtaUwY2rbXECWCRI142bRmxY+Bgvj0u+Cwo7IjuvlREiJxUFlW1secoCOw==",
         "dependencies": {
           "DiffPlex": "1.7.2",
           "Microsoft.CodeAnalysis.Workspaces.Common": "4.12.0",
@@ -64,11 +64,11 @@
       },
       "Microsoft.CodeAnalysis.CodeFix.Testing": {
         "type": "Direct",
-        "requested": "[5.16.0-1.26622.104, )",
-        "resolved": "5.16.0-1.26622.104",
-        "contentHash": "vW24/toQ6rn3qXCm2Oc2MbDrfcWrkUgqTW3NgKE+YwCGmKq+a0JPJpt4GXGV59ZnwWJy4HBP3puukcP9m2d9Dw==",
+        "requested": "[5.16.0-1.26622.106, )",
+        "resolved": "5.16.0-1.26622.106",
+        "contentHash": "mTMjCo3kXXRBSm6N3LPXji0UL0bDetIBiEOPnguqbn7L3Iw1xhfIl4c/ufvcJ6qo10BYKOPGR9p5IeXpifSW2w==",
         "dependencies": {
-          "Microsoft.CodeAnalysis.Analyzer.Testing": "[5.16.0-1.26622.104]",
+          "Microsoft.CodeAnalysis.Analyzer.Testing": "[5.16.0-1.26622.106]",
           "Microsoft.CodeAnalysis.Workspaces.Common": "4.12.0"
         }
       },
@@ -93,12 +93,12 @@
       },
       "Microsoft.CodeAnalysis.CSharp.CodeFix.Testing": {
         "type": "Direct",
-        "requested": "[5.16.0-1.26622.104, )",
-        "resolved": "5.16.0-1.26622.104",
-        "contentHash": "iBBt1NhxpzSi6Q04Bmx4OP8aA/B0sdCwAymu1hlXr8cr7H2OmAT5iUgfA02Nxr+X3EelZy9jK2ABGdiKA4LRcw==",
+        "requested": "[5.16.0-1.26622.106, )",
+        "resolved": "5.16.0-1.26622.106",
+        "contentHash": "J8pFZ0c5o2vMv17prx06VS978fDlsm597R688gpoy3thnlYG+IbVkc3KbgK6WA9nEn6qiwqndHxbCnRK83AbDg==",
         "dependencies": {
           "Microsoft.CodeAnalysis.CSharp.Workspaces": "4.12.0",
-          "Microsoft.CodeAnalysis.CodeFix.Testing": "[5.16.0-1.26622.104]"
+          "Microsoft.CodeAnalysis.CodeFix.Testing": "[5.16.0-1.26622.106]"
         }
       },
       "Microsoft.CodeAnalysis.Workspaces.Common": {

@@ -16,6 +16,10 @@ requirements = [
     { name = "msgspec" },
 ]
 
+[[manifest.dependency-metadata]]
+name = "honeybee-radiance-postprocess"
+requires-dist = ["cupy-cuda12x ; sys_platform != 'darwin'", "honeybee-radiance", "numpy"]
+
 [[package]]
 name = "anyio"
 version = "4.16.0"
@@ -39,7 +43,7 @@ wheels = [
 
 [[package]]
 name = "cyclopts"
-version = "5.8.1"
+version = "5.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "attrs" },
@@ -47,9 +51,9 @@ dependencies = [
     { name = "rich" },
     { name = "rich-rst" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c1/b2/302560af7a43af5d402f210cf82ada86d8ea577ec825f694a8cdc2d007b2/cyclopts-5.8.1.tar.gz", hash = "sha256:7c53515e5e7b63f19c6b8aa41f62ac867d55eb1879892c1f25e817be5147733b", size = 268127, upload-time = "2026-12-18T21:30:07.619Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/de/37/37aea79f1beb9ad69f780b5f088d81b5bcfd3f3deb55269e67adb3e0c0cc/cyclopts-5.9.0.tar.gz", hash = "sha256:b356fb0133ed7a26286135b7799d4e0328bb141ce185059cbe64d773d07190a6", size = 274330, upload-time = "2026-12-23T02:04:40.604Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9d/dc/dd0cba31b9dd3e28321152bb5099ee33b3c45aded4ae10f4a8318b306ed7/cyclopts-5.8.1-py3-none-any.whl", hash = "sha256:04fc8b9c62d0972a484dda2c0d185fec7bc3130cc499e13384019ab4c705b402", size = 311163, upload-time = "2026-12-18T21:30:06.021Z" },
+    { url = "https://files.pythonhosted.org/packages/a2/0e/75ecb4581c45adcec138a5a7e34e39f71c400e002d0d2af01ba25aa77838/cyclopts-5.9.0-py3-none-any.whl", hash = "sha256:93ffd06566f431fa1bb2b7f1f67f2cc9177b3f41878aa03c857696324acf0a3f", size = 317913, upload-time = "2026-12-23T02:04:39.227Z" },
 ]
 
 [[package]]
@@ -63,17 +67,17 @@ wheels = [
 
 [[package]]
 name = "duckdb"
-version = "2.1.0.dev2611161157"
+version = "2.1.0.dev2612211253"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/2e/e3/68b35d17b96956a79035fde36b1dae6e24da55ffed10c2820b2c13484320/duckdb-2.1.0.dev2611161157.tar.gz", hash = "sha256:c69442faf2ef0181390fb7a29888885937fa32f7e74b16c1da932b0f75d66259", size = 18180756, upload-time = "2026-11-16T22:54:43.827Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/6a/b3/2a6384a60962359b356f81597ff7163bc2188f8b4118f1c27a4557fa745a/duckdb-2.1.0.dev2612211253.tar.gz", hash = "sha256:3bd1d8e7352fcbc406b524030ce1f5101001cc6df25c896469a285ee68cd6e54", size = 19269495, upload-time = "2026-12-21T21:21:38.898Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/06/d8/665f62ad899358a3f46c34d76f5a0ffeb399708273ab51f091e2fb38a78c/duckdb-2.1.0.dev2611161157-cp312-abi3-macosx_10_15_universal2.whl", hash = "sha256:b649e42d80e5f797a040bf33f7eea06aaebda8cfa931e635bf1bd93c9edd5302", size = 39804644, upload-time = "2026-11-16T22:54:19.35Z" },
-    { url = "https://files.pythonhosted.org/packages/49/d5/a2adef9bb366a519aa76910ac1c920f15aa496a0eabc801343f7505cfad3/duckdb-2.1.0.dev2611161157-cp312-abi3-macosx_10_15_x86_64.whl", hash = "sha256:53e8acf92e6d9dc3f174eea874f173a9c43b9725ac98559d14b1e0b09c30ea4f", size = 21226486, upload-time = "2026-11-16T22:54:22.906Z" },
-    { url = "https://files.pythonhosted.org/packages/44/fc/8eccf4230bda168f32cad202ba8e906f3daf094e0c40825e61b2c6850442/duckdb-2.1.0.dev2611161157-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:29dd4f335a79d8d597849df0772d3a4a05bfbe66ef56743bf9e9249b2c7be1ba", size = 18856728, upload-time = "2026-11-16T22:54:26.336Z" },
-    { url = "https://files.pythonhosted.org/packages/4d/6b/071d07d4591a95e8d70d4cbf5e767d1f604b7b2bd2cbb1941acf438957a9/duckdb-2.1.0.dev2611161157-cp312-abi3-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:6af13e3cebd37bb55451f15b2e57cd93b9cafc744c1e66cf0a100a9ccf3ef0e4", size = 23371164, upload-time = "2026-11-16T22:54:29.905Z" },
-    { url = "https://files.pythonhosted.org/packages/f2/e3/4ed5bddd25e0af85cdd5dcb7b6769f5fd66ac2629f99be38fffc1b6ab4f2/duckdb-2.1.0.dev2611161157-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:e4b9a75fb42296f9118df4800cba923780b8ab81b0abd1d4281427e3bed421f8", size = 26137646, upload-time = "2026-11-16T22:54:33.938Z" },
-    { url = "https://files.pythonhosted.org/packages/72/ce/eec0eb27548a4f00accbaaea739e2301b3b0481f10333c368fb0b4f88e55/duckdb-2.1.0.dev2611161157-cp312-abi3-win_amd64.whl", hash = "sha256:b1da8e97363b05704526effd148ac86f5856866e516bbb8348b9621d5c1f4e81", size = 16738013, upload-time = "2026-11-16T22:54:37.25Z" },
-    { url = "https://files.pythonhosted.org/packages/78/be/76c4fca0aefadf71549f0aa530a51ffb10f25ab8d925cd37b343ed3aa5ec/duckdb-2.1.0.dev2611161157-cp312-abi3-win_arm64.whl", hash = "sha256:d977ee56f0dc92a1f90ac9a17c3111d9de2fd1a59ef7df6a853d15b7f19d6016", size = 16478964, upload-time = "2026-11-16T22:54:40.314Z" },
+    { url = "https://files.pythonhosted.org/packages/34/3d/cce07dd48fe664f3879112f7b357e27dfaac435d5011a656848d0bcbaed2/duckdb-2.1.0.dev2612211253-cp312-abi3-macosx_10_15_universal2.whl", hash = "sha256:0f94a3fd8d1caeb8274bfcde627bfca05893535526030dc133eabd5fa63aad08", size = 45418499, upload-time = "2026-12-21T21:21:16.529Z" },
+    { url = "https://files.pythonhosted.org/packages/be/15/b3fc523fbc15d0882967631b53c5a074d69372a706a6fd7ae6a2e191cefb/duckdb-2.1.0.dev2612211253-cp312-abi3-macosx_10_15_x86_64.whl", hash = "sha256:964e541514af4dfa9d4164998bdc7548e0d3bb64106ce9bea5cfca5f9bc77a4b", size = 24229588, upload-time = "2026-12-21T21:21:21.592Z" },
+    { url = "https://files.pythonhosted.org/packages/20/b5/f35c8e60ce7d075404714786ebc1e38b35db11e338d06fa4a31e680426e7/duckdb-2.1.0.dev2612211253-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:e879a8dd637f3b95a0376d437382469dee9e50b678baddb5dd632d524c3e5c9e", size = 21479531, upload-time = "2026-12-21T21:21:24.431Z" },
+    { url = "https://files.pythonhosted.org/packages/91/5f/9359bda6e729d7ca4733c15577becde64fc676a0ed96721cf266e67ba291/duckdb-2.1.0.dev2612211253-cp312-abi3-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:c869812523f14bea94390f02af00ef8cba14683f1bf18fb2d275e9ec3c1585ef", size = 26374341, upload-time = "2026-12-21T21:21:27.629Z" },
+    { url = "https://files.pythonhosted.org/packages/6b/4a/568f44d6bf8d4605282d09e809bd4a680d3895706c6e1e28152a45eed8d0/duckdb-2.1.0.dev2612211253-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:1059e9c08fc65d0915e4c35766c58978423f16a61d76bd76a7a30baefd1dea36", size = 29352156, upload-time = "2026-12-21T21:21:30.91Z" },
+    { url = "https://files.pythonhosted.org/packages/fb/c6/2c5ff7b5152cf710184a2ddd79256993a1349c212b3137b7ab7fe0b36c14/duckdb-2.1.0.dev2612211253-cp312-abi3-win_amd64.whl", hash = "sha256:09143a9a310896e27de1eb6e63a9c605b0648da8b3baed8b381f2710b4ac3eb7", size = 18641098, upload-time = "2026-12-21T21:21:33.808Z" },
+    { url = "https://files.pythonhosted.org/packages/48/27/686c02ed0e358494fcac21fd607681d96d2a379e3dc06ae22a41982f80d3/duckdb-2.1.0.dev2612211253-cp312-abi3-win_arm64.whl", hash = "sha256:7ac6ca73f1402386c4248cd2a69d0cb4e6f9d8f2963eccf85989fa887cce6e9b", size = 18359449, upload-time = "2026-12-21T21:21:36.317Z" },
 ]
 
 [[package]]
@@ -204,11 +208,11 @@ wheels = [
 
 [[package]]
 name = "pygments"
-version = "2.21.0"
+version = "2.21.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/49/2e/ced460408999b33da6b31b0021b0f37d329e202d4169aeb164493778f25b/pygments-2.21.0.tar.gz", hash = "sha256:610ca751c9bc2492b38eb9a38a7fbc93edbbb2d7182edaf34e66ae493dee5c8c", size = 5005329, upload-time = "2026-08-17T08:02:48.824Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/79/ed/5d12f19e8ad5e6a2ba0e1e10cdb1de6ee77a266065dc893645412aeb82bc/pygments-2.21.1.tar.gz", hash = "sha256:53c6f74de0141a082ac434e208b3f467b4698804b75b40e5e1570f331b04243d", size = 5025033, upload-time = "2026-12-22T15:22:01.358Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/71/46/17f022dd3e953bf20a04a028a21ec746d942f8d2af30fa0f124fa0e6a684/pygments-2.21.0-py3-none-any.whl", hash = "sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9", size = 1250147, upload-time = "2026-08-17T08:02:44.912Z" },
+    { url = "https://files.pythonhosted.org/packages/1e/69/7571ad1e4f4bc84a53d917d18e4cf0b75c2c71b2ee5baeb44637a91c47f6/pygments-2.21.1-py3-none-any.whl", hash = "sha256:25abec17e464ad42ce80606a0f2f9d9097c59868e168ec41f28620c1d74f15e6", size = 1256096, upload-time = "2026-12-22T15:21:59.604Z" },
 ]
 
 [[package]]

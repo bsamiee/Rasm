@@ -1,4 +1,5 @@
 diff --git a/dist/esm/values/arcs.js b/dist/esm/values/arcs.js
+index 64d608f..433b3ab 100644
 --- a/dist/esm/values/arcs.js
 +++ b/dist/esm/values/arcs.js
 @@ -18,6 +18,9 @@ import { Line } from "../basic/Line.js";

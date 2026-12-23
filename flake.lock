@@ -3,11 +3,11 @@
     "aftereffects-reference": {
       "flake": false,
       "locked": {
-        "lastModified": 1796375065,
-        "narHash": "sha256-/wn9boIHj92SsJqGDR4C6rv0qQ9o8GYq2za1gpN0rIs=",
+        "lastModified": 1797479829,
+        "narHash": "sha256-qQcWGMVJK63loxmW5tFKXIwAmY8XKt3fA4pPZbAoaWw=",
         "owner": "AdobeDocs",
         "repo": "uxp-after-effects",
-        "rev": "712d3a1855fe4a2de2e11796da3741ae549c06a2",
+        "rev": "c345d1f799ebf79a02670d9a939c2fdccc320666",
         "type": "github"
       },
       "original": {
@@ -158,11 +158,11 @@
         "uv2nix": "uv2nix"
       },
       "locked": {
-        "lastModified": 1797991599,
-        "narHash": "sha256-vo8JdSOxD1gzr3DuQMnjtgYKSQ3uIzOjKmUvLI4jQVI=",
+        "lastModified": 1797995643,
+        "narHash": "sha256-oELwmmJoyEGiscTVsvLZcMEZtmR9wh4k9+pH+GcW4Pk=",
         "owner": "bsamiee",
         "repo": "Parametric_Forge",
-        "rev": "25f65cd033734af7a30af465b4edb8d48b2acd0b",
+        "rev": "ce8b64c48bb1fd09a9514c6900a518f17633d7fb",
         "type": "github"
       },
       "original": {

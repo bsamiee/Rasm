@@ -831,9 +831,9 @@
         <PackageVersion Include="BenchmarkDotNet.Annotations"                             Version="[0.16.0-nightly.20261217.711]" />     <!-- Benchmark attributes for projects that run no benchmarks -->
         <PackageVersion Include="Perfolizer"                                             Version="0.7.5" />
         <PackageVersion Include="CsCheck"                                                 Version="5.0.2" />                             <!-- Property-based testing with shrinking, concurrency, and performance checks -->
-        <PackageVersion Include="Microsoft.CodeAnalysis.Analyzer.Testing"                 Version="5.16.0-1.26622.104" />                <!-- Runs an analyzer over marked-up source and checks its diagnostics -->
-        <PackageVersion Include="Microsoft.CodeAnalysis.CodeFix.Testing"                  Version="5.16.0-1.26622.104" />                <!-- Applies a code fix and checks the resulting source -->
-        <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.CodeFix.Testing"           Version="5.16.0-1.26622.104" />                <!-- C# analyzer and code fix tests, from the dotnet-tools feed -->
+        <PackageVersion Include="Microsoft.CodeAnalysis.Analyzer.Testing"                 Version="5.16.0-1.26622.106" />                <!-- Runs an analyzer over marked-up source and checks its diagnostics -->
+        <PackageVersion Include="Microsoft.CodeAnalysis.CodeFix.Testing"                  Version="5.16.0-1.26622.106" />                <!-- Applies a code fix and checks the resulting source -->
+        <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.CodeFix.Testing"           Version="5.16.0-1.26622.106" />                <!-- C# analyzer and code fix tests, from the dotnet-tools feed -->
         <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing"               Version="11.1.0" />                            <!-- Fake time provider for deterministic time-dependent tests -->
         <PackageVersion Include="Microsoft.Testing.Extensions.CrashDump"                  Version="2.5.3" />                             <!-- Saves a dump when a test process crashes -->
         <PackageVersion Include="Microsoft.Testing.Extensions.HangDump"                   Version="2.5.3" />                             <!-- Saves a dump when a test run hangs -->

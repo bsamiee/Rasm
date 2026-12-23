@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index 0ca554c..e807d84 100644
+index f10081b..60a9382 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -1482,11 +1482,6 @@ const scanSegment = (path) => {
@@ -15,7 +15,7 @@ index 0ca554c..e807d84 100644
  	skipSpaces(path);
  	path.data = [];
 diff --git a/dist/util.js b/dist/util.js
-index b3a35df..7e7eb2a 100644
+index abd13c9..9b7c2d8 100644
 --- a/dist/util.js
 +++ b/dist/util.js
 @@ -1470,11 +1470,6 @@ const scanSegment = (path) => {

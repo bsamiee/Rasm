@@ -38,7 +38,7 @@ catalog:
 
     '@bufbuild/protobuf': 2.17.0
     '@bufbuild/protovalidate': 1.3.2
-    '@solana/codecs': 8.7.0-canary-20261210185349 # Bidirectional binary format declarations for Adobe palette exchange
+    '@solana/codecs': 8.8.0-canary-20261222100250 # Bidirectional binary format declarations for Adobe palette exchange
     avsc: 6.0.0-alpha.15
 
     # --- [PARSING]
@@ -47,17 +47,17 @@ catalog:
     '@e2b/dockerfile-utils': 0.1.3 # BuildKit's Dockerfile parser and shell lexer ported to TypeScript
     '@types/css-tree': 3.2.0
     '@types/whatwg-mimetype': 5.0.0
-    ag-psd: 34.2.6 # Photoshop action descriptor reader for settings files
+    ag-psd: 34.2.8 # Photoshop action descriptor reader for settings files
     acorn: 8.19.2 # JavaScript parser to ESTree syntax trees
     acorn-loose: 8.5.2 # Error-tolerant JavaScript parser to ESTree syntax trees
     acorn-walk: 8.3.5 # ESTree syntax tree walker
     css-tree: 3.2.1
-    detect-indent: 7.0.2 # Indentation a text states, for edits inserting in its style
+    detect-indent: 8.0.0 # Indentation a text states, for edits inserting in its style
     detect-newline: 4.0.1 # Line ending a text states, for edits inserting in its style
     ipaddr.js: 2.5.0 # IANA special-purpose IPv4 and IPv6 address registry read as range names
     jsonc-parser: 4.0.0-next.2 # JSON edits keeping layout
     sh-syntax: 0.8.7 # mvdan/sh shell parser compiled to WebAssembly, typed syntax trees of POSIX, Bash, mksh, Bats, and Zsh
-    ssh-config: 5.3.2 # OpenSSH client configuration parser and writer
+    ssh-config: 5.3.3 # OpenSSH client configuration parser and writer
     statuses: 3.0.0 # HTTP status codes and their reason phrases
     whatwg-mimetype: 5.0.0 # WHATWG MIME type parser, the algorithm Node MIMEType implements, for runtimes with no node:util
     yaml: 3.0.0-2
@@ -91,8 +91,8 @@ catalog:
 
     # --- [TRANSFER]
 
-    '@aws-sdk/client-s3': 3.1190.0
-    '@aws-sdk/lib-storage': 3.1190.0
+    '@aws-sdk/client-s3': 3.1196.0
+    '@aws-sdk/lib-storage': 3.1196.0
     '@azure/storage-blob': 12.35.0-beta.1
     '@google-cloud/storage': 9.1.0
     aws4fetch: 1.0.20 # SigV4 signer over fetch and WebCrypto, presigning S3 requests in Workers and Node
@@ -136,20 +136,20 @@ catalog:
 
     # --- [LANGUAGE_MODELS]
 
-    '@modelcontextprotocol/conformance': 0.2.0-alpha.12
+    '@modelcontextprotocol/conformance': 0.2.0
 
     # --- [USER_INTERFACE]
 
     '@effect/ui-devtools': 4.2.1
     '@effect/ui-opentui': 4.2.1
-    '@opentui/core': 0.9.17
-    '@opentui/keymap': 0.9.17
-    motion-dom: 15.0.2 # Spring generators and their CSS linear() easing, solved once when a theme builds
+    '@opentui/core': 0.9.19
+    '@opentui/keymap': 0.9.19
+    motion-dom: 15.0.3 # Spring generators and their CSS linear() easing, solved once when a theme builds
 
     # --- [ICONS]
 
     '@material-symbols/svg-400': 0.51.0 # Material Symbols SVG masters, the glyph set Chrome's own UI draws
-    lucide: 1.91.0
+    lucide: 1.95.0
     resvg-napi: 0.15.2 # In-process resvg 0.50 and usvg native bindings for SVG theming, measurement, and rasterization
     svgo: 4.1.0 # SVG icon optimization and sprite symbol ID prefixing
 
@@ -165,7 +165,7 @@ catalog:
     '@effect/sql-sqlite-node': 4.2.1
     '@effect/sql-sqlite-wasm': 4.2.1
     '@effect/wa-sqlite': 0.2.1
-    '@electric-sql/pglite': 0.6.3 # PostgreSQL compiled to WebAssembly, for browsers and tests with no server
+    '@electric-sql/pglite': 0.6.4 # PostgreSQL compiled to WebAssembly, for browsers and tests with no server
     '@pgsql/traverse': 18.8.18
     '@pgsql/types': 18.0.0
     idb-keyval: 6.3.0
@@ -175,26 +175,26 @@ catalog:
     # --- [STATISTICS]
 
     '@stdlib/stats-padjust': 0.2.3 # Benjamini-Hochberg, Holm, and Bonferroni p-value adjustment for multiple comparisons
-    simple-statistics: 8.0.0 # Non-parametric quantiles, MAD, error function, linear regression, and resampling
+    simple-statistics: 8.0.1 # Non-parametric quantiles, MAD, error function, linear regression, and resampling
 
     # --- [GEOMETRY]
 
-    clipper2-ts: 3.0.0 # Integer-grid Minkowski sums and fill-rule resolution into nested polygons with holes
-    earcut: 3.2.4 # Polygon triangulation with holes and Lawson Delaunay refinement
+    clipper2-ts: 3.0.1 # Integer-grid Minkowski sums and fill-rule resolution into nested polygons with holes
+    earcut: 3.3.0 # Polygon triangulation with holes and Lawson Delaunay refinement
     flatbush: 4.10.0 # Static Hilbert R-tree spatial index for 2D bounding boxes
     flo-bezier3: 10.0.1 # Exact Bezier intersection, area, curvature, bounds, and flattening
     flo-boolean: 6.0.5 # Exact Bezier shape area, centroid, and second moments of inertia
     flo-graham-scan: 4.0.2 # Exact adaptive-precision 2D convex hull
     flo-mat: 5.0.7 # Medial and scale axis transform for skeleton and stroke thickness
     flo-vector2d: 4.0.6 # Exact adaptive-precision 2D orientation and segment predicates
-    paper: 1.0.0-rc.2 # Curve-preserving Bezier booleans, offsets, stroke outlines with joins, caps, and dashes, and fill-rule containment
-    svg-path-commander: 2.4.3 # SVG path grammar parsing, normalization, optimization, resampling, and morphing
+    paper: 1.0.0-rc.6 # Curve-preserving Bezier booleans, offsets, stroke outlines with joins, caps, and dashes, and fill-rule containment
+    svg-path-commander: 2.4.4 # SVG path grammar parsing, normalization, optimization, resampling, and morphing
     transformation-matrix: 3.1.0 # 2D affine matrix algebra and SVG transform attribute parsing
 
     # --- [GRAPHICS]
 
     '@google/model-viewer': 4.4.0
-    three: 0.187.0
+    three: 0.188.0
 
     # --- [COLOR]
 
@@ -204,7 +204,7 @@ catalog:
     colorjs.io: 0.7.1
     culori: 4.0.2 # Spline interpolators and hue fixups
     jscolorengine: 1.7.3 # ICC profile decode, rendering intents, black point, proofing
-    ml-fcnnls: 3.1.0 # Non-negative least squares seeding pigment recipe concentrations
+    ml-fcnnls: 3.2.0 # Non-negative least squares seeding pigment recipe concentrations
     ml-levenberg-marquardt: 5.1.0 # Bounded refinement of pigment recipe concentrations on OKLab residuals
     spectral.js: 3.0.0 # Reflectance upsampled from sRGB through seven base spectra, with its luminance and tinting strength
 
@@ -217,16 +217,16 @@ catalog:
     '@napi-rs/canvas': 1.2.1 # Skia-backed Node canvas for image test fixtures
     '@uswriting/exiftool': 1.0.9 # ExifTool on WebAssembly, rewriting image and video metadata without touching pixel data
     fast-png: 8.0.0 # Strict PNG signature, CRC, deflate, and IEND validation and decoding
-    image-size: 2.3.0 # Image width and height read from encoded bytes
-    mediabunny: 1.66.7 # Media container tracks, codecs, extents, and durations parsed in plain TypeScript, so workers read them where no media element exists
+    image-size: 2.4.0 # Image width and height read from encoded bytes
+    mediabunny: 1.66.8 # Media container tracks, codecs, extents, and durations parsed in plain TypeScript, so workers read them where no media element exists
     pixelmatch: 8.0.0 # Pixel difference of two equal-size RGBA images by OKLab HyAB distance, skipping anti-aliased pixels and drawing a diff mask
     sharp: 0.35.6
     thumbhash: 0.1.1 # Image placeholders holding alpha and aspect ratio in about 25 bytes, decoded to a PNG data URL in plain JavaScript
 
     # --- [PLAYBACK]
 
-    '@videojs/html': 10.9.0 # Video player custom elements whose skins wrap a slotted native video with controls, captions, and keyboard shortcuts
-    hls.js: 1.7.6-0.canary.12156 # HLS playback through Media Source Extensions where a browser's video element plays no HLS itself
+    '@videojs/html': 10.10.0 # Video player custom elements whose skins wrap a slotted native video with controls, captions, and keyboard shortcuts
+    hls.js: 1.7.6-0.canary.12161 # HLS playback through Media Source Extensions where a browser's video element plays no HLS itself
 
     # --- [TYPOGRAPHY]
 
@@ -263,19 +263,19 @@ catalog:
     pdfnative: 1.9.0 # PDF/X-4 check, page boxes, printer marks
     asn1js: 4.1.0 # ASN.1 structures used by the signature fixtures
     pkijs: 4.0.1 # CMS signature and RFC 3161 timestamp verification with certificate path building
-    playwright-core: 1.67.0-alpha-2026-12-19 # Chromium printing HTML, SVG, and web pages to tagged PDF with an outline, at the @playwright/test release
+    playwright-core: 1.67.0-alpha-2026-12-22 # Chromium printing HTML, SVG, and web pages to tagged PDF with an outline, at the @playwright/test release
     ppu-paddle-ocr: 6.12.0 # PaddleOCR page orientation, layout, tables, formulas, and script readers recognizing scanned pages
-    printing-services: 1.6.0 # Cover dimensions and print service constants
+    printing-services: 1.7.0 # Cover dimensions and print service constants
 
     # --- [ADOBE_HOSTS]
 
     '@adobe-uxp-types/uxp': 0.1.4
     '@adobe/cc-ext-uxp-types': 7.3.1 # UXP module and globals the InDesign, Photoshop, and Premiere Pro declarations read
-    '@adobe/eslint-plugin-premierepro': 27.1.0-beta.23
-    '@adobe/premierepro': 27.1.0-beta.23
+    '@adobe/eslint-plugin-premierepro': 27.1.0-beta.68
+    '@adobe/premierepro': 27.1.0-beta.68
     '@exodus/bytes': 1.16.0 # WHATWG TextEncoder and TextDecoder for hosts without them
     '@types/photoshop': 27.11.0
-    core-js: 3.51.0 # Web APIs UXP lacks, URL.canParse that Effect's URL schemas call
+    core-js: 3.52.0 # Web APIs UXP lacks, URL.canParse that Effect's URL schemas call
     es5-shim: 4.6.7 # ECMAScript 5 built-ins for the ES3 ExtendScript engine that swc helpers call
     indesign-uxp-types: 2.0.0
 
@@ -286,53 +286,53 @@ catalog:
 
     # --- [INFRASTRUCTURE]
 
-    '@pulumi/cloudflare': '6.26.0-alpha.1797257947'
-    '@pulumi/docker': '5.4.0-alpha.1797255398'
-    '@pulumi/docker-build': '0.1.0-alpha.1797287943'
-    '@pulumi/gcp': 10.7.0-alpha.1797306019
-    '@pulumi/github': '6.16.0-alpha.1797255863'
-    '@pulumi/pulumi': '3.281.0-alpha.x0db1c98'
-    '@pulumi/tailscale': '1.0.0-alpha.1797259739'
-    '@pulumi/tls': '5.7.0-alpha.1797630815'
+    '@pulumi/cloudflare': '6.26.0-alpha.1797923122'
+    '@pulumi/docker': '5.4.0-alpha.1797919356'
+    '@pulumi/docker-build': '0.1.0-alpha.1797969737'
+    '@pulumi/gcp': 10.7.0-alpha.1797966477
+    '@pulumi/github': '6.16.0-alpha.1797919853'
+    '@pulumi/pulumi': '3.284.0-alpha.x86a5f47'
+    '@pulumi/tailscale': '1.0.0-alpha.1797923855'
+    '@pulumi/tls': '5.7.0-alpha.1797924253'
 
     # --- [COMPILERS]
 
-    '@effect/tsgo': 0.78.0 # Effect diagnostics for native TypeScript compiler and language server
-    '@swc/wasm': 1.16.30
+    '@effect/tsgo': 0.79.0 # Effect diagnostics for native TypeScript compiler and language server
+    '@swc/wasm': 1.16.32
     '@types/node': 26.6.12
-    '@typescript/native': npm:typescript@7.2.0-dev.20261210.1 # Native TypeScript release `@effect/tsgo` supports
+    '@typescript/native': npm:typescript@7.2.0-dev.20261217.1 # Native TypeScript release `@effect/tsgo` supports
     typescript: npm:@typescript/typescript6@6.0.2 # TypeScript 6.0 classic API for packages loading `typescript` by name (`@nx/eslint-plugin` through `@nx/oxlint`, `@typescript-eslint/*`, the `@pulumi/pulumi` peer `<7`, and `@nx/js` paths calling `requireClassicTypescript`), while Nx core reads `@typescript/native` >= 7.1 through its API backend
 
     # --- [NX]
 
-    '@nx/conformance': 24.2.0-beta.6 # `nx conformance` rules over the project graph and files, npm `latest` holding the commercial line
-    '@nx/devkit': 24.2.0-beta.6
-    '@nx/js': 24.2.0-beta.6 # tsconfig `extends` chains the config-reading plugins hash
-    '@nx/oxlint': 24.2.0-beta.6 # Batch Oxlint executor and configuration utilities
-    nx: 24.2.0-beta.6
+    '@nx/conformance': 24.2.0-beta.8 # `nx conformance` rules over the project graph and files, npm `latest` holding the commercial line
+    '@nx/devkit': 24.2.0-beta.8
+    '@nx/js': 24.2.0-beta.8 # tsconfig `extends` chains the config-reading plugins hash
+    '@nx/oxlint': 24.2.0-beta.8 # Batch Oxlint executor and configuration utilities
+    nx: 24.2.0-beta.8
 
     # --- [BUILD]
 
-    '@cloudflare/build-output-utils': 1.0.2 # Build Output tree reader for hosting programs
-    '@cloudflare/config': 1.1.1 # Worker configuration, binding types, and config import discovery
-    '@cloudflare/runtime-types': 1.0.3 # Generates workerd runtime declarations when a project does not depend on Workers types
-    '@cloudflare/vite-plugin': 2.0.3
-    '@cloudflare/workers-types': 5.20261211.1
+    '@cloudflare/build-output-utils': 1.0.5 # Build Output tree reader for hosting programs
+    '@cloudflare/config': 1.3.1 # Worker configuration, binding types, and config import discovery
+    '@cloudflare/runtime-types': 1.0.8 # Generates workerd runtime declarations when a project does not depend on Workers types
+    '@cloudflare/vite-plugin': 2.2.3
+    '@cloudflare/workers-types': 5.20261217.1
     '@types/web-app-manifest': 1.0.9
     '@vitejs/devtools': 0.9.2
     '@vitejs/devtools-oxc': 0.9.2
     '@vitejs/devtools-rolldown': 0.9.2
     '@vitejs/devtools-vite': 0.9.2
     lightningcss: 1.33.0 # Custom media lowering in stylesheets processed by ThemePlugin
-    miniflare: 5.20261208.1 # Local Workers runtime the Vite plugin runs, its `CorePaths` naming each local service route
+    miniflare: 5.20261217.1 # Local Workers runtime the Vite plugin runs, its `CorePaths` naming each local service route
     postcss: 8.5.35
-    tsdown: 0.23.10
+    tsdown: 0.23.11
     unplugin-macros: 0.23.4
-    vite: 8.4.3
+    vite: 8.4.5
 
     # --- [LINTING]
 
-    '@babel/helper-validator-identifier': 8.1.5 # Identifier and reserved word tests of `oxlint-plugin-taraz`
+    '@babel/helper-validator-identifier': 8.1.8 # Identifier and reserved word tests of `oxlint-plugin-taraz`
     '@csstools/cascade-layer-name-parser': 3.0.3 # Spec-compliant CSS Cascade 5 layer name parser for nested @layer chains
     '@csstools/css-calc': 3.4.4 # Spec-compliant CSS math function solver for calc() and its relatives in custom Stylelint rules
     '@csstools/css-color-parser': 4.2.8 # Spec-compliant CSS Color 4/5 parser for color literal and relative color analysis
@@ -346,17 +346,17 @@ catalog:
     '@double-great/stylelint-a11y': 3.8.4 # Stylelint accessibility rules for focus, reduced motion, and readable typography
     '@e18e/eslint-plugin': 0.8.1
     '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown': 4.0.0
-    '@oxlint/plugins': 1.97.0
+    '@oxlint/plugins': 1.98.0
     '@projectwallace/stylelint-plugin': 1.1.1
-    dprint: 0.67.1
+    dprint: 0.67.2
     dprint-plugin-malva: 0.16.2
     dprint-plugin-markup: 0.28.0
     eslint: 10.17.0 # Peer of the oxlint jsPlugins
     eslint-plugin-playwright: 2.12.3
     eslint-plugin-regexp: 3.3.3
-    knip: 6.56.0 # Unused files, internal exports, and dependencies per package, catalog rows never reported
-    oxfmt: 0.83.0
-    oxlint: 1.97.0
+    knip: 6.57.0 # Unused files, internal exports, and dependencies per package, catalog rows never reported
+    oxfmt: 0.84.0
+    oxlint: 1.98.0
     postcss-selector-parser: 7.2.1 # Spec-compliant CSS selector AST parser for Shadow DOM, :nth-child, and variant selectors
     publint: 0.3.25 # Published package layout checked over the tarball its package manager packs
     stylelint: 18.2.0
@@ -366,8 +366,8 @@ catalog:
     stylelint-gamut: 2.0.2 # Enforces color-gamut media queries around wide-gamut colors
     stylelint-high-performance-animation: 2.1.0 # Forbids animating layout-triggering properties inside @keyframes and transitions
     stylelint-order: 9.0.0
-    stylelint-plugin-defensive-css: 2.10.0
-    tsrs: 7.1.0-rc.3 # Type-aware oxlint backend, pinned to the newest release `@effect/tsgo` patches
+    stylelint-plugin-defensive-css: 3.0.0-rc.3
+    tsrs: 7.1.0 # Type-aware oxlint backend, pinned to the newest release `@effect/tsgo` patches
 
     # --- [VERSIONING]
 
@@ -382,24 +382,24 @@ catalog:
 
     # --- [TESTING]
 
-    '@cloudflare/vitest-plugin': 1.11.3
+    '@cloudflare/vitest-plugin': 1.13.2
     '@effect/vitest': 4.2.1
-    '@playwright/test': 1.67.0-alpha-2026-12-19
+    '@playwright/test': 1.67.0-alpha-2026-12-22
     '@testcontainers/azurite': 12.2.3
     '@testcontainers/clickhouse': 12.2.3
     '@testcontainers/postgresql': 12.2.3
-    '@vitest/browser-playwright': 5.2.0-beta.2
-    '@vitest/ui': 5.2.0-beta.2
+    '@vitest/browser-playwright': 5.2.0-beta.3
+    '@vitest/ui': 5.2.0-beta.3
     ajv: 8.20.0 # JSON Schema validation of resolved Nx project configuration against Nx's own schema
     axe-core: 4.14.1
-    html-validate: 11.29.0
+    html-validate: 11.30.0
     testcontainers: 12.2.3
-    tinybench: 6.2.5 # High-resolution hrtimeNow timing engine and timer-overhead calibration for custom Vitest benchmark providers
-    vitest: 5.2.0-beta.2
+    tinybench: 6.2.6 # High-resolution hrtimeNow timing engine and timer-overhead calibration for custom Vitest benchmark providers
+    vitest: 5.2.0-beta.3
 
     # --- [TRANSITIVE]
 
-    rimraf: 6.1.5 # Current glob under the rimraf 5 that @confluentinc/schemaregistry and @libpdf/core pull with a deprecated glob 10
+    rimraf: 6.1.6 # Current glob under the rimraf 5 that @confluentinc/schemaregistry and @libpdf/core pull with a deprecated glob 10
     yuku: 0.30.2 # One parser and analyzer package in place of the deprecated yuku-* 0.19 packages unplugin-macros depends on
 
 catalogs:
@@ -414,13 +414,13 @@ catalogs:
         '@6over3/zeroperl-ts': ^1.0.10
         '@adobe-uxp-types/uxp': ^0.1.4
         '@adobe/premierepro': ^27.1.0-0
-        '@aws-sdk/client-s3': ^3.1190.0
-        '@aws-sdk/lib-storage': ^3.1190.0
+        '@aws-sdk/client-s3': ^3.1196.0
+        '@aws-sdk/lib-storage': ^3.1196.0
         '@azure/storage-blob': ^12.35.0-0
         '@bufbuild/protobuf': ^2.17.0
         '@bufbuild/protovalidate': ^1.3.0
-        '@cloudflare/build-output-utils': ^1.0.2
-        '@cloudflare/config': ^1.0.0
+        '@cloudflare/build-output-utils': ^1.0.5
+        '@cloudflare/config': ^1.3.1
         '@effect/chat-discord': ^4.2.1
         '@effect/chat-slack': ^4.2.1
         '@effect/chat-teams': ^4.2.1
@@ -440,7 +440,7 @@ catalogs:
         '@effect/sql-sqlite-node': ^4.2.1
         '@effect/sql-sqlite-wasm': ^4.2.1
         '@effect/ui-opentui': ^4.2.1
-        '@electric-sql/pglite': ^0.6.3
+        '@electric-sql/pglite': ^0.6.4
         '@google-cloud/storage': ^9.1.0
         '@google/model-viewer': ^4.4.0
         '@jsquash/avif': ^2.1.1
@@ -463,50 +463,50 @@ catalogs:
         '@opentelemetry/sdk-logs': ^3.0.0
         '@opentelemetry/sdk-node': ^0.303.0
         '@opentelemetry/sdk-trace': ^3.0.0
-        '@opentui/core': ^0.9.17
-        '@opentui/keymap': ^0.9.17
-        '@playwright/test': ^1.67.0-alpha-2026-12-19
+        '@opentui/core': ^0.9.19
+        '@opentui/keymap': ^0.9.19
+        '@playwright/test': ^1.67.0-0
         '@pulumi/cloudflare': ^6.26.0-0
-        '@pulumi/pulumi': ^3.281.0-0
+        '@pulumi/pulumi': ^3.284.0-0
         '@types/node': ^26.6.12
         '@types/photoshop': ^27.11.0
         '@types/web-app-manifest': ^1.0.9
         '@uswriting/exiftool': ^1.0.9
-        '@videojs/html': ^10.9.0
+        '@videojs/html': ^10.10.0
         '@vitest/browser-playwright': ^5.2.0-0
         avsc: ^6.0.0-0
         axe-core: ^4.14.1
         dfx: ^1.1.2
         effect: ^4.2.1
         hls.js: ^1.7.6-0
-        html-validate: ^11.29.0
+        html-validate: ^11.30.0
         indesign-uxp-types: ^2.0.0
-        knip: ^6.56.0
+        knip: ^6.57.0
         kura-pdf: ^1.4.1
-        lucide: ^1.91.0
-        mediabunny: ^1.66.7
-        miniflare: ^5.20261208.1
+        lucide: ^1.95.0
+        mediabunny: ^1.66.8
+        miniflare: ^5.20261217.1
         nx: '~24.2.0-0'
         onnxruntime-node: ^1.33.0-0
         onnxruntime-web: ^1.33.0-0
-        oxlint: ^1.97.0
+        oxlint: ^1.98.0
         pdfjs-dist: ^6.0.0
-        playwright-core: ^1.67.0-alpha-2026-12-19
+        playwright-core: ^1.67.0-0
         postcss: ^8.5.35
         ppu-paddle-ocr: ^6.12.0
         publint: ^0.3.25
         stylelint: ^18.0.0
-        three: ^0.187.0
-        tinybench: ^6.2.5
-        tsrs: ^7.1.0-0
+        three: ^0.188.0
+        tinybench: ^6.2.6
+        tsrs: ^7.1.0
         typescript: '^6.0.0 || ^7.0.0-0'
-        vite: ^8.4.3
+        vite: ^8.4.5
         vitest: ^5.1.2 || ^5.2.0-0
 
 # --- [OVERRIDES] ------------------------------------------------------------------------
 
 overrides:
-    '@adobe/eslint-plugin-premierepro@27.1.0-beta.23>eslint:peer': '^9.0.0 || ^10.0.0' # Oxlint loads the plugin's syntactic rules through jsPlugins on ESLint 10
+    '@adobe/eslint-plugin-premierepro@27.1.0-beta.68>eslint:peer': '^9.0.0 || ^10.0.0' # Oxlint loads the plugin's syntactic rules through jsPlugins on ESLint 10
     '@effect/opentelemetry>@opentelemetry/resources': 'catalog:'
     '@effect/opentelemetry>@opentelemetry/sdk-logs': 'catalog:'
     '@effect/sql-pglite>@electric-sql/pglite': 'catalog:' # An older nested PGlite server fails to load PL/pgSQL beside contrib extensions `@rasm/database` takes from the catalog build
@@ -517,7 +517,7 @@ overrides:
     '@types/node': 'catalog:' # Single patched Node 27 declaration copy across transitive deps (apache-arrow, @types/ssh2)
     'bun-ffi-structs@0.3.1>typescript:peer': '^5 || ^6' # Its declarations type-check with the catalog's TypeScript 6 compiler alias
     colorjs.io: 'catalog:' # Single patched colorjs.io copy across transitive deps (stylelint-gamut)
-    'html-validate@11.29.0>vitest:peer': '^3.2.0 || ^4.0.1 || ^5.0.0 || ^5.2.0-0' # Admit the Vitest 5.2 beta used by the validator tests
+    'html-validate@11.30.0>vitest:peer': '^3.2.0 || ^4.0.1 || ^5.0.0 || ^5.2.0-0' # Admit the Vitest 5.2 beta used by the validator tests
     'ppu-paddle-ocr@6.12.0>onnxruntime-node:peer': '^1.23.2 || ^1.33.0-0' # Admit the catalog's ONNX Runtime dev build
     'ppu-paddle-ocr@6.12.0>onnxruntime-web:peer': '^1.23.2 || ^1.33.0-0'
     rimraf@5: 'catalog:'

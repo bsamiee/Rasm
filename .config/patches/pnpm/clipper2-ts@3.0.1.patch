@@ -1,8 +1,8 @@
 diff --git a/dist/Core.d.ts b/dist/Core.d.ts
-index 0c2e6bf44870229b48f2d4519e53fb5ec778a4d4..3ba218229a0ceb4f6f35e4d0f14a7495267b4864 100644
+index 7b4557a..7030f92 100644
 --- a/dist/Core.d.ts
 +++ b/dist/Core.d.ts
-@@ -133,7 +133,6 @@ export declare const InternalClipper: {
+@@ -134,7 +134,6 @@ export declare const InternalClipper: {
      pointInPolygon2x: typeof pointInPolygon2x;
      path2ContainsPath1: typeof path2ContainsPath1;
  };

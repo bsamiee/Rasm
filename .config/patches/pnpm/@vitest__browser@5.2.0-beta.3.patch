@@ -1,6 +1,6 @@
-diff --git a/dist/client/__vitest_browser__/tester-vuJ2w2JF.js b/dist/client/__vitest_browser__/tester-vuJ2w2JF.js
---- a/dist/client/__vitest_browser__/tester-vuJ2w2JF.js
-+++ b/dist/client/__vitest_browser__/tester-vuJ2w2JF.js
+diff --git a/dist/client/__vitest_browser__/tester-DKoW7mpn.js b/dist/client/__vitest_browser__/tester-DKoW7mpn.js
+--- a/dist/client/__vitest_browser__/tester-DKoW7mpn.js
++++ b/dist/client/__vitest_browser__/tester-DKoW7mpn.js
 @@ -878,6 +878,7 @@ function createBrowserRunner(mocker, state, coverageModule) {
  	return class BrowserTestRunner extends TestRunner {
  		constructor(options) {

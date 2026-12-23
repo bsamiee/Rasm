@@ -1,5 +1,5 @@
 diff --git a/dist/src/command-line/release/utils/shared.js b/dist/src/command-line/release/utils/shared.js
-index 15455ee257050640231bc58e8cab4c1a20ee4ec5..982c7cfcbf99f8aaaa8bfeebca87ab331baa1e21 100644
+index 15455ee..982c7cf 100644
 --- a/dist/src/command-line/release/utils/shared.js
 +++ b/dist/src/command-line/release/utils/shared.js
 @@ -340,7 +340,7 @@ releaseGroupProjects = projects) {
@@ -12,7 +12,7 @@ index 15455ee257050640231bc58e8cab4c1a20ee4ec5..982c7cfcbf99f8aaaa8bfeebca87ab33
              // Detect ambiguity, but only within the active release group's
              // projects. A scope that resolves ambiguously against projects
 diff --git a/dist/src/config/workspace-json-project-json.d.ts b/dist/src/config/workspace-json-project-json.d.ts
-index f43bb7057bdef500ca35802c0af7f9776b42aab7..fabc088a0577acfa48829c66ac0f158bc3817e54 100644
+index f43bb70..fabc088 100644
 --- a/dist/src/config/workspace-json-project-json.d.ts
 +++ b/dist/src/config/workspace-json-project-json.d.ts
 @@ -354,6 +354,7 @@ export interface TargetConfiguration<T = any> {
@@ -24,10 +24,10 @@ index f43bb7057bdef500ca35802c0af7f9776b42aab7..fabc088a0577acfa48829c66ac0f158b
       * Whether this target runs continuously
       */
 diff --git a/dist/src/native/index.d.ts b/dist/src/native/index.d.ts
-index 94e7e833fd380ddc0c45ac232600d32d6653985d..aa31f41ceddd593f8fb89615742478d6d7b89bb2 100644
+index 446077f..408cd9a 100644
 --- a/dist/src/native/index.d.ts
 +++ b/dist/src/native/index.d.ts
-@@ -1799,6 +1799,7 @@ export interface Task {
+@@ -2286,6 +2286,7 @@ export interface Task {
    cache: boolean
    /** Determines if a given task should be parallelizable. */
    parallelism?: boolean
@@ -36,7 +36,7 @@ index 94e7e833fd380ddc0c45ac232600d32d6653985d..aa31f41ceddd593f8fb89615742478d6
    continuous?: boolean
    /** The target's Ultracache settings, if declared */
 diff --git a/dist/src/plugins/js/project-graph/affected/lock-file-changes.js b/dist/src/plugins/js/project-graph/affected/lock-file-changes.js
-index 8303d87b125d0e4ee0ed1afe07a08cdf05b36a01..f7cf993e1309e7148eee4ca4a1a2863696dacd33 100644
+index 8303d87..f7cf993 100644
 --- a/dist/src/plugins/js/project-graph/affected/lock-file-changes.js
 +++ b/dist/src/plugins/js/project-graph/affected/lock-file-changes.js
 @@ -102,11 +102,6 @@ function getChangedPackageNames(file, changes, packageJson) {
@@ -52,7 +52,7 @@ index 8303d87b125d0e4ee0ed1afe07a08cdf05b36a01..f7cf993e1309e7148eee4ca4a1a28636
          return changed;
      }
 diff --git a/dist/src/plugins/js/project-graph/affected/npm-packages.js b/dist/src/plugins/js/project-graph/affected/npm-packages.js
-index 0fe78fc4df952236e08e90e07b3387f466e0e5ba..cbfc64259b7c7a1a252efb6a13ed634612730a96 100644
+index 0fe78fc..cbfc642 100644
 --- a/dist/src/plugins/js/project-graph/affected/npm-packages.js
 +++ b/dist/src/plugins/js/project-graph/affected/npm-packages.js
 @@ -7,6 +7,7 @@ const json_diff_1 = require("../../../../utils/json-diff");
@@ -301,10 +301,10 @@ index 0fe78fc4df952236e08e90e07b3387f466e0e5ba..cbfc64259b7c7a1a252efb6a13ed6346
 +    return value !== null && typeof value === 'object' && !Array.isArray(value);
  }
 diff --git a/dist/src/tasks-runner/cache.js b/dist/src/tasks-runner/cache.js
-index f394d9d8d14fe35b2ee09ea42ec8c2d4ad9697e4..9d70a8d607f7a9f782dbee858494b559297a2fcb 100644
+index 96a6bee..a5491f3 100644
 --- a/dist/src/tasks-runner/cache.js
 +++ b/dist/src/tasks-runner/cache.js
-@@ -703,7 +703,7 @@ function tryAndRetry(fn) {
+@@ -715,7 +715,7 @@ function tryAndRetry(fn) {
          }
          catch (e) {
              // Max time is 15 * (4 + 4² + 4³ + 4⁴ + 4⁵) = 20460ms
@@ -314,7 +314,7 @@ index f394d9d8d14fe35b2ee09ea42ec8c2d4ad9697e4..9d70a8d607f7a9f782dbee858494b559
                  throw e;
              }
 diff --git a/dist/src/tasks-runner/create-task-graph.js b/dist/src/tasks-runner/create-task-graph.js
-index 62109a16ab37a5ae1e5001fb8dc52458e342e9b9..2b332ac5092cf1013427d4652500568a437a2cbb 100644
+index 62109a1..2b332ac 100644
 --- a/dist/src/tasks-runner/create-task-graph.js
 +++ b/dist/src/tasks-runner/create-task-graph.js
 @@ -230,6 +230,7 @@ class ProcessTasks {
@@ -326,10 +326,10 @@ index 62109a16ab37a5ae1e5001fb8dc52458e342e9b9..2b332ac5092cf1013427d4652500568a
              ultracache: targetConfiguration.ultracache,
          };
 diff --git a/dist/src/tasks-runner/run-command.js b/dist/src/tasks-runner/run-command.js
-index 397ed67ca92ebe8c14e3d99f8fac20e6d8025c9e..e617465b238cb49bebc4beab5d9b0c12c33df56b 100644
+index db0740c..196dddb 100644
 --- a/dist/src/tasks-runner/run-command.js
 +++ b/dist/src/tasks-runner/run-command.js
-@@ -61,15 +61,13 @@ const originalStdoutWrite = process.stdout.write.bind(process.stdout);
+@@ -68,15 +68,13 @@ const originalStdoutWrite = process.stdout.write.bind(process.stdout);
  const originalStderrWrite = process.stderr.write.bind(process.stderr);
  const originalConsoleLog = console.log.bind(console);
  const originalConsoleError = console.error.bind(console);
@@ -345,10 +345,10 @@ index 397ed67ca92ebe8c14e3d99f8fac20e6d8025c9e..e617465b238cb49bebc4beab5d9b0c12
      '- Run `nx sync:check` to preview the changes without modifying any files.',
 -    '- Set `sync.applyChanges` to `true` in your `nx.json` to sync automatically when running tasks in interactive environments.',
 +    '- Set `sync.applyChanges` to `true` in your `nx.json` to sync automatically before each task run.',
+     '- Pass `--skip-sync` to run the tasks without syncing.',
      '',
      'For more information, refer to the docs: https://nx.dev/concepts/sync-generators',
- ];
-@@ -473,9 +471,10 @@ async function ensureWorkspaceIsInSyncAndGetGraphs(projectGraph, nxJson, nxArgs,
+@@ -541,9 +539,10 @@ async function ensureWorkspaceIsInSyncAndGetGraphs(projectGraph, nxJson, nxArgs,
      const failedSyncGeneratorsFixMessageLines = (0, sync_generators_1.getFailedSyncGeneratorsFixMessageLines)(results, nxArgs.verbose ?? false);
      const outOfSyncTitle = 'The workspace is out of sync';
      const resultBodyLines = (0, sync_generators_1.getSyncGeneratorSuccessResultsMessageLines)(results);
@@ -362,7 +362,7 @@ index 397ed67ca92ebe8c14e3d99f8fac20e6d8025c9e..e617465b238cb49bebc4beab5d9b0c12
          if (areAllResultsFailures) {
              output_1.output.error({
                  title: `The workspace is probably out of sync because ${failedGeneratorsCount === 1
-@@ -653,6 +652,9 @@ async function confirmRunningTasksWithSyncFailures() {
+@@ -721,6 +720,9 @@ async function confirmRunningTasksWithSyncFailures() {
                  { value: 'no', label: `No, don't run the tasks` },
              ],
              onCancel: () => process.exit(1),
@@ -373,7 +373,7 @@ index 397ed67ca92ebe8c14e3d99f8fac20e6d8025c9e..e617465b238cb49bebc4beab5d9b0c12
          if (runTasks !== 'yes') {
              process.exit(1);
 diff --git a/dist/src/tasks-runner/task-orchestrator.js b/dist/src/tasks-runner/task-orchestrator.js
-index 2dcb50ed0420756c397bd72ffac4474f86dd6de4..b6efd5621c0bf86d08a0a84e7f22223bc3e1a5cb 100644
+index 2dcb50e..b6efd56 100644
 --- a/dist/src/tasks-runner/task-orchestrator.js
 +++ b/dist/src/tasks-runner/task-orchestrator.js
 @@ -166,6 +166,7 @@ class TaskOrchestrator {
@@ -429,7 +429,7 @@ index 2dcb50ed0420756c397bd72ffac4474f86dd6de4..b6efd5621c0bf86d08a0a84e7f22223b
      if (options['parallel'] === 'false' ||
          options['parallel'] === false) {
 diff --git a/dist/src/tasks-runner/utils.js b/dist/src/tasks-runner/utils.js
-index 71cfe8e11c4876c3fffc2c0a98e6bb78e089217e..7a77d3ce70291c9f5e2e65edc485d455baf8a330 100644
+index 71cfe8e..7a77d3c 100644
 --- a/dist/src/tasks-runner/utils.js
 +++ b/dist/src/tasks-runner/utils.js
 @@ -332,7 +332,12 @@ function joinSegments(nodes, data, scope) {
@@ -447,7 +447,7 @@ index 71cfe8e11c4876c3fffc2c0a98e6bb78e089217e..7a77d3ce70291c9f5e2e65edc485d455
  function getTargetConfigurationForTask(task, projectGraph) {
      const node = projectGraph.nodes[task.target.project];
 diff --git a/schemas/nx-schema.json b/schemas/nx-schema.json
-index 590816ccf592aff137b201108f93b5148b6cb909..20b705f2a0cbdf8f68d13a93b47bbb5b3ffbc741 100644
+index a6f290c..ab33e2c 100644
 --- a/schemas/nx-schema.json
 +++ b/schemas/nx-schema.json
 @@ -1080,6 +1080,9 @@
@@ -474,7 +474,7 @@ index 590816ccf592aff137b201108f93b5148b6cb909..20b705f2a0cbdf8f68d13a93b47bbb5b
            "$ref": "#/definitions/inputs"
          },
 diff --git a/schemas/project-schema.json b/schemas/project-schema.json
-index 7496fd4478d414809a6ad3b6de329311d6093ce9..ece0b49660721964f277916f34514ca4498e4379 100644
+index 3196262..93d3d7d 100644
 --- a/schemas/project-schema.json
 +++ b/schemas/project-schema.json
 @@ -219,6 +219,12 @@
