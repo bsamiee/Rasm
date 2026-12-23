@@ -119,8 +119,7 @@ extension MaterialEffect {
         public init?(columns: Int, rows: Int, warpOnTop: [Bool]) {
             let capacity = Int(shader_weave_words) * UInt32.bitWidth
             switch (columns, rows) {
-            case (1...capacity, 1...capacity) where warpOnTop.count <= capacity && warpOnTop.count == columns * rows:
-                self.init(warpOnTop, columns: columns, rows: rows)
+            case (1...capacity, 1...capacity) where warpOnTop.count <= capacity && warpOnTop.count == columns * rows: self.init(warpOnTop, columns: columns, rows: rows)
             default: return nil
             }
         }
@@ -290,18 +289,13 @@ extension MaterialEffect.Pattern {
                     mortarRoughness: unit(mortarRoughness), faceRelief: faceRelief, facePitch: max(facePitch ?? mortar, least), faceAngle: faceAngle, faceStretch: max(faceStretch, 1))
             }
         case .fabric(let weave, let counts, let twist, let height, let warp, let weft, let yarnWidths, let crimp):
-            let words = weave.warpOnTop.chunks(ofCount: UInt32.bitWidth).map { cells in
-                cells.enumerated().reduce(UInt32.zero) { bits, cell in bits | (cell.element ? 1 << cell.offset : 0) }
-            }
-            let share = Float(words.reduce(0) { $0 + $1.nonzeroBitCount }) / Float(weave.warpOnTop.count)
+            let words = weave.warpOnTop.chunks(ofCount: UInt32.bitWidth).map { cells in cells.enumerated().reduce(UInt32.zero) { bits, cell in bits | (cell.element ? 1 << cell.offset : 0) } }
+            let share = Float(words.reduce(0) { total, word in total + word.nonzeroBitCount }) / Float(weave.warpOnTop.count)
             return MaterialShader(.fabric, colors: [warp, weft]) { finish, color, _ in
                 var record = FabricRecord(
-                    finish: finish, warp: color(warp), weft: color(weft), threads: pointwiseMax(counts, SIMD2(repeating: 1)), twist: twist, threadHeight: max(height, 0),
-                    warpShare: share, columns: UInt32(weave.columns), rows: UInt32(weave.rows), warpOnTop: FabricRecord().warpOnTop,
-                    yarnWidths: pointwiseMin(.one, positive(yarnWidths)), crimp: crimp)
-                withUnsafeMutableBytes(of: &record.warpOnTop) { bytes in
-                    words.withUnsafeBytes { unsafe bytes.copyBytes(from: $0) }
-                }
+                    finish: finish, warp: color(warp), weft: color(weft), threads: pointwiseMax(counts, SIMD2(repeating: 1)), twist: twist, threadHeight: max(height, 0), warpShare: share,
+                    columns: UInt32(weave.columns), rows: UInt32(weave.rows), warpOnTop: FabricRecord().warpOnTop, yarnWidths: pointwiseMin(.one, positive(yarnWidths)), crimp: crimp)
+                withUnsafeMutableBytes(of: &record.warpOnTop) { bytes in words.withUnsafeBytes { unsafe bytes.copyBytes(from: $0) } }
                 return record
             }
         case .liquidMetal(let speed, let scale, let displacement, let radius, let shape, let tint):

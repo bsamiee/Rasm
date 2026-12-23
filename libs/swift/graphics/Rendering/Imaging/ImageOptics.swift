@@ -5,9 +5,7 @@ public import ShadingLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-extension IrisParameters {
-    package var maximumRadius: Float { circumradius / min(1, squeeze) }
-}
+extension IrisParameters { package var maximumRadius: Float { circumradius / min(1, squeeze) } }
 
 public enum ImageLightPath: Sendable {
     case flare(FlareLayer, spectrum: ImageColorTable, visibility: any MTLTexture)
@@ -17,10 +15,11 @@ public enum ImageLightPath: Sendable {
 
     public static func measureVisibility(_ settings: FlareOcclusionParameters, depth: any MTLTexture) throws(RenderingError) -> (texture: any MTLTexture, passes: [Pass]) {
         let diameter = (2 * Double(settings.radius)).rounded(.up)
-        let extent = switch Int(exactly: diameter) {
-        case let diameter? where diameter >= 0 && diameter < depth.device.maximumTexture2DExtent: diameter + 1
-        default: throw RenderingError(.unmet(.parameters))
-        }
+        let extent =
+            switch Int(exactly: diameter) {
+            case let diameter? where diameter >= 0 && diameter < depth.device.maximumTexture2DExtent: diameter + 1
+            default: throw RenderingError(.unmet(.parameters))
+            }
         let aperture = try ImageGPU.surface(depth, width: extent, height: extent)
         let measured = try Self.visibility(settings, depth: depth).pass(into: aperture)
         switch extent {
@@ -33,13 +32,12 @@ public enum ImageLightPath: Sendable {
                 [
                     measured, ImageGPU.kernel("image_sum_columns", into: columns, reading: [aperture]),
                     ImageGPU.kernel("image_pyramid", into: visible, reading: [columns], buffers: [nil, ImageGPU.origin])
-                ])
+                ]
+            )
         }
     }
 
-    public static func flare(
-        _ settings: FlareLayer, spectrum: ImageColorTable, occludedBy depth: any MTLTexture, radius: Float? = nil, into target: any MTLTexture
-    ) throws(RenderingError) -> [Pass] {
+    public static func flare(_ settings: FlareLayer, spectrum: ImageColorTable, occludedBy depth: any MTLTexture, into target: any MTLTexture, radius: Float? = nil) throws(RenderingError) -> [Pass] {
         let aperture = FlareOcclusionParameters(anchor: settings.anchor, radius: radius ?? settings.hotspotSize * Float(min(target.width, target.height)))
         let visible = try measureVisibility(aperture, depth: depth)
         return try visible.passes + [Self.flare(settings, spectrum: spectrum, visibility: visible.texture).pass(into: target)]
@@ -56,7 +54,10 @@ public enum ImageLightPath: Sendable {
                     && (0...1).contains(settings.ghostVariation) && settings.ghostSoftness.isFinite && settings.ghostSoftness >= 0 && settings.starburstDensity.isFinite
                     && settings.starburstDensity >= 0 && (settings.starburstGain == 0 || (settings.starburstSharpness.isFinite && settings.starburstSharpness > 0)) && settings.fringe.isFinite
                     && settings.iris.circumradius.isFinite && settings.iris.circumradius > 0 && settings.iris.squeeze.isFinite && settings.iris.squeeze > 0 && spectrum.texture.height == 1
-                    && ramps.allSatisfy { $0.count == 0 || (UInt64($0.first) + UInt64($0.count) <= UInt64(spectrum.count) && (0...0.5).contains($0.offset)) }, .parameters)
+                    && ramps.allSatisfy { ramp in
+                        let samples = UInt64(ramp.first)..<(UInt64(ramp.first) + UInt64(ramp.count))
+                        return samples.isEmpty || (samples.upperBound <= UInt64(spectrum.count) && (0...0.5).contains(ramp.offset))
+                    }, .parameters)
             return ImageGPU.kernel("flare_layer", into: target, reading: [spectrum.texture, visibility], buffers: [.value(settings), ImageGPU.origin])
         case .visibility(let settings, let depth):
             try ImageGPU.match([], target, sampling: [depth])

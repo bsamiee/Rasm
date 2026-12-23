@@ -32,8 +32,7 @@ public struct ImageParticles: Sendable {
                 let reach = Double(emitter.z)
                 let x = floor((Double(emitter.x) - reach) / cell) - 1
                 let y = floor((Double(emitter.y) - reach) / cell) - 1
-                (left, columns, rows, phase, lead) = (
-                    x, floor((Double(emitter.x) + reach) / cell) - x + 1, floor((Double(emitter.y) + reach) / cell) - y + 1, .zero, 0)
+                (left, columns, rows, phase, lead) = (x, floor((Double(emitter.x) + reach) / cell) - x + 1, floor((Double(emitter.y) + reach) / cell) - y + 1, .zero, 0)
             case false:
                 let near = pow(Double(layer.depth), -low)
                 let far = pow(Double(layer.depth), -high)
@@ -75,7 +74,7 @@ public struct ImageParticles: Sendable {
                 lead = support.y + residual.y + after.y
             }
             switch (Int32(exactly: left), UInt16(exactly: columns), UInt16(exactly: rows)) {
-            case let (first?, width?, height?) where cell > 0 && side > 0 && width > 0 && height > 0 && Float(exactly: first) != nil:
+            case (let first?, let width?, let height?) where cell > 0 && side > 0 && width > 0 && height > 0 && Float(exactly: first) != nil:
                 self.init(spacing: spacing, firstColumn: first, count: SIMD2(width, height), travel: phase, depthSlice: SIMD3(Float(lead), depth.lowerBound, Float(high - low)))
             default: return nil
             }
@@ -92,9 +91,7 @@ public struct ImageParticles: Sendable {
     private let shutter: ImageColorTable
     private let quadrature: ImageColorTable
 
-    public init(
-        covering extent: SIMD2<Int>, layer: ParticleLayer, depthVariation: Float = 0, colors: ImageColorTable, shutter: ImageColorTable, quadrature: ImageColorTable
-    ) throws(RenderingError) {
+    public init(covering extent: SIMD2<Int>, layer: ParticleLayer, colors: ImageColorTable, shutter: ImageColorTable, quadrature: ImageColorTable, depthVariation: Float = 0) throws(RenderingError) {
         let levels = Int(layer.elements.levels)
         let limit = colors.texture.device.maximumTexture2DExtent / 3
         let spread = max(0, depthVariation) / (2 * Float(levels))
