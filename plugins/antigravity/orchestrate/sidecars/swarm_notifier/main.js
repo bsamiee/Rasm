@@ -177,10 +177,12 @@ const cooldowns = new Map();
 const rootWatchers = new Map();
 const guards = new Map();
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [SIGNALS]
 
 process.once('SIGTERM', () => controller.abort());
 process.once('SIGINT', () => controller.abort());
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 await Promise.all(roots.map((root) => refreshRoot(root, true)));
 process.stdout.write(signal.aborted || roots.length === 0 ? '' : `[swarm_notifier] watching ${roots.join(', ')}\n`);

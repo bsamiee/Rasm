@@ -39,7 +39,7 @@ function same(left, right) {
     return JSON.stringify(left) === JSON.stringify(right);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 /** @type {import('claude-code').Register} */
 function register(on) {

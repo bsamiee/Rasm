@@ -91,9 +91,9 @@ def answer: {type: "deep", numResults: 10, outputSchema: {
     type: "text", description: "Direct answer for the version asked, with exact signatures, defaults, and a short code example from its sources, each claim followed by its source number as [n], stating where versions differ or sources leave a part open"
 }};
 
-def sites: "-g '**/*test*/**' -g '**/*test*' -g '**/*spec*' -g '**/*example*/**' -g '**/*sample*/**'";
-
 def post: "curl --silent --show-error --compressed --header 'Accept: application/json, text/event-stream'";
+
+def sites: "-g '**/*test*/**' -g '**/*test*' -g '**/*spec*' -g '**/*example*/**' -g '**/*sample*/**'";
 
 def part($flags; $filter): "jq \($flags) -L \(get_search_list[0] | @sh) \("include \"library\"; \($filter)" | @sh)";
 
