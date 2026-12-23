@@ -13,10 +13,9 @@ import { getInvocationAncestorPids } from 'nx/src/tasks-runner/task-env';
 const executed = ['failure', 'stopped', 'miss', 'uncacheable'] as const;
 const outcomes = [...executed, 'remote_hit', 'local_hit', 'local_kept', 'skipped'] as const;
 
-const range = { min: '50 millis', max: '1 hour', precision: 0.35 } as const;
 const tasks = Metric.counter('nx.tasks', { incremental: true, attributes: { unit: '{task}' } });
-const taskDuration = Operation.duration('nx.task.duration', range);
-const runDuration = Operation.duration('nx.run.duration', range);
+const taskDuration = Operation.duration('nx.task.duration', []);
+const runDuration = Operation.duration('nx.run.duration', []);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
