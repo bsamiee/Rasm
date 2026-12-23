@@ -1,3 +1,4 @@
+import { platform } from 'node:process';
 import { createConformanceRule } from '@nx/conformance';
 import { getOutputsForTargetAndConfiguration, joinPathFragments, parseJson } from '@nx/devkit';
 import { Array, Match, Option, Predicate, Record, Result } from 'effect';
@@ -25,7 +26,7 @@ const rule = createConformanceRule({
                 violations: Record.values(projectGraph.nodes).flatMap((node) => {
                     const {
                         name,
-                        data: { root, targets = {} },
+                        data: { root, metadata, targets = {} },
                     } = node;
                     const file = joinPathFragments(root, 'package.json');
                     const exports = Option.fromNullishOr(tree.isFile(file) ? tree.read(file, 'utf-8') : null).pipe(
@@ -34,7 +35,8 @@ const rule = createConformanceRule({
                         Option.map((manifest) => exportTargets(manifest.exports)),
                         Option.getOrElse(Array.empty<string>),
                     );
-                    const missing = Array.dedupe(exports.map((target) => joinPathFragments(root, target))).filter((target) => !tree.isFile(target));
+                    const platforms: unknown = metadata?.['platforms'];
+                    const missing = Array.isArray(platforms) && !platforms.includes(platform) ? [] : Array.dedupe(exports.map((target) => joinPathFragments(root, target))).filter((target) => !tree.isFile(target));
                     return Array.match(missing, {
                         onEmpty: Array.empty,
                         onNonEmpty: (files) => {
