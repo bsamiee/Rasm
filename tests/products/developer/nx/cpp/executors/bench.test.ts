@@ -44,7 +44,7 @@ int main(int count, char** words) {
         { presets: { release: { CMAKE_BUILD_TYPE: 'Release' } } },
     );
     const restored = join(workspace.root, 'restored.txt');
-    workspace.write({ 'restored.txt': '' }).commands({ npm: 'exit 0', npx: `printf '%s\\n' "$*" >> '${restored}'\ncase "$*" in "nx run kernels:build:release") exec cmake --build build/release ;; esac` });
+    workspace.write({ 'restored.txt': '' }).commands({ npm: 'exit 0', npx: `printf '%s\\n' "$*" >> '${restored}'\ncase "$*" in "nx run-many --targets=build --projects=kernels --configuration=release") exec cmake --build build/release ;; esac` });
     workspace.committed();
     await workspace.execute(runCmake, { graph, project: 'kernels', target: 'build', configuration: 'release' });
     const { outputDir } = await workspace.targetOptions(runBench.options, { graph, project: 'kernels', target: 'bench', configuration: 'release' });
@@ -69,7 +69,7 @@ describe('bench executor', () => {
 
         await expect(measured.run('release')).resolves.toStrictEqual({ success: true });
 
-        expect(measured.restored()).toStrictEqual(['nx run kernels:build:release']);
+        expect(measured.restored()).toStrictEqual(['nx run-many --targets=build --projects=kernels --configuration=release']);
         expect(measured.published()).toMatchObject({ comparisons });
     });
 

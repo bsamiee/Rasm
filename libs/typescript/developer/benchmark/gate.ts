@@ -1,8 +1,8 @@
 import { availableParallelism, cpus } from 'node:os';
-import { basename, dirname, join } from 'node:path';
-import { arch, platform } from 'node:process';
+import { basename, delimiter, dirname, join, relative, sep } from 'node:path';
+import process, { arch, platform } from 'node:process';
 import { run } from '@rasm/process/child/run';
-import { Array, Console, DateTime, Effect, FileSystem, Formatter, Function, Iterable, Number, pipe, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Console, DateTime, Effect, FileSystem, Formatter, Function, Iterable, Number, pipe, Record, Result, Schema, Struct } from 'effect';
 import { BenchmarkError } from '#/errors';
 import { Policy } from '#/policy';
 import { Suite } from '#/suite';
@@ -24,14 +24,22 @@ const BenchGate = {
         ),
         ...Record.map(defaults, (fallback, name) => pipe(Policy.thresholds[name], ({ schema, description }) => schema.annotate({ description, default: fallback }).pipe(Schema.withDecodingDefaultKey<(typeof Policy.thresholds)[K]['schema']>(Effect.succeed(fallback))))),
     }),
-    base: Effect.fnUntraced(function* <E = never, R = never>({ root, ref, prepare }: { readonly root: string; readonly ref: string; readonly prepare?: ((tree: string) => Effect.Effect<unknown, E, R>) | undefined }) {
+    base: Effect.fnUntraced(function* <E = never, R = never>({
+        root,
+        ref,
+        prepare,
+    }: {
+        readonly root: string;
+        readonly ref: string;
+        readonly prepare?: ((tree: string, environment: Record.ReadonlyRecord<string, string>) => Effect.Effect<unknown, E, R>) | undefined;
+    }) {
         const fs = yield* FileSystem.FileSystem;
         const sha = (yield* run(['git', 'merge-base', '--', 'HEAD', ref], { cwd: root })).stdout.trim();
-        const held = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-base-' });
-        const tree = join(yield* fs.realPath(held), 'tree');
-        yield* run(['git', 'clone', '--quiet', '--shared', '--no-tags', '--revision', sha, '--', root, tree], { cwd: root });
-        yield* UndefinedOr.match(prepare, { onUndefined: () => Effect.void, onDefined: (step) => Effect.asVoid(step(tree)) });
-        return { sha, tree };
+        const tree = join(yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: 'bench-base-' })), basename(root));
+        yield* Effect.acquireRelease(run(['git', 'worktree', 'add', '--quiet', '--detach', tree, sha], { cwd: root }), () => Effect.orDie(run(['git', 'worktree', 'remove', '--force', tree], { cwd: root })));
+        const environment = Record.filterMap(process.env, (value = '') => (!value.includes(delimiter) && `${value}${sep}`.startsWith(`${root}${sep}`) ? Result.succeed(join(tree, relative(root, value))) : Result.failVoid));
+        yield* prepare?.(tree, environment) ?? Effect.void;
+        return { sha, tree, environment };
     }),
     paired: Effect.fnUntraced(function* <E, R>({ base, head, required, baseCommit }: Readonly<Record<'base' | 'head', (index: number) => Effect.Effect<Suite, E, R>>> & { readonly required: (round: Suite) => number; readonly baseCommit?: string | undefined }) {
         const measure = (pair: number) => (pair % 2 === 0 ? Effect.all([base(pair), head(pair)]) : Effect.map(Effect.all([head(pair), base(pair)]), ([right, left]) => [left, right] as const));
