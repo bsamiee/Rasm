@@ -20,8 +20,9 @@ Workspace configuration and operations for Nx plugins.
 - Nx's `package-json` plugin adds `@nx/js:release-publish` to non-private manifests, and a row naming another executor replaces the inferred target
 - Projects carry the tags Nx infers from a manifest (`npm:*`) and those `release` in `nx.json` selects by (`release`)
 - OS, technology, host, and engine facts live in project `metadata` (`platforms`, `technologies`, `host`, `engines`)
-- Rows state the systems able to run them in `platforms` and the variables publishing needs in `credentials`, as project `platforms` say where a product runs
-- `Release.deliveries` of `@rasm/nx/release` reads both over every prerequisite of `attach` and `nx-release-publish`, so a release knows where each project delivers
+- Rows only some systems can run state them in `platforms`, and other systems leave them out of the graph
+- Projects take the tag `release` where every release row of theirs runs, so `nx release` versions what the running system delivers
+- Publish rows state the variables they read in `credentials`
 - Publish rows wait on the publishing of their dependencies
 - Track files a plugin reads while inferring targets. Use glob listings when the target depends on which paths exist
 - Deleting a project marker can affect every task. Keep plugin globs scoped to the markers they read

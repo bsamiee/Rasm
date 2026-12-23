@@ -357,13 +357,17 @@ const implementation = ({ workspaceRoot, specifier, isProject }: { readonly work
 
 // --- [PLUGIN]
 
-const isPluginDisabled = (name: string): boolean =>
-    Option.exists(Option.fromUndefinedOr(process.env['NX_DISABLE_PLUGINS']), (raw) =>
-        raw
-            .split(',')
-            .map(String.trim)
-            .filter(String.isNonEmpty)
-            .some((d) => d === name || d === NxWorkspace.slug(name) || d === name.replace(/^(?:@[^\/]+\/)?nx-/v, '')),
+const isPluginEnabled = (name: string): boolean =>
+    Option.fromUndefinedOr(process.env['NX_ENABLED_PLUGINS']).pipe(
+        Option.filter(String.isNonEmpty),
+        Option.match({
+            onNone: Function.constTrue,
+            onSome: (raw) =>
+                raw
+                    .split(',')
+                    .map(String.trim)
+                    .some((enabled) => enabled === name || enabled === NxWorkspace.slug(name) || enabled === name.replace(/^(?:@[^\/]+\/)?nx-/v, '')),
+        }),
     );
 
 const toEffect = <A>(v: MaybeAsync<A>): Effect.Effect<A, Error> => (Effect.isEffect(v) ? Effect.promise(() => import('#/runtime')).pipe(Effect.flatMap(({ Runtime }) => Runtime.provide(v))) : Effect.promise(() => Promise.resolve(v)));
@@ -519,7 +523,7 @@ const Plugin = Object.assign(
             dependencies === undefined
                 ? undefined
                 : (raw, context: CreateDependenciesContext) =>
-                      UndefinedOr.match(isPluginDisabled(pluginName) ? undefined : context, {
+                      UndefinedOr.match(isPluginEnabled(pluginName) ? context : undefined, {
                           onUndefined: () => Promise.resolve(Array.empty<RawProjectGraphDependency>()),
                           onDefined: (active) => {
                               const names = createProjectRootMappingsFromProjectConfigurations(active.projects);
@@ -539,7 +543,7 @@ const Plugin = Object.assign(
         const hook =
             <Context>(run: (options: Options, context: Context & Pick<PluginContext<Options>, 'targetName'>) => MaybeAsync<void>) =>
             (raw: (Encoded & TargetNames) | undefined, context: Context) =>
-                isPluginDisabled(pluginName) ? Promise.resolve() : Effect.runPromise(toEffect(run(decodeOptions(raw), { ...context, targetName: (v, part) => resolveTargetName(raw, v, part) })));
+                isPluginEnabled(pluginName) ? Effect.runPromise(toEffect(run(decodeOptions(raw), { ...context, targetName: (v, part) => resolveTargetName(raw, v, part) }))) : Promise.resolve();
 
         const runNodes = Effect.fnUntraced(function* (files: Array.NonEmptyReadonlyArray<string>, raw: (Encoded & TargetNames) | undefined, context: CreateNodesContext) {
             const { workspaceRoot } = context;
@@ -624,8 +628,16 @@ const Plugin = Object.assign(
             const { closures } = memory();
             const evaluated = readings.map(({ file, stated }) => {
                 const own = Record.toEntries(stated.projects ?? {}).map(([root, project]) => {
-                    const { clean, release, metadata } = project;
-                    const rows = (Array.isArray<ProjectDefinition['targets']>(project.targets) ? project.targets : Record.toEntries(project.targets ?? {}).map(([name, target]): TargetRow => ({ name, target }))).flatMap((row) => {
+                    const { clean, metadata } = project;
+                    const [runnable, foreign] = Array.partition(Array.isArray<ProjectDefinition['targets']>(project.targets) ? project.targets : Record.toEntries(project.targets ?? {}).map(([name, target]): TargetRow => ({ name, target })), (row) =>
+                        Result.liftPredicate(
+                            row,
+                            ({ platforms = [] }) => platforms.length === 0 || platforms.some((platform) => platform === process.platform),
+                            () => row,
+                        ),
+                    );
+                    const release = foreign.some(Struct.get('release')) ? undefined : project.release;
+                    const rows = runnable.flatMap((row) => {
                         const { executor } = row.target;
                         const options: unknown = row.target.options;
                         const verb = row.verb ?? row.name;
@@ -637,7 +649,7 @@ const Plugin = Object.assign(
                         const settings = { ...((launch || verb === 'check') && executor === RUN && { keepGoing: true }), ...(Predicate.isObject(options) && options), ...(row.channels !== undefined && { channels: row.channels }) };
                         const whole = { ...row.target, ...(Struct.keys(settings).length > 0 && { options: settings }) };
                         const base = executor !== undefined && SEQUENCED_EXECUTORS.has(executor) ? spreadTarget(whole) : whole;
-                        const annotated = { ...(row.technology !== undefined && row.technology !== null && { technologies: [row.technology] }), ...((row.platforms?.length ?? 0) > 0 && { platforms: row.platforms }), ...base.metadata };
+                        const annotated = { ...(row.technology !== undefined && row.technology !== null && { technologies: [row.technology] }), ...base.metadata };
                         const policy = { module: `${NxWorkspace.library.name}/launch`, ...Struct.pick(row, ['sampling', 'toolchain']) };
                         const details = launch ? { ...annotated, launch: policy } : annotated;
                         const entry = { ...place(verb), target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) }, release: row.release === true, suppressed: row.technology === null };
@@ -772,7 +784,7 @@ const Plugin = Object.assign(
             spec.glob,
             (files, raw, context) => {
                 inferredEdges.delete(dependencyKey(context.workspaceRoot, raw));
-                return Array.match(isPluginDisabled(pluginName) ? [] : files, {
+                return Array.match(isPluginEnabled(pluginName) ? files : [], {
                     onEmpty: () => Promise.resolve(Array.empty<readonly [string, CreateNodesResult]>()),
                     onNonEmpty: (matched) => {
                         const graph = graphs.getOrInsertComputed(context.nxJsonConfiguration, () => new Map()).getOrInsertComputed(context.workspaceRoot, () => createGraphMemory());
