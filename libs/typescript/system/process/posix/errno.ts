@@ -1,4 +1,3 @@
-import type { constants } from 'node:os';
 import { Array, type Cause, Option, PlatformError, Predicate, pipe, Record } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -23,7 +22,7 @@ const TAGS: Record.ReadonlyRecord<string, PlatformError.SystemErrorTag> = {
     ETIMEDOUT: 'TimedOut',
     EAGAIN: 'WouldBlock',
     EWOULDBLOCK: 'WouldBlock',
-} satisfies Partial<Record.ReadonlyRecord<keyof typeof constants.errno, PlatformError.SystemErrorTag>>;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

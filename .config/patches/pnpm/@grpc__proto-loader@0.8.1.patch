@@ -1,0 +1,12 @@
+diff --git a/build/src/index.d.ts b/build/src/index.d.ts
+index 34b8fa408bee0a704c71d43fbb2f2f1097a7c945..e2b0e8d2e4543ab9d258fa160abc35f0596753d6 100644
+--- a/build/src/index.d.ts
++++ b/build/src/index.d.ts
+@@ -15,7 +15,6 @@
+  * limitations under the License.
+  *
+  */
+-/// <reference types="node" />
+ import * as Protobuf from 'protobufjs';
+ import * as descriptor from 'protobufjs/ext/descriptor';
+ import { Options } from './util';

@@ -15,7 +15,10 @@
         "prepare": "effect-tsgo patch --typescript --oxlint --tsrs"
     },
     "devDependencies": {
+        "@adobe-uxp-types/uxp": "catalog:",
         "@adobe/eslint-plugin-premierepro": "catalog:",
+        "@cloudflare/vitest-plugin": "catalog:",
+        "@cloudflare/workers-types": "catalog:",
         "@csstools/css-syntax-patches-for-csstree": "catalog:",
         "@csstools/stylelint-no-invalid-at-import-rules-when-bundling": "catalog:",
         "@double-great/stylelint-a11y": "catalog:",
@@ -58,8 +61,10 @@
         "@rasm/vite": "workspace:*",
         "@rasm/web-extension": "workspace:*",
         "@rasm/web-ui": "workspace:*",
+        "@types/chrome": "catalog:",
         "@types/css-tree": "catalog:",
         "@types/node": "catalog:",
+        "@types/web": "catalog:",
         "@typescript/native": "catalog:",
         "@vitest/ui": "catalog:",
         "axe-core": "catalog:",

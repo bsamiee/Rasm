@@ -117,11 +117,9 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
             return [piece, piece];
         });
         return Path.make({
-            contours: Map.groupBy(pieces, Struct.get('subpath'))
-                .entries()
+            contours: [...Map.groupBy(pieces, Struct.get('subpath'))]
                 .filter(([, group]) => group.some((piece) => !piece.closed))
-                .map(([{ start }, group]) => ({ start, segments: group.flatMap(Struct.get('segments')), closed: group.some(Struct.get('closed')) }))
-                .toArray(),
+                .map(([{ start }, group]) => ({ start, segments: group.flatMap(Struct.get('segments')), closed: group.some(Struct.get('closed')) })),
         });
     };
 

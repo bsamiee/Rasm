@@ -17,7 +17,7 @@ const decodeOrigin = Schema.decodeUnknownOption(Schema.Struct({ fileName: Schema
 
 const sourceMaps = Option.liftPredicate(
     globalThis,
-    (host): host is typeof globalThis & { readonly process: { readonly getBuiltinModule: (id: string) => unknown } } => Predicate.hasProperty(host, 'process') && Predicate.hasProperty(host.process, 'getBuiltinModule') && Predicate.isFunction(host.process.getBuiltinModule),
+    (host: object): host is { readonly process: { readonly getBuiltinModule: (id: string) => unknown } } => Predicate.hasProperty(host, 'process') && Predicate.hasProperty(host.process, 'getBuiltinModule') && Predicate.isFunction(host.process.getBuiltinModule),
 ).pipe(
     Option.flatMap((host) => Option.liftThrowable(() => host.process.getBuiltinModule('node:module'))()),
     Option.filter((mod): mod is { readonly findSourceMap: (path: string) => { readonly findOrigin: (line: number, column: number) => unknown } | undefined } => Predicate.hasProperty(mod, 'findSourceMap') && Predicate.isFunction(mod.findSourceMap)),
