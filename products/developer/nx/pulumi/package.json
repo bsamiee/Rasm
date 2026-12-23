@@ -17,6 +17,7 @@
         ".": "./plugin.ts",
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",
+        "./program": "./program.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
@@ -26,11 +27,13 @@
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",
+        "@pulumi/pulumi": "catalog:",
         "@types/node": "catalog:"
     },
     "peerDependencies": {
         "@nx/devkit": "catalog:peers",
         "@nx/js": "catalog:peers",
+        "@pulumi/pulumi": "catalog:peers",
         "nx": "catalog:peers"
     },
     "executors": "./executors.json"

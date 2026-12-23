@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import pulumi from '@rasm/nx-pulumi';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Record, Struct } from 'effect';
+import { Formatter, Record } from 'effect';
 import { expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -9,19 +9,16 @@ import { expect } from 'vitest';
 const { it } = Workspace;
 
 const WORKSPACES = { 'package.json': '{ "name": "root", "workspaces": ["packages/*"] }' };
-const PROGRAM = { name: 'infra', bin: './stacks.mjs' };
+const PROGRAM = { name: 'infra', main: './stacks.mjs' };
 const PROJECT = Formatter.formatJson({ name: PROGRAM.name, runtime: 'nodejs' });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.for([
-    { package: 'a Pulumi.json beside a string bin', stated: Struct.pick(PROGRAM, ['bin']), project: true, program: true },
-    { package: 'a Pulumi.json beside a one-command bin record', stated: { bin: { stacks: PROGRAM.bin } }, project: true, program: true },
-    { package: 'a string bin and @pulumi/pulumi with no Pulumi.json', stated: { bin: PROGRAM.bin, dependencies: { '@pulumi/pulumi': '*' } }, project: false, program: false },
-    { package: 'a Pulumi.json with no bin', stated: {}, project: true, program: false },
-    { package: 'a Pulumi.json beside a two-command bin record', stated: { bin: Struct.Record(['up', 'down'], PROGRAM.bin) }, project: true, program: false },
-])('runs a package holding $package as a Pulumi program: $program', async ({ stated, project, program }, { workspace }) => {
-    const graph = await workspace.write({ ...WORKSPACES, 'packages/program/package.json': Formatter.formatJson({ name: 'program', ...stated }), ...(project && { 'packages/program/Pulumi.json': PROJECT }) }).graph(pulumi);
+    { package: 'a Pulumi.json beside a main module', stated: { main: './stacks.mjs' }, program: true },
+    { package: 'a Pulumi.json with no main module', stated: {}, program: false },
+])('runs a package holding $package as a Pulumi program: $program', async ({ stated, program }, { workspace }) => {
+    const graph = await workspace.write({ ...WORKSPACES, 'packages/program/package.json': Formatter.formatJson({ name: 'program', ...stated }), 'packages/program/Pulumi.json': PROJECT }).graph(pulumi);
 
     expect('deploy' in (graph.nodes['program']?.data.targets ?? {})).toBe(program);
 });

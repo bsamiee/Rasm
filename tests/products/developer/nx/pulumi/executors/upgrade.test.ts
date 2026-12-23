@@ -41,7 +41,7 @@ const HOSTINGER = {
 
 const serializeServed = Record.map((listed: readonly object[]) => listed.map((document) => Formatter.formatJson(document)).join('\n'));
 
-const manifest = (metadata: string) => `{\n  "name": "infra", "bin": "./stacks.mjs",\n  "nx": { "metadata": { "pulumi": ${metadata} } }\n}\n`;
+const manifest = (metadata: string) => `{\n  "name": "infra", "main": "./stacks.mjs",\n  "nx": { "metadata": { "pulumi": ${metadata} } }\n}\n`;
 const project = (packages: string) => `{ "name": "infra", "runtime": "nodejs", "packages": ${packages} }\n`;
 
 const test = it

@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { join } from 'node:path/posix';
 import process from 'node:process';
-import { Config, Duration, Effect, Match, Predicate, Record, Result, Schema, SemVer, String, Struct } from 'effect';
+import { Config, Duration, Effect, Formatter, Match, Predicate, Record, Result, Schema, SemVer, String, Struct } from 'effect';
 import { HttpStatus } from 'effect/http';
 import { App } from '#/app';
 import { HostingError } from '#/errors';
@@ -23,14 +23,14 @@ const decodeUrl = Schema.decodeEffect(Schema.URLFromString);
 const planContainer = Effect.fn('planContainer')(function* ({
     app,
     environment,
-    port,
+    port = 8080,
     bundle,
     storage,
     runtime,
 }: {
     readonly app: App;
     readonly environment: keyof typeof App.environments;
-    readonly port: number;
+    readonly port?: number;
     readonly bundle: string;
     readonly storage?: string;
     readonly runtime?: { readonly version?: string; readonly sourceBase?: string; readonly checksums?: Readonly<Record<(typeof ARCH_MAP)[keyof typeof ARCH_MAP], `sha256:${string}`>> };
@@ -61,6 +61,12 @@ const planContainer = Effect.fn('planContainer')(function* ({
     const mounts = Record.map(Record.filter(app.env, Predicate.or(App.Binding.$is('Sqlite'), App.Binding.$is('Queue'))), (_, variable) => ({ name: app.resourceName(environment, variable), target: join(MOUNT, variable), protect }));
     const volumes = Record.values(mounts);
     const release = `node-${version}-linux`;
+    const readiness = [
+        'node',
+        '--input-type=module',
+        '--eval',
+        `const response = await fetch('http://127.0.0.1:${port}${App.probes.readiness}', { signal: AbortSignal.timeout(${Duration.toMillis(Duration.seconds(3))}) }); if (response.status !== ${HttpStatus.fromLiteral('NoContent')}) throw new Error('HTTP ' + response.status);`,
+    ] as const;
     const archives = Record.toEntries(ARCH_MAP).flatMap(([platform, arch]) => {
         const checksum = runtime?.checksums?.[arch];
         const add = ['ADD', ...(checksum === undefined ? [] : [`--checksum=${checksum}`]), '--unpack=true', new URL(`${release}-${arch}.tar.xz`, releaseBase).href, '/'].join(' ');
@@ -82,6 +88,7 @@ const planContainer = Effect.fn('planContainer')(function* ({
                 'ENV NODE_ENV=production',
                 `EXPOSE ${port}`,
                 'STOPSIGNAL SIGTERM',
+                `HEALTHCHECK --start-period=1m CMD ${Formatter.formatJson(readiness)}`,
                 'USER node',
                 'ENTRYPOINT ["node"]',
                 `CMD ["${App.bundle.entry}.js"]`,
@@ -89,16 +96,7 @@ const planContainer = Effect.fn('planContainer')(function* ({
             ].join('\n'),
             context: { location: bundle },
         },
-        readiness: {
-            path: App.probes.readiness,
-            command: [
-                'CMD',
-                'node',
-                '--input-type=module',
-                '--eval',
-                `const response = await fetch('http://127.0.0.1:${port}${App.probes.readiness}', { signal: AbortSignal.timeout(${Duration.toMillis(Duration.seconds(3))}) }); if (response.status !== ${HttpStatus.fromLiteral('NoContent')}) throw new Error('HTTP ' + response.status);`,
-            ] as const,
-        },
+        readiness: { path: App.probes.readiness, command: ['CMD', ...readiness] as const },
         env: { ...Record.map(mounts, ({ target }) => join(target, 'database.sqlite')), ...bucketNames, ...secretVariables, PORT: `${port}`, [App.environmentVariable]: environment },
         volumes,
         buckets: Record.mapEntries(bucketEntries, ({ abortMultipartUpload, expire = {}, cors = [] }, variable) => [app.storageName(environment, variable, storage), { protect, abortMultipartUpload, expire: expire[environment] ?? {}, cors }]),
