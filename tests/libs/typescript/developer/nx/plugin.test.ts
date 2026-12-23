@@ -129,7 +129,7 @@ describe('Plugin.configInputs', () => {
 
         const { dependsOn, inputs } = Plugin.configInputs({ workspaceRoot: workspace.root, root: 'app', input: 'default', loaded: ['app/vite.config.ts', 'app/sub/index.ts', 'extra/settings.ts'], packages: ['vite'], codegen: 'codegen' });
 
-        expect(dependsOn).toStrictEqual(['codegen', '^codegen']);
+        expect(dependsOn).toStrictEqual(['codegen']);
         expect(inputs).toStrictEqual([
             '^default',
             '{workspaceRoot}/app/sub/index.ts',

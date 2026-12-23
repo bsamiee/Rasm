@@ -72,6 +72,13 @@
     "executors": "./executors.json",
     "generators": "./generators.json",
     "nx": {
+        "namedInputs": {
+            "codegen": [
+                "{projectRoot}/delivery/install.ts",
+                "{projectRoot}/executors/codegen/*",
+                "{projectRoot}/{errors,executor,launch,runtime,workspace}.ts"
+            ]
+        },
         "targets": {
             "pack": {
                 "dependsOn": [
