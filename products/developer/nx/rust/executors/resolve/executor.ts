@@ -14,7 +14,6 @@ const PACKAGE_SPEC = /^#(?:(?<name>[^@]+)@)?(?<version>[^@]+)$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const TargetKind = Schema.Literals(['bench', 'bin', 'example', 'lib', 'test']);
 const Lock = Schema.Struct({ package: Schema.Array(Schema.Struct({ ...Struct.Record(['name', 'version'], Schema.String), ...Struct.Record(['source', 'checksum'], Schema.optionalKey(Schema.String)) })) });
 const Manifest = Schema.Struct({ profile: Schema.optionalKey(Schema.Unknown), workspace: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
 const Unit = Schema.Struct({
@@ -29,8 +28,6 @@ const UnitGraph = Schema.fromJsonString(Schema.Struct({ roots: Schema.Array(Sche
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isTargetKind = Schema.is(TargetKind);
-
 const identify = (root: string, id: string) => {
     const url = new URL(id.replace(/^path\+/v, ''));
     const { name = posix.basename(url.pathname, '.git'), version = '' } = PACKAGE_SPEC.exec(url.hash)?.groups ?? {};
@@ -39,29 +36,26 @@ const identify = (root: string, id: string) => {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const resolveUnits = Object.assign(
-    executor(
-        Schema.Struct({
-            cwd: Schema.NonEmptyString.annotate({ description: 'Cargo workspace root relative to the Nx workspace root' }),
-            manifest: Schema.NonEmptyString.annotate({ description: 'Workspace manifest relative to the Nx workspace root' }),
-            lockfile: Schema.NonEmptyString.annotate({ description: 'Cargo lockfile relative to the Nx workspace root' }),
-            features: Schema.Array(Schema.String).annotate({ description: 'Feature flags the Cargo commands of the workspace pass' }),
-            packages: Schema.Record(Schema.String, Schema.Array(TargetKind)).annotate({ description: 'Target kinds of each workspace package by name' }),
-            outputDir: Schema.NonEmptyString.annotate({ description: 'Directory relative to the workspace root holding one file per package and target kind' }),
-        }).annotate({ description: 'Writes a digest per package and target kind of the packages, checksums, revisions, features, and platforms Cargo compiles into it' }),
-        function* ({ cwd, manifest, lockfile, features, packages, outputDir }, { root }) {
-            const fs = yield* FileSystem.FileSystem;
-            const directory = resolve(root, cwd);
-            const [{ roots, units }, lock, { profile, workspace }] = yield* Effect.all(
-                [
-                    run(['cargo', 'build', '--unit-graph', '-Zunstable-options', '--workspace', '--all-targets', ...features, '--locked'], { cwd: directory, stderr: 'inherit' }).pipe(Effect.flatMap(({ stdout }) => NxWorkspace.decode(UnitGraph, 'cargo build --unit-graph')(stdout))),
-                    NxWorkspace.decodeFile(Lock, lockfile, { root, parse: Toml.parse }),
-                    NxWorkspace.decodeFile(Manifest, manifest, { root, parse: Toml.parse }),
-                ],
-                { concurrency: 'unbounded' },
-            );
-            const locked = Array.groupBy(lock.package, ({ name, version }) => `${name}@${version}`);
-            const shared = hashObject({ profile, workspace: Struct.omit(workspace, ['default-members', 'dependencies', 'exclude', 'members']) });
+const resolveUnits = executor(
+    Schema.Struct({
+        cwd: Schema.NonEmptyString.annotate({ description: 'Cargo workspace root relative to the Nx workspace root' }),
+        manifest: Schema.NonEmptyString.annotate({ description: 'Workspace manifest relative to the Nx workspace root' }),
+        lockfile: Schema.NonEmptyString.annotate({ description: 'Cargo lockfile relative to the Nx workspace root' }),
+        features: Schema.Array(Schema.String).annotate({ description: 'Feature flags the Cargo commands of the workspace pass' }),
+        packages: Schema.Array(Schema.String).annotate({ description: 'Name of each workspace package' }),
+        graphs: Schema.Record(Schema.String, Schema.Array(Schema.String)).annotate({ description: 'Target flags of each feature set by name' }),
+        outputDir: Schema.NonEmptyString.annotate({ description: 'Directory relative to the workspace root holding one file per feature set and package' }),
+    }).annotate({ description: 'Writes a digest per feature set and package of the packages, checksums, revisions, features, and platforms Cargo compiles into it' }),
+    function* ({ cwd, manifest, lockfile, features, packages, graphs, outputDir }, { root }) {
+        const fs = yield* FileSystem.FileSystem;
+        const [lock, { profile, workspace }] = yield* Effect.all([NxWorkspace.decodeFile(Lock, lockfile, { root, parse: Toml.parse }), NxWorkspace.decodeFile(Manifest, manifest, { root, parse: Toml.parse })], { concurrency: 'unbounded' });
+        const locked = Array.groupBy(lock.package, ({ name, version }) => `${name}@${version}`);
+        const shared = hashObject({ profile, workspace: Struct.omit(workspace, ['default-members', 'dependencies', 'exclude', 'members']) });
+        const folder = resolve(root, outputDir);
+        yield* fs.remove(folder, { recursive: true, force: true });
+        const write = Effect.fnUntraced(function* ([graph, targets]: readonly [string, readonly string[]]) {
+            const { stdout } = yield* run(['cargo', 'build', '--unit-graph', '-Zunstable-options', '--workspace', ...targets, ...features, '--locked'], { cwd: resolve(root, cwd), stderr: 'inherit' });
+            const { roots, units } = yield* NxWorkspace.decode(UnitGraph, `cargo build --unit-graph ${targets.join(' ')}`)(stdout);
             const digests = new Map<number, string>();
             const digest = (index: number): string =>
                 digests.getOrInsertComputed(index, () =>
@@ -73,34 +67,14 @@ const resolveUnits = Object.assign(
                     ),
                 );
             const compiled = Array.groupBy(
-                roots.flatMap((index) =>
-                    Array.fromNullishOr(units[index]).map(({ pkg_id, target, mode }) => {
-                        const [declared] = target.kind;
-                        const kind = isTargetKind(declared) ? declared : 'lib';
-                        const tested = mode === 'test' && (kind === 'lib' || kind === 'bin');
-                        return { file: join(identify(root, pkg_id).name, tested ? 'test' : kind), digest: digest(index) };
-                    }),
-                ),
-                Struct.get('file'),
+                roots.flatMap((index) => Array.fromNullishOr(units[index]).map(({ pkg_id }) => ({ name: identify(root, pkg_id).name, digest: digest(index) }))),
+                Struct.get('name'),
             );
-            const folder = resolve(root, outputDir);
-            yield* fs.remove(folder, { recursive: true, force: true });
-            yield* Effect.forEach(
-                Record.toEntries(packages),
-                ([name, kinds]) =>
-                    fs.makeDirectory(join(folder, name), { recursive: true }).pipe(
-                        Effect.andThen(
-                            Effect.forEach(kinds, (kind) => {
-                                const file = join(name, kind);
-                                return fs.writeFileString(join(folder, file), `${hashArray([shared, ...(compiled[file] ?? []).map(Struct.get('digest'))])}\n`);
-                            }),
-                        ),
-                    ),
-                { concurrency: 'unbounded', discard: true },
-            );
-        },
-    ),
-    { TargetKind },
+            yield* fs.makeDirectory(join(folder, graph), { recursive: true });
+            yield* Effect.forEach(packages, (name) => fs.writeFileString(join(folder, graph, name), `${hashArray([shared, ...(compiled[name] ?? []).map(Struct.get('digest'))])}\n`), { concurrency: 'unbounded', discard: true });
+        });
+        yield* Effect.forEach(Record.toEntries(graphs), write, { concurrency: 'unbounded', discard: true });
+    },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

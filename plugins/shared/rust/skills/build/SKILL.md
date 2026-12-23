@@ -278,7 +278,7 @@ Each workspace task runs one Cargo command line, compiling ones under `--locked`
 
 | [INDEX] | [TASK]  | [COMMAND]                                                                                  |
 | :-----: | :------ | :----------------------------------------------------------------------------------------- |
-|  [01]   | Check   | `cargo clippy --lib --bins --all-features`, `cargo dylint --all`, `cargo doc --no-deps`    |
+|  [01]   | Check   | `cargo clippy --all-targets --all-features`, `cargo dylint --all`, `cargo doc --no-deps`   |
 |  [02]   | Panic   | `cargo clippy --profile dist` over crates installable binaries reach                       |
 |  [03]   | Fix     | `cargo clippy --fix --allow-dirty`, `cargo dylint --all --fix`                             |
 |  [04]   | Build   | `cargo build --profile <profile>`                                                          |
@@ -288,7 +288,7 @@ Each workspace task runs one Cargo command line, compiling ones under `--locked`
 |  [08]   | Upgrade | `cargo dylint upgrade`, `cargo upgrade --incompatible allow`, `cargo update`               |
 |  [09]   | Unused  | `cargo shear --deny-warnings`                                                              |
 
-- Packages with tests or benchmarks add `--tests --benches` to check, as `--all-targets` compiles libraries again with development features
+- `cargo doc --lib --bins --examples` shares dependencies with `--all-targets` checks, as plain `cargo doc` leaves development features out
 - `cargo build --unit-graph -Zunstable-options` prints each unit's package, features, and dependencies, which `Cargo.lock` holds only in part
 - Dylint keys drivers by toolchain name under `DYLINT_HOME`, so shared hosts add the Dylint version and toolchain path to that folder
 - `libtest-json-plus` needs `NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1`

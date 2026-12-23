@@ -16,6 +16,7 @@ import type { resolveUnits } from '#/executors/resolve/executor';
 
 const COMPILER_FLAGS = ['--locked', '--keep-going', '--message-format', 'json-diagnostic-rendered-ansi'] as const;
 const FEATURES = ['--all-features'] as const;
+const GRAPHS = { product: [], development: ['--all-targets'] } as const;
 const SOURCES = ['default', '^default'];
 const CONFIGS = { toolchain: ['rust-toolchain.toml', 'rust-toolchain'], clippy: ['.clippy.toml', 'clippy.toml'], nextest: ['.config/nextest.toml'], mutants: ['.cargo/mutants.toml'], insta: ['.config/insta.yaml', 'insta.yaml', '.insta.yaml'], dylint: ['dylint.toml'] };
 const ARTIFACTS: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, readonly [prefix: string, suffix: string]>> = {
@@ -93,8 +94,6 @@ const CargoManifest = Schema.Struct({
     ),
 });
 const Mutants = Schema.Struct({ output: OptStr });
-
-type TargetKind = (typeof resolveUnits)['TargetKind']['Type'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -229,7 +228,7 @@ const plugin = Plugin({
                         );
                         const targets = [...(own.lib !== undefined || has('src/lib.rs') ? [libRow] : []), ...scanned];
                         const tested = targets.some(Struct.get('test'));
-                        const kinds: readonly TargetKind[] = Array.dedupe([...targets.map(Struct.get('kind')), ...(tested ? (['test'] as const) : [])]);
+                        const kinds = new Set(targets.map(Struct.get('kind')));
                         const inheritedReadme = Predicate.isObject(pkg.readme);
                         const readme = inheritedReadme ? workspace?.package?.readme : pkg.readme;
                         const readmes = Match.value(readme)
@@ -240,7 +239,7 @@ const plugin = Plugin({
                             )
                             .filter(NxWorkspace.isContained);
                         const pathDependencies = dependencies.flatMap(({ path }) => Array.fromNullishOr(path));
-                        const installable = kinds.includes('bin') && versioned;
+                        const installable = kinds.has('bin') && versioned;
                         const normalizable = dependencies.every(Struct.get('normalizable'));
                         const folders = Array.dedupe([...targets.map(({ srcPath }) => NxWorkspace.normalizeRoot(posix.dirname(srcPath))), ...Array.fromNullishOr(UndefinedOr.map(buildPath, (at) => NxWorkspace.normalizeRoot(posix.dirname(posix.join(root, at)))))]);
                         return [{ name: pkg.name, version, manifestPath, root, publish, versioned, normalizable, installable, dependencies, pathDependencies, targets, kinds, tested, folders, readmes, metadata: pkg.metadata }];
@@ -312,14 +311,14 @@ const plugin = Plugin({
             const resolved = resolver.length > 0;
             const wholeLock = resolved ? lockInputs : [];
             const cached = { ...(resolved && { dependsOn: resolver }), cache: true };
-            const identities = (subject: (typeof crates)[number], kinds: readonly TargetKind[] = subject.kinds) => (resolved ? Array.intersection(subject.kinds, kinds).map((kind) => ({ dependentTasksOutputFiles: posix.join(escapeGlob(resolveDir), subject.name, kind) })) : []);
+            const identity = (set: keyof typeof GRAPHS, name: string) => (resolved ? [{ dependentTasksOutputFiles: posix.join(escapeGlob(resolveDir), set, name) }] : []);
             const patched = Array.dedupe(Record.values(rootManifest.patch ?? {}).flatMap((table) => Record.values(table).flatMap((row) => (Predicate.isObject(row) && row.path !== undefined ? [NxWorkspace.normalizeRoot(posix.join(cwd, row.path))] : []))));
             const shearInputs = [...graphInputs, ...roots.map((root) => NxWorkspace.fileset(root, '**/*.rs')), { runtime: 'cargo shear --version' }];
             const shear = (fix: readonly string[]) => ({ executor: nxExecutor('run'), weight: context.cores, options: { cwd, commands: [Array.make('cargo', 'shear', '--locked', '--deny-warnings', ...fix)] }, inputs: shearInputs, metadata: { help: Plugin.help('cargo shear --help', '--expand') } });
             const dylintInputs = dylint
                 ? [
                       ...localLints.flatMap(Struct.get('inputs')),
-                      ...crates.filter(({ root }) => lintFolders.includes(root)).flatMap((library) => identities(library, ['lib'])),
+                      ...crates.filter(({ root }) => lintFolders.includes(root)).flatMap(({ name }) => identity('product', name)),
                       ...rooted(CONFIGS.dylint).map((at) => NxWorkspace.fileset(at)),
                       ...['DYLINT_LIBRARY_PATH', 'DYLINT_RUSTFLAGS'].map((env) => ({ env })),
                       { runtime: 'cargo dylint --version' },
@@ -349,8 +348,8 @@ const plugin = Plugin({
                                   cache: true,
                                   inputs: [...graphInputs, ...toolchain],
                                   outputs: [NxWorkspace.fileset(resolveDir)],
-                                  options: { cwd, manifest, lockfile, features: FEATURES, packages: Record.fromIterableWith(crates, (crate) => [crate.name, crate.kinds]), outputDir: resolveDir } satisfies (typeof resolveUnits)['options']['Encoded'],
-                                  metadata: { description: 'Digests the packages, features, and checksums Cargo compiles into each target kind of every crate', help: Plugin.help('cargo help build', '--unit-graph') },
+                                  options: { cwd, manifest, lockfile, features: FEATURES, packages: crates.map(Struct.get('name')), graphs: GRAPHS, outputDir: resolveDir } satisfies (typeof resolveUnits)['options']['Encoded'],
+                                  metadata: { description: 'Digests the packages, features, and checksums Cargo compiles into every crate with and without development dependencies', help: Plugin.help('cargo help build', '--unit-graph') },
                               },
                           },
                       ]
@@ -368,13 +367,14 @@ const plugin = Plugin({
                 const benchmarks = crate.targets.flatMap((target) => (target.kind === 'bench' ? [{ name: target.name, profile: Option.getOrElse(decodeHarness(target.name), () => 'timing' as const) }] : []));
                 const durable = benchmarks.some((row) => row.profile !== 'timing') || crate.dependencies.some((dep) => dep.name === 'criterion');
                 const benchProfiles = Array.dedupe(benchmarks.map(Struct.get('profile')));
-                const suites = crate.targets.some(({ kind, test }) => kind === 'example' && test) ? crate.targets.flatMap((target) => (target.kind === 'test' && target.test ? ['--test', target.name] : [])) : ['--tests'];
-                const features = [...(kinds.includes('lib') ? ['--lib'] : []), '--bins', ...(tested || kinds.includes('bench') ? [...suites, '--benches'] : []), ...FEATURES];
+                const productFlags = [...(kinds.has('lib') ? ['--lib'] : []), '--bins'];
+                const suites = crate.targets.flatMap((target) => (target.kind === 'test' && target.test ? ['--test', target.name] : []));
+                const features = [...(kinds.has('example') ? [...productFlags, ...suites, '--benches'] : ['--all-targets']), ...FEATURES];
                 const releaseProfile = installable && profiles.includes('dist') ? 'dist' : 'release';
                 const reached = new Set(graph.reach([root]));
                 const linked = crates.filter((other) => other !== crate && reached.has(other.root));
                 const implied = Reach.from([crate], ({ metadata }) => crates.filter((other) => metadata?.nx?.implicitDependencies?.includes(String.kebabToSnake(other.name)) === true), true);
-                const compiled = (...read: readonly TargetKind[]) => [...SOURCES, ...identities(crate, read), ...implied.flatMap((other) => identities(other))];
+                const compiled = (...sets: readonly (keyof typeof GRAPHS)[]) => [...SOURCES, ...sets.flatMap((set) => [crate, ...implied].flatMap((other) => identity(set, other.name)))];
                 const selected = { ...shared, packages: { [name]: root }, ...(unification === 'selected' && { batchGroup: name }) };
                 const dylintSelected = { ...selected, ...(Array.isReadonlyArrayNonEmpty(moduleFilesEnvPrefixes) && { moduleFilesEnvPrefixes }) };
                 const bundle = Record.fromIterableWith([...linked, crate], (held) => [held.name, held.root]);
@@ -449,7 +449,7 @@ const plugin = Plugin({
                     },
                 });
                 const testInputs = [
-                    ...compiled('lib', 'bin', 'example', 'test'),
+                    ...compiled('development'),
                     ...(tested ? [] : wholeLock),
                     ...config.overrides('run'),
                     ...(doctested ? config.overrides('rustdoc') : []),
@@ -459,11 +459,11 @@ const plugin = Plugin({
                 ];
                 const snapConfig = { commands: [{ args: Array.make('tree', '--locked', '--depth', '0') }, { args: Array.make('insta', 'test', ...FEATURES, '--test-runner', 'nextest', '--disable-nextest-doctest', '--check', '--unreferenced', 'reject') }] };
                 const testConfigs = { ...(nextested && snapshots.length > 0 && { snapshots: snapConfig }), ...mutantsConfig };
-                const checkConfigs = { clippy: { commands: [{ args: Array.make('clippy', ...selection) }] }, ...Record.fromIterableWith(released.has(root) ? strategies : [], (panicked) => [panicked, { commands: lint([...features, '--profile', panicked, ...COMPILER_FLAGS]) }]) };
+                const checkConfigs = { clippy: { commands: [{ args: Array.make('clippy', ...selection) }] }, ...Record.fromIterableWith(released.has(root) ? strategies : [], (panicked) => [panicked, { commands: lint([...productFlags, ...FEATURES, '--profile', panicked, ...COMPILER_FLAGS]) }]) };
                 const packInputs = [...SOURCES, ...wholeLock, ...Array.dedupe([crate, ...linked].flatMap(Struct.get('readmes'))).map((at) => NxWorkspace.fileset(at))];
                 const rows: readonly Plugin['TargetRow'][] = [
                     ...benchRows,
-                    ...(built ? [{ verb: 'build', target: cargoTarget('build', { ...selected, commands: [{ args: Array.make('build', ...FEATURES, ...COMPILER_FLAGS) }], outputs: outputs(products, 'debug') }, { ...(artifacts.length > 0 && cached), inputs: compiled('lib', 'bin'), configurations: buildConfigs }) }] : []),
+                    ...(built ? [{ verb: 'build', target: cargoTarget('build', { ...selected, commands: [{ args: Array.make('build', ...FEATURES, ...COMPILER_FLAGS) }], outputs: outputs(products, 'debug') }, { ...(artifacts.length > 0 && cached), inputs: compiled('product'), configurations: buildConfigs }) }] : []),
                     ...(tested || doctested
                         ? [
                               {
@@ -478,8 +478,8 @@ const plugin = Plugin({
                         merge: sheared && root === cwd,
                         target: cargoTarget(
                             'clippy',
-                            { ...dylintSelected, commands: [...lint(selection), ...(built ? [{ args: Array.make('doc', '--no-deps', ...FEATURES, ...COMPILER_FLAGS) }] : [])] },
-                            { ...cached, inputs: [...compiled('lib', 'bin', 'test', 'bench'), ...(built ? config.overrides('rustdoc') : []), ...lintInputs], configurations: checkConfigs },
+                            { ...dylintSelected, commands: [...lint(selection), ...(built ? [{ args: Array.make('doc', '--no-deps', ...(kinds.has('example') ? [] : [...productFlags, '--examples']), ...FEATURES, ...COMPILER_FLAGS) }] : [])] },
+                            { ...cached, inputs: [...compiled('product', 'development'), ...(built ? config.overrides('rustdoc') : []), ...lintInputs], configurations: checkConfigs },
                         ),
                     },
                     { verb: 'fix', merge: sheared && root === cwd, target: cargoTarget('clippy --fix', { ...dylintSelected, commands: lint(['--allow-dirty', ...selection], ['--fix']) }, { inputs: [...SOURCES, ...wholeLock, ...lintInputs] }) },
